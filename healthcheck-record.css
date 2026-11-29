@@ -423,6 +423,13 @@
 .hc-management-fields textarea{width:100%;min-height:76px;resize:vertical;font:inherit;line-height:1.5}
 .hc-management-links>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));max-height:260px;overflow:auto;gap:7px;padding:8px 0}
 .hc-management-card footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}.hc-management-card footer small{flex-basis:100%;color:#8d481b}
+.hc-management-color-guide,.hc-management-suggestion-hint{font-size:13px;line-height:1.6;color:#526862;margin:8px 0}
+.hc-management-suggestion{display:grid;grid-template-columns:minmax(0,1fr) minmax(170px,220px) auto;gap:12px;align-items:center;margin:8px 0;padding:12px;border:1px solid #d6e2de;border-radius:8px;background:#fff}
+.hc-management-suggestion>div,.hc-management-suggestion>label{min-width:0}.hc-management-suggestion>label:not(.hc-check){display:grid;gap:5px;font-size:13px}.hc-management-suggestion select{width:100%;min-width:0}
+.hc-management-suggestion details{margin:5px 0 0;font-size:13px}.hc-management-suggestion summary{cursor:pointer;color:#426760}
+.hc-management-suggestion p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;margin:8px 0}.hc-management-suggestion p b{display:block;margin-bottom:4px}
+.hc-management-suggestion small{grid-column:1/-1;color:#8d481b}.hc-management-suggestion small:empty{display:none}
+@media(max-width:650px){.hc-management-suggestion{grid-template-columns:1fr;padding:10px;gap:10px}.hc-management-suggestion .hc-check{font-size:13px}}
 .management-badge{display:inline-block;font-size:12px;font-weight:700;border:1px solid currentColor;border-radius:5px;padding:2px 7px;line-height:1.5;color:#52625d;background:#f0f3f2}
 .management-priority{color:#9f302c;background:#fff0ee}.management-followup{color:#8a5412;background:#fff7e5}.management-care{color:#12695e;background:#e9f5f1}.management-clear{color:#39694c;background:#eff7ee}
 @media(max-width:650px){.hc-management{padding:12px}.hc-management-fields,.hc-management-links>div{grid-template-columns:1fr}.hc-management-card{padding:10px}.hc-management-card footer{align-items:flex-start}}
