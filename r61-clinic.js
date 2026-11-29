@@ -1969,7 +1969,7 @@
         action('preview','PDF 미리보기',async()=>{
             revokePreview();
             const m=draft();if(!topicReady())throw Error('MATERIAL_TEMPLATE_REQUIRED');const sourceBefore=materialDraftSources[m.kind]?materialSourceContext().signature:null;
-            await window.CarestepOutputLibraries?.ensure('pdf');
+            await window.CarestepOutputLibraries?.ensure('pdf');guard();
             if(typeof exportPdfElement!=='function'||!window.html2pdf)throw Error('PDF_GENERATOR_UNAVAILABLE');
             let doc, refreshed=false;
             if(materialDraftSources[m.kind]){
