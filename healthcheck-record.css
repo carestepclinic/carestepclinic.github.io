@@ -504,3 +504,15 @@
 .hc-record .hc-ai-review li p{white-space:pre-wrap;margin:3px 0}
 .hc-record .hc-ai-review blockquote{margin:4px 0;padding:6px 10px;border-left:2px solid #8aafaa;font-size:13px;white-space:pre-wrap}
 .hc-record .hc-ai-review .hc-check{margin-top:12px}
+
+/* Keep the same problem aligned while reviewing long AI proposals. */
+.hc-record .hc-ai-shared-scroll{max-height:440px;overflow:auto;overscroll-behavior:contain;align-items:start}
+.hc-record .hc-ai-shared-scroll p{max-height:none;overflow:visible;margin:6px 0;white-space:pre-wrap}
+.hc-record .hc-ai-problem{margin:8px 0;border:1px solid #d5e2df;border-radius:8px;background:#fff}
+.hc-record .hc-ai-problem>summary{display:flex;gap:12px;align-items:center;padding:10px;cursor:pointer}
+.hc-record .hc-ai-problem>summary span{font-size:12px;font-weight:400;color:#526b70;margin-left:auto;flex-shrink:0}
+.hc-record .hc-ai-problem .hc-ai-compare{padding:0 12px 12px}
+.hc-record .hc-ai-original{margin-top:10px}
+.hc-record .hc-ai-original>summary{cursor:pointer;padding:8px 0;color:#526b70;font-size:13px}
+.hc-record .hc-ai-checked{color:#526b70}
+@media(max-width:650px){.hc-record .hc-ai-shared-scroll{max-height:520px}.hc-record .hc-ai-problem>summary{gap:8px}.hc-record .hc-ai-problem .hc-ai-compare{padding:0 10px 10px}}
