@@ -1508,6 +1508,7 @@
         );
         action('preview', '앱 PDF 생성·미리보기', async () => {
             const blob = await control.prepare(async () => {
+                await window.CarestepOutputLibraries?.ensure('pdf');
                 if (typeof html2pdf === 'undefined')
                     throw Error('PDF_GENERATOR_UNAVAILABLE');
                 const m = list.materials.find(x => x.id === current().materialId && x.revision === current().materialRevision);
@@ -1968,6 +1969,7 @@
         action('preview','PDF 미리보기',async()=>{
             revokePreview();
             const m=draft();if(!topicReady())throw Error('MATERIAL_TEMPLATE_REQUIRED');const sourceBefore=materialDraftSources[m.kind]?materialSourceContext().signature:null;
+            await window.CarestepOutputLibraries?.ensure('pdf');
             if(typeof exportPdfElement!=='function'||!window.html2pdf)throw Error('PDF_GENERATOR_UNAVAILABLE');
             let doc, refreshed=false;
             if(materialDraftSources[m.kind]){

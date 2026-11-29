@@ -71,8 +71,8 @@ if(document.getElementById('training').classList.contains('active'))window.Cares
   const owner=ownerKey();
   if(owner!==listOwner){sequence++;items=[];jobs=[];queueCounts={};sourceFields=new Map();list.replaceChildren();quick.replaceChildren();loadedAt=0;pending=null;listOwner=owner;}
   if(!ready()){root.setAttribute('aria-busy','false');message.textContent='HQ 연결 후 자료를 확인할 수 있습니다.';return;}
+  if(pending?.token===sequence)return pending.promise;
   if(reuse&&loadedAt&&Date.now()-loadedAt<30000)return;
-  if(reuse&&pending?.token===sequence)return pending.promise;
   const token=++sequence;root.setAttribute('aria-busy','true');
   message.textContent=loadedAt?'목록을 업데이트하는 중입니다. 기존 자료를 계속 볼 수 있습니다.':'진료 프로토콜을 불러오는 중입니다.';
   try{

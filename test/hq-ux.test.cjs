@@ -6,7 +6,7 @@ const http=require('node:http');
 const {chromium}=require('playwright');
 let browser,server,origin;
 const root=resolve(__dirname,'..');
-const allowed=new Set(['consent-library.js','consent-library.css','hq-operations.js','hq-operations.css','hq-incident-list.js','hq-incidents.js','hq-incidents.css','subscription-resources.js','subscription-resources.css','hq-healthcheck-usage.js','hq-clinical-storage.js','deployment-status.js','clinic-capabilities.js','guardian-studio.js','guardian-studio.css','hq.html','hq-workspace.js','hq-ux.js','hq-ux.css','staff-training.js','staff-training-hq.js','staff-training.css','pretendard-variable-1.3.9.woff2']);
+const allowed=new Set(['clinic-read-deadline.js','consent-library.js','consent-library.css','hq-operations.js','hq-operations.css','hq-incident-list.js','hq-incidents.js','hq-incidents.css','subscription-resources.js','subscription-resources.css','hq-healthcheck-usage.js','hq-clinical-storage.js','deployment-status.js','clinic-capabilities.js','guardian-studio.js','guardian-studio.css','hq.html','hq-workspace.js','hq-ux.js','hq-ux.css','staff-training.js','staff-training-hq.js','staff-training.css','pretendard-variable-1.3.9.woff2']);
 before(async()=>{
   server=http.createServer((req,res)=>{
     const file=new URL(req.url,'http://localhost').pathname.slice(1);
@@ -112,12 +112,12 @@ test('action center resolves regions independently, never shows a pending zero, 
  });
  assert.equal(await p.locator('#acClinicPending').innerText(),'확인 중');
  assert.equal(await p.locator('#acPaymentFailed').innerText(),'확인 중');
- await p.evaluate(()=>actionPending.find(x=>x.path.includes('/hq/clinics?')).resolve({clinics:[{},{}]}));
+ await p.evaluate(()=>actionPending.find(x=>x.path.includes('/hq/clinics?')).resolve({clinics:[{id:'first'},{id:'second'}]}));
  await p.waitForFunction(()=>document.getElementById('acClinicPending').textContent==='2');
  assert.equal(await p.locator('#acPaymentFailed').innerText(),'확인 중');
  await p.evaluate(()=>{
   window.actionRun2=loadHqActionCenter();
-  for(const task of actionPending.slice(8))task.path==='/hq/payments/overview'?task.reject(Error('시험 결제 조회 실패')):task.resolve(task.path.includes('/hq/clinics?')?{clinics:[{}]}:{ok:true,db:true,platform:{oauthAppConfigured:true}});
+  for(const task of actionPending.slice(8))task.path==='/hq/payments/overview'?task.reject(Error('시험 결제 조회 실패')):task.resolve(task.path.includes('/hq/clinics?')?{clinics:[{id:'latest'}]}:{ok:true,db:true,platform:{oauthAppConfigured:true}});
  });
  await p.evaluate(()=>actionRun2);
  assert.equal(await p.locator('#acClinicPending').innerText(),'1');
@@ -839,7 +839,7 @@ test('action totals count six findings at three distinct hospitals and fold only
  assert.equal(await p.locator('[data-approval-center="content"]').isVisible(),false);
  await p.locator('#hqZeroActions>summary').click();
  assert.equal(await p.locator('[data-approval-center="content"]').isVisible(),true);
- await p.evaluate(async()=>{req=async()=>({ok:true,db:true,platform:{oauthAppConfigured:true}});await loadHqActionCenter();});
+ await p.evaluate(async()=>{req=async()=>({ok:true,db:true,clinics:[],platform:{oauthAppConfigured:true}});await loadHqActionCenter();});
  assert.equal(await p.locator('#hqNoActions').isVisible(),true);
  assert.equal(await p.locator('#acTargetClinics').innerText(),'대상 병원 0곳 · 중복 제외');
  assert.equal(await p.evaluate(()=>writes.length),0);
@@ -851,6 +851,7 @@ test('a failed supplementary payment hospital lookup does not invent a distinct 
   req=async path=>{
    if(path==='/hq/payments/overview')return {subscriptions:{pastDue:2}};
    if(path==='/hq/subscriptions')throw Error('시험 병원 목록 실패');
+   if(path.startsWith('/hq/clinics?'))return {clinics:[]};
    return {ok:true,db:true,platform:{oauthAppConfigured:true}};
   };
   await loadHqActionCenter();
@@ -931,7 +932,7 @@ for(const width of [390,1280])test(`adoption and response tables keep key action
  assert.ok(await p.locator('.hq-adoption-table td').first().evaluate(el=>parseFloat(getComputedStyle(el).fontSize)>=14));
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
  await p.locator('.hq-adoption-table .hq-row-toggle').click();
- assert.match(await p.locator('.hq-adoption-table .hq-compact-detail-row').innerText(),/80[\s\S]*후속 4/);
+ assert.match(await p.locator('.hq-adoption-table .hq-compact-detail-row').innerText(),/80[\s\S]*후속관리 4/);
  if(process.env.HQ_SCREENSHOTS)await p.screenshot({path:resolve(process.env.HQ_SCREENSHOTS,`hq8-adoption-${width}.png`),fullPage:true});
  await p.evaluate(()=>openApprovalCenterTarget('surveys'));
  await p.waitForFunction(()=>document.getElementById('surveyHqInvited').textContent==='20');

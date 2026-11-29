@@ -2359,8 +2359,8 @@ body:has(#builder.active-view) #r61-patient-context{position:relative;top:auto}
 @media(max-width:900px){.account-ux-summary{grid-template-columns:repeat(2,1fr)}.account-ux-actions{grid-template-columns:1fr}.account-tab{flex:0 0 auto}.account-pane-head{align-items:center}}
 @media(max-width:540px){.account-ux-summary{grid-template-columns:1fr 1fr}.account-ux-summary b{font-size:14px}.account-tabs{margin-left:-2px;margin-right:-2px}.account-pane-head{display:block}.account-pane-head>.btn,.account-pane-head>.status-badge,.account-pane-head>.ai-conn-badge{margin-top:8px}}
 </style>
-  <script src="https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="clinic-output-libraries.js?v=20261129-stability"></script>
+
   <script>/* JSZip 3.10.1 bundled for CARESTEP package export */
 /*!
 
@@ -4728,7 +4728,8 @@ function applyPackagePreset(silent=false){
   if(!silent) toast(p?'저장된 출력 기본값을 적용했습니다.':`${templateCategory()} 카테고리에 저장된 출력 기본값이 없어 CARESTEP 권장 구성을 적용했습니다.`);
 }
 function qrTargetUrl(){if(!workflowSettings.qr?.enabled)return '';if(workflowSettings.qr.mode==='custom')return String(workflowSettings.qr.customUrl||'').trim();return String(hospital.website||'').trim();}
-function refreshQrData(){qrDataUrl='';const box=$('qrPreviewBox');const txt=$('qrPreviewText');if(box)box.innerHTML='QR';const url=qrTargetUrl();if(txt)txt.textContent=url||'QR 사용 안 함';if(!url||typeof QRCode==='undefined')return;const host=document.createElement('div');host.style.position='fixed';host.style.left='-9999px';document.body.appendChild(host);try{new QRCode(host,{text:url,width:128,height:128,correctLevel:QRCode.CorrectLevel.M});const canvas=host.querySelector('canvas');const img=host.querySelector('img');qrDataUrl=canvas?.toDataURL('image/png')||img?.src||'';if(box&&qrDataUrl)box.innerHTML=`<img src="${qrDataUrl}" alt="QR" style="width:68px;height:68px"/>`;}catch(e){console.warn('QR generation',e);}finally{host.remove();}}
+let qrLoadPending=false;
+function refreshQrData(){qrDataUrl='';const box=$('qrPreviewBox');const txt=$('qrPreviewText');if(box)box.innerHTML='QR';const url=qrTargetUrl();if(txt)txt.textContent=url||'QR 사용 안 함';if(!url)return;if(typeof QRCode==='undefined'){if(!qrLoadPending){qrLoadPending=true;CarestepOutputLibraries.ensure('qr').then(()=>{qrLoadPending=false;refreshQrData();renderCurrentOutput();},()=>{qrLoadPending=false;if(box&&qrTargetUrl()===url){box.textContent='QR 불러오기 실패 ';const retry=document.createElement('button');retry.type='button';retry.textContent='다시 시도';retry.onclick=refreshQrData;box.append(retry);}});}return;}const host=document.createElement('div');host.style.position='fixed';host.style.left='-9999px';document.body.appendChild(host);try{new QRCode(host,{text:url,width:128,height:128,correctLevel:QRCode.CorrectLevel.M});const canvas=host.querySelector('canvas');const img=host.querySelector('img');qrDataUrl=canvas?.toDataURL('image/png')||img?.src||'';if(box&&qrDataUrl)box.innerHTML=`<img src="${qrDataUrl}" alt="QR" style="width:68px;height:68px"/>`;}catch(e){console.warn('QR generation',e);}finally{host.remove();}}
 function hydrateWorkflowSettings(){if($('qrEnabled'))$('qrEnabled').checked=!!workflowSettings.qr.enabled;if($('qrMode'))$('qrMode').value=workflowSettings.qr.mode||'website';if($('qrCustomUrl'))$('qrCustomUrl').value=workflowSettings.qr.customUrl||'';$('qrCustomUrl')?.classList.toggle('hidden',(workflowSettings.qr.mode||'website')!=='custom');refreshQrData();updateClinicPresetStatus();renderFollowupMessagePresetPanel();}
 function saveQrSettings(){workflowSettings.qr={enabled:!!$('qrEnabled')?.checked,mode:$('qrMode')?.value||'website',customUrl:$('qrCustomUrl')?.value?.trim()||''};saveWorkflowSettings();refreshQrData();renderCurrentOutput();}
 function caseHasActiveWork(){
@@ -5432,7 +5433,7 @@ async function loadMonthlyOperationsReport(showToast=true){
 
 function monthlyReportCsvRows(){const d=monthlyReportState,c=d?.current,m=c?.metrics||{};if(!c)return [];const rows=[['CARESTEP 월간 운영 리포트',c.month],['병원',d.clinic?.name||hospitalName()],[],['지표','값'],['보호자 안내자료 작성',m.packageGenerations],['평균 자료 작성시간(초)',m.avgPackageSeconds],['후속관리 건',m.followupCases],['후속관리 등록 업무',m.followupTasksRegistered],['후속관리 결과입력 완료',m.followupTasksCompleted],['후속관리 완료율(%)',m.followupCompletionRate],['문자 성공',m.messagesSent],['문자 실패',m.messagesFailed],['문자 성공률(%)',m.messageSuccessRate],['보호자 응답 초대',m.surveyInvited],['보호자 응답',m.surveyResponded],['보호자 응답률(%)',m.surveyResponseRate],['평균 만족도',m.avgSatisfaction],['주의 신호가 있는 후속관리',m.riskCases],['발송·응답·결과 기록',m.guardianTouchpoints],[],['직원','역할','자료 작성','후속관리 완료','전체 이벤트'],...(c.staff||[]).map(x=>[x.displayName,x.role,x.packages,x.followupCompleted,x.events]),[],['보호자 안내자료','자료 작성','평균 생성시간(초)'],...(c.topTemplates||[]).map(x=>[templateNameById(x.templateId),x.count,x.avgSeconds]),[],['후속관리 계획','완료','호전','악화','수의사 확인'],...(c.topJourneys||[]).map(x=>[x.journeyName,x.completed,x.improved,x.worsened,x.escalated])];if(d.operationsUsage)rows.push([],['진료·교육·업무','값','단위'],...monthlyHospitalUsageRows(d.operationsUsage),['집계 기준',d.operationsUsage.basis]);return rows;}
 function exportMonthlyOperationsCsv(){if(!monthlyReportState?.current||monthlyReportScope!==monthlyReportIdentity()||monthlyReportState.current.month!==$('monthlyReportMonth')?.value){toast('선택한 월의 리포트를 다시 불러와주세요.');return;}const a=document.createElement('a'),blob=csvBlob(monthlyReportCsvRows());a.href=URL.createObjectURL(blob);a.download=`${safeFileName(hospitalName())}_CARESTEP_${monthlyReportState.current.month}_운영리포트.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);toast('월간 운영 리포트 CSV를 저장했습니다.');}
-async function exportMonthlyOperationsPdf(){if(!monthlyReportState?.current||monthlyReportScope!==monthlyReportIdentity()||monthlyReportState.current.month!==$('monthlyReportMonth')?.value){toast('선택한 월의 리포트를 다시 불러와주세요.');return;}const src=$('monthlyReportExportSurface');if(!src)return;if(typeof html2pdf==='undefined'){toast('PDF 라이브러리를 불러오지 못했습니다.');return;}const clone=src.cloneNode(true);clone.style.width='760px';clone.style.border='0';clone.style.borderRadius='0';const host=document.createElement('div');host.style.cssText='position:fixed;left:-10000px;top:0;width:794px;background:#fff;padding:17px;z-index:-99999';host.appendChild(clone);document.body.appendChild(host);try{if(document.fonts?.ready)await document.fonts.ready;await html2pdf().set({margin:[7,7,7,7],filename:`${safeFileName(hospitalName())}_CARESTEP_${monthlyReportState.current.month}_월간운영리포트.pdf`,image:{type:'jpeg',quality:.97},html2canvas:{scale:1.5,backgroundColor:'#ffffff',logging:false},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},pagebreak:{mode:['css','legacy'],avoid:['.monthly-report-card','.monthly-report-kpis article']}}).from(clone).save();toast('월간 운영 리포트 PDF를 저장했습니다.');}catch(e){toast(e.message||'PDF 저장에 실패했습니다.');}finally{host.remove();}}
+async function exportMonthlyOperationsPdf(){if(!monthlyReportState?.current||monthlyReportScope!==monthlyReportIdentity()||monthlyReportState.current.month!==$('monthlyReportMonth')?.value){toast('선택한 월의 리포트를 다시 불러와주세요.');return;}const src=$('monthlyReportExportSurface'),report=monthlyReportState,owner=monthlyReportScope;if(!src)return;try{await CarestepOutputLibraries.ensure('pdf');}catch(e){toast(e.message);return;}if(report!==monthlyReportState||owner!==monthlyReportIdentity()||report.current.month!==$('monthlyReportMonth')?.value){toast('선택한 월의 리포트를 다시 확인해주세요.');return;}const clone=src.cloneNode(true);clone.style.width='760px';clone.style.border='0';clone.style.borderRadius='0';const host=document.createElement('div');host.style.cssText='position:fixed;left:-10000px;top:0;width:794px;background:#fff;padding:17px;z-index:-99999';host.appendChild(clone);document.body.appendChild(host);try{if(document.fonts?.ready)await document.fonts.ready;await html2pdf().set({margin:[7,7,7,7],filename:`${safeFileName(hospitalName())}_CARESTEP_${monthlyReportState.current.month}_월간운영리포트.pdf`,image:{type:'jpeg',quality:.97},html2canvas:{scale:1.5,backgroundColor:'#ffffff',logging:false},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'},pagebreak:{mode:['css','legacy'],avoid:['.monthly-report-card','.monthly-report-kpis article']}}).from(clone).save();toast('월간 운영 리포트 PDF를 저장했습니다.');}catch(e){toast(e.message||'PDF 저장에 실패했습니다.');}finally{host.remove();}}
 
 let pendingPilotEventId='';
 let pendingPilotRating=0;
@@ -9126,7 +9127,7 @@ function renderStaffSheet(){
 async function downloadMobileCard(){
   readCaseInfoFromForm(); if(!hospital.name){toast('먼저 병원정보에서 병원명을 저장해주세요.');go('settings');return;}
   const el=$('activePhoneCard'); if(!el){toast('생성할 휴대폰용 안내 카드가 없습니다.');return;}
-  if(typeof html2pdf==='undefined'){toast('이미지 라이브러리를 불러오지 못했습니다.');return;}
+  try{await CarestepOutputLibraries.ensure('pdf');}catch(e){toast(e.message);return;}
   let host=null;
   try{
     host=document.createElement('div'); host.style.cssText='position:fixed;left:-10000px;top:0;width:540px;height:960px;background:#fff;z-index:-1;';
@@ -9202,7 +9203,7 @@ function renderMedicationCheckSheet(){
   $('pdfDocument').classList.remove('hidden');$('messagePreview').classList.add('hidden');$('phonePreview').classList.add('hidden');
 }
 async function mobileCardPngBlob(day){
-  renderMobileCard(day);await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const el=$('activePhoneCard');if(!el||typeof html2pdf==='undefined')return null;let host=null;
+  renderMobileCard(day);await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const el=$('activePhoneCard');if(!el)return null;await CarestepOutputLibraries.ensure('pdf');let host=null;
   try{host=document.createElement('div');host.style.cssText='position:fixed;left:-10000px;top:0;width:540px;height:960px;background:#fff;z-index:-1;';const clone=el.cloneNode(true);clone.style.margin='0';host.appendChild(clone);document.body.appendChild(host);await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const worker=html2pdf().set({margin:0,image:{type:'png',quality:1},html2canvas:{scale:2,useCORS:true,allowTaint:true,backgroundColor:'#ffffff',logging:false,scrollX:0,scrollY:0},jsPDF:{unit:'pt',format:'a4',orientation:'portrait'},pagebreak:{mode:[]}}).from(clone).toCanvas();const canvas=await worker.get('canvas');const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png',1));canvas.width=1;canvas.height=1;return blob;}finally{if(host?.isConnected)host.remove();}
 }
 async function blobToMmsJpegBase64(source){
@@ -9223,7 +9224,7 @@ function followupMmsImageContext(day){
 }
 function followupMmsImageCurrent(context){return context.scope===followupIdentity()&&context.html===followupMobileCardHtml(context.day);}
 async function captureFollowupMmsJpeg(html){
-  if(typeof html2pdf==='undefined')throw Error('이미지 라이브러리를 불러오지 못했습니다.');
+  await CarestepOutputLibraries.ensure('pdf');
   const host=document.createElement('div');host.setAttribute('aria-hidden','true');host.style.cssText='position:fixed;left:-10000px;top:0;width:540px;background:#fff;z-index:-1;';host.innerHTML=html;
   const card=host.firstElementChild;card.removeAttribute('id');card.style.margin='0';document.body.appendChild(host);let canvas;
   try{if(document.fonts?.ready)await document.fonts.ready;await Promise.all([...card.querySelectorAll('img')].map(img=>img.decode?img.decode().catch(()=>{}):Promise.resolve()));
@@ -10690,7 +10691,7 @@ async function exportPdfElement(filename,options={}){
   const silent=!!options.silent;
   readCaseInfoFromForm();
   if(!hospital.name){toast('먼저 병원정보에서 병원명을 저장해주세요.');go('settings');return;}
-  if(typeof html2pdf==='undefined')throw new Error('PDF library unavailable');
+  await CarestepOutputLibraries.ensure('pdf');
 
   if(document.fonts?.ready)await document.fonts.ready;
   paginateGuardianDocument($('pdfDocument'),true);
@@ -10886,7 +10887,7 @@ function documentOutputDescriptor(type){
   return null;
 }
 async function renderedOutputPngBlobs(renderFn){
-  if(typeof html2pdf==='undefined')throw new Error('이미지 변환 라이브러리를 불러오지 못했습니다.');
+  await CarestepOutputLibraries.ensure('pdf');
   renderFn();await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));if(document.fonts?.ready)await document.fonts.ready;
   paginateGuardianDocument($('pdfDocument'),true);
   const sourcePages=[...$('pdfDocument').querySelectorAll('.pdf-page')];if(!sourcePages.length)throw new Error('이미지로 변환할 페이지가 없습니다.');
@@ -11148,11 +11149,11 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 <!-- CARESTEP v10.4-G · Clinical Protocol Settings -->
 <script>document.addEventListener("DOMContentLoaded",()=>CarestepStabilization.compatible());</script>
 <script src="r61-route.js?v=patient-reset-20261019a"></script>
-<script src="r61-clinic.js?v=20261107-review-polish"></script>
+<script src="r61-clinic.js?v=20261129-output-loading"></script>
 <script src="r65-clinic.js?v=20261031-state-labels"></script>
 <script src="r83-clinic.js?v=20261031-practical-terms"></script>
 <script src="clinic-read-flow.js?v=flow-20261017"></script>
-<script src="home-access-clinic.js?v=20261031-practical-terms"></script>
+<script src="home-access-clinic.js?v=20261129-output-loading"></script>
 <script src="clinic-care.js?v=20261122-today-compact"></script>
 <script src="clinic-account-reads.js?v=20261031-account"></script>
 <script src="clinic-organization.js?v=20261128-workflow-colors"></script>
@@ -11240,7 +11241,7 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 
 
 
-<script src="practice-tools.js?v=20261128-workflow-colors"></script>
+<script src="practice-tools.js?v=20261129-output-loading"></script>
 <script src="clinic-today-ward.js?v=20261127-view-continuity"></script>
 <script src="clinic-today-purchases.js?v=20261127-summary"></script>
 <script src="clinic-today-documents.js?v=20261127-view-continuity"></script>

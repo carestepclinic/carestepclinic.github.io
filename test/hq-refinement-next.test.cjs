@@ -73,7 +73,7 @@ test('training public and draft buttons target distinct versions with their own 
 test('adoption labels describe coverage without asserting overall clinical churn',async t=>{
  const p=await fixture(t);await p.evaluate(()=>{const old=req;req=(path,o)=>path==='/hq/customer-success'?Promise.resolve({summary:{total:1,risk:1},clinics:[{clinicId:'a',clinicName:'시험 병원',status:'risk',statusLabel:'위험',riskScore:90,reasons:['최근 30일 안내자료 0건'],nextAction:'첫 안내자료 안내',onboarding:{percent:0}}]}):old(path,o);showView('customerSuccess');});await p.locator('.cs-status').waitFor();
  assert.equal(await p.locator('.cs-status').innerText(),'사용 현황 확인 필요');assert.doesNotMatch(await p.locator('#customerSuccess').innerText(),/이용 중단 위험|이탈위험/);
- assert.match(await p.locator('#customerSuccess').innerText(),/병원 전체 진료 활동을 평가하는 지표는 아닙니다/);
+ assert.match(await p.locator('#customerSuccess').innerText(),/서버 저장 활동과 계약 상태를 함께 확인합니다/);
  assert.deepEqual(await p.evaluate(()=>writes),[]);
 });
 for(const success of [true,false])test('saved-session restore hides credential form then resolves '+success,async t=>{
