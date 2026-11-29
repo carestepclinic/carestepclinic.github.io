@@ -525,3 +525,6 @@
 .hc-record .hc-ai-deletion{color:#8b4438;font-size:.85em;font-style:normal;background:#fff1ec}
 
 .hc-record .hc-ai-history-note{display:block;margin-top:8px;color:#526b70;line-height:1.5}
+
+.hc-record .hc-ai-undo-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:8px 0}
+.hc-record [data-ai-undo-count]{font-size:13px;color:#52706a}
