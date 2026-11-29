@@ -18,3 +18,20 @@ for(const width of [390,1200]){
  assert.equal(await p.locator('#invalid').evaluate(e=>getComputedStyle(e).borderColor),'rgb(182, 64, 64)');assert.equal(await p.locator('#record').inputValue(),'기존 검사값');assert.equal(await p.locator('#invalid').inputValue(),'직접 수정');assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
  });
 }
+
+for(const width of [390,1200])for(const state of ['signed','void','deleted'])test('consent status separates active signatures from archived records '+state+' '+width,async t=>{
+ const p=await page(t,width),id=state==='deleted'?'draft':'signed';
+ const before=await p.evaluate(({state,id})=>{const d=ConsentFixture.docs.find(x=>x.id===id);if(state==='deleted'){d.deleted=true;d.audit=[{action:'draft.delete',created_at:'2026-11-28T00:00:00Z'}];}else{d.status=state;d.signedAt='2026-11-28T00:00:00Z';d.body.signatures={doctor:[[[.1,.2],[.3,.4]]],guardian:[[[.4,.3],[.2,.1]]]};d.audit=[{action:'consent.sign',created_at:d.signedAt},...(state==='void'?[{action:'consent.void',created_at:d.signedAt}]:[])];d.voidReason=state==='void'?'합성 사용 중지 사유':'';}return JSON.stringify(d);},{state,id});
+ if(state==='deleted'){await p.locator('[data-filter=status]').selectOption('deleted');await p.locator('[data-consent=draft]').waitFor();}
+ await p.locator('[data-consent='+id+']').click();await ready(p);
+ const note=p.locator('[data-consent-record-status]'),active=state==='signed';
+ assert.equal(await note.getAttribute('data-cs-state'),active?'complete':'neutral');assert.equal(await color(note),active?'rgb(40, 99, 66)':'rgb(70, 96, 92)');
+ assert.match(await note.innerText(),active?/서명 완료/:state==='void'?/철회·사용 중지/:/삭제한 초안/);
+ assert.equal(await p.locator('.su-consent-progress').count(),active?1:0);
+ if(state!=='deleted'){assert.equal(await p.locator('.su-complete-dock span').innerText(),active?'서명 완료 · 원본 보관':'사용 중지 · 원본 보관');assert.equal(await color(p.locator('.su-complete-dock span')),active?'rgb(40, 99, 66)':'rgb(70, 96, 92)');assert.equal(await p.locator('.su-document svg[aria-label=서명]').count(),2);assert.equal(await p.locator('.su-document svg polyline').count(),2);}
+ else assert.equal(await p.locator('[data-act=restore-consent]').count(),1);
+ assert.equal(await p.locator('[data-act=sign],[data-act=edit]').count(),0);
+ assert.equal(await p.evaluate(id=>JSON.stringify(ConsentFixture.docs.find(x=>x.id===id)),id),before);assert.equal(await p.evaluate(()=>ConsentFixture.calls.some(c=>c.method!=='GET')),false);
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+});
+test('both cancellation spellings use neutral message status colors',async t=>{const p=await page(t,1200);await p.evaluate(()=>document.querySelector('#practiceRoot').insertAdjacentHTML('afterbegin','<span class="messaging-status canceled">예약 취소</span><span class="messaging-status cancelled">예약 취소</span><span class="messaging-status sent">발송 완료</span>'));for(const n of await p.locator('.messaging-status:is(.canceled,.cancelled)').all())assert.equal(await color(n),'rgb(70, 96, 92)');assert.notEqual(await color(p.locator('.messaging-status.sent')),'rgb(70, 96, 92)');});

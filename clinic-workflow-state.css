@@ -45,3 +45,8 @@ body .cs-state-field[aria-invalid=true]{border-color:#b64040!important;backgroun
 
 /* Status messages carry their operation result explicitly, never infer it from copy. */
 .su :is([data-su-message],[data-panel-message])[data-cs-state]{color:var(--cs-state-ink);white-space:pre-wrap}
+
+/* Archived records retain their original signatures without implying active approval. */
+.su [data-consent-record-status][data-cs-state]{color:var(--cs-state-ink);background:var(--cs-state-bg);border-color:var(--cs-state-border)}
+.su .su-complete-dock[data-cs-state] span{color:var(--cs-state-ink)}
+.clinic-calm .messaging-status:is(.canceled,.cancelled){background:#f0f3f2;color:#46605c}
