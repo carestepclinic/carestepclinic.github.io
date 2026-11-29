@@ -495,3 +495,12 @@
 .hc-record .hc-extra-footer [hidden]{display:none!important}
 .hc-record .hc-extra-finder button:focus-visible,.hc-record .hc-extra-finder input:focus-visible{outline:2px solid #176e68;outline-offset:2px}
 @media(max-width:640px){.hc-record .hc-extra-results{grid-template-columns:1fr}.hc-record .hc-extra-results button{padding:8px 10px}.hc-record .hc-extra-footer>[data-extra-count]{flex-basis:100%}}
+
+/* Evidence review remains separate from owner-facing prose. */
+.hc-record .hc-ai-review{margin:12px 0;padding:12px 14px;border:1px solid #c7dad7;border-radius:8px;background:#f7faf9;line-height:1.6;overflow-wrap:anywhere}
+.hc-record .hc-ai-review>p{margin:6px 0;color:#4b6268;font-size:13px}
+.hc-record .hc-ai-review details{margin-top:8px}
+.hc-record .hc-ai-review li{margin:8px 0}
+.hc-record .hc-ai-review li p{white-space:pre-wrap;margin:3px 0}
+.hc-record .hc-ai-review blockquote{margin:4px 0;padding:6px 10px;border-left:2px solid #8aafaa;font-size:13px;white-space:pre-wrap}
+.hc-record .hc-ai-review .hc-check{margin-top:12px}
