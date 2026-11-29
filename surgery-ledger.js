@@ -483,7 +483,7 @@ function mount(root,a){
    case 'period':{const range=periodRange(b.dataset.value),form=root.querySelector('[data-filter]');listPosition=null;await load(false,{status,q:form.q.value.trim(),...Object.fromEntries(classificationFields.map(([key])=>[key,form.elements[key].value.trim()])),...range});break;}
    case 'open':doc=(await request(base+'/'+items[+b.dataset.index].id)).document;if(doc.status==='review')compare();else{edit();void loadRecordPreferences();}break;
    case 'save':case 'save-list':case 'save-new':await save(key==='save-list'?'list':key==='save-new'?'new':'edit');break;
-   case 'delete':case 'restore':if(!editable()||!g.confirm(key==='delete'?'이 수술 기록을 휴지통으로 이동할까요?':'이 기록을 복원할까요?'))break;await post(base+'/'+doc.id+'/'+key,{revision:doc.revision});if(pendingSaved===doc.id)pendingSaved=null;dirty=false;listDirty=true;await returnList();message(key==='delete'?'휴지통으로 이동했습니다. 휴지통에서 복원할 수 있습니다.':'복원했습니다.');break;
+   case 'delete':case 'restore':if(!editable()||(key==='delete'&&!g.confirm('이 수술 기록을 휴지통으로 이동할까요?')))break;await post(base+'/'+doc.id+'/'+key,{revision:doc.revision});if(pendingSaved===doc.id)pendingSaved=null;dirty=false;listDirty=true;await returnList();message(key==='delete'?'휴지통으로 이동했습니다. 휴지통에서 복원할 수 있습니다.':'복원했습니다.');break;
    case 'normalize-case':if(editable()&&status==='review')await normalizeCaseReviews();break;
    case 'resolve-case':case 'resolve-case-next':if(editable()&&caseResolution(doc.body.variants)>=0)await resolveRecord(caseResolution(doc.body.variants),key.endsWith('-next'));break;
    case 'resolve':case 'resolve-next':case 'resolve-all':{

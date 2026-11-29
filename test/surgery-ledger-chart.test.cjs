@@ -18,6 +18,7 @@ async function setup(t,width,mode){
    if(url.startsWith(base+'?'))return {items:saved?[structuredClone(saved)]:[],next:'',counts:{active:saved?1:0}};
    if(url.startsWith('/patient-directory?'))return {patients:[{id:'p',name:'합성환자',externalPatientId:'000123',species:'dog'}]};
    if(url==='/patients/p/workspace')return {patient:{id:mode==='mismatch'?'other':'p',name:'합성환자',species:'dog'},efriends:mode==='mapping'?{connected:true,externalPatientId:'000456'}:{connected:false},recentWeight:{value:6,date:'2026-11-01'}};
+   if(o.method==='POST'&&/\/(delete|restore)$/.test(url)){writes.push({url});saved.status=url.endsWith('/delete')?'deleted':'active';saved.revision++;return {document:structuredClone(saved)};}
    if(o.method==='POST'){const body=JSON.parse(o.body);writes.push(body);saved={id:'entry',revision:(saved?.revision||0)+1,status:'active',body:{record:body.record}};return {document:structuredClone(saved)};}
    if(url===base+'/entry')return {document:structuredClone(saved)};
    throw Error('Unexpected synthetic request '+url);
@@ -56,4 +57,8 @@ test('different patient detail is rejected without modifying or saving current r
  await p.locator('[name=patientName]').fill('기존환자');await p.locator('[name=chartNumber]').fill('KEEP');
  await select(p);assert.match(await p.locator('[data-ledger-message]').innerText(),/환자 연결을 다시 확인/);
  assert.equal(await p.locator('[data-ledger=apply-source]').count(),0);assert.equal(await p.locator('[name=chartNumber]').inputValue(),'KEEP');assert.equal(await p.evaluate(()=>writes.length),0);
+});
+
+for(const width of [390,1440])test('restore is one action while delete confirmation and original record remain '+width,async t=>{
+ const p=await setup(t,width,'existing');await p.evaluate(()=>{saved.status='deleted';window.beforeRecord=structuredClone(saved.body.record);window.dialogs=[];window.confirm=v=>{dialogs.push(v);return false;};});await p.locator('[data-ledger=open]').click();await ready(p);await p.locator('.sl-more>summary').click();await p.locator('[data-ledger=restore]').click();await ready(p);assert.equal(await p.evaluate(()=>saved.status),'active');assert.deepEqual(await p.evaluate(()=>saved.body.record),await p.evaluate(()=>beforeRecord));assert.equal(await p.evaluate(()=>dialogs.length),0);assert.equal(await p.evaluate(()=>writes.length),1);await p.locator('[data-ledger=open]').click();await ready(p);await p.locator('.sl-more>summary').click();await p.locator('[data-ledger=delete]').click();await ready(p);assert.equal(await p.evaluate(()=>dialogs.length),1);assert.equal(await p.evaluate(()=>writes.length),1);assert.equal(await p.evaluate(()=>saved.status),'active');
 });
