@@ -516,3 +516,10 @@
 .hc-record .hc-ai-original>summary{cursor:pointer;padding:8px 0;color:#526b70;font-size:13px}
 .hc-record .hc-ai-checked{color:#526b70}
 @media(max-width:650px){.hc-record .hc-ai-shared-scroll{max-height:520px}.hc-record .hc-ai-problem>summary{gap:8px}.hc-record .hc-ai-problem .hc-ai-compare{padding:0 10px 10px}}
+
+/* Separate disclosure from selection and keep automatic review compact. */
+.hc-record .hc-ai-select{margin:4px 12px 12px;padding:8px;border-top:1px solid #e2eae8}
+.hc-record .hc-ai-item>summary>strong{flex:1}
+.hc-record .hc-ai-applied-panel{margin:12px 0;padding:12px;border:1px solid #cbded8;border-radius:8px;background:#f5faf8}
+.hc-record .hc-ai-applied-comparison>summary{padding:10px 0;cursor:pointer}
+.hc-record .hc-ai-deletion{color:#8b4438;font-size:.85em;font-style:normal;background:#fff1ec}

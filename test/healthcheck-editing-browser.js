@@ -33,7 +33,8 @@
   g.clearTimeout=key=>{timers.delete(key);clear(key);};
   try{await work(async()=>{const jobs=[...timers.values()];timers.clear();jobs.forEach(fn=>fn());await flush();});}finally{g.setTimeout=set;g.clearTimeout=clear;}
  }
- async function generate(){await click('[data-step=summary]');await click('[data-action=ai]');}
+ // These scenarios exercise optional comparison after undoing automatic application.
+ async function generate(){await click('[data-step=summary]');await click('[data-action=ai]');await click('[data-action=undo-ai]');}
  const scenarios=[
  ['expanded editor autosaves, retains caret and continues writing after rerender',async()=>clock(async tick=>{
   const f=await fixture();await click('[data-step=summary]');await click('[data-expand-prose=summary]');
@@ -124,9 +125,9 @@
   await click('[data-expand-prose=followup]');const max=$('.hc-prose-dialog textarea').maxLength;check(max===7970,'expanded limit reserves metadata');await input('.hc-prose-dialog textarea','가'.repeat(max));await click('[data-prose-save]');check(f.records['record-1'].body.healthcheckChart.followup.length===8000,'exact total accepted');check($('[data-prose-dialog-count]').textContent.includes('0자 남음'),'modal remaining count');await click('[data-prose-close]');
  }],
  ['multiple examination findings are visible and individually removable without losing notes',async()=>{
-  const f=await fixture();f.records['record-1'].body.healthcheckChart.examSelection.push('oral');await f.view.openRecord('record-1');const choose=async value=>{const e=$('[data-exam-choice=oral]');e.value=value;e.dispatchEvent(new Event('change',{bubbles:true}));await flush();};
-  await choose('치석');await choose('치은염');check($('[data-exam-choice=oral]').value==='','add control resets');check(document.querySelectorAll('[data-exam-selected=oral] button').length===2,'both selections visible');
-  await input('[data-exam=oral]','치석\n치은염\n가상 자유 소견');await click('[data-exam-selected=oral] [data-remove-finding="0"]');check($('[data-exam=oral]').value==='치은염\n가상 자유 소견','remove selected only');await choose('특이 소견 없음');check(!$('[data-exam=oral]').value.includes('치은염'),'normal replaces named findings');check($('[data-exam=oral]').value.includes('가상 자유 소견'),'free text preserved');await click('[data-action=save]');check(f.records['record-1'].body.healthcheckChart.exams.oral.includes('가상 자유 소견'),'selection saved');
+  const f=await fixture();f.records['record-1'].body.healthcheckChart.examSelection.push('skin');await f.view.openRecord('record-1');const choose=async value=>{const e=$('[data-exam-choice=skin]');e.value=value;e.dispatchEvent(new Event('change',{bubbles:true}));await flush();};
+  await choose('발적');await choose('가려움');check($('[data-exam-choice=skin]').value==='','add control resets');check(document.querySelectorAll('[data-exam-selected=skin] button').length===2,'both selections visible');
+  await input('[data-exam=skin]','발적\n가려움\n가상 자유 소견');await click('[data-exam-selected=skin] [data-remove-finding="0"]');check($('[data-exam=skin]').value==='가려움\n가상 자유 소견','remove selected only');await choose('특이 소견 없음');check(!$('[data-exam=skin]').value.includes('가려움'),'normal replaces named findings');check($('[data-exam=skin]').value.includes('가상 자유 소견'),'free text preserved');await click('[data-action=save]');check(f.records['record-1'].body.healthcheckChart.exams.skin.includes('가상 자유 소견'),'selection saved');
  }],
  ['multi-file review opens the matching original and preserves mapping after retry',async()=>{
   const f=await fixture();await click('[data-step=labs]');await click('[data-action=import]');const files=new DataTransfer();for(const name of ['synthetic-a.pdf','synthetic-b.pdf'])files.items.add(new File(['%PDF-1.7 synthetic'],name,{type:'application/pdf'}));$('[data-lab-file]').files=files.files;$('[data-lab-file]').dispatchEvent(new Event('change',{bubbles:true}));await flush();
@@ -139,7 +140,7 @@
   $('[data-followup-base]').value='today';$('[data-followup-base]').dispatchEvent(new Event('change',{bubbles:true}));await click('[data-followup-offset="7"]');const today=new Date(Date.now()+32400000).toISOString().slice(0,10);check($('[data-followup-date]').value===HealthcheckRecord.followupDate(today,'7'),'today basis used');check($('[data-followup-hint]').hidden,'future date no warning');
  }],
  ['writing view keeps AI consent available and uses a readable text width',async()=>{
-  await fixture();await click('[data-step=summary]');check($('.hc-summary-tools'),'compact tools');check($('.hc-ai-tools').contains($('[data-action=ai]')),'AI entry retained');check(getComputedStyle($('[data-prose=summary]')).fontSize==='16px','prose remains legible');check($('.hc-summary-panel').getBoundingClientRect().width<=980,'reading width bounded');check($('[data-prose=overview]').getBoundingClientRect().top<600,'writing starts without stacked help');
+  await fixture();await click('[data-step=summary]');check($('.hc-summary-tools'),'compact tools');check($('.hc-ai-tools').contains($('[data-action=ai]')),'AI entry retained');check(getComputedStyle($('[data-prose=summary]')).fontSize==='16px','prose remains legible');check($('.hc-summary-panel').getBoundingClientRect().width<=980,'reading width bounded');check($('.hc-summary-grid').firstElementChild.contains($('[data-prose=summary]')),'main findings precede optional fields');check(!$('.hc-optional-field[data-optional-field=overview]').open,'empty optional overview stays collapsed');
  }]
  );
  g.HealthcheckEditingChecks={fixture,scenarios,async run(report){const errors=[];const errorHandler=e=>errors.push(e.message);g.addEventListener('error',errorHandler);try{for(const[name,fn]of scenarios){try{await fn();report({name,ok:true});}catch(e){report({name,ok:false,error:e.stack||String(e)});}finally{g.hcFixture?.view.dispose();}}if(errors.length)report({name:'browser errors',ok:false,error:errors.join('\n')});}finally{g.removeEventListener('error',errorHandler);}}};
