@@ -20,7 +20,7 @@ for(const width of [1440,390])test('blood pressure group, save and report preser
  await p.evaluate(()=>{stored.body.healthcheckChart.labs=['SYSTOLIC BP','DIASTOLIC BP','MAP'].map((name,i)=>HealthcheckRecord.row({name,group:'기타 검사',value:['144','94','121'][i],unit:'mmH',reference:['80 - 150','55 - 75','60 - 100'][i],confirmed:true}));});
  await p.evaluate(()=>view.openRecord('record-1'));await go(p,'additional');await p.locator('[data-additional-category]').selectOption('pressure');
  assert.equal(await p.locator('.hc-lab-group h3').innerText(),'혈압');assert.equal(await p.locator('[data-row]').count(),3);
- await p.locator('[data-template]').selectOption('혈압');assert.equal(await p.locator('[data-row]').count(),3);
+ await p.locator('[data-manual-open]').click();await p.locator('[data-template]').selectOption('혈압');assert.equal(await p.locator('[data-row]').count(),3);
  await p.locator('[data-action=save]').click();await p.waitForFunction(()=>stored.revision===2);
  assert.deepEqual(await p.evaluate(()=>stored.body.healthcheckChart.labs.map(r=>[r.value,r.unit,r.reference])),[['144','mmH','80 - 150'],['94','mmH','55 - 75'],['121','mmH','60 - 100']]);
  const html=await p.evaluate(()=>HealthcheckRecord.reportHTML(stored.body.healthcheckChart,patient,[]));assert.match(html,/血圧|혈압/);assert.match(html,/DIASTOLIC BP/);
@@ -40,7 +40,7 @@ for(const width of [1440,390])test('visible bulk selection excludes blank pendin
 });
 
 test('save keeps lab settings, keyboard focus and viewport position',async()=>{
- const {p,errors}=await setup(390);await start(p);await go(p,'cbc');await p.locator('[data-template]').selectOption('CBC');
+ const {p,errors}=await setup(390);await start(p);await go(p,'cbc');await p.locator('[data-manual-open]').click();await p.locator('[data-template]').selectOption('CBC');
  const card=p.locator('[data-row]').nth(5);await card.locator('[data-lab-settings]').click();await card.locator('[data-lab=reference]').fill('1–2');await card.locator('[data-lab=reference]').blur();await card.locator('[data-lab=value]').fill('1.5');await card.locator('[data-lab=value]').blur();await card.locator('[data-lab=value]').focus();
  const top=await p.evaluate(()=>scrollY);await p.locator('[data-action=save]').evaluate(e=>e.click());await p.waitForFunction(()=>stored.revision===2);await p.waitForTimeout(60);
  assert.equal(await card.locator('details').getAttribute('open'),'');assert.equal(await card.locator('[data-lab=value]').evaluate(e=>e===document.activeElement),true);assert.ok(Math.abs(await p.evaluate(()=>scrollY)-top)<5);
@@ -77,7 +77,7 @@ for(const width of [1440,1024,390,320])test('editor streamlined actions, vitals 
  assert.deepEqual(errors,[]);await p.close();
 });
 for(const width of [1440,390])test('editor result keyboard navigation and explicit metadata editing '+width,async()=>{
- const {p,errors}=await setup(width);await start(p);await go(p,'cbc');await p.locator('[data-template]').selectOption('CBC');
+ const {p,errors}=await setup(width);await start(p);await go(p,'cbc');await p.locator('[data-manual-open]').click();await p.locator('[data-template]').selectOption('CBC');
  const rows=p.locator('[data-row]'),first=rows.first(),second=rows.nth(1);
  assert.equal(await first.locator('[data-lab=name]').evaluate(e=>e.readOnly),true);
  await first.locator('[data-lab=value]').fill('10');await first.locator('[data-lab=value]').press('Enter');assert.equal(await second.locator('[data-lab=value]').evaluate(e=>e===document.activeElement),true);
@@ -103,8 +103,8 @@ for(const width of [1440,390])test('workflow structured intake and recheck persi
  const {p,errors}=await setup(width);await start(p);
  assert.equal(await p.locator('.hc-steps [data-step]').count(),10);assert.equal(await p.locator('[data-action=print]').count(),1);
  await p.locator('[data-history-purpose]').fill('정기 건강검진');await p.locator('[data-history-symptoms]').fill('음수량 증가');await p.locator('[data-field=history]').fill('기존 자유 문진');
- await go(p,'summary');await p.locator('[data-followup-date]').fill('2027-01-10');await p.locator('[data-followup-tests]').fill('혈압·요검사');await p.locator('[data-prose=followup]').fill('상태 변화 시 먼저 연락');
- assert.match(await p.locator('[data-review-jump=plans]').textContent(),/소견·계획 입력 중/);await p.locator('[data-prose=overview]').fill('가상 검진 핵심');assert.match(await p.locator('[data-review-jump=plans]').textContent(),/소견·계획 입력 중/);
+ await go(p,'summary');await p.locator('[data-followup-date]').fill('2027-01-10');await p.locator('[data-followup-tests]').fill('혈압·요검사');await revealInput(p,'[data-prose=followup]');await p.locator('[data-prose=followup]').fill('상태 변화 시 먼저 연락');
+ assert.match(await p.locator('[data-review-jump=plans]').textContent(),/소견·계획 입력 중/);await revealInput(p,'[data-prose=overview]');await p.locator('[data-prose=overview]').fill('가상 검진 핵심');assert.match(await p.locator('[data-review-jump=plans]').textContent(),/소견·계획 입력 중/);
  assert.equal(await p.locator('[data-next-step]').isVisible(),false);assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
  await p.screenshot({path:path.join(root,'../healthcheck-workflow-summary-'+width+'.png'),fullPage:true});
  await p.locator('[data-action=save]').click();await p.waitForFunction(()=>stored.revision===2);await p.evaluate(()=>view.openRecord('record-1'));

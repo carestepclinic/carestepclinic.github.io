@@ -523,3 +523,5 @@
 .hc-record .hc-ai-applied-panel{margin:12px 0;padding:12px;border:1px solid #cbded8;border-radius:8px;background:#f5faf8}
 .hc-record .hc-ai-applied-comparison>summary{padding:10px 0;cursor:pointer}
 .hc-record .hc-ai-deletion{color:#8b4438;font-size:.85em;font-style:normal;background:#fff1ec}
+
+.hc-record .hc-ai-history-note{display:block;margin-top:8px;color:#526b70;line-height:1.5}
