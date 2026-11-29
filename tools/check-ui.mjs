@@ -5,6 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
 export const uiFiles = new Set([
+  'public-inquiry.html','public-inquiry.js','public-inquiry.css',
   'signup-events.js', 'hq-signup.js',
   'hq-operations.js', 'hq-operations.css',
  'hq-partners.js','hq-partners.css','hq-incident-list.js',
