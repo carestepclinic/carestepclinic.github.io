@@ -11,7 +11,7 @@ for(const width of [390,1440]){
   assert.equal(await p.locator('.hc-lab-tools').isVisible(),false);assert.equal(await p.locator('[data-fill-defaults-open]').isVisible(),false);
   await p.locator('[data-manual-open]').click();await p.locator('[data-manual-labs="요검사"]').click();assert.equal(await p.locator('[data-row]').count(),13);assert.equal(await p.locator('.hc-lab-tools').isVisible(),true);
   await p.locator('[data-action=save]').click();await p.waitForFunction(()=>stored.body.healthcheckChart.labs.length===14);
-  await p.evaluate(()=>view.openRecord('record-1'));await go(p,'labs');
+  await p.evaluate(()=>view.openRecord('record-1'));await go(p,'cbc');
   assert.equal(await p.locator('[data-lab=value]').inputValue(),'7.2');assert.equal(await p.locator('[data-lab=reference]').inputValue(),'내 참고범위');
   const r=await p.evaluate(()=>({history:stored.body.healthcheckChart.history,workflows,writes:calls.filter(x=>/workflows|lab-import|healthcheck-summary/.test(x.url)&&x.b)}));assert.equal(r.history,'작성 중 문진');assert.equal(r.workflows[0].body.title,'기존 공통 서식');assert.deepEqual(r.writes,[]);
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
