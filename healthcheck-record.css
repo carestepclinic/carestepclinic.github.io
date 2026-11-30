@@ -528,3 +528,6 @@
 
 .hc-record .hc-ai-undo-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:8px 0}
 .hc-record [data-ai-undo-count]{font-size:13px;color:#52706a}
+
+/* Radiographic measurements follow the Clinic field and card scale. */
+.hc-radiograph-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:12px 0}.hc-radiograph-metric{min-width:0;padding:16px;border:1px solid #d4e2df;border-radius:10px;background:#fff}.hc-radiograph-metric h4{margin:0 0 12px}.hc-radiograph-metric label{display:block;margin:10px 0}.hc-radiograph-metric input{width:100%;min-width:0;box-sizing:border-box}.hc-radiograph-metric small{display:block;color:#526a65;line-height:1.6}.hc-record [data-radiograph-status]:empty{display:none}@media(max-width:640px){.hc-radiograph-grid{grid-template-columns:1fr}}
