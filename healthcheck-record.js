@@ -739,21 +739,22 @@ function mount(root,a){
  function updateFollowupHint(){const hint=root.querySelector('[data-followup-hint]');if(!hint)return;const date=root.querySelector('[data-followup-date]')?.value;hint.textContent=date&&date<today()?'선택한 재검일 '+date+'은 오늘보다 이전입니다. 날짜를 확인해주세요.':'';hint.hidden=!hint.textContent;}
  function attachFollowupImport(section){
   const box=document.createElement('details');box.className='hc-followup-import';box.innerHTML='<summary>관리 항목에서 가져오기</summary><div data-followup-import-options></div>';section.querySelector('h3').after(box);
+  const message=document.createElement('p');message.dataset.followupImportStatus='';message.setAttribute('role','status');message.hidden=true;section.querySelector('.hc-fields').after(message);
+  const showImported=()=>{revealProse(section.querySelector('[data-prose=followup]'));message.hidden=false;section.querySelector('[data-followup-tests]').focus({preventScroll:true});section.querySelector('.hc-fields').scrollIntoView({block:'center'});};
   box.ontoggle=()=>{if(!box.open)return;const target=box.querySelector('[data-followup-import-options]'),items=(d.managementIssues||[]).filter(x=>String(x.timing||'').trim()||String(x.tests||'').trim());
-   target.innerHTML=items.length?'<p>가져올 일정을 선택하세요. 기존 날짜·메모는 유지하고, 항목별 일정은 추가 안내에 남깁니다.</p>'+items.map(x=>'<label class="hc-check"><input type=checkbox data-followup-import-pick="'+esc(x.id)+'"><span><strong>'+esc(x.title||'제목 없는 관리 항목')+'</strong><small>'+esc([x.timing,x.tests].filter(Boolean).join(' · '))+'</small></span></label>').join('')+'<button type=button data-followup-import-apply>선택한 재검 정보 가져오기</button><p data-followup-import-status role=status></p>':'<p>관리 항목에 재검 시점이나 예정 검사를 입력하면 여기에서 가져올 수 있습니다.</p>';
+   target.innerHTML=items.length?'<p>선택한 검사·진료와 재검 안내를 아래 계획에 추가합니다. 기존 날짜와 작성 내용은 유지합니다.</p>'+items.map(x=>'<label class="hc-check"><input type=checkbox data-followup-import-pick="'+esc(x.id)+'"><span><strong>'+esc(x.title||'제목 없는 관리 항목')+'</strong><small>'+esc([x.timing,x.tests].filter(Boolean).join(' · '))+'</small></span></label>').join('')+'<button type=button data-followup-import-apply>선택한 재검 정보 가져오기</button>':'<p>관리 항목에 재검 시점이나 예정 검사를 입력하면 여기에서 가져올 수 있습니다.</p>';
    target.querySelectorAll('[data-followup-import-pick]').forEach(e=>e.onchange=()=>buttons());
    const apply=target.querySelector('[data-followup-import-apply]');if(apply)apply.onclick=()=>{
     if(!edit()||busy||pending||conflict)return;
     const ids=new Set([...target.querySelectorAll('[data-followup-import-pick]:checked')].map(e=>e.dataset.followupImportPick)),chosen=(d.managementIssues||[]).filter(x=>ids.has(x.id)),parts=splitClinicalText(d.followup,['재검 날짜','예정 검사']);
     if(!chosen.length)return;
-    let note=parts.note,added=0;for(const x of chosen){const block='['+(x.title||'관리 항목')+']\n'+[x.timing?'재검 시점: '+x.timing:'',x.tests?'예정 검사: '+x.tests:''].filter(Boolean).join('\n');if(!note.includes(block)){note=[note,block].filter(Boolean).join('\n\n');added++;}}
+    let note=parts.note;for(const x of chosen){const timing=String(x.timing||'').trim(),structured=/^(?:목적|권고 시점|조기 상담 기준)\s*[:：]/m.test(timing),block='['+(x.title||'관리 항목')+']\n'+[timing?(structured?timing:'재검 시점: '+timing):'',x.tests?'예정 검사: '+x.tests:''].filter(Boolean).join('\n');if(!note.includes(block))note=[note,block].filter(Boolean).join('\n\n');}
     const dates=[...new Set(chosen.map(x=>String(x.timing||'').trim()))],candidate=dates.length===1&&/^\d{4}-\d{2}-\d{2}$/.test(dates[0])&&Number.isFinite(Date.parse(dates[0]))&&new Date(dates[0]).toISOString().slice(0,10)===dates[0]?dates[0]:'';
-    const date=parts['재검 날짜']||candidate,tests=[...new Set([parts['예정 검사']||'',...chosen.map(x=>x.tests||'')].flatMap(x=>x.split(',').map(y=>y.trim()).filter(Boolean)))].join(', '),next=joinClinicalText({'재검 날짜':date,'예정 검사':tests},note),message=target.querySelector('[data-followup-import-status]');
-    if(next.length>8000){message.textContent='재검 안내가 8,000자를 넘습니다. 가져올 항목을 줄여주세요. 기존 입력은 유지했습니다.';return;}
-    revealProse(section.querySelector('[data-prose=followup]'));
-    if(next===d.followup){message.textContent='선택한 재검 정보가 이미 반영되어 있습니다.';return;}
+    const date=parts['재검 날짜']||candidate,tests=[...new Set([parts['예정 검사']||'',...chosen.map(x=>String(x.tests||'').trim()||String(x.title||'').trim())].flatMap(x=>x.split(',').map(y=>y.trim()).filter(Boolean)))].join(', '),next=joinClinicalText({'재검 날짜':date,'예정 검사':tests},note);
+    if(next.length>8000){message.hidden=false;message.textContent='재검 안내가 8,000자를 넘습니다. 가져올 항목을 줄여주세요. 기존 입력은 유지했습니다.';message.scrollIntoView({block:'center'});return;}
+    if(next===d.followup){message.textContent='선택한 재검 정보가 이미 반영되어 있습니다.';showImported();return;}
     section.querySelector('[data-followup-date]').value=date;section.querySelector('[data-followup-tests]').value=tests;editProse('followup',note);updateFollowupHint();
-    target.querySelectorAll('[data-followup-import-pick]').forEach(e=>e.checked=false);buttons();message.textContent=added+'개 재검 정보를 가져왔습니다. '+(!candidate||parts['재검 날짜']&&parts['재검 날짜']!==candidate?'각 일정은 추가 안내에서 확인하세요. 기존 날짜는 유지했습니다.':'날짜·예정 검사·추가 안내를 확인해주세요.');
+    target.querySelectorAll('[data-followup-import-pick]').forEach(e=>e.checked=false);buttons();message.textContent=chosen.length+'개 항목의 검사·진료와 재검 안내를 반영했습니다. '+(parts['재검 날짜']?'기존 재검 날짜는 유지했습니다.':candidate?'재검 날짜도 입력했습니다.':'구체적인 날짜는 지정하지 않았습니다. 권고 시점은 추가 안내에서 확인하세요.');showImported();
    };buttons();
   };
  }
