@@ -2205,3 +2205,6 @@
 .clinic-calm #careConsultInbox .consult-status-tabs button.active{background:var(--cs-accent);border-color:var(--cs-accent);color:#fff}
 .clinic-calm #careConsultInbox .consult-status-tabs button.active:hover{background:var(--cs-accent-hover);border-color:var(--cs-accent-hover)}
 .clinic-calm #careConsultInbox .consult-status-tabs button:focus-visible{outline:3px solid #146e67;outline-offset:2px}
+@media screen {
+ .clinic-calm #practiceRoot .cs-anesthesia-commandbar>[data-cl-action=anesthesia-list]{align-self:center;flex:0 0 auto;min-height:44px;white-space:nowrap}
+}

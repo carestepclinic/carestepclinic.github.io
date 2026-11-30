@@ -1,6 +1,6 @@
 (function(g){
  'use strict';
- const closedControls=new WeakMap();
+ const closedControls=new WeakMap(),listControls=new WeakMap();
  const series={heartRate:{label:'심박수',unit:'회/분',color:'#b42318',dash:''},respiratoryRate:{label:'호흡수',unit:'회/분',color:'#0369a1',dash:'7 3'},meanPressure:{label:'MAP',unit:'mmHg',color:'#7c3aed',dash:'3 3'},spo2:{label:'SpO₂',unit:'%',color:'#087f72',dash:''},etco2:{label:'EtCO₂',unit:'mmHg',color:'#a65a00',dash:'9 3 2 3'}};
  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const local=t=>new Date(new Date(t).getTime()+32400000).toISOString().slice(0,16).replace('T',' '),clock=t=>local(t).slice(11);
@@ -142,6 +142,12 @@
   if(a.onePage&&reminder){const fold=sheet.querySelector('.cs-pending-disclosure'),alerts=document.createElement('div');alerts.className='cs-anesthesia-alerts';reminder.before(alerts);alerts.append(reminder);if(fold)alerts.append(fold);}
   // Reuse the original controls in one working row; no save or event handler is replaced.
   if(a.onePage){const controls=sheet.querySelector('.cs-anesthesia-commandbar'),row=controls?.querySelector('.cs-anesthesia-record-actions');if(row){row.classList.add('cs-record-toolbar');if(header)row.prepend(header);const print=sheet.querySelector('.ar-print-menu');if(print)row.append(print);const more=row.querySelector('.cl-work-more>summary');if(more)more.textContent='기록 관리';}}
+  // Keep the original guarded list action across record-only re-renders.
+  if(a.onePage){
+   const controls=sheet.querySelector('.cs-anesthesia-commandbar'),workspace=root.closest('.cl-anesthesia-page'),previous=listControls.get(root);
+   const list=workspace?.querySelector('[data-cl-action=anesthesia-list]')||(previous?.id===a.item.id?previous.button:null);
+   if(list&&controls){list.textContent='기록 목록으로';controls.prepend(list);listControls.set(root,{id:a.item.id,button:list});}
+  }
   const status=sheet.querySelector(':scope>p[role=status]');if(status){if(/^기록 \d+건$/.test(status.textContent.trim()))status.remove();else header?.firstElementChild?.append(status);}header?.setAttribute('aria-label','현재 마취 환자');
  }
  const api={series,overviewGraph,trendPanels,recordPhase,arrange};if(typeof module==='object'&&module.exports)module.exports=api;else g.AnesthesiaDashboard=api;
