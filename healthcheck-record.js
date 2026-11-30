@@ -162,6 +162,20 @@ const additionalFamilies={all:'전체',pressure:'혈압',cardiac:'심장표지�
 function additionalFamily(r){const group=labGroup(r);if(group==='혈압')return 'pressure';if(group==='심장표지자')return 'cardiac';if(group==='호르몬검사')return 'endocrine';if(group==='감염성 검사')return 'infection';if(/분변|기생충|fecal|faecal/i.test(r.name))return 'stool';if(/세포|조직|cytolog|histolog/i.test(r.name))return 'cytology';return 'other';}
 function splitClinicalText(value,labels){const result={note:[]};for(const line of String(value||'').split('\n')){const label=labels.find(x=>line.startsWith(x+': '));if(label&&!Object.hasOwn(result,label))result[label]=line.slice(label.length+2);else result.note.push(line);}result.note=result.note.join('\n').trim();return result;}
 function joinClinicalText(fields,note){return [...Object.entries(fields).filter(([,v])=>String(v||'').trim()).map(([k,v])=>k+': '+String(v).trim()),String(note||'').trim()].filter(Boolean).join('\n');}
+function replaceFollowupGuidance(note,chosen){
+ const titles=new Set();
+ for(const x of chosen){
+  const title=String(x.title||'관리 항목').trim();
+  if(titles.has(title))throw Error('같은 제목의 관리 항목은 하나씩 선택해주세요.');titles.add(title);
+  const timing=String(x.timing||'').trim(),structured=/^(?:목적|권고 시점|조기 상담 기준)\s*[:：]/m.test(timing),block='['+title+']\n'+[timing?(structured?timing:'재검 시점: '+timing):'',x.tests?'예정 검사: '+x.tests:''].filter(Boolean).join('\n');
+  const headers=[...note.matchAll(/^[ \t]*\[([^\]\r\n]+)\][ \t]*\r?$/gm)],matches=headers.map((h,i)=>({title:h[1].trim(),start:h.index,end:headers[i+1]?.index??note.length})).filter(h=>h.title===title);
+  if(!matches.length){note=[note,block].filter(Boolean).join('\n\n');continue;}
+  // Replace the selected section in place, including duplicates left by older imports.
+  // Unselected sections and introductory free text keep their original bytes.
+  for(let i=matches.length-1;i>=0;i--){const h=matches[i],prior=note.slice(h.start,h.end);if(!i&&prior.trim()===block)continue;note=note.slice(0,h.start)+(i?'':block+(h.end<note.length?'\n\n':''))+note.slice(h.end);}
+ }
+ return note.trim();
+}
 function proseLimit(key){return key==='overview'?1500:8000;}
 function followupBudget(value){const parts=splitClinicalText(value,['재검 날짜','예정 검사']),prefix=joinClinicalText({'재검 날짜':parts['재검 날짜'],'예정 검사':parts['예정 검사']},'');return {parts,maxNote:Math.max(0,8000-prefix.length-(prefix?1:0)),used:String(value||'').trim().length};}
 function followupDate(base,offset){if(!/^\d{4}-\d{2}-\d{2}$/.test(base||''))return '';const date=new Date(base+'T12:00:00Z');if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==base)return '';if(offset==='month'){const day=date.getUTCDate();date.setUTCDate(1);date.setUTCMonth(date.getUTCMonth()+1);date.setUTCDate(Math.min(day,new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).getUTCDate()));}else date.setUTCDate(date.getUTCDate()+Number(offset));return date.toISOString().slice(0,10);}
@@ -740,21 +754,21 @@ function mount(root,a){
  function attachFollowupImport(section){
   const box=document.createElement('details');box.className='hc-followup-import';box.innerHTML='<summary>관리 항목에서 가져오기</summary><div data-followup-import-options></div>';section.querySelector('h3').after(box);
   const message=document.createElement('p');message.dataset.followupImportStatus='';message.setAttribute('role','status');message.hidden=true;section.querySelector('.hc-fields').after(message);
-  const showImported=()=>{revealProse(section.querySelector('[data-prose=followup]'));message.hidden=false;section.querySelector('[data-followup-tests]').focus({preventScroll:true});section.querySelector('.hc-fields').scrollIntoView({block:'center'});};
+  const showImported=()=>{const memo=section.querySelector('[data-prose=followup]');revealProse(memo);message.hidden=false;memo.focus({preventScroll:true});memo.setSelectionRange(0,0);memo.scrollTop=0;memo.scrollIntoView({block:'center'});};
   box.ontoggle=()=>{if(!box.open)return;const target=box.querySelector('[data-followup-import-options]'),items=(d.managementIssues||[]).filter(x=>String(x.timing||'').trim()||String(x.tests||'').trim());
-   target.innerHTML=items.length?'<p>선택한 검사·진료와 재검 안내를 아래 계획에 추가합니다. 기존 날짜와 작성 내용은 유지합니다.</p>'+items.map(x=>'<label class="hc-check"><input type=checkbox data-followup-import-pick="'+esc(x.id)+'"><span><strong>'+esc(x.title||'제목 없는 관리 항목')+'</strong><small>'+esc([x.timing,x.tests].filter(Boolean).join(' · '))+'</small></span></label>').join('')+'<button type=button data-followup-import-apply>선택한 재검 정보 가져오기</button>':'<p>관리 항목에 재검 시점이나 예정 검사를 입력하면 여기에서 가져올 수 있습니다.</p>';
+   target.innerHTML=items.length?'<p>선택한 항목을 아래 재검 추가 안내에 반영합니다. 같은 제목의 기존 안내는 선택한 내용으로 바뀌며, 나머지 항목과 날짜는 유지합니다.</p>'+items.map(x=>'<label class="hc-check"><input type=checkbox data-followup-import-pick="'+esc(x.id)+'"><span><strong>'+esc(x.title||'제목 없는 관리 항목')+'</strong><small>'+esc([x.timing,x.tests].filter(Boolean).join(' · '))+'</small></span></label>').join('')+'<button type=button data-followup-import-apply>선택한 재검 정보 가져오기</button>':'<p>관리 항목에 재검 시점이나 예정 검사를 입력하면 여기에서 가져올 수 있습니다.</p>';
    target.querySelectorAll('[data-followup-import-pick]').forEach(e=>e.onchange=()=>buttons());
    const apply=target.querySelector('[data-followup-import-apply]');if(apply)apply.onclick=()=>{
     if(!edit()||busy||pending||conflict)return;
     const ids=new Set([...target.querySelectorAll('[data-followup-import-pick]:checked')].map(e=>e.dataset.followupImportPick)),chosen=(d.managementIssues||[]).filter(x=>ids.has(x.id)),parts=splitClinicalText(d.followup,['재검 날짜','예정 검사']);
     if(!chosen.length)return;
-    let note=parts.note;for(const x of chosen){const timing=String(x.timing||'').trim(),structured=/^(?:목적|권고 시점|조기 상담 기준)\s*[:：]/m.test(timing),block='['+(x.title||'관리 항목')+']\n'+[timing?(structured?timing:'재검 시점: '+timing):'',x.tests?'예정 검사: '+x.tests:''].filter(Boolean).join('\n');if(!note.includes(block))note=[note,block].filter(Boolean).join('\n\n');}
+    let note;try{note=replaceFollowupGuidance(parts.note,chosen);}catch(e){message.hidden=false;message.textContent=e.message;message.scrollIntoView({block:'center'});return;}
     const dates=[...new Set(chosen.map(x=>String(x.timing||'').trim()))],candidate=dates.length===1&&/^\d{4}-\d{2}-\d{2}$/.test(dates[0])&&Number.isFinite(Date.parse(dates[0]))&&new Date(dates[0]).toISOString().slice(0,10)===dates[0]?dates[0]:'';
-    const date=parts['재검 날짜']||candidate,tests=[...new Set([parts['예정 검사']||'',...chosen.map(x=>String(x.tests||'').trim()||String(x.title||'').trim())].flatMap(x=>x.split(',').map(y=>y.trim()).filter(Boolean)))].join(', '),next=joinClinicalText({'재검 날짜':date,'예정 검사':tests},note);
+    const date=parts['재검 날짜']||candidate,tests=[...new Set([parts['예정 검사']||'',...chosen.map(x=>String(x.tests||'').trim())].flatMap(x=>x.split(',').map(y=>y.trim()).filter(Boolean)))].join(', '),next=joinClinicalText({'재검 날짜':date,'예정 검사':tests},note);
     if(next.length>8000){message.hidden=false;message.textContent='재검 안내가 8,000자를 넘습니다. 가져올 항목을 줄여주세요. 기존 입력은 유지했습니다.';message.scrollIntoView({block:'center'});return;}
     if(next===d.followup){message.textContent='선택한 재검 정보가 이미 반영되어 있습니다.';showImported();return;}
     section.querySelector('[data-followup-date]').value=date;section.querySelector('[data-followup-tests]').value=tests;editProse('followup',note);updateFollowupHint();
-    target.querySelectorAll('[data-followup-import-pick]').forEach(e=>e.checked=false);buttons();message.textContent=chosen.length+'개 항목의 검사·진료와 재검 안내를 반영했습니다. '+(parts['재검 날짜']?'기존 재검 날짜는 유지했습니다.':candidate?'재검 날짜도 입력했습니다.':'구체적인 날짜는 지정하지 않았습니다. 권고 시점은 추가 안내에서 확인하세요.');showImported();
+    target.querySelectorAll('[data-followup-import-pick]').forEach(e=>e.checked=false);buttons();message.textContent=chosen.length+'개 항목을 재검 추가 안내에 반영했습니다. '+(parts['재검 날짜']?'기존 재검 날짜는 유지했습니다.':candidate?'재검 날짜도 입력했습니다.':'구체적인 날짜는 지정하지 않았습니다. 권고 시점은 추가 안내에서 확인하세요.');showImported();
    };buttons();
   };
  }
