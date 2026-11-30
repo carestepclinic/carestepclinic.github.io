@@ -2,7 +2,7 @@ const {test,before,after}=require('node:test'),assert=require('node:assert/stric
 const {chromium}=require('playwright'),H=require('../healthcheck-record.js');
 let browser;const {setup,start}=require('./helpers/healthcheck-ui.cjs')(()=>browser);
 before(async()=>browser=await chromium.launch({headless:true,executablePath:process.env.HQ_TEST_BROWSER}));after(()=>browser?.close());
-async function go(p){if(await p.locator('[data-step=summary]').isVisible())await p.locator('[data-step=summary]').click();else await p.locator('[data-compact-nav]').selectOption('summary');}
+async function go(p){await p.evaluate(()=>scrollTo(0,0));const button=p.locator('[data-step=summary]');if(await button.isVisible()){await button.focus();await button.press('Enter');}else await p.locator('[data-compact-nav]').selectOption('summary');}
 function fixture(){const d={...H.blank(),veterinarian:'가상 수의사',summary:'[항목 A]\n기존 소견\n두 번째 줄',management:'[항목 A]\n기존 계획',followup:'[항목 A]\n기존 재검',labs:[H.row({name:'CREA',value:'1.4',unit:'직접 단위',reference:'직접 참고범위',confirmed:true})]};d.managementIssues=H.managementCandidates(d).map(x=>({...x,status:'followup',confirmed:true,basis:H.managementBasis(d)}));return d;}
 async function open(width,t,d){const {p,errors}=await setup(width);t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});await start(p);await p.evaluate(async d=>{stored.body.healthcheckChart=d;await view.openRecord('record-1');},d);await go(p);return p;}
 test('fallback candidates survive one confirmation and do not duplicate linked exams or override titled prose',()=>{
@@ -18,6 +18,21 @@ test('source comparison tracks original titles, missing and ambiguous headings w
  d.summary='[항목 A]\n첫째\n\n[항목 A]\n둘째';assert.equal(H.managementSourceChanges(d,x)[0].value,null);
 });
 for(const width of [390,1440]){
+ test('keeping ambiguous recheck prose persists across remount without granting clinical confirmation '+width,async t=>{
+  const d=fixture();d.managementIssues[0].confirmed=false;d.managementIssues[0].basis='';d.followup='[항목 A]\n첫째 재검\n\n[항목 A]\n둘째 재검';
+  const p=await open(width,t,d),card=p.locator('[data-management-card]').first();
+  await card.locator('[data-management-source-choice][value=keep]').check();await card.locator('[data-management-source-apply]').click();assert.equal(await card.locator('[data-management-source-choice]').count(),0);
+  await p.locator('[data-action=save]').click();await p.waitForFunction(()=>stored.body.healthcheckChart.managementIssues[0].sourcefollowup.includes('둘째'));
+  await p.evaluate(async()=>{remountHealthcheck();await view.openRecord('record-1');});await go(p);
+  assert.equal(await card.locator('[data-management-source-choice]').count(),0);assert.equal(await card.locator('[data-management-confirm]').isChecked(),false);assert.equal(await card.locator('[data-management-field=timing]').inputValue(),'기존 재검');
+  const saved=await p.evaluate(()=>stored.body.healthcheckChart);assert.deepEqual(saved.labs,d.labs);assert.equal(saved.followup,d.followup);assert.equal(H.managementConfirmed(saved).length,0);
+  await p.locator('[data-prose=followup]').fill('[항목 A]\n새로 달라진 재검');assert.equal(await card.locator('[data-management-source-choice]').count(),2);
+ });
+ test('identical copied guidance needs no repeated comparison, including identical duplicates '+width,async t=>{
+  const d=fixture();d.managementIssues[0].confirmed=false;d.managementIssues[0].timing='권고 시점: 3개월 후';d.followup='[항목 A]\n권고 시점: 3개월 후\n\n[항목 A]\n권고 시점: 3개월 후';
+  const p=await open(width,t,d),card=p.locator('[data-management-card]').first();assert.equal(await card.locator('[data-management-source-choice]').count(),0);assert.equal(await card.locator('[data-management-confirm]').isChecked(),false);
+  await p.locator('[data-prose=followup]').fill('[항목 A]\n권고 시점: 실제 변경');assert.equal(await card.locator('[data-management-source-choice]').count(),2);
+ });
  test('selectively compare changed prose, preserve direct edits and require a fresh clinician confirmation '+width,async t=>{
   const d=fixture(),p=await open(width,t,d),card=p.locator('[data-management-card]').first();
   assert.equal(await card.getAttribute('open'),null);assert.equal(await p.locator('[data-management-candidates]').count(),0);
@@ -52,6 +67,12 @@ for(const width of [390,1440]){
   assert.equal(await p.locator('[data-management-suggestion]').count(),0);await p.locator('[data-action=save]').click();await p.waitForFunction(()=>stored.body.healthcheckChart.managementIssues.length===2);const saved=await p.evaluate(()=>stored.body.healthcheckChart);assert.deepEqual(saved.exams,d.exams);assert.equal(H.managementConfirmed(saved).length,2);
  });
 }
+test('keeping a removed source retains its original heading for future changes',async t=>{
+ const d=fixture();d.summary='[다른 제목]\n변경 소견';d.managementIssues[0].confirmed=false;
+ const p=await open(1440,t,d),card=p.locator('[data-management-card]').first();await card.locator('[data-management-source-choice][value=keep]').check();await card.locator('[data-management-source-apply]').click();
+ await p.locator('[data-action=save]').click();await p.waitForFunction(()=>stored.body.healthcheckChart.managementIssues[0].sourcesummary==='[항목 A]');await p.evaluate(async()=>{remountHealthcheck();await view.openRecord('record-1');});await go(p);
+ assert.equal(await card.locator('[data-management-source-choice]').count(),0);await p.locator('[data-prose=summary]').fill('[항목 A]\n새로 나타난 소견');assert.equal(await card.locator('[data-management-source-choice]').count(),2);assert.equal(await card.locator('[data-management-field=finding]').inputValue(),'기존 소견\n두 번째 줄');
+});
 test('new source edits require comparison again; ambiguous sources cannot overwrite and comparison does not grant approval rights',async t=>{
  const p=await open(1440,t,fixture()),card=p.locator('[data-management-card]').first();
  await p.locator('[data-prose=summary]').fill('[항목 A]\n변경 소견');await card.locator('[data-management-source-choice][value=keep]').check();await card.locator('[data-management-source-apply]').click();

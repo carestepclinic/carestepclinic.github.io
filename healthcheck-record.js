@@ -231,10 +231,11 @@ function managementSourceChanges(d,x){
  if(!x.sourcesummary)return [];
  const title=reportSections(x.sourcesummary).find(s=>s.title)?.title;if(!title)return [];
  return [['summary','finding','소견'],['management','action','관리계획'],['followup','timing','재검']].flatMap(([source,key,label])=>{
-  const previous=x['source'+source]||'',matches=reportSections(d[source]).filter(s=>s.title===title),ambiguous=matches.length>1,current=matches.length===1?managementSectionText(matches[0]):'';
-  if(!ambiguous&&current===previous)return [];
+  const previous=x['source'+source]||'',all=reportSections(d[source]).filter(s=>s.title===title),matches=[...new Map(all.map(s=>[managementSectionText(s),s])).values()],ambiguous=matches.length>1,current=matches.map(managementSectionText).join('\n\n'),value=matches[0]?.lines.join('\n').trim()||'';
+  if(current===previous||!matches.length&&previous==='['+title+']')return [];
+  if(!ambiguous&&matches.length&&value===String(x[key]||'').trim())return [];
   if(!previous&&!matches.length)return [];
-  return [{key,label,sourceKey:'source'+source,previous,current,value:ambiguous?null:matches[0]?.lines.join('\n').trim()||'',existing:x[key]||'',reason:ambiguous?'같은 제목이 여러 개여서 자동으로 연결할 수 없습니다.':!matches.length?'원래 제목이 변경되었거나 해당 소견이 삭제되었습니다.':''}];
+  return [{key,label,sourceKey:'source'+source,previous,current,snapshot:current||'['+title+']',value:ambiguous?null:value,existing:x[key]||'',reason:ambiguous?'같은 제목이 여러 개여서 자동으로 연결할 수 없습니다.':!matches.length?'원래 제목이 변경되었거나 해당 소견이 삭제되었습니다.':''}];
  });
 }
 
@@ -1065,7 +1066,7 @@ function mount(root,a){
     if(signature!==managementComparisonSignature(x)){version='';refresh();return;}
     const picks=changes.map((c,i)=>host.querySelector('[data-management-source-choice="'+i+'"]:checked')?.value),feedback=host.querySelector('[data-management-source-feedback]');
     if(picks.some(v=>!v)){feedback.textContent='각 항목에서 현재 내용 유지 또는 변경된 소견 반영을 선택해주세요.';return;}
-    changes.forEach((c,i)=>{if(picks[i]==='latest'&&c.value!==null){x[c.key]=c.value;x[c.sourceKey]=c.current;}});
+    changes.forEach((c,i)=>{if(picks[i]==='latest'&&c.value!==null)x[c.key]=c.value;x[c.sourceKey]=c.snapshot;});
     const parent=card.parentElement;x.confirmed=false;x.basis='';managementComparisons.set(x.id,managementComparisonSignature(x));changed(false);paint();
     const updated=[...parent?.querySelectorAll('[data-management-card]')||[]].find(c=>d.managementIssues[+c.dataset.managementCard]?.id===x.id);updated?.querySelector('[data-management-confirm]')?.focus({preventScroll:true});
    };
