@@ -36,7 +36,7 @@ test('report adds only relevant guides without modifying inputs, ranges or findi
  const d={...api.blank(),labs:[{name:'ALT',value:'250',reference:'10–100',confirmed:true},{name:'GLU',value:''}],summary:'의료진 개별 소견'};
  const before=JSON.stringify(d),html=api.reportHTML(d,{name:'가상 환자',species:'dog'},[]);
  assert.equal(JSON.stringify(d),before);assert.match(html,/250/);assert.match(html,/10–100/);assert.match(html,/의료진 개별 소견/);assert.match(html,/간세포 관련 효소/);assert.doesNotMatch(html,/몸에서 사용하는 주요 에너지원/);
- assert.match(html,/이 환자의 진단을 뜻하지 않습니다/);assert.match(html,/근거 확인 2026-11-13/);
+ assert.match(html,/이 환자의 진단을 뜻하지 않습니다/);assert.doesNotMatch(html,/근거 확인 2026-11-13/);
 });
 test('appendix retains every guide in a continuous section with valid public source links',()=>{
  const html=api.reportHTML({...api.blank(),labs:rows},{name:'가상 환자',species:'cat'},[]);

@@ -263,7 +263,18 @@ function managementSummaryKey(value){
  for(let i=0;i<text.length;i++){a=Math.imul(a^text.charCodeAt(i),16777619);b=Math.imul(b,33)^text.charCodeAt(i);}
  return text.length.toString(16)+'-'+(a>>>0).toString(16)+'-'+(b>>>0).toString(16);
 }
+function managementStructuredBrief(value,kind){
+ const labels=kind==='action'?['실천 방법','관찰 항목','목표']:kind==='timing'?['권고 시점','조기 상담 기준','목적']:[];
+ if(!labels.length)return null;
+ const lines=String(value||'').trim().split(/\r?\n/).map(x=>x.trim()).filter(Boolean),pattern=new RegExp('^('+labels.join('|')+')\\s*[:：]\\s*(.*)$');
+ const parts=lines.map(line=>{const match=line.match(pattern);return {label:match?.[1]||'',text:match?match[2]:line};});
+ if(!parts.some(x=>x.label))return null;
+ // Keep every supplied condition and warning; remove labels and exact duplicates only.
+ const first=parts.filter(x=>x.label===labels[0]),rest=parts.filter(x=>x.label!==labels[0]);
+ return [...new Set([...first,...rest].map(x=>x.text).filter(Boolean))].join(' · ');
+}
 function managementBrief(value,kind='finding'){
+ const structured=managementStructuredBrief(value,kind);if(structured!==null)return structured;
  const original=String(value||'').trim(),text=original.replace(/\s+/g,' ');if(text.length<=100)return text;
  const lines=original.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
  const preferred=kind==='action'?lines.find(x=>/^실천 방법\s*[:：]/.test(x)):kind==='timing'?lines.find(x=>/^권고 시점\s*[:：]/.test(x)):null;
@@ -277,7 +288,7 @@ function managementBrief(value,kind='finding'){
 }
 function managementSummaryText(d,x,key,value){
  const matches=(d.managementSummaries||[]).filter(r=>r.title===x.title&&r.sources?.[key]===managementSummaryKey(value)&&typeof r[key]==='string'&&r[key].trim());
- return matches.length===1?matches[0][key]:managementBrief(value,key);
+ return matches.length===1?(managementStructuredBrief(matches[0][key],key)??matches[0][key]):managementBrief(value,key);
 }
 function mergeManagementSummaries(previous,incoming){
  const out=[];for(const r of [...(Array.isArray(incoming)?incoming:[]),...(Array.isArray(previous)?previous:[])]){
@@ -324,7 +335,7 @@ function row(v={}){return {id:uid(),group:'',name:'',originalName:'',value:'',un
 function rangeStatus(r){const val=String(r.value??'').trim(),ref=String(r.reference??'').trim();if(!val)return '';if(waiting(val))return '결과 대기';if(val==='미검사')return '미검사';if(!r.confirmed)return String(r.source||'').startsWith('직접 입력 · ')?'입력 확인 전':'대조 전';if(val==='판정 보류')return '판정 보류';if(manualInterpretiveReferences.has(ref))return '개별 해석';if(/^(음성|양성|negative|positive|검출|불검출)$/i.test(val))return '정성 결과';const number='[-+]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)';if(!new RegExp('^'+number+'$').test(val))return '수치 비교 불가';const n=Number(val),m=ref.match(new RegExp('^\\s*('+number+')\\s*(?:~|–|—|-)\\s*('+number+')\\s*$'));if(m&&+m[1]<=+m[2])return n<+m[1]?'낮음':n>+m[2]?'높음':'범위 내';const one=ref.match(new RegExp('^\\s*(<=|>=|<|>|≤|≥)\\s*('+number+')\\s*$'));if(one){const op=one[1],v=+one[2],ok=op==='<'?n<v:op==='>'?n>v:op==='≤'||op==='<='?n<=v:n>=v;return ok?'범위 내':op.includes('<')||op==='≤'?'높음':'낮음';}return ref?'참고범위 형식 확인':'참고범위 미제공';}
 function outsideRange(r){return ['높음','낮음'].includes(rangeStatus(r));}
 function updateLabState(card,r){card.querySelector('[data-range]').textContent=labDisplayStatus(r);const label=card.querySelector('[data-lab-review-label]');if(label)label.textContent=r.confirmed?labReviewLabel(r):'확인 완료';const source=card.querySelector('[data-lab=source]');if(source&&document.activeElement!==source)source.value=r.source;card.classList.toggle('hc-lab-abnormal',outsideRange(r));}
-function reportLabSource(value){return String(value||'').replace(/\[기본값 (?:보완|수정):[^\]\r\n]*\]/g,'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean).join('\n');}
+function reportLabSource(value){return reportSourceText(String(value||'').replace(/\[기본값 (?:보완|수정):[^\]\r\n]*\]/g,'')).split(/\r?\n/).map(s=>s.trim()).filter(Boolean).join('\n');}
 function printLabs(labs,previous=null,issues=[]){
  const labels={WBC:'백혈구',RBC:'적혈구',HGB:'혈색소',HCT:'적혈구 용적률',PLT:'혈소판',BUN:'요소질소',CREA:'크레아티닌',SDMA:'SDMA',ALT:'ALT',AST:'AST',ALP:'ALP',TP:'총단백',ALB:'알부민',GLOB:'글로불린',GLU:'혈당',CHOL:'콜레스테롤',TG:'중성지방',CA:'칼슘',P:'인',NA:'나트륨',K:'칼륨',CL:'염소',USG:'요비중',UPC:'요단백/크레아티닌 비율'};
  const groups=groupedLabs(labs.filter(r=>String(r.value??'').trim())),sources=[...new Set(labs.map(r=>reportLabSource(r.source)).filter(Boolean))],commonSource=sources.length===1&&labs.every(r=>reportLabSource(r.source)===sources[0]);
@@ -451,7 +462,7 @@ function reportLabGuides(labs,species){
 }
 function labGuideParts(labs,species){
  const entries=reportLabGuides(labs,species),parts=[];
- if(entries.length){const rows=entries;parts.push({title:'검사 이해 안내',body:'<p class="guide-intro">이번 결과에 포함된 검사의 일반 설명입니다. 아래 원인은 가능성의 예시이며 이 환자의 진단을 뜻하지 않습니다. 검사실 참고범위·동물종·나이·증상·약물·검체 상태를 함께 해석합니다.</p><div class="lab-guide-grid">'+rows.map(e=>'<article class="lab-guide"><h3>'+esc(e.title)+'</h3><div class="guide-names">'+esc(e.names.join(' · '))+'</div><p>'+esc(e.purpose)+'</p><p><b>'+esc(e.highLabel)+'</b> '+esc(e.high)+'</p><p><b>'+esc(e.lowLabel)+'</b> '+esc(e.low)+'</p><small>'+e.refs.map(id=>'<a href="'+esc(guideSources[id][1])+'" target="_blank" rel="noopener">'+esc(guideSources[id][0])+'</a>').join(' · ')+'</small></article>').join('')+'</div><p class="guide-footer">기존 안내 근거 확인 2026-11-13 · 혈압 안내 확인 2026-11-14 · 참고자료는 전자 보고서의 출처 링크에서 확인할 수 있습니다. 개별 해석·재검 계획은 앞쪽 종합소견을 확인하세요.</p>'});}
+ if(entries.length){const rows=entries;parts.push({title:'검사 이해 안내',body:'<p class="guide-intro">이번 결과에 포함된 검사의 일반 설명입니다. 아래 원인은 가능성의 예시이며 이 환자의 진단을 뜻하지 않습니다. 검사실 참고범위·동물종·나이·증상·약물·검체 상태를 함께 해석합니다.</p><div class="lab-guide-grid">'+rows.map(e=>'<article class="lab-guide"><h3>'+esc(e.title)+'</h3><div class="guide-names">'+esc(e.names.join(' · '))+'</div><p>'+esc(e.purpose)+'</p><p><b>'+esc(e.highLabel)+'</b> '+esc(e.high)+'</p><p><b>'+esc(e.lowLabel)+'</b> '+esc(e.low)+'</p><small>'+e.refs.map(id=>'<a href="'+esc(guideSources[id][1])+'" target="_blank" rel="noopener">'+esc(guideSources[id][0])+'</a>').join(' · ')+'</small></article>').join('')+'</div><p class="guide-footer">참고자료는 전자 보고서의 출처 링크에서 확인할 수 있습니다. 개별 해석·재검 계획은 앞쪽 종합소견을 확인하세요.</p>'});}
  return parts;
 }
 
@@ -491,14 +502,14 @@ function nutritionGuide(d,species){
  let body='<p class="guide-intro">BCS는 체지방, MCS는 근육 상태를 나타냅니다. 서로 다른 지표로 함께 평가합니다.</p>';
  if(hasBCS)body+='<div class="bcs-result">이번 BCS <strong>'+score+'/9</strong> · '+(cat?'고양이':'개')+'</div><div class="bcs-grid">'+labels.map(([title,desc],i)=>'<article class="bcs-card '+(active===i?'bcs-current':'')+'">'+bcsDiagram(species,i)+'<h3>'+title+'</h3><p>'+desc+'</p>'+(active===i?'<b class="bcs-marker">이번 점수가 속한 구간</b>':'')+'</article>').join('')+'</div><p class="guide-intro">그림은 체형 차이를 설명하는 CARESTEP 개념도입니다. 그림만으로 점수를 정하지 않으며, 갈비뼈 촉진·허리선·복부와 품종·나이를 함께 평가합니다. 목표 체형은 개별 환자에 맞게 정합니다.</p>';
  if(hasMCS)body+='<article class="exam-guide mcs-guide"><h3>이번 MCS · '+esc(d.mcs)+'</h3><p>정상 근육량 → 가벼운 소실 → 중등도 소실 → 심한 소실로 기록합니다. 체지방이 많아도 근육은 줄어들 수 있습니다.</p><p>근육 변화는 체중·식사량·활동과 함께 비교하고, 소실이 있으면 원인 평가와 영양 계획을 상담합니다.</p></article>';
- body+='<p class="guide-intro">기본 관리: 사료·간식의 하루 급여량과 체중 변화를 기록하세요. 급여량·운동량은 담당 수의사의 계획에 맞춰 조절합니다.</p><p class="guide-footer">'+examSourceLinks([cat?'catBCS':'dogBCS','nutrition'])+' · 근거 확인 2026-11-13</p>';
+ body+='<p class="guide-intro">기본 관리: 사료·간식의 하루 급여량과 체중 변화를 기록하세요. 급여량·운동량은 담당 수의사의 계획에 맞춰 조절합니다.</p><p class="guide-footer">'+examSourceLinks([cat?'catBCS':'dogBCS','nutrition'])+'</p>';
  return {title:'체형·근육 상태 이해',body};
 }
 function examGuideParts(d,species){
  if(!['dog','cat'].includes(species))return [];
  const parts=[],nutrition=nutritionGuide(d,species);if(nutrition)parts.push(nutrition);
  const entries=Object.entries(examGuides).filter(([key])=>String(d.exams?.[key]||'').trim()&&!(key==='nutrition'&&nutrition));
- if(entries.length)parts.push({title:'신체검사 이해·기본 관리',body:'<p class="guide-intro">소견이 입력된 항목의 일반적인 검사 설명과 관리 안내입니다. 정상·이상 여부를 자동 판정한 내용이 아니며, 이번 검사 소견과 의료진의 개별 계획을 먼저 확인하세요. 평가 불가로 기록된 항목도 정상으로 간주하지 않습니다.</p><div class="exam-guide-grid">'+entries.map(([key,[title,meaning,care,refs]])=>'<article class="exam-guide" data-exam-guide="'+key+'"><h3>'+title+'</h3><p>'+meaning+'</p><p><b>기본 관리</b> '+care+'</p><small>'+examSourceLinks(refs)+'</small></article>').join('')+'</div><p class="guide-footer">근거 확인 2026-11-13 · 처방·재검 일정은 종합소견을 따릅니다.</p>'});
+ if(entries.length)parts.push({title:'신체검사 이해·기본 관리',body:'<p class="guide-intro">소견이 입력된 항목의 일반적인 검사 설명과 관리 안내입니다. 정상·이상 여부를 자동 판정한 내용이 아니며, 이번 검사 소견과 의료진의 개별 계획을 먼저 확인하세요. 평가 불가로 기록된 항목도 정상으로 간주하지 않습니다.</p><div class="exam-guide-grid">'+entries.map(([key,[title,meaning,care,refs]])=>'<article class="exam-guide" data-exam-guide="'+key+'"><h3>'+title+'</h3><p>'+meaning+'</p><p><b>기본 관리</b> '+care+'</p><small>'+examSourceLinks(refs)+'</small></article>').join('')+'</div><p class="guide-footer">처방·재검 일정은 종합소견을 따릅니다.</p>'});
  return parts;
 }
 
@@ -641,7 +652,7 @@ function reportHTML(d,p,images,hospital={},options={}){
  const photos=(images||[]).filter(im=>im.includeInPrint!==false),parts=[],previous=options.previous||null;
  const reviewed=d.clinicalStatus==='complete'&&d.reviewed&&d.veterinarian;
  const assetBase=typeof location==='object'&&/^https?:$/.test(location.protocol)?new URL('.',location.href).href:'https://carestepclinic.com/';
- const asset=name=>new URL(name,assetBase).href,version='20261201-report-identifiers';
+ const asset=name=>new URL(name,assetBase).href,version='20261201-report-clarity';
  const note=(label,value)=>value?'<article class="report-note"><h3>'+esc(label)+'</h3><p>'+esc(value)+'</p></article>':'';
  const logo=String(hospital.logo||'').trim(),safeLogo=/^(?:data:image\/(?:png|jpeg|webp|gif);base64,|https?:\/\/)/i.test(logo);
  const hospitalCover='<div class="hospital-cover">'+(safeLogo?'<img src="'+esc(logo)+'" alt="병원 로고" onerror="this.hidden=true">':'')+'<div><strong>'+esc(hospital.name||'')+'</strong>'+(hospital.address?'<p>'+esc(hospital.address)+'</p>':'')+(hospital.phone?'<p>전화 '+esc(hospital.phone)+'</p>':'')+'</div></div>';
