@@ -32,7 +32,17 @@
  retry.addEventListener('click',()=>{cssPromise=null;schedule();});
  printButton.addEventListener('click',()=>{if(document.body.dataset.reportReady==='true')window.print();});
  window.addEventListener('resize',fitScreen);
- function fitScreen(){document.documentElement.style.setProperty('--report-zoom',String(Math.min(1,document.documentElement.clientWidth/(210*96/25.4))));}
+ function fitScreen(){
+ const scale=Math.min(1,document.documentElement.clientWidth/(210*96/25.4));
+ document.documentElement.style.setProperty('--report-zoom',String(scale));
+ // Transform the finished dental pages instead of reflowing rounded table rows with CSS zoom.
+ const dental=!!pages.querySelector('.dental-diagram'),sheet=pages.querySelector('.pagedjs_pages');
+ pages.classList.toggle('dental-scaled',dental);
+ if(dental&&sheet&&pages.getAttribute('aria-busy')!=='true'){
+  pages.style.setProperty('--dental-scale',String(scale));
+  pages.style.width=(sheet.offsetWidth*scale)+'px';pages.style.height=(sheet.offsetHeight*scale)+'px';
+ }else{pages.style.width='';pages.style.height='';}
+}
  // Review-only overrides stay in this window; no chart data is sent or overwritten.
  const summaryEdits=new Map(),duplicateChoices=[];let summaryEditing=false;
  const summaryBox=document.querySelector('[data-summary-options]'),duplicateBox=document.querySelector('[data-duplicate-options]');
@@ -115,9 +125,10 @@
    expected=new Map();root.querySelectorAll('h1,h2,h3,h4,p,li,th,td,dt,dd,figcaption,.patient-block>strong,.report-meta>span').forEach((node,i)=>{if(node.closest('.report-toc')||node.querySelector('[data-management-page]'))return;node.dataset.printCheck=String(i);expected.set(String(i),node.textContent.replace(/\s+/g,''));});
    // Restore a continuation table's header before measuring the next overflow.
    engine.chunker.hooks.layout.register(rendered=>{
-    for(const table of rendered.querySelectorAll('table[data-split-from][data-print-table]'))if(!table.querySelector('thead')){
-     const head=engine.chunker.source.querySelector('table[data-print-table="'+table.dataset.printTable+'"] thead');
-     if(head)table.insertBefore(head.cloneNode(true),table.firstChild);
+    for(const table of rendered.querySelectorAll('table[data-split-from][data-print-table]')){
+     const original=engine.chunker.source.querySelector('table[data-print-table="'+table.dataset.printTable+'"]');
+     if(!table.querySelector('thead')){const head=original?.querySelector('thead');if(head)table.insertBefore(head.cloneNode(true),table.firstChild);}
+     if(table.classList.contains('dental-result-table')&&!table.querySelector('colgroup')){const columns=original?.querySelector('colgroup');if(columns)table.insertBefore(columns.cloneNode(true),table.firstChild);}
     }
    });
    const styles={};styles[settings.css]=css+'\n'+document.getElementById('report-page-style').textContent;
