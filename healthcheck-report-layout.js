@@ -106,8 +106,8 @@
   if(!headings.length)root.querySelector('.report-toc')?.remove();
   return root;
  }
- // Measure the real font/column widths, independently of preview zoom.
- // Only rows taller than the available page area need text segmentation.
+ // Choose the summary presentation from its rendered height, never from chart data.
+ // All layout changes operate on a fresh print-only clone.
  function prepareManagementRows(root,css){
   const tables=[...root.querySelectorAll('.management-table')];if(!tables.length)return;
   const host=document.createElement('div'),shadow=host.attachShadow({mode:'closed'}),style=document.createElement('style');
@@ -116,53 +116,81 @@
   const box=settings.contentBox||{widthMm:180,heightMm:263};
   style.textContent=css+'\n*{box-sizing:border-box}.report-part{width:'+box.widthMm+'mm;margin:0}';
   shadow.append(style);document.body.append(host);
+  const boundaries=(text,max)=>{
+   const sentences=[...new Intl.Segmenter('ko',{granularity:'sentence'}).segment(text)].map(s=>s.index+s.segment.length).filter(end=>end<=max);
+   const words=[...text.matchAll(/\s+/g)].map(m=>m.index+m[0].length).filter(end=>end<=max);
+   const candidates=sentences.length?sentences:words,target=text.length-max<max*.35?Math.floor(text.length/2):max;
+   return candidates.length?candidates.reduce((a,b)=>Math.abs(b-target)<Math.abs(a-target)?b:a):max;
+  };
   try{
    const ruler=document.createElement('div');ruler.style.height=box.heightMm+'mm';shadow.append(ruler);
    const pageHeight=ruler.getBoundingClientRect().height;ruler.remove();
    for(const table of tables){
     const part=document.createElement('section');part.className='report-part';shadow.append(part);
-    const section=table.closest('.report-part'),range=document.createRange();
-    range.selectNodeContents(section);range.setEndBefore(table);part.append(range.cloneContents());
+    const range=document.createRange();range.selectNodeContents(table.closest('.report-part'));range.setEndBefore(table);part.append(range.cloneContents());
     const measure=table.cloneNode(false);for(const child of table.children)if(child.matches('thead,colgroup'))measure.append(child.cloneNode(true));
     const body=document.createElement('tbody');measure.append(body);part.append(measure);
     const leadHeight=measure.getBoundingClientRect().top-host.getBoundingClientRect().top;
-    const limit=pageHeight-leadHeight-(measure.querySelector('thead')?.getBoundingClientRect().height||0)-8;
+    const output=document.createDocumentFragment();let compact=null;
     for(const row of [...table.querySelectorAll('tbody tr')]){
      const probe=row.cloneNode(true);body.replaceChildren(probe);
-     if(probe.getBoundingClientRect().height<=limit)continue;
-     const cells=[...probe.querySelectorAll('[data-management-summary]')],originals=cells.map(cell=>cell.textContent);
-     cells.forEach(cell=>cell.textContent='');
-     const pieces=originals.map((text,index)=>{
-      const cell=cells[index],chunks=[];
-      const fits=value=>{cell.textContent=value;return probe.getBoundingClientRect().height<=limit;};
-      while(text){
-       if(fits(text)){chunks.push(text);break;}
-       // Find the largest fitting prefix without splitting a Unicode character.
-       const chars=Array.from(text);let low=0,high=chars.length;
-       while(low<high){const mid=Math.ceil((low+high)/2);if(fits(chars.slice(0,mid).join('')))low=mid;else high=mid-1;}
-       if(!low)throw Error('관리 요약의 한 줄을 배치하지 못했습니다. 출력 문구를 확인해 주세요.');
-       const max=chars.slice(0,low).join('').length;
-       // Balance the last two fragments instead of orphaning a short tail.
-       const target=text.length-max<max*.35?Math.floor(text.length/2):max;
-       const sentences=[...new Intl.Segmenter('ko',{granularity:'sentence'}).segment(text)].map(s=>s.index+s.segment.length).filter(end=>end<=max);
-       const words=[...text.matchAll(/\s+/g)].map(m=>m.index+m[0].length).filter(end=>end<=max);
-       const candidates=sentences.length?sentences:words;
-       const end=candidates.length?candidates.reduce((a,b)=>Math.abs(b-target)<Math.abs(a-target)?b:a):max;
-       chunks.push(text.slice(0,end));text=text.slice(end);
-      }
-      cell.textContent='';return chunks.length?chunks:[''];
-     });
-     const count=Math.max(...pieces.map(x=>x.length));
-     for(let i=0;i<count;i++){
-      const clone=row.cloneNode(true);
-      [...clone.querySelectorAll('[data-management-summary]')].forEach((cell,j)=>{cell.textContent=pieces[j][i]||'';});
-      if(i){clone.classList.add('management-summary-continuation');clone.querySelector('td strong')?.append(' · 계속');}
-      row.before(clone);
+     const cell=probe.querySelector('[data-management-summary]'),format=getComputedStyle(cell);
+     const compactLimit=8*parseFloat(format.lineHeight)+parseFloat(format.paddingTop)+parseFloat(format.paddingBottom);
+     if(probe.getBoundingClientRect().height<=compactLimit){
+      if(!compact){compact=measure.cloneNode(true);compact.querySelector('tbody').replaceChildren();output.append(compact);}
+      compact.querySelector('tbody').append(row.cloneNode(true));continue;
      }
-     row.remove();
+     compact=null;
+     // A long item gets its own wide heading and three labelled full-width fields.
+     const wide=table.cloneNode(false);wide.classList.add('management-wide-table');
+     const head=document.createElement('thead'),headRow=document.createElement('tr'),heading=document.createElement('th');
+     heading.scope='col';const headingBox=document.createElement('div');headingBox.className='management-wide-heading';
+     for(const node of row.cells[0].children)headingBox.append(node.cloneNode(true));
+     headingBox.append(row.querySelector('.management-page-link').cloneNode(true));heading.append(headingBox);headRow.append(heading);head.append(headRow);
+     const wideBody=document.createElement('tbody'),full=document.createElement('tr'),content=document.createElement('td');full.append(content);wideBody.append(full);wide.append(head,wideBody);
+     const originals=[...row.querySelectorAll('[data-management-summary]')].map((cell,index)=>{
+      const field=document.createElement('div');field.className='management-summary-field';
+      const label=document.createElement('strong');label.className='management-summary-label';label.textContent=['핵심 소견','실천할 일','재검·예정 검사'][index];
+      const value=document.createElement('p');for(const attr of cell.attributes)if(attr.name.startsWith('data-'))value.setAttribute(attr.name,attr.value);
+      value.textContent=cell.textContent;field.append(label,value);content.append(field);return value.textContent;
+     });
+     part.append(wide);measure.hidden=true;
+     const limit=pageHeight-leadHeight-head.getBoundingClientRect().height-8;
+     const fullHeight=full.getBoundingClientRect().height;
+     if(fullHeight>limit){
+      wide.dataset.managementOverflow='true';
+      // Balance fragments so a short final instruction does not get a page alone.
+      const fragmentLimit=Math.min(limit,fullHeight/Math.ceil(fullHeight/limit)+40);
+      const blank=full.cloneNode(true);
+      for(const value of blank.querySelectorAll('[data-management-summary]')){value.textContent='';value.parentElement.hidden=true;}
+      let chunk=blank.cloneNode(true);wideBody.replaceChildren(chunk);
+      const fragments=[],set=(index,text)=>{const value=chunk.querySelectorAll('[data-management-summary]')[index];value.textContent=text;value.parentElement.hidden=!text.trim();};
+      const finish=()=>{fragments.push(chunk.cloneNode(true));chunk=blank.cloneNode(true);wideBody.replaceChildren(chunk);};
+      for(const [index,original] of originals.entries()){
+       let text=original;
+       while(text){
+        set(index,text);if(chunk.getBoundingClientRect().height<=fragmentLimit){text='';break;}
+        const chars=Array.from(text);let low=0,high=chars.length;
+        while(low<high){const mid=Math.ceil((low+high)/2);set(index,chars.slice(0,mid).join(''));if(chunk.getBoundingClientRect().height<=fragmentLimit)low=mid;else high=mid-1;}
+        if(!low){
+         set(index,'');
+         if(![...chunk.querySelectorAll('[data-management-summary]')].some(x=>x.textContent.trim()))throw Error('관리 요약의 한 줄을 배치하지 못했습니다. 출력 문구를 확인해 주세요.');
+         finish();continue;
+        }
+        const end=boundaries(text,chars.slice(0,low).join('').length);
+        set(index,text.slice(0,end));text=text.slice(end);finish();
+       }
+      }
+      if([...chunk.querySelectorAll('[data-management-summary]')].some(x=>x.textContent))fragments.push(chunk.cloneNode(true));
+      wideBody.replaceChildren(...fragments);
+      for(const [i,fragment] of fragments.entries())if(i)fragment.classList.add('management-summary-continuation');
+     }
+     // Remove unused fields so continued pages cannot show misleading empty labels.
+     for(const field of wide.querySelectorAll('.management-summary-field[hidden]'))field.remove();
+     output.append(wide);measure.hidden=false;
     }
-    table.querySelectorAll('tbody tr').forEach((row,j)=>row.dataset.printRow=table.dataset.printTable+'-'+j);
-    part.remove();
+    [...output.children].forEach((item,i)=>{item.dataset.printTable=table.dataset.printTable+'-summary-'+i;item.querySelectorAll('tbody tr').forEach((row,j)=>row.dataset.printRow=item.dataset.printTable+'-'+j);});
+    table.replaceWith(output);part.remove();
    }
   }finally{host.remove();}
  }

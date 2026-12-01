@@ -1,6 +1,6 @@
 const {test,before,after}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {chromium}=require('playwright'),H=require('../healthcheck-record.js'),{routeReportAssets}=require('./report-assets.cjs');
-const out=path.resolve(__dirname,'../../report-row-flow-checks-20261201');fs.mkdirSync(out,{recursive:true});
+const out=path.resolve(__dirname,'../../report-wide-summary-checks-20261201');fs.mkdirSync(out,{recursive:true});
 let browser;
 before(async()=>browser=await chromium.launch({headless:true,executablePath:process.env.HQ_TEST_BROWSER}));
 after(()=>browser?.close());
@@ -76,5 +76,35 @@ test('preview editing, restore and report mode rebuilds use the current full tex
  }
  await p.locator('[data-summary-reset="flow-0|action"]').click();await ready(p);await verify(p);
  assert.equal(JSON.stringify(d),before);await p.close();
+});
+for(const width of [390,1200])test('mixed short tables and wide items retain order, confirmed badges and detail links '+width,async()=>{
+ const d=fixture();d.managementIssues=d.managementIssues.slice(0,5);
+ for(const i of [0,2,4])d.managementIssues[i].action='실천 방법: 식사와 활동의 변화를 기록해 주십시오.';
+ d.managementIssues[1].status='priority';d.managementIssues[3].status='care';
+ d.managementIssues.push({...d.managementIssues[0],id:'not-confirmed',title:'확인 전 숨김 항목',confirmed:false});
+ const before=JSON.stringify(d),p=await open(d,width),x=await verify(p);
+ assert.equal(await p.locator('#report-pages .management-wide-table').count(),2);
+ const result=await p.evaluate(()=>{
+  const tables=[...document.querySelectorAll('#report-pages .management-table')];
+  return {order:tables.flatMap(t=>t.classList.contains('management-wide-table')?[t.querySelector('.management-wide-heading>strong').textContent]:[...t.querySelectorAll('tbody tr')].map(r=>r.cells[0].querySelector('strong').textContent)),
+   compact:tables.filter(t=>!t.classList.contains('management-wide-table')).every(t=>t.querySelectorAll('thead th').length===5&&[...t.querySelectorAll('tbody tr')].every(r=>r.cells.length===5)),
+   wide:tables.filter(t=>t.classList.contains('management-wide-table')).map(t=>({labels:[...t.querySelectorAll('.management-summary-label')].map(e=>e.textContent),ratio:t.querySelector('[data-management-summary]').getBoundingClientRect().width/t.getBoundingClientRect().width,status:t.querySelector('.management-badge').textContent,link:t.querySelector('.management-page-link').getAttribute('href')}))
+  };
+ });
+ assert.deepEqual(result.order,[1,0,2,4,3].map(i=>d.managementIssues[i].title));assert.equal(result.compact,true);
+ assert.deepEqual(result.wide.map(x=>x.status),['우선 진료 필요','생활 관리']);
+ for(const item of result.wide){assert.deepEqual(item.labels,['핵심 소견','실천할 일','재검·예정 검사']);assert.ok(item.ratio>.9);assert.match(item.link,/^#management-issue-flow-/);}
+ assert.doesNotMatch(await p.locator('#report-pages .management-table').allTextContents().then(x=>x.join('')),/확인 전 숨김 항목/);
+ assert.equal(JSON.stringify(d),before);if(width===1200)await artifact(p,'mixed',x);await p.close();
+});
+test('editing a summary between short and long layouts and resetting preserves source text',async()=>{
+ const d=fixture();d.managementIssues=d.managementIssues.slice(0,1);d.managementIssues[0].action='실천 방법: 변화를 기록합니다.';
+ const before=JSON.stringify(d),p=await open(d,1200);assert.equal(await p.locator('#report-pages .management-wide-table').count(),0);
+ await p.locator('.report-review-options>summary').click();const input=p.locator('[data-summary-edit="flow-0|action"]');
+ const long='식사와 활동 변화를 기록해 주십시오. '.repeat(20);await input.fill(long);await input.blur();await ready(p);
+ assert.equal(await p.locator('#report-pages .management-wide-table').count(),1);
+ assert.equal((await p.locator('#report-pages [data-management-summary="flow-0|action"]').allTextContents()).join(''),long.trim());
+ await p.locator('[data-summary-reset="flow-0|action"]').click();await ready(p);assert.equal(await p.locator('#report-pages .management-wide-table').count(),0);
+ await verify(p);assert.equal(JSON.stringify(d),before);await p.close();
 });
 
