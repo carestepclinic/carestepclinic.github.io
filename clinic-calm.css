@@ -2208,3 +2208,71 @@
 @media screen {
  .clinic-calm #practiceRoot .cs-anesthesia-commandbar>[data-cl-action=anesthesia-list]{align-self:center;flex:0 0 auto;min-height:44px;white-space:nowrap}
 }
+
+/* Shared clinical dialogs live outside #appView. Keep their presentation in
+   the same theme without changing field values, validation or record actions. */
+@media screen {
+ .clinic-calm .cl-dialog {
+  --cl-border:var(--cs-line);font-size:15px;line-height:1.55;color:var(--cs-ink);
+  border-color:var(--cs-line);border-radius:10px;background:var(--cs-paper);padding:20px;
+ }
+ .clinic-calm .cl-dialog::backdrop {background:#20323e66}
+ .clinic-calm .cl-dialog>header {gap:12px;margin-bottom:14px}
+ .clinic-calm .cl-dialog>header h2 {margin:0;font-size:20px;line-height:1.4;letter-spacing:-.02em}
+ .clinic-calm .cl-dialog button {
+  min-height:40px;padding:8px 12px;border-radius:8px;font-size:14px;font-weight:600;
+  line-height:1.45;border-color:var(--cs-line);box-shadow:none;
+ }
+ .clinic-calm .cl-dialog button:not(.pt-primary):not(.cl-primary):not(.cl-danger):not([aria-pressed=true]):not([data-record-status]) {background:#fff;color:var(--cs-ink)}
+ .clinic-calm .cl-dialog button:not(.cl-danger):not([data-record-status]):hover:not(:disabled) {background:var(--cs-tint);border-color:var(--cs-accent);color:var(--cs-accent-hover)}
+ .clinic-calm .cl-dialog :is(.pt-primary,.cl-primary,.cl-start-modes button[aria-pressed=true],.cl-med-input-modes button[aria-pressed=true]) {
+  background:var(--cs-accent)!important;border-color:var(--cs-accent)!important;color:#fff!important;
+ }
+ .clinic-calm .cl-dialog :is(.pt-primary,.cl-primary):hover:not(:disabled) {background:var(--cs-accent-hover)!important}
+ .clinic-calm .cl-dialog .ce-observation-choices button[aria-pressed=true] {background:var(--cs-tint);border-color:var(--cs-accent);color:var(--cs-accent-hover)}
+ .clinic-calm .cl-dialog button.cl-danger {border-color:#d7a8a8;background:#fff5f3;color:#a12727}
+ .clinic-calm .cl-dialog :is(input,select,textarea):not([type=checkbox]):not([type=radio]):not([type=hidden]) {
+  min-height:44px;border-color:#bccbc5;border-radius:8px;color:var(--cs-ink);
+  background:#fff;font-size:16px;line-height:1.5;padding:9px 10px;
+ }
+ .clinic-calm .cl-dialog :is(button,input,select,textarea,summary):focus-visible {outline:3px solid #146e67;outline-offset:2px}
+ .clinic-calm .cl-dialog :is(input,textarea)::placeholder {color:#73817f;opacity:1}
+ .clinic-calm .cl-dialog label {font-size:14px;line-height:1.5;gap:6px;margin-bottom:10px}
+ .clinic-calm .cl-dialog .cl-form-grid {gap:12px}
+ .clinic-calm .cl-dialog .cl-form-grid>label {margin-bottom:0;min-width:0}
+ .clinic-calm .cl-dialog .cl-form-grid {margin-bottom:14px}
+ .clinic-calm .cl-dialog :is(fieldset,.cl-card,.cl-med-strength,.cl-med-queue) {border-color:var(--cs-line);border-radius:8px}
+ .clinic-calm .cl-dialog legend {font-size:14px;color:var(--cs-ink)}
+ .clinic-calm .cl-dialog :is(.ce-identity,.ce-schedule,.ce-change-preview,.cl-med-formula) {background:#f0f5f2;color:var(--cs-ink)}
+ .clinic-calm .cl-dialog footer {bottom:-20px;margin-top:14px;padding:12px 0 0;border-top:1px solid var(--cs-line);background:#fff}
+ .clinic-calm .cl-dialog footer [data-save-next] {border-color:var(--cs-accent);color:var(--cs-accent-hover)}
+ /* Reduce nested boxes around search and templates, retaining every disclosure. */
+ .clinic-calm .cl-medication-dialog :is(.cl-drug-scope,.cl-drug-template) {border:0;border-radius:0;padding:0;margin:6px 0}
+ .clinic-calm .cl-medication-dialog .cl-drug-template {border-top:1px solid var(--cs-line);padding-top:6px}
+ .clinic-calm .cl-medication-dialog details.cl-card {padding:10px 12px;margin-bottom:16px;background:#f8faf8}
+ .clinic-calm .cl-medication-dialog summary {padding:6px 0;font-size:14px;font-weight:600}
+ .clinic-calm .cl-medication-dialog :is([data-ward-drug-status],[data-ward-drug-detail]) {font-size:13px;line-height:1.5;margin:6px 0;color:var(--cs-muted)}
+ .clinic-calm .cl-medication-dialog [data-ward-drug-detail]:empty {display:none}
+ .clinic-calm .cl-medication-dialog :is([data-med-add],[data-med-clear]) {margin:6px 6px 6px 0}
+ .clinic-calm .cl-medication-dialog [data-med-add] {border-color:var(--cs-accent);color:var(--cs-accent-hover)}
+ .clinic-calm .cl-medication-dialog label:has(>[name=plannedAt]),
+ .clinic-calm .cl-medication-dialog label:has(>[name=effectiveAt]) {border-top:1px solid var(--cs-line);padding-top:16px;margin-top:16px}
+ /* In-page fluid controls use cl-primary, in addition to the shared pt-primary. */
+ .clinic-calm #appView .cl-workspace[data-section=ward] .cl-primary {
+  background:var(--cs-accent)!important;border-color:var(--cs-accent)!important;color:#fff!important;
+ }
+ .clinic-calm #appView .cl-workspace[data-section=ward] .cl-primary:hover:not(:disabled) {background:var(--cs-accent-hover)!important}
+ .clinic-calm #appView .cl-workspace[data-section=ward] :is(.cl-identity,.cl-handoff-note,.wf-picker) {background:#f3f7f4;border-color:var(--cs-line)}
+ .clinic-calm #appView .cl-workspace[data-section=ward] :is(.cl-vital-grid>div,.cl-monitor-grid>div) {background:#f1f5f2}
+ .clinic-calm #appView .cl-workspace[data-section=ward] :is(.cl-vital-grid span,.cl-monitor-grid span,.wf-help,.wf-last) {color:var(--cs-muted)}
+ .clinic-calm #appView .cl-workspace[data-section=ward] .wf-fluid strong {color:var(--cs-accent-hover)}
+ .clinic-calm #appView .cl-workspace[data-section=ward] [data-cl-action=eff-round] {background:#fff;border-color:var(--cs-line);color:var(--cs-accent-hover)}
+ @media(max-width:600px) {
+  .clinic-calm .cl-dialog {padding:16px}
+  .clinic-calm .cl-dialog>header h2 {font-size:18px}
+  .clinic-calm .cl-dialog button {min-height:44px}
+  .clinic-calm .cl-dialog .cl-form-grid {grid-template-columns:minmax(0,1fr)}
+  .clinic-calm .cl-dialog footer {bottom:-16px}
+  .clinic-calm .cl-medication-dialog details.cl-card {padding:8px 10px}
+ }
+}
