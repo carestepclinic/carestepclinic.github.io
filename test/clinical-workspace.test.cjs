@@ -3,6 +3,19 @@ const C=require('../clinical-workspace.js'),starters=require('../clinical-protoc
 const row=(drug,patch={})=>({drug,dose:1,doseUnit:'mg',doseBasis:'kg',route:'PO',times:2,days:7,startDay:1,intervalDays:1,strength:10,strengthUnit:'mg',form:'tablet',...patch});
 const checks=Object.fromEntries(['allergy','medications','renal','hepatic','hydration','pregnancy'].map(k=>[k,'absent']));
 
+test('recurring integrated: bundled medicines preserve dose and persist individual daily rules',async t=>{
+ const {p,api,caseIds,errors}=await summaryFixture(t,390);await p.locator('.cl-room').first().click();await wardSettled(p);await (await show(p,'[data-cl-action=ward-medication]')).click();const d=p.locator('.cl-dialog');await d.locator('[data-med-mode=direct]').click();
+ for(const name of ['Synthetic A','Synthetic B']){await d.locator('[name=drug]').fill(name);await (await show(p,'.cl-dialog [name=doseBasis]')).selectOption('total');await d.locator('[name=dose]').fill('5');await d.locator('[name=strength]').fill('10');await d.locator('[name=route]').selectOption('IV');await d.locator('[data-med-add]').click();}
+ await d.locator('[name=plannedAt]').fill(C.wardDay()+'T00:00');await d.locator('[name=scheduleMode]').selectOption('clock');await d.locator('[name=clockTimes]').fill('10:00, 19:00');await d.locator('[name=clockRepeat]').selectOption('admission');await confirmRecord(d);await wardSave(p);const b=(await api('/cases/'+caseIds[0])).item.body;assert.equal(b.recurringOrders.length,2);assert.equal(b.tasks.length,8);assert.ok(b.tasks.every(t=>t.medication.amount===.5));assert.deepEqual(errors,[]);
+});
+
+for(const width of [390,1440])test('recurring integrated: timed treatment persists, refreshes and stops '+width,async t=>{
+ const {p,api,caseIds,errors}=await summaryFixture(t,width),id=caseIds[0];await p.locator('.cl-room').first().click();await wardSettled(p);const d=p.locator('.cl-dialog');
+ await (await show(p,'[data-cl-action=ward-order]')).click();await d.locator('[name=title]').fill('Synthetic recurring treatment');await d.locator('[name=plannedAt]').fill(C.wardDay()+'T00:00');await d.locator('[name=repeatCount]').fill('7');await d.locator('[name=intervalHours]').fill('8');await d.locator('[name=scheduleMode]').selectOption('clock');await d.locator('[name=clockTimes]').fill('10:00, 19:00');await d.locator('[name=clockRepeat]').selectOption('admission');await confirmRecord(d);await wardSave(p);
+ let r=await api('/cases/'+id);assert.equal(r.item.body.recurringOrders.length,1);assert.equal(r.item.body.tasks.length,4);assert.equal(r.item.body.recurringOrders[0].clocks.join(','),'10:00,19:00');
+ await (await show(p,'[data-cl-action=refresh]')).click();await wardSettled(p);await (await show(p,'[data-cl-action=ward-recurring-stop]')).click();await d.locator('[name=reason]').fill('Synthetic stopped');await confirmRecord(d);await wardSave(p);r=await api('/cases/'+id);assert.ok(r.item.body.recurringOrders[0].stoppedAt);assert.equal(r.item.body.tasks.length,4);assert.deepEqual(errors,[]);
+});
+
 for(const width of [390,1440])test('protocol browser: grouped filters, bounded cards, detail and retained browsing '+width,async t=>{
  const {p,f,requests,errors}=await fixture(t,width,true,false);
  const docs=Array.from({length:55},(_,i)=>({id:String(i).padStart(64,'0'),title:(i%2?'고양이':'개')+' 각막궤양 '+String(i).padStart(2,'0')+': 중증도 분류 및 원인 재평가, 치료 반응과 재진 기준을 포함한 합성 검증 진료 프로토콜',species:i%2?'cat':'dog',disease:'각막궤양 '+String(i).padStart(2,'0')}));
