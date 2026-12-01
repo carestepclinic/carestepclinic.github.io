@@ -90,13 +90,6 @@
    for(let i=0;i<figures.length;i+=2)addRow(figures.slice(i,i+2));
   }
 
-  for(const row of [...root.querySelectorAll('.management-table tbody tr')]){
-   const cells=[...row.querySelectorAll('[data-management-summary]')],pieces=cells.map(cell=>{
-    const chars=Array.from(cell.textContent),out=[];while(chars.length)out.push(chars.splice(0,200).join(''));return out.length?out:[''];
-   }),count=Math.max(...pieces.map(x=>x.length));
-   if(count<2)continue;
-   for(let i=0;i<count;i++){const clone=row.cloneNode(true);[...clone.querySelectorAll('[data-management-summary]')].forEach((cell,j)=>{cell.textContent=pieces[j][i]||'';cell.removeAttribute('data-management-summary');});if(i){clone.classList.add('management-summary-continuation');const title=clone.querySelector('td strong');if(title)title.append(' · 계속');}row.before(clone);}row.remove();
-  }
   root.querySelectorAll('table').forEach((table,i)=>{table.dataset.printTable=String(i);table.querySelectorAll('tbody tr').forEach((row,j)=>{row.dataset.printRow=i+'-'+j;if(balanceStarts.has(row.dataset.printRow))row.classList.add('report-balance-start');});});
   for(const part of root.querySelectorAll('.report-part:not(.report-cover-page):not(.report-contents-page)')){
    const bodies=[...part.querySelectorAll('p:not(.plan-topic)')];bodies.forEach((body,i)=>body.dataset.flowBody=part.dataset.reportPart+'-body-'+i);
@@ -113,6 +106,66 @@
   if(!headings.length)root.querySelector('.report-toc')?.remove();
   return root;
  }
+ // Measure the real font/column widths, independently of preview zoom.
+ // Only rows taller than the available page area need text segmentation.
+ function prepareManagementRows(root,css){
+  const tables=[...root.querySelectorAll('.management-table')];if(!tables.length)return;
+  const host=document.createElement('div'),shadow=host.attachShadow({mode:'closed'}),style=document.createElement('style');
+  host.setAttribute('aria-hidden','true');
+  host.style.cssText='position:fixed;left:-100000px;top:0;visibility:hidden;pointer-events:none';
+  const box=settings.contentBox||{widthMm:180,heightMm:263};
+  style.textContent=css+'\n*{box-sizing:border-box}.report-part{width:'+box.widthMm+'mm;margin:0}';
+  shadow.append(style);document.body.append(host);
+  try{
+   const ruler=document.createElement('div');ruler.style.height=box.heightMm+'mm';shadow.append(ruler);
+   const pageHeight=ruler.getBoundingClientRect().height;ruler.remove();
+   for(const table of tables){
+    const part=document.createElement('section');part.className='report-part';shadow.append(part);
+    const section=table.closest('.report-part'),range=document.createRange();
+    range.selectNodeContents(section);range.setEndBefore(table);part.append(range.cloneContents());
+    const measure=table.cloneNode(false);for(const child of table.children)if(child.matches('thead,colgroup'))measure.append(child.cloneNode(true));
+    const body=document.createElement('tbody');measure.append(body);part.append(measure);
+    const leadHeight=measure.getBoundingClientRect().top-host.getBoundingClientRect().top;
+    const limit=pageHeight-leadHeight-(measure.querySelector('thead')?.getBoundingClientRect().height||0)-8;
+    for(const row of [...table.querySelectorAll('tbody tr')]){
+     const probe=row.cloneNode(true);body.replaceChildren(probe);
+     if(probe.getBoundingClientRect().height<=limit)continue;
+     const cells=[...probe.querySelectorAll('[data-management-summary]')],originals=cells.map(cell=>cell.textContent);
+     cells.forEach(cell=>cell.textContent='');
+     const pieces=originals.map((text,index)=>{
+      const cell=cells[index],chunks=[];
+      const fits=value=>{cell.textContent=value;return probe.getBoundingClientRect().height<=limit;};
+      while(text){
+       if(fits(text)){chunks.push(text);break;}
+       // Find the largest fitting prefix without splitting a Unicode character.
+       const chars=Array.from(text);let low=0,high=chars.length;
+       while(low<high){const mid=Math.ceil((low+high)/2);if(fits(chars.slice(0,mid).join('')))low=mid;else high=mid-1;}
+       if(!low)throw Error('관리 요약의 한 줄을 배치하지 못했습니다. 출력 문구를 확인해 주세요.');
+       const max=chars.slice(0,low).join('').length;
+       // Balance the last two fragments instead of orphaning a short tail.
+       const target=text.length-max<max*.35?Math.floor(text.length/2):max;
+       const sentences=[...new Intl.Segmenter('ko',{granularity:'sentence'}).segment(text)].map(s=>s.index+s.segment.length).filter(end=>end<=max);
+       const words=[...text.matchAll(/\s+/g)].map(m=>m.index+m[0].length).filter(end=>end<=max);
+       const candidates=sentences.length?sentences:words;
+       const end=candidates.length?candidates.reduce((a,b)=>Math.abs(b-target)<Math.abs(a-target)?b:a):max;
+       chunks.push(text.slice(0,end));text=text.slice(end);
+      }
+      cell.textContent='';return chunks.length?chunks:[''];
+     });
+     const count=Math.max(...pieces.map(x=>x.length));
+     for(let i=0;i<count;i++){
+      const clone=row.cloneNode(true);
+      [...clone.querySelectorAll('[data-management-summary]')].forEach((cell,j)=>{cell.textContent=pieces[j][i]||'';});
+      if(i){clone.classList.add('management-summary-continuation');clone.querySelector('td strong')?.append(' · 계속');}
+      row.before(clone);
+     }
+     row.remove();
+    }
+    table.querySelectorAll('tbody tr').forEach((row,j)=>row.dataset.printRow=table.dataset.printTable+'-'+j);
+    part.remove();
+   }
+  }finally{host.remove();}
+ }
  async function assets(root){
   if(!window.PagedModule?.Previewer)throw Error('페이지 구성 파일을 불러오지 못했습니다. 보고서를 다시 열어주세요.');
   await Promise.all([400,600,700].map(weight=>document.fonts.load(weight+' 11pt CarestepReport')));await document.fonts.ready;
@@ -128,7 +181,7 @@
   try{
    let flow,rendered,expected;const balanceStarts=new Set(),headingStarts=new Set();
    for(let pass=0;pass<3;pass++){
-   const root=source(balanceStarts,headingStarts),css=await assets(root);clean();// Measure complete containers so incremental layout cannot skip later rows.
+   const root=source(balanceStarts,headingStarts),css=await assets(root);prepareManagementRows(root,css);clean();// Measure complete containers so incremental layout cannot skip later rows.
    engine=new window.PagedModule.Previewer({maxChars:Number.MAX_SAFE_INTEGER});
    expected=new Map();root.querySelectorAll('h1,h2,h3,h4,p,li,th,td,dt,dd,figcaption,.patient-block>strong,.report-meta>span').forEach((node,i)=>{if(node.closest('.report-toc')||node.querySelector('[data-management-page]'))return;node.dataset.printCheck=String(i);expected.set(String(i),node.textContent.replace(/\s+/g,''));});
    // Restore a continuation table's header before measuring the next overflow.
