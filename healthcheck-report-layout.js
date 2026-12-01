@@ -49,7 +49,7 @@
  const missing=document.querySelector('[data-report-missing]');if(missing&&settings.missing?.length)missing.textContent='출력 전 정보 확인: '+settings.missing.join(' · ');
  const reviewToggle=document.querySelector('.report-review-options>summary');
  for(const cell of template.content.querySelectorAll('[data-management-summary]')){
-  const label=document.createElement('label'),input=document.createElement('textarea');label.textContent=cell.dataset.summaryLabel;input.value=cell.textContent;input.maxLength=120;input.dataset.summaryEdit=cell.dataset.managementSummary;input.rows=2;label.append(input);summaryBox?.append(label);summaryEdits.set(cell.dataset.managementSummary,input);
+  const label=document.createElement('label'),input=document.createElement('textarea');label.textContent=cell.dataset.summaryLabel;input.value=cell.textContent;input.maxLength=8000;input.dataset.summaryEdit=cell.dataset.managementSummary;input.rows=2;label.append(input);summaryBox?.append(label);summaryEdits.set(cell.dataset.managementSummary,input);
   const original=document.createElement('details'),title=document.createElement('summary'),text=document.createElement('pre');title.textContent='원문 확인';text.textContent=cell.dataset.summaryOriginal;original.append(title,text);summaryBox?.append(original);
   input.addEventListener('input',()=>{summaryEditing=true;document.body.dataset.reportReady='false';printButton.disabled=true;setStatus('요약 문구를 편집하고 있습니다. 입력을 마치고 다른 곳을 누르면 반영됩니다.');});input.addEventListener('blur',()=>{if(summaryEditing){summaryEditing=false;schedule();}});const reset=document.createElement('button');reset.type='button';reset.textContent='원래 요약 복원';reset.dataset.summaryReset=cell.dataset.managementSummary;summaryBox?.append(reset);reset.addEventListener('click',()=>{input.value=cell.textContent;summaryEditing=false;schedule();});
  }
@@ -88,6 +88,14 @@
     const i=figures.findIndex(x=>x.dataset.photoId===featured);if(i>=0)addRow(figures.splice(i,1),true);
    }
    for(let i=0;i<figures.length;i+=2)addRow(figures.slice(i,i+2));
+  }
+
+  for(const row of [...root.querySelectorAll('.management-table tbody tr')]){
+   const cells=[...row.querySelectorAll('[data-management-summary]')],pieces=cells.map(cell=>{
+    const chars=Array.from(cell.textContent),out=[];while(chars.length)out.push(chars.splice(0,200).join(''));return out.length?out:[''];
+   }),count=Math.max(...pieces.map(x=>x.length));
+   if(count<2)continue;
+   for(let i=0;i<count;i++){const clone=row.cloneNode(true);[...clone.querySelectorAll('[data-management-summary]')].forEach((cell,j)=>{cell.textContent=pieces[j][i]||'';cell.removeAttribute('data-management-summary');});if(i){clone.classList.add('management-summary-continuation');const title=clone.querySelector('td strong');if(title)title.append(' · 계속');}row.before(clone);}row.remove();
   }
   root.querySelectorAll('table').forEach((table,i)=>{table.dataset.printTable=String(i);table.querySelectorAll('tbody tr').forEach((row,j)=>{row.dataset.printRow=i+'-'+j;if(balanceStarts.has(row.dataset.printRow))row.classList.add('report-balance-start');});});
   for(const part of root.querySelectorAll('.report-part:not(.report-cover-page):not(.report-contents-page)')){
