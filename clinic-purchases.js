@@ -63,7 +63,12 @@
    el('copy')?.addEventListener('click',()=>copyItems([...selected]));
    syncGroupActions();bindBulk();
   }
-  async function copyItems(ids){const picked=new Set(ids);const text=shown.filter(x=>picked.has(x.id)).map(x=>`[${data.vendors.find(v=>v.id===x.vendorId)?.name||'거래처 미지정'}] ${x.name}${x.spec?' · '+x.spec:''} · ${x.quantity} ${x.unit}${x.urgent?' · 긴급':''}`).join('\n');try{await navigator.clipboard.writeText(text);if(alive())notice('주문 목록 복사 완료',false,true);}catch{if(alive())show('주문 목록 복사',`<label>아래 내용을 복사하세요<textarea rows="10" readonly>${esc(text)}</textarea></label>`);}}
+  async function copyItems(ids){
+   const picked=new Set(ids),groups=new Map();
+   for(const x of shown.filter(x=>picked.has(x.id))){const key=x.vendorId||'';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(`${x.name}${x.spec?' · '+x.spec:''} · ${x.quantity} ${x.unit}${x.urgent?' · 긴급':''}`);}
+   const text=[...groups].map(([id,lines])=>`[${data.vendors.find(v=>v.id===id)?.name||'거래처 미지정'}]\n${lines.join('\n')}`).join('\n\n');
+   try{await navigator.clipboard.writeText(text);if(alive())notice('주문 목록 복사 완료',false,true);}catch{if(alive())show('주문 목록 복사',`<label>아래 내용을 복사하세요<textarea rows="10" readonly>${esc(text)}</textarea></label>`);}
+  }
   function bindBulk(){
    el('order')?.addEventListener('click',()=>orderItems([...selected]));el('receive')?.addEventListener('click',()=>confirmAction('입고 완료로 표시','선택한 항목의 남은 수량 전체를 입고 완료로 처리합니다.','item.receive',[...selected]));
   }
