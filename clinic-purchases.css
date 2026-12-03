@@ -85,3 +85,8 @@
 [data-list]:has(>.purchase-claim-card){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px}
 
 .purchase-recent .purchase-recent-vendor{display:block;font-size:13px;font-weight:400;color:var(--purchase-muted);white-space:normal;overflow-wrap:anywhere;margin-top:2px}
+
+.cs-purchases .purchase-add-result{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px;margin:12px 0;background:var(--purchase-tint);border:1px solid var(--purchase-line);border-radius:10px}
+.cs-purchases .purchase-add-result[hidden]{display:none}
+.cs-purchases .purchase-add-result>span{flex:1 1 220px;overflow-wrap:anywhere}
+.cs-purchases .purchase-row:focus{outline:2px solid var(--purchase-accent);outline-offset:2px}
