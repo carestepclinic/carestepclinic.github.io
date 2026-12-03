@@ -7,3 +7,7 @@
 .cs-connections .cx-handoff-form{display:grid;gap:14px;margin-top:14px}.cx-handoff-form>label{display:grid;gap:7px}.cx-handoff-form select,.cx-handoff-form textarea{width:100%;box-sizing:border-box;min-width:0;font:inherit}.cx-handoff-form pre,.cs-connections .cx-care-card pre{font:inherit;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0}.cx-handoff-form .cx-care-card{display:block}.cx-handoff-form .cx-care-card span{display:flex;align-items:flex-start;gap:8px;font-weight:600}.cx-handoff-form small{display:block;margin:6px 0;color:#526b73}.cx-handoff-form input[type=checkbox]{flex-shrink:0;accent-color:#18766f}.cx-handoff-form .cx-check{display:flex;align-items:flex-start}.cx-handoff-form button{justify-self:start}
 .cs-connections .cx-handoff-form input[type=checkbox]{width:20px;min-height:20px;padding:0;flex:none;margin-top:3px}.cx-handoff-form>*{min-width:0}.cx-handoff-form .cx-care-card{overflow-wrap:anywhere}
 .cs-connections section.cx-care-card{padding:14px}
+
+.cx-source-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.cx-source-compare>div{min-width:0}.cx-source-addendum{padding:12px;border:1px solid #b5d6d1;border-radius:10px;background:#f1f8f6}.cx-source-addendum pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}.cx-source-addendum h4{margin:0 0 8px}@media(max-width:600px){.cx-source-compare{grid-template-columns:1fr}}
+
+[data-care-transition="source-review"][data-changed="true"]{color:#814b05;border-color:#c28a3a;background:#fff8eb}
