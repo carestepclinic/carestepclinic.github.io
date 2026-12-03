@@ -37,6 +37,23 @@ async function setup(t,width=1280){
  });return p;
 }
 const ready=p=>p.waitForFunction(()=>!document.querySelector('#root').hasAttribute('aria-busy'));
+test('six linked stages share initial reads but opening always reloads the source and case',async t=>{
+ const p=await setup(t);const counts=await p.evaluate(async()=>{
+  const stages=[0,1,3,7,14,21];T.visit.body.careLinks.revisits=stages.map(stageDay=>({caseKey:'task',stageDay}));
+  T.task.internalTasks=stages.map(stageDay=>({...T.task.internalTasks[0],stageDay}));T.reads=[];
+  await openTasks();return {source:T.reads.filter(x=>x==='/practice/clinical/cases/v').length,task:T.reads.filter(x=>x==='/followup/cases/task').length,members:T.reads.filter(x=>x==='/members').length};
+ });assert.deepEqual(counts,{source:1,task:1,members:1});assert.equal(await p.getByRole('button',{name:'원래 업무 열기'}).count(),6);
+ await p.evaluate(()=>{T.task.revision=12;T.task.internalTasks[0].status='completed';T.reads=[];});await p.getByRole('button',{name:'원래 업무 열기'}).first().click();
+ assert.deepEqual(await p.evaluate(()=>({source:T.reads.filter(x=>x==='/practice/clinical/cases/v').length,task:T.reads.filter(x=>x==='/followup/cases/task').length,revision:T.opened[0].caseRevision,status:T.opened[0].status,writes:T.writes.length})),{source:1,task:1,revision:12,status:'completed',writes:0});
+});
+test('initial task snapshots are discarded when the dialog is reopened',async t=>{
+ const p=await setup(t);await p.evaluate(()=>openTasks());await p.evaluate(()=>{T.task.internalTasks[0].title='변경된 업무';T.reads=[];return openTasks();});
+ await p.getByRole('heading',{name:'변경된 업무'}).waitFor();assert.equal(await p.evaluate(()=>T.reads.filter(x=>x==='/followup/cases/task').length),1);
+});
+test('one failed case does not hide another linked case',async t=>{
+ const p=await setup(t);await p.evaluate(()=>{T.visit.body.careLinks.revisits.push({caseKey:'missing',stageDay:3});return openTasks();});
+ assert.equal(await p.getByRole('button',{name:'원래 업무 열기'}).count(),1);assert.equal(await p.getByRole('button',{name:'업무 다시 확인'}).count(),1);assert.equal(await p.evaluate(()=>T.writes.length),0);
+});
 for(const width of [390,1280]){
  test('original task status, assignee and date are visible; open causes no completion '+width,async t=>{
   const p=await setup(t,width);await p.evaluate(()=>openTasks());await p.getByText('담당자: 가상 담당자').waitFor();assert.equal(await p.getByRole('button',{name:'원래 업무 열기',exact:true}).count(),1);assert.match(await p.locator('dialog').innerText(),/2099/);assert.ok(await p.locator('dialog').evaluate(x=>x.scrollWidth<=x.clientWidth+1));

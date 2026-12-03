@@ -341,7 +341,21 @@ function mount(root,a){
  async function newRecord(date=today()){doc={status:'active',body:{record:{date}},revision:0};dirty=false;edit();void loadRecordPreferences();root.querySelector('[data-patient-q]')?.focus();}
  async function save(destination='edit'){
   if(!editable()||doc.status==='deleted')return;const f=root.querySelector('[data-record]');if(!f.reportValidity())return;
-  const isNew=!doc.id,origin=doc.connectionContext;doc=(await post(base+(doc.id?'/'+doc.id:''),{record:normalizeRecord(read()),revision:doc.revision})).document;if(isNew)await g.ClinicConnections?.created('ledger',doc.id,doc.body.record.patientId,origin);dirty=false;listDirty=true;if(isNew||pendingSaved===doc.id)pendingSaved=doc.id;
+  const isNew=!doc.id,origin=doc.connectionContext,local=normalizeRecord(read());
+  // Keep one frozen creation request on this draft until its outcome is known.
+  if(isNew&&!doc.pendingCreate)doc.pendingCreate={payload:{record:local,revision:0,requestKey:'ledger-'+Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('')}};
+  const pending=doc.pendingCreate,payload=isNew?pending.payload:{record:local,revision:doc.revision};let result;
+  try{result=await post(base+(doc.id?'/'+doc.id:''),payload);}
+  catch(e){
+   if(isNew&&![400,401,403,404,422].includes(e.status))pending.uncertain=true;
+   else if(isNew&&!pending.uncertain)delete doc.pendingCreate;
+   throw e;
+  }
+  const changedAfterAttempt=isNew&&recordSignature(local)!==recordSignature(pending.payload.record),changedOnServer=isNew&&result.document.revision!==1;
+  doc=result.document;listDirty=true;if(isNew||pendingSaved===doc.id)pendingSaved=doc.id;
+  if(isNew)await g.ClinicConnections?.created('ledger',doc.id,doc.body.record.patientId,origin);
+  dirty=changedAfterAttempt||changedOnServer;
+  if(dirty){doc.body.record=local;if(changedOnServer)doc.revision=1;edit();message(changedOnServer?'기존 저장은 확인됐지만 다른 곳에서 기록이 변경되었습니다. 입력은 유지했습니다. 목록에서 최신 기록을 확인해주세요.':'이전 저장을 확인했습니다. 이후 수정한 입력은 유지했습니다. 저장을 한 번 더 눌러 반영해주세요.',true);return;}
   edit();
   try{if(destination==='list')await returnList();else if(destination==='new')await newRecord(currentRecord().date);}
   catch(e){message('저장은 완료되었습니다. '+(destination==='new'?'새 기록을 준비하지 못했습니다. 목록에서 새 수술 기록을 눌러주세요.':'목록을 불러오지 못했습니다. 목록으로 버튼을 다시 눌러주세요.')+' '+e.message,true);return;}

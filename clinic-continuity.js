@@ -49,12 +49,19 @@
    const c=await C().fresh(ref,s.request);if((ref.patientId||ref.patient?.id)&&c.patient.id!==(ref.patientId||ref.patient.id))throw Error('환자 연결이 변경되었습니다.');
    const links=revisitLinks(c);if(!links.length){out.textContent='이 기록에 연결된 재검 업무가 없습니다.';return true;}
    body.innerHTML='<p>'+esc(c.patient.name)+' · 재진 기록을 작성해도 업무 상태는 자동 변경되지 않습니다.</p>';
-   let roster=[],rosterError=false;try{roster=(await s.request('/members')).members||[];}catch(e){if(!s.valid())throw e;rosterError=true;}
+   // This snapshot belongs only to this dialog. Opening a task bypasses it.
+   const cases=new Map(),keys=[...new Set(links.map(x=>x.caseKey))];let at=0,roster=[],rosterError=false;
+   await Promise.all([
+    (async()=>{try{roster=(await s.request('/members')).members||[];}catch(e){if(!s.valid())throw e;rosterError=true;}})(),
+    ...Array.from({length:Math.min(3,keys.length)},async()=>{for(;;){const i=at++;if(i>=keys.length)return;const key=keys[i];try{cases.set(key,{row:(await s.request('/followup/cases/'+encodeURIComponent(key))).case});}catch(error){if(!s.valid())throw error;cases.set(key,{error});}}})
+   ]);
+   if(!s.valid())return false;
    for(const link of links){
     const box=document.createElement('section');box.className='cx-care-card';body.append(box);
-    const fetchTask=async()=>{
-     const latest=await C().fresh(ref,s.request);if(latest.patient.id!==c.patient.id||!revisitLinks(latest).some(x=>taskMatch(x,link)))throw Error('재검 업무 연결이 변경되었습니다. 다시 확인해주세요.');
-     const row=(await s.request('/followup/cases/'+encodeURIComponent(link.caseKey))).case;
+    const fetchTask=async(fresh=false)=>{
+     if(fresh){const latest=await C().fresh(ref,s.request);if(latest.patient.id!==c.patient.id||!revisitLinks(latest).some(x=>taskMatch(x,link)))throw Error('재검 업무 연결이 변경되었습니다. 다시 확인해주세요.');}
+     const snapshot=cases.get(link.caseKey);if(!fresh&&snapshot.error)throw snapshot.error;
+     const row=fresh?(await s.request('/followup/cases/'+encodeURIComponent(link.caseKey))).case:snapshot.row;
      if(!row||row.patientId!==c.patient.id||row.caseKey!==link.caseKey)throw Error('재검 업무의 환자 연결을 확인해주세요.');
      const task=[...(row.internalTasks||[]),...(row.disabledInternalTasks||[])].find(x=>x.stageDay===link.stageDay);if(!task)throw Error('연결된 업무가 삭제되었거나 변경되었습니다.');return {row,task};
     };
@@ -65,7 +72,7 @@
      box.innerHTML='<h3>'+esc(t.title||'재검 업무')+'</h3><p>'+esc(when)+' · '+esc(status)+'</p><p>담당자: '+esc(person?.displayName||person?.email||(t.assigneeUserId?'기존 담당자 · '+(rosterError?'목록 조회 실패':'확인 필요'):'미배정'))+'</p>';
      if(t.note){const note=document.createElement('p');note.textContent=t.note;box.append(note);}
      if(t.enabled!==false&&g.ClinicFollowupTasks?.open)button(box,'원래 업무 열기',async()=>{
-      const fresh=await fetchTask();if(fresh.task.enabled===false)throw Error('사용 중지된 업무입니다. 다시 확인해주세요.');
+      const fresh=await fetchTask(true);if(fresh.task.enabled===false)throw Error('사용 중지된 업무입니다. 다시 확인해주세요.');
       if(!s.a.can('followup.manage'))throw Error('업무 관리 권한이 필요합니다.');
       // The existing task dialog owns explicit completion and revision conflict checks.
       await g.ClinicFollowupTasks.open(taskItem(c,fresh.row,fresh.task));C().close();
