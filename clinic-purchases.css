@@ -83,3 +83,5 @@
 .cs-purchases .purchase-claim-filters{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .cs-purchases .purchase-claim-filters>p{flex-basis:100%;margin:0 0 12px}
 [data-list]:has(>.purchase-claim-card){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px}
+
+.purchase-recent .purchase-recent-vendor{display:block;font-size:13px;font-weight:400;color:var(--purchase-muted);white-space:normal;overflow-wrap:anywhere;margin-top:2px}
