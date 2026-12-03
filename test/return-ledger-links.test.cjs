@@ -77,3 +77,29 @@ test('real task identity and KST due date are retained',()=>{
  const item=X.taskItem({patient:{id:'p',name:'가상'}},{caseKey:'k',revision:1},{id:'original-task',stageDay:0,dueAt:'2099-01-01T16:00:00.000Z'});assert.equal(item.id,'original-task');assert.equal(item.dueDate,'2099-01-02');
 });
 
+
+for(const width of [390,1280])test('apply requires a selected actual change and toggling never dirties the record '+width,async t=>{
+ const p=await setup(t,width);await p.evaluate(()=>compare());const apply=p.locator('[data-ledger=apply-source]'),pick=p.locator('[data-source-field=procedure]');
+ assert.equal(await apply.isDisabled(),true);assert.equal(await p.evaluate(()=>view.connectionContext().dirty),false);
+ await pick.check();assert.equal(await apply.isEnabled(),true);assert.equal(await p.evaluate(()=>view.connectionContext().dirty),false);
+ await pick.uncheck();assert.equal(await apply.isDisabled(),true);
+ await p.evaluate(()=>document.querySelector('[data-ledger=apply-source]').onclick());await ready(p);
+ assert.equal(await p.evaluate(()=>view.connectionContext().dirty),false);assert.equal(await p.evaluate(()=>T.writes.length),0);
+ await pick.check();await apply.click();await ready(p);assert.equal(await p.locator('[name=procedure]').inputValue(),'원본 수술');assert.equal(await p.locator('[name=notes]').inputValue(),'직접 메모');assert.equal(await p.evaluate(()=>view.connectionContext().dirty),true);
+});
+test('identical source shows no changes and cannot mark a saved ledger dirty',async t=>{
+ const p=await setup(t);await p.evaluate(()=>{const r=T.entries.find(x=>x.id==='entry').body.record;T.source.body.anesthesiaSheet={date:r.date,operation:r.procedure,diagnosis:r.diagnosis,surgeon:r.surgeon,assistant1:r.assistant1,anesthetist:r.anesthetist};return compare();});
+ await p.getByText('변경할 내용 없음 · 현재 입력과 같습니다.').waitFor();assert.equal(await p.locator('[data-ledger=apply-source]').isDisabled(),true);
+ await p.evaluate(()=>document.querySelector('[data-ledger=apply-source]').onclick());await ready(p);
+ assert.equal(await p.evaluate(()=>view.connectionContext().dirty),false);assert.equal(await p.evaluate(()=>T.writes.length),0);assert.equal(await p.locator('[name=procedure]').inputValue(),'직접 수정 수술');
+});
+test('no-op comparison preserves existing unsaved edits and their dirty state',async t=>{
+ const p=await setup(t);await p.evaluate(()=>view.fromConnection({patient:T.patient},'entry'));await p.locator('[name=notes]').fill('  저장 전 메모\n원문 보존  ');await p.evaluate(()=>compare());
+ assert.equal(await p.locator('[data-ledger=apply-source]').isDisabled(),true);await p.evaluate(()=>document.querySelector('[data-ledger=apply-source]').onclick());await ready(p);
+ assert.equal(await p.locator('[name=notes]').inputValue(),'  저장 전 메모\n원문 보존  ');assert.equal(await p.evaluate(()=>view.connectionContext().dirty),true);assert.equal(await p.evaluate(()=>T.writes.length),0);
+});
+test('typing the selected source value disables redundant apply without clearing the draft',async t=>{
+ const p=await setup(t);await p.evaluate(()=>compare());await p.locator('[data-source-field=procedure]').check();await p.locator('[name=procedure]').fill('원본 수술');assert.equal(await p.locator('[data-ledger=apply-source]').isDisabled(),true);
+ await p.evaluate(()=>document.querySelector('[data-ledger=apply-source]').onclick());await ready(p);assert.equal(await p.locator('[name=procedure]').inputValue(),'원본 수술');assert.equal(await p.locator('[name=diagnosis]').inputValue(),'직접 수정 진단');assert.equal(await p.evaluate(()=>view.connectionContext().dirty),true);
+});
+

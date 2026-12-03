@@ -320,7 +320,7 @@ function mount(root,a){
    (doc.body.variants?'<details class="sl-original"><summary>가져온 원본·선택 이력</summary><p>'+esc(doc.body.sourceFile)+' · '+(doc.body.selected!==undefined?'원본 '+(doc.body.selected+1)+' 선택 · '+esc(doc.body.resolvedAt?.slice(0,10)):'원본 보존')+'</p>'+compareTable(doc.body.variants)+'</details>':''));
   const form=root.querySelector('[data-record]');form.onsubmit=e=>{e.preventDefault();void run(()=>save());};
   const invalidateBooking=()=>{if(sourceContext&&form.elements.date.value!==sourceContext.date)clearSource('수술일이 변경되었습니다. 불러올 자료를 다시 조회해주세요.');};
-  form.oninput=e=>{dirty=true;invalidateBooking();if(e.target.matches('textarea'))grow(e.target);if(e.target.matches('[name]')&&e.target.closest('[data-choice-field]')){e.target.closest('[data-choice-field]').dataset.custom='1';syncChoice(e.target.name);if(e.target.name==='species')updateBreedSpecies();}message('저장하지 않은 변경사항이 있습니다.');};
+  form.oninput=e=>{dirty=true;invalidateBooking();updateSourceApply();if(e.target.matches('textarea'))grow(e.target);if(e.target.matches('[name]')&&e.target.closest('[data-choice-field]')){e.target.closest('[data-choice-field]').dataset.custom='1';syncChoice(e.target.name);if(e.target.name==='species')updateBreedSpecies();}message('저장하지 않은 변경사항이 있습니다.');};
   form.elements.date.onchange=invalidateBooking;
   root.querySelectorAll('[data-record] textarea').forEach(grow);
   bindPresets(form);bindChoices();bindBreedSearch();void loadStaffChoices();
@@ -417,6 +417,18 @@ function mount(root,a){
   if(sourceIsCurrent(sourceContext))return true;
   clearSource('조회 조건이 변경되었습니다. 자료를 다시 조회해주세요.');return false;
  }
+ function sourceSelection(){
+  if(!sourceDraft)return null;
+  const current=read(),candidate=sourceDraft.candidate,selected=[...root.querySelectorAll('[data-source-field]:checked')].map(x=>x.dataset.sourceField);
+  const next=applySource(current,candidate.record,selected,candidate.explicitKeys);
+  return {next,changed:recordSignature(next)!==recordSignature(current)};
+ }
+ function updateSourceApply(){
+  const button=root.querySelector('[data-ledger="apply-source"]');if(!button)return;
+  const changed=!!sourceIsCurrent(sourceContext)&&!!sourceSelection()?.changed;
+  button.disabled=!changed;
+  if(button.dataset.wasDisabled!==undefined)button.dataset.wasDisabled=changed?'0':'1';
+ }
  function showSourcePreview(candidate){
   if(!checkSource())return;
   const current=read(),plan=sourcePlan(current,candidate.record,candidate.explicitKeys);sourceDraft={candidate,before:recordSignature(current),plan};const container=root.querySelector('[data-source-preview]');
@@ -424,7 +436,7 @@ function mount(root,a){
    (plan.switching?'<p class="sl-warning">환자가 변경됩니다. 이전 환자의 진단·수술·마취·약물·비고와 기본정보를 비운 뒤 선택한 정보를 반영합니다.</p>':'<p>기존 입력은 유지합니다. 바꿀 항목만 선택해주세요.</p>')+
    (candidate.notice?'<p class="sl-help">'+esc(candidate.notice)+'</p>':'')+'<div class="sl-source-changes">'+plan.changes.map(change=>'<label class="sl-source-change"><span><input type="checkbox" data-source-field="'+change.key+'"'+(change.checked?' checked':'')+(change.required||plan.switching&&!change.explicit?' disabled':'')+'>'+labelFor(change.key)+'</span><small>현재: '+esc(change.key==='patientId'?(change.previous?'연결됨':'연결 안 됨'):(change.previous||'비어 있음'))+'</small><span>불러오기: '+esc(change.key==='patientId'?'선택한 환자 연결':change.value)+'</span></label>').join('')+'</div>'+
    (plan.cleared.length?'<p class="sl-help">비워지는 항목: '+plan.cleared.map(labelFor).join(', ')+'</p>':'')+
-   (!plan.changes.length?'<p>현재 입력과 같습니다.</p>':'')+'<div class="sl-toolbar"><div>'+btn('cancel-source','취소')+btn('apply-source',plan.switching?'환자 변경 후 적용':'선택한 내용 적용','primary')+'</div></div></section>';bind(container);container.scrollIntoView({block:'nearest'});
+   (!plan.changes.length?'<p>변경할 내용 없음 · 현재 입력과 같습니다.</p>':'')+'<div class="sl-toolbar"><div>'+btn('cancel-source','취소')+btn('apply-source',plan.switching?'환자 변경 후 적용':'선택한 내용 적용','primary')+'</div></div></section>';bind(container);container.querySelectorAll('[data-source-field]').forEach(input=>input.onchange=updateSourceApply);updateSourceApply();container.scrollIntoView({block:'nearest'});
  }
 
  async function compareLinkedAnesthesia(source){
@@ -530,6 +542,7 @@ function mount(root,a){
    case 'apply-source':{
     if(!sourceDraft||!editable()||!checkSource())break;const current=read(),candidate=sourceDraft.candidate;
     if(recordSignature(current)!==sourceDraft.before){showSourcePreview(candidate);message('입력 내용이 변경되었습니다. 적용할 항목을 다시 확인해주세요.');break;}
+    if(!sourceSelection()?.changed){updateSourceApply();break;}
     if(candidate.compareSource){
      const source=candidate.compareSource,latest=(await request('/practice/clinical/cases/'+encodeURIComponent(source.id))).item;
      if(!sourceDraft||sourceDraft.candidate!==candidate||!checkSource())break;
@@ -537,7 +550,7 @@ function mount(root,a){
      if(latest.revision!==source.revision){await compareLinkedAnesthesia(source);message('마취기록이 변경되었습니다. 최신 내용으로 다시 비교해주세요.');break;}
      if(recordSignature(read())!==sourceDraft.before){showSourcePreview(candidate);message('입력 내용이 변경되었습니다. 다시 비교해주세요.');break;}
     }
-    const selected=[...root.querySelectorAll('[data-source-field]:checked')].map(x=>x.dataset.sourceField);doc.body.record=applySource(current,candidate.record,selected,candidate.explicitKeys);dirty=true;edit();message('선택한 내용을 반영했습니다. 확인 후 저장해주세요.');break;
+    const selection=sourceSelection();if(!selection?.changed){updateSourceApply();break;}doc.body.record=selection.next;dirty=true;edit();message('선택한 내용을 반영했습니다. 확인 후 저장해주세요.');break;
    }
   }});
  }
