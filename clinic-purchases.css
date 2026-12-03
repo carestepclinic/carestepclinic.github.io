@@ -97,3 +97,7 @@
 .cs-purchase-dialog .purchase-receive-items span{display:block;color:var(--purchase-muted);font-size:13px}
 .cs-purchase-dialog .purchase-receive-amount{flex-shrink:0;text-align:right}
 @media(max-width:480px){.cs-purchase-dialog .purchase-receive-items li{flex-wrap:wrap}.cs-purchase-dialog .purchase-receive-amount{flex:1 1 100%;text-align:left}}
+
+.cs-purchase-dialog .purchase-receive-items li.purchase-receive-changed{border-color:var(--purchase-accent);background:var(--purchase-tint)}
+.cs-purchase-dialog .purchase-receive-change-note{display:block;margin-top:4px;font-size:13px;color:var(--purchase-ink)}
+.cs-purchase-dialog [data-receive-change]{padding:10px;border-left:3px solid var(--purchase-accent);background:var(--purchase-tint)}

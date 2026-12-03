@@ -105,5 +105,44 @@ test('receive cancel keeps selected rows and catalog links without writes or dis
 });
 
 test('bulk receipt failure preserves displayed quantities and retry operation without another confirmation',async()=>{
- const d=initial();d.items=[row('one',{status:'partial',quantity:5,received:2})];let attempts=0;const f=fixture(o=>{if(o&&++attempts===1)throw Object.assign(Error('저장 결과 확인 불가'),{status:503});return d;});f.view.open();await tick();f.click('[data-mode=incoming]');f.click('[data-all]');f.click('[data-receive]');const text=f.w.document.querySelector('.purchase-receive-items').textContent;f.submit();await tick();assert.equal(f.w.document.querySelector('.purchase-receive-items').textContent,text);assert.equal(f.w.document.querySelector('form').hasAttribute('inert'),true);f.click('[data-retry]');await tick();assert.deepEqual(f.calls[1],f.calls[2]);assert.equal(f.w.document.querySelector('dialog'),null);f.end();
+ const d=initial();d.items=[row('one',{status:'partial',quantity:5,received:2})];let attempts=0;const f=fixture(o=>{if(o&&++attempts===1)throw Object.assign(Error('저장 결과 확인 불가'),{status:503});return d;});f.view.open();await tick();f.click('[data-mode=incoming]');f.click('[data-all]');f.click('[data-receive]');const text=f.w.document.querySelector('.purchase-receive-items').textContent;f.submit();await tick();assert.equal(f.w.document.querySelector('.purchase-receive-items').textContent,text);assert.equal(f.w.document.querySelector('form').hasAttribute('inert'),true);f.click('[data-retry]');await tick();assert.deepEqual(f.calls.filter(Boolean)[0],f.calls.filter(Boolean)[1]);assert.equal(f.w.document.querySelector('dialog'),null);f.end();
+});
+
+async function openReceipt(f){f.view.open();await tick();f.click('[data-mode=incoming]');f.click('[data-all]');f.click('[data-receive]');return f.w.document.querySelector('dialog');}
+const receiptData=()=>({...initial(),revision:1,items:[row('one',{name:'주사기',spec:'1 ml',unit:'박스',status:'partial',quantity:5,received:2})]});
+
+test('late list refresh updates the existing receipt before confirmation',async()=>{
+ const old=receiptData(),latest=structuredClone(old);latest.revision=2;latest.items[0].quantity=8;let release,reads=0;const f=fixture(o=>o?latest:++reads===1?old:reads===2?new Promise(r=>release=r):latest);f.view.open();await tick();f.click('[data-mode=incoming]');f.click('[data-all]');f.click('[data-refresh]');await tick();f.click('[data-receive]');const dialog=f.w.document.querySelector('dialog');assert.match(dialog.querySelector('.purchase-receive-amount').textContent,/3 박스/);release(latest);await tick();assert.equal(f.w.document.querySelector('dialog'),dialog);assert.match(dialog.querySelector('.purchase-receive-amount').textContent,/6 박스/);assert.match(dialog.querySelector('.purchase-receive-change-note').textContent,/3 박스/);assert.equal(f.calls.filter(Boolean).length,0);f.submit();await tick();assert.equal(f.calls.filter(Boolean).length,1);assert.equal(f.calls.at(-1).revision,2);f.end();
+});
+
+test('change discovered by confirm refreshes same receipt without writing until the changed values are accepted',async()=>{
+ let d=receiptData(),release,reads=0;const f=fixture(o=>o?d:++reads===1?structuredClone(d):reads===2?new Promise(r=>release=r):structuredClone(d));const dialog=await openReceipt(f);f.submit();f.submit();await tick();assert.equal(reads,2);assert.equal(dialog.querySelector('button.pt-primary').disabled,true);d.revision=2;d.items[0].quantity=8;release(structuredClone(d));await tick();assert.equal(f.calls.filter(Boolean).length,0);assert.equal(f.w.document.querySelector('dialog'),dialog);assert.match(dialog.querySelector('.purchase-receive-amount').textContent,/6 박스/);assert.equal(dialog.querySelector('button.pt-primary').disabled,false);f.submit();await tick();assert.equal(f.calls.filter(Boolean).length,1);assert.equal(f.calls.at(-1).revision,2);assert.equal(d.items[0].vendorId,'v');f.end();
+});
+
+for(const state of ['received','cancelled','needed','missing','permission'])test('receipt cannot process a changed unavailable item: '+state,async()=>{
+ let d=receiptData();const f=fixture(()=>structuredClone(d));const dialog=await openReceipt(f);d.revision++;if(state==='missing')d.items=[];else if(state==='permission'){d.manager=false;d.canRequest=false;}else{d.items[0].status=state;if(state==='received')d.items[0].received=5;}f.submit();await tick();assert.equal(f.calls.filter(Boolean).length,0);assert.equal(f.w.document.querySelector('dialog'),dialog);assert.equal(dialog.querySelector('button.pt-primary').disabled,true);assert.equal(dialog.querySelector('[data-receive-change]').hidden,false);f.submit();await tick();assert.equal(f.calls.filter(Boolean).length,0);f.end();
+});
+
+test('unrelated list changes keep the single confirmation and send current revision',async()=>{
+ let d=receiptData();const f=fixture(()=>structuredClone(d));await openReceipt(f);d.revision=2;d.items.push(row('unrelated',{status:'needed'}));f.submit();await tick();assert.equal(f.calls.filter(Boolean).length,1);assert.equal(f.calls.at(-1).revision,2);assert.deepEqual(f.calls.at(-1).ids,['one']);assert.equal(f.w.document.querySelector('dialog'),null);f.end();
+});
+
+test('conflict after preflight reloads changed quantity without blindly retrying receipt',async()=>{
+ let d=receiptData(),writes=0;const f=fixture(o=>{if(o&&++writes===1){d.revision=2;d.items[0].quantity=8;throw Object.assign(Error('다른 직원이 목록을 변경했습니다'),{status:409});}return structuredClone(d);});const dialog=await openReceipt(f);f.submit();await tick();assert.equal(writes,1);assert.equal(f.w.document.querySelector('dialog'),dialog);assert.match(dialog.querySelector('.purchase-receive-amount').textContent,/6 박스/);assert.equal(dialog.querySelector('button.pt-primary').disabled,false);f.submit();await tick();assert.equal(writes,2);assert.equal(f.calls.filter(Boolean)[1].revision,2);assert.equal(f.w.document.querySelector('dialog'),null);f.end();
+});
+
+test('unrelated revision conflict retries once automatically with current revision',async()=>{
+ let d=receiptData(),writes=0;const f=fixture(o=>{if(o&&++writes===1){d.revision=2;throw Object.assign(Error('목록 변경'),{status:409});}return structuredClone(d);});await openReceipt(f);f.submit();await tick();const sent=f.calls.filter(Boolean);assert.equal(writes,2);assert.equal(sent[0].revision,1);assert.equal(sent[1].revision,2);assert.notEqual(sent[0].operationId,sent[1].operationId);assert.equal(f.w.document.querySelector('dialog'),null);f.end();
+});
+
+test('failed preflight retains receipt and sends nothing, then recovers with one confirm',async()=>{
+ const d=receiptData();let reads=0;const f=fixture(o=>{if(!o&&++reads===2)throw Error('연결 실패');return structuredClone(d);});const dialog=await openReceipt(f);f.submit();await tick();assert.equal(f.calls.filter(Boolean).length,0);assert.match(dialog.querySelector('[data-message]').textContent,/처리하지 않았습니다/);assert.equal(dialog.querySelector('button.pt-primary').disabled,false);f.submit();await tick();assert.equal(f.calls.filter(Boolean).length,1);f.end();
+});
+
+test('closing receipt during preflight never submits or replaces a newly typed draft',async()=>{
+ const d=receiptData();let reads=0,release;const f=fixture(o=>o?d:++reads===1?d:new Promise(r=>release=r));await openReceipt(f);f.submit();await tick();f.click('[data-close]');f.click('[data-create]');f.fill('name','새 작성 내용');f.fill('note','보존 메모');release(d);await tick();assert.equal(f.calls.filter(Boolean).length,0);assert.equal(f.w.document.querySelector('[name=name]').value,'새 작성 내용');assert.equal(f.w.document.querySelector('[name=note]').value,'보존 메모');f.end();
+});
+
+test('uncertain save retry that conflicts updates receipt and remains retryable',async()=>{
+ let d=receiptData(),writes=0;const f=fixture(o=>{if(o){writes++;if(writes===1)throw Object.assign(Error('결과 불명'),{status:503});if(writes===2){d.revision=2;d.items[0].quantity=8;throw Object.assign(Error('목록 변경'),{status:409});}}return structuredClone(d);});const dialog=await openReceipt(f);f.submit();await tick();f.click('[data-retry]');await tick();assert.deepEqual(f.calls.filter(Boolean)[0],f.calls.filter(Boolean)[1]);assert.equal(writes,2);assert.equal(dialog.querySelector('form').hasAttribute('inert'),false);assert.equal(dialog.querySelector('button.pt-primary').disabled,false);assert.match(dialog.querySelector('.purchase-receive-amount').textContent,/6 박스/);f.submit();await tick();assert.equal(writes,3);assert.equal(f.calls.filter(Boolean)[2].revision,2);f.end();
 });
