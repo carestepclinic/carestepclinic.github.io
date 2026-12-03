@@ -426,6 +426,20 @@ function mount(root,a){
    (plan.cleared.length?'<p class="sl-help">비워지는 항목: '+plan.cleared.map(labelFor).join(', ')+'</p>':'')+
    (!plan.changes.length?'<p>현재 입력과 같습니다.</p>':'')+'<div class="sl-toolbar"><div>'+btn('cancel-source','취소')+btn('apply-source',plan.switching?'환자 변경 후 적용':'선택한 내용 적용','primary')+'</div></div></section>';bind(container);container.scrollIntoView({block:'nearest'});
  }
+
+ async function compareLinkedAnesthesia(source){
+  if(!editable()||doc.status!=='active')throw Error('수정 가능한 수술대장을 선택해주세요.');
+  const current=read();
+  if(current.patientId!==source.patientId)throw Error('같은 환자의 수술대장을 선택해주세요.');
+  clearSource();const context={kind:'linked-anesthesia',date:current.date,token:sequence,results:root.querySelector('[data-source-results]')};sourceContext=context;
+  const item=(await request('/practice/clinical/cases/'+encodeURIComponent(source.id))).item;
+  if(!sourceIsCurrent(context))return;
+  if(!item||item.id!==source.id||item.kind!=='surgery'||item.patient_id!==current.patientId||item.deleted||item.body?.deleted)throw Error('마취기록의 환자와 삭제 여부를 다시 확인해주세요.');
+  const sheet=item.body?.anesthesiaSheet||{},record=Object.fromEntries(Object.entries({date:sheet.date,procedure:sheet.operation,diagnosis:sheet.diagnosis,surgeon:sheet.surgeon,assistant1:sheet.assistant1,assistant2:sheet.assistant2,anesthetist:sheet.anesthetist}).filter(([,v])=>v!=null&&text(v)!==''));
+  const loader=root.querySelector('.sl-loader');if(loader)loader.open=true;
+  showSourcePreview({label:'연결된 마취기록',record,explicitKeys:Object.keys(record),compareSource:{...source,revision:item.revision},notice:'날짜·수술명·진단·담당자 중 변경할 내용만 선택하세요. 기존 약물·체중·비고와 선택하지 않은 항목은 유지됩니다.'});
+ }
+
  async function source(kind){
   if(!editable()||doc.status==='deleted')return;const current=read(),results=root.querySelector('[data-source-results]');if(!results)return;
   clearSource();message('');const query=root.querySelector('[data-patient-q]').value.trim(),context={kind,query,date:current.date,token:sequence,results};sourceContext=context;let candidates=[];
@@ -516,6 +530,13 @@ function mount(root,a){
    case 'apply-source':{
     if(!sourceDraft||!editable()||!checkSource())break;const current=read(),candidate=sourceDraft.candidate;
     if(recordSignature(current)!==sourceDraft.before){showSourcePreview(candidate);message('입력 내용이 변경되었습니다. 적용할 항목을 다시 확인해주세요.');break;}
+    if(candidate.compareSource){
+     const source=candidate.compareSource,latest=(await request('/practice/clinical/cases/'+encodeURIComponent(source.id))).item;
+     if(!sourceDraft||sourceDraft.candidate!==candidate||!checkSource())break;
+     if(!latest||latest.kind!=='surgery'||latest.patient_id!==current.patientId||latest.patient_id!==source.patientId||latest.deleted||latest.body?.deleted)throw Error('마취기록의 환자와 삭제 여부를 다시 확인해주세요.');
+     if(latest.revision!==source.revision){await compareLinkedAnesthesia(source);message('마취기록이 변경되었습니다. 최신 내용으로 다시 비교해주세요.');break;}
+     if(recordSignature(read())!==sourceDraft.before){showSourcePreview(candidate);message('입력 내용이 변경되었습니다. 다시 비교해주세요.');break;}
+    }
     const selected=[...root.querySelectorAll('[data-source-field]:checked')].map(x=>x.dataset.sourceField);doc.body.record=applySource(current,candidate.record,selected,candidate.explicitKeys);dirty=true;edit();message('선택한 내용을 반영했습니다. 확인 후 저장해주세요.');break;
    }
   }});
@@ -523,7 +544,23 @@ function mount(root,a){
  const unload=e=>{if(dirty||busy){e.preventDefault();e.returnValue='';}};g.addEventListener('beforeunload',unload);
  return {
   connectionContext:()=>page==='edit'&&doc?.id?{kind:'ledger',id:doc.id,patientId:currentRecord().patientId,dirty:dirty||busy}:null,
-  async fromConnection(c,id){if(busy)return false;if(dirty&&!g.confirm('작성 중인 수술대장 입력을 버리고 연결 기록을 열까요?'))return false;if(id){const r=await request(base+'/'+encodeURIComponent(id));doc=r.document;if(doc.body.record?.patientId!==c.patient.id)throw Error('같은 환자의 수술대장을 선택해주세요.');dirty=false;}else{doc={status:'active',revision:0,connectionContext:c,body:{record:g.ClinicConnections.ledgerDraft(c)}};dirty=true;}edit();void loadRecordPreferences();message(id?'연결 기록을 열었습니다.':'원본 내용을 확인하고 저장해주세요.');return true;},
+  async fromConnection(c,id){if(busy)return false;
+   if(c.ledgerCompareSource&&id){
+    if(!alive()||!editable())return false;
+    if(dirty&&(page!=='edit'||doc?.id!==id)){message('작성 중인 수술대장을 먼저 저장해주세요. 입력 내용은 유지됩니다.',true);return false;}
+    if(dirty&&read().patientId!==c.patient.id){message('작성 중인 환자 정보가 다릅니다. 기존 입력을 먼저 확인해주세요.',true);return false;}
+    let opened=false;
+    await run(async()=>{
+     if(dirty){doc.body.record=read();}else{
+      const next=(await request(base+'/'+encodeURIComponent(id))).document;
+      if(!next||next.id!==id||next.status!=='active'||next.body?.record?.patientId!==c.patient.id)throw Error('같은 환자의 활성 수술대장을 선택해주세요.');
+      doc=next;edit();void loadRecordPreferences();
+     }
+     await compareLinkedAnesthesia(c.ledgerCompareSource);opened=true;message('달라진 항목을 선택한 뒤 적용·저장해주세요. 기존 내용은 아직 변경되지 않았습니다.');
+    });
+    return opened;
+   }
+if(dirty&&!g.confirm('작성 중인 수술대장 입력을 버리고 연결 기록을 열까요?'))return false;if(id){const r=await request(base+'/'+encodeURIComponent(id));doc=r.document;if(doc.body.record?.patientId!==c.patient.id)throw Error('같은 환자의 수술대장을 선택해주세요.');dirty=false;}else{doc={status:'active',revision:0,connectionContext:c,body:{record:g.ClinicConnections.ledgerDraft(c)}};dirty=true;}edit();void loadRecordPreferences();message(id?'연결 기록을 열었습니다.':'원본 내용을 확인하고 저장해주세요.');return true;},
   async open(){if(!alive()||dirty||busy)return;if(root.childNodes.length&&(listLoaded||page!=='list')){if(page==='list')g.requestAnimationFrame(()=>{if(alive()&&root.isConnected&&root.getClientRects().length&&page==='list')restoreListPosition();});return;}if(!root.childNodes.length)shell('<p>수술대장을 불러오는 중입니다.</p>'+btn('refresh','다시 조회'));await run(()=>load());},
   leave(){if(busy)return false;captureList();return true;},
   dispose(){disposed=true;sequence++;g.removeEventListener('beforeunload',unload);preview=null;sourceDraft=null;listPosition=null;pendingSaved=null;importResult=null;items=[];suggestionRecords=[];doc=null;root.replaceChildren();}
