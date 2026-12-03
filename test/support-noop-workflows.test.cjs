@@ -1,0 +1,75 @@
+const {test,before,after}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http'),{chromium}=require('playwright');
+const root=path.resolve(__dirname,'..');let server,browser,url;
+before(async()=>{server=http.createServer((req,res)=>{const file=path.resolve(root,'.'+new URL(req.url,'http://local').pathname.replace(/\/$/,'/index.html'));if(!file.startsWith(root+path.sep)||!fs.existsSync(file)){res.writeHead(404);return res.end();}res.setHeader('Content-Type',file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css':'application/javascript');res.end(fs.readFileSync(file));});await new Promise(r=>server.listen(0,'127.0.0.1',r));url='http://127.0.0.1:'+server.address().port;browser=await chromium.launch({headless:true,executablePath:process.env.HQ_TEST_BROWSER});});
+after(async()=>{await browser?.close();server?.closeAllConnections();await new Promise(r=>server.close(r));});
+async function fixture(t,width){
+ const p=await browser.newPage({viewport:{width,height:950}});p.setDefaultTimeout(8000);const errors=[];p.on('pageerror',e=>errors.push(e.message));t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});
+ await p.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());await p.goto(url);
+ await p.evaluate(()=>{
+ saasMode='auth';saasToken='synthetic';saasSessionMeta={id:'local'};saasMe={role:'owner',clinic:{id:'local'},user:{id:'owner'}};
+ const item={id:'review-case',patient_id:'review-patient',kind:'admission',status:'active',revision:1,created_at:new Date().toISOString(),patient:{id:'review-patient',name:'가상 환자',species:'dog',chartNumber:'TEST-001',guardianName:'가상 보호자'},body:{species:'dog',weight:5,title:'가상 입원',tasks:[],measurements:[],events:[],observations:[],infusions:[],wardChecks:[],anesthesiaSheet:{}}};
+ const rooms=[{id:'room1',name:'강아지 입원실 01',kind:'dog',status:'available',revision:1},{id:'room2',name:'강아지 입원실 02',kind:'dog',status:'occupied',revision:1,patientCase:item}];window.reviewWrites=[];
+ saasRequest=async(route,o={})=>{
+ if(o.method&&!['GET','HEAD'].includes(o.method)){reviewWrites.push(route);throw Error('Review is read only');}
+ const fallback={ok:true,items:[],members:[{id:'owner',display_name:'가상 수의사'}],courses:[],runs:[],templates:[],patients:[],canConfigure:true,canManage:true,canRecord:true,userId:'owner',manager:true,next:null,actor:{capabilities:{edit:true,review:true,manage:true}},revision:1};
+ if(route.endsWith('/clinical/rooms'))return {...fallback,items:rooms};
+ if(route.includes('/cases/review-case'))return {...fallback,item,events:[]};
+ if(route.includes('/clinical/cases'))return {...fallback,items:[item]};
+ return fallback;
+ };showApp({deferFullRender:true});go('practice',{practiceTab:'ward'});
+ });
+
+ await p.locator('.cs-ward-controls').waitFor();return p;
+}
+async function click(p,action,id){const b=p.locator('[data-cl-action="'+action+'"]'+(id?'[data-id="'+id+'"]':'')).first();await b.evaluate(e=>{for(let a=e.parentElement;a;a=a.parentElement)if(a.tagName==='DETAILS')a.open=true;});await b.click();}
+
+
+async function ledger(t,width){
+ const p=await browser.newPage({viewport:{width,height:950}});t.after(()=>p.close());await p.route('**/*',r=>r.abort());await p.setContent('<div id="root"></div>');await p.addScriptTag({path:path.join(root,'surgery-ledger.js')});
+ await p.evaluate(async()=>{window.prompts=[];window.confirm=m=>{prompts.push(m);return false;};window.writes=[];window.failSave=false;window.saved={id:'synthetic',status:'active',revision:1,body:{record:{date:'2026-12-03',patientName:'가상환자',procedure:'가상수술',notes:'기존 메모'}}};window.view=SurgeryLedger.mount(document.querySelector('#root'),{identity:()=> 'test',ready:()=>true,can:()=>true,request:async(u,o={})=>{
+ if(u.endsWith('/preferences'))return {revision:1,procedures:['가상수술','추가수술']};if(u==='/members')return {members:[]};if(o.method==='POST'){writes.push(JSON.parse(o.body));if(failSave)throw Error('합성 저장 실패');saved={...saved,revision:saved.revision+1,body:{record:JSON.parse(o.body).record}};return {document:structuredClone(saved)};}return u.endsWith('/synthetic')?{document:structuredClone(saved)}:{items:[structuredClone(saved)],next:'',counts:{active:1}};
+ }});await view.open();});
+ await p.locator('[data-ledger=open]').click();await p.waitForFunction(()=>!document.querySelector('#root').hasAttribute('aria-busy'));return p;
+}
+async function resources(t,width){
+ const p=await browser.newPage({viewport:{width:Math.max(800,width),height:950}});t.after(()=>p.close());await p.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());await p.goto(url+'/test/booking-timetable-browser.html');await p.locator('#fixture-frame').evaluate((el,width)=>el.style.width=width+'px',width);const f=p.frameLocator('#fixture-frame');await f.locator('[data-act=resources]').click();await f.locator('[data-resource="s"]').click();await p.evaluate(()=>{const w=document.querySelector('#fixture-frame').contentWindow;w.prompts=[];w.confirm=m=>{w.prompts.push(m);return false;};});return {p,f};
+}
+const resourceWrites=p=>p.evaluate(()=>document.querySelector('#fixture-frame').contentWindow.BookingFixture.calls.filter(x=>x.method==='POST'));
+for(const width of [390,1440]){
+ test('ledger restored input and repeated preset leave without discard '+width,async t=>{
+  const p=await ledger(t,width),n=p.locator('[name=notes]');await n.fill('수정');await n.fill('기존 메모');assert.match(await p.locator('[data-ledger-message]').innerText(),/저장된 내용과 같습니다/);await p.locator('[data-ledger=back]').click();assert.equal(await p.evaluate(()=>prompts.length),0);await p.locator('[data-ledger=open]').click();await p.locator('[data-preset=procedure]').selectOption('가상수술');assert.equal(await p.locator('[name=procedure]').inputValue(),'가상수술');await p.locator('[data-ledger=back]').click();assert.equal(await p.evaluate(()=>prompts.length),0);assert.deepEqual(await p.evaluate(()=>writes),[]);
+ });
+ test('ledger genuine change survives cancel, failed save, retry, and restored input after save '+width,async t=>{
+  const p=await ledger(t,width),n=p.locator('[name=notes]');await n.fill('보존 메모');await p.locator('[data-ledger=back]').click();assert.equal(await p.evaluate(()=>prompts.length),1);assert.equal(await n.inputValue(),'보존 메모');await p.evaluate(()=>failSave=true);await p.locator('[data-ledger=save]').click();await p.waitForFunction(()=>!document.querySelector('#root').hasAttribute('aria-busy'));assert.equal(await n.inputValue(),'보존 메모');await p.locator('[data-ledger=back]').click();assert.equal(await p.evaluate(()=>prompts.length),2);await p.evaluate(()=>failSave=false);await p.locator('[data-ledger=save]').click();await p.waitForFunction(()=>!document.querySelector('#root').hasAttribute('aria-busy'));await n.fill('변경');await n.fill('보존 메모');await p.locator('[data-ledger=back]').click();assert.equal(await p.evaluate(()=>prompts.length),2);assert.equal(await p.evaluate(()=>saved.body.record.notes),'보존 메모');
+ });
+ test('ledger new draft changed then restored does not prompt '+width,async t=>{
+  const p=await ledger(t,width);await p.locator('[data-ledger=back]').click();await p.locator('[data-ledger=new]').click();await p.locator('[name=patientName]').fill('임시');await p.locator('[name=patientName]').fill('');await p.locator('[data-ledger=back]').click();assert.equal(await p.evaluate(()=>prompts.length),0);assert.deepEqual(await p.evaluate(()=>writes),[]);
+ });
+ test('resource fields activate only on actual valid changes and revert cleanly '+width,async t=>{
+  const {p,f}=await resources(t,width),save=f.locator('[data-resource-settings] [type=submit]'),name=f.locator('[name=name]');assert.equal(await save.isDisabled(),true);await save.evaluate(el=>el.form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));assert.deepEqual(await resourceWrites(p),[]);const original=await name.inputValue();await name.fill('새 이름');assert.equal(await save.isEnabled(),true);await name.fill(original);assert.equal(await save.isDisabled(),true);await f.locator('[name=kind]').selectOption('equipment');assert.equal(await save.isEnabled(),true);await f.locator('[name=kind]').selectOption('surgery');assert.equal(await save.isDisabled(),true);await f.locator('[name=active]').uncheck();assert.equal(await save.isEnabled(),true);await f.locator('[name=active]').check();assert.equal(await save.isDisabled(),true);await name.fill('  '+original+'  ');assert.equal(await save.isDisabled(),true);await f.locator('[data-act=cancel-resource]').click();assert.equal(await p.evaluate(()=>document.querySelector('#fixture-frame').contentWindow.prompts.length),0);assert.deepEqual(await resourceWrites(p),[]);
+ });
+ test('resource edits remain on cancelled discard and save only once '+width,async t=>{
+  const {p,f}=await resources(t,width),name=f.locator('[name=name]');await name.fill('검사실 변경');await f.locator('[data-act=cancel-resource]').click();assert.equal(await name.inputValue(),'검사실 변경');assert.equal(await p.evaluate(()=>document.querySelector('#fixture-frame').contentWindow.prompts.length),1);await f.locator('[data-resource-settings] [type=submit]').click();await f.locator('[data-resource="s"]').click();assert.equal(await name.inputValue(),'검사실 변경');assert.equal(await f.locator('[data-resource-settings] [type=submit]').isDisabled(),true);assert.equal((await resourceWrites(p)).length,1);
+ });
+ test('resource empty name does not enable save or lose changes '+width,async t=>{
+  const {p,f}=await resources(t,width);await f.locator('[name=name]').fill('');assert.equal(await f.locator('[data-resource-settings] [type=submit]').isDisabled(),true);await f.locator('[data-act=cancel-resource]').click();assert.equal(await f.locator('[name=name]').inputValue(),'');assert.equal(await p.evaluate(()=>document.querySelector('#fixture-frame').contentWindow.prompts.length),1);assert.deepEqual(await resourceWrites(p),[]);
+ });
+ test('ward drug search and scope changes close without confirmation '+width,async t=>{
+  const p=await fixture(t,width);await click(p,'room-open','room2');await click(p,'ward-medication');const d=p.locator('dialog[open]');await d.locator('[data-ward-drug-search]').fill('검색만');await d.locator('[data-ward-drug-scope]').evaluate(el=>{el.value='hospital';el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));});await d.locator('[data-cl-action=close]').click();assert.equal(await d.count(),0);assert.deepEqual(await p.evaluate(()=>reviewWrites),[]);
+ });
+ test('ward real instruction remains protected after searching '+width,async t=>{
+  const p=await fixture(t,width);await click(p,'room-open','room2');await click(p,'ward-medication');const d=p.locator('dialog[open]');await d.locator('[name=instruction]').fill('직접 작성한 지시');await d.locator('[data-ward-drug-search]').fill('검색');await d.locator('[data-cl-action=close]').click();assert.equal(await d.locator('[data-cl-discard]').isVisible(),true);await d.locator('[data-cl-action=stay]').click();assert.equal(await d.locator('[name=instruction]').inputValue(),'직접 작성한 지시');assert.deepEqual(await p.evaluate(()=>reviewWrites),[]);
+ });
+ test('ward queued medications stay protected after current fields clear and search '+width,async t=>{
+  const p=await fixture(t,width);await click(p,'room-open','room2');await click(p,'ward-medication');const d=p.locator('dialog[open]');for(const [name,value] of Object.entries({drug:'가상약물',dose:'1',strength:'5'}))await d.locator('[name='+name+']').fill(value);await d.locator('[name=route]').selectOption('PO');await d.locator('[data-med-add]').click();assert.match(await d.locator('[data-med-queue]').innerText(),/가상약물/);await d.locator('[data-ward-drug-search]').fill('다음 약물 검색');await d.locator('[data-cl-action=close]').click();assert.equal(await d.locator('[data-cl-discard]').isVisible(),true);assert.match(await d.locator('[data-med-queue]').innerText(),/가상약물/);assert.deepEqual(await p.evaluate(()=>reviewWrites),[]);
+ });
+}
+
+for(const width of [390,1440]){
+ test('resource save failure keeps values and re-enables retry '+width,async t=>{
+  const p=await browser.newPage({viewport:{width:Math.max(800,width),height:950}});t.after(()=>p.close());await p.route('**/*',r=>{if(!r.request().url().startsWith(url))return r.abort();if(r.request().url().endsWith('/test/booking-timetable-browser.js')){const original=fs.readFileSync(path.join(root,'test/booking-timetable-browser.js'),'utf8');return r.fulfill({contentType:'application/javascript',body:original.replace("if(path.includes('/resources/')&&o.method==='POST'){","if(path.includes('/resources/')&&o.method==='POST'){if(window.resourceSaveFailure)throw Error('합성 시설 저장 실패');")});}return r.continue();});await p.goto(url+'/test/booking-timetable-browser.html');await p.locator('#fixture-frame').evaluate((el,width)=>el.style.width=width+'px',width);const f=p.frameLocator('#fixture-frame');await f.locator('[data-act=resources]').click();await f.locator('[data-resource="s"]').click();await f.locator('[name=name]').fill('재시도할 시설');await p.evaluate(()=>document.querySelector('#fixture-frame').contentWindow.resourceSaveFailure=true);await f.locator('[data-resource-settings] [type=submit]').click();await f.locator('[data-su-message]').filter({hasText:'합성 시설 저장 실패'}).waitFor();assert.equal(await f.locator('[name=name]').inputValue(),'재시도할 시설');assert.equal(await f.locator('[data-resource-settings] [type=submit]').isEnabled(),true);await p.evaluate(()=>document.querySelector('#fixture-frame').contentWindow.resourceSaveFailure=false);await f.locator('[data-resource-settings] [type=submit]').click();await f.locator('[data-resource="s"]').click();assert.equal(await f.locator('[name=name]').inputValue(),'재시도할 시설');assert.equal(await f.locator('[data-resource-settings] [type=submit]').isDisabled(),true);assert.equal((await resourceWrites(p)).length,2);
+ });
+ test('blank new resource can close directly and meaningful new input stays protected '+width,async t=>{
+  const {p,f}=await resources(t,width);await f.locator('[data-act=cancel-resource]').click();await f.locator('[data-act=new-resource]').click();assert.equal(await f.locator('[data-resource-settings] [type=submit]').isDisabled(),true);await f.locator('[data-act=cancel-resource]').click();assert.equal(await p.evaluate(()=>document.querySelector('#fixture-frame').contentWindow.prompts.length),0);await f.locator('[data-act=new-resource]').click();await f.locator('[name=name]').fill('새 시설');assert.equal(await f.locator('[data-resource-settings] [type=submit]').isEnabled(),true);await f.locator('[data-act=cancel-resource]').click();assert.equal(await f.locator('[name=name]').inputValue(),'새 시설');assert.equal(await p.evaluate(()=>document.querySelector('#fixture-frame').contentWindow.prompts.length),1);await f.locator('[name=name]').fill('');await f.locator('[data-act=cancel-resource]').click();assert.equal(await p.evaluate(()=>document.querySelector('#fixture-frame').contentWindow.prompts.length),1);assert.deepEqual(await resourceWrites(p),[]);
+ });
+}

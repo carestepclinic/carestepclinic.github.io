@@ -163,6 +163,12 @@ function mount(root,a){
  }
  const btn=(action,label,cls='')=>'<button type="button" data-ledger="'+action+'" class="'+cls+'">'+label+'</button>';
  const currentRecord=()=>doc?.body.record||doc?.body.variants?.[0]?.record||{};
+ let recordBaselineDoc=null,recordBaseline='',recordInitiallyDirty=false;
+ function syncRecordDirty(announce=false){
+  if(page!=='edit'||!root.querySelector('[data-record]')||recordBaselineDoc!==doc)return;
+  dirty=recordInitiallyDirty||!!doc.pendingCreate||recordSignature(read())!==recordBaseline;
+  if(announce)message(dirty?'저장하지 않은 변경사항이 있습니다.':doc.id?'저장된 내용과 같습니다.':'입력 후 저장해주세요.');
+ }
  const labelFor=key=>exportFields.find(([k])=>k===key)?.[1]||(key==='patientId'?'등록 환자 연결':key);
  function shell(content){root.className='sl';root.innerHTML='<p data-ledger-message role="status" aria-live="polite"></p>'+content;bind(root);}
  function bind(container){container.querySelectorAll('[data-ledger]').forEach(b=>b.onclick=()=>{if(!busy)void action(b.dataset.ledger,b);});}
@@ -249,7 +255,7 @@ function mount(root,a){
   selected.querySelectorAll('[data-choice-remove]').forEach(button=>button.onclick=()=>{if(busy)return;parts.splice(Number(button.dataset.choiceRemove),1);input.value=parts.join(', ');changedChoice(input);});
   if(custom&&input.matches('textarea'))grow(input);
  }
- function changedChoice(input){syncChoice(input.name);if(input.name==='species')updateBreedSpecies();dirty=true;message('저장하지 않은 변경사항이 있습니다.');}
+ function changedChoice(input){syncChoice(input.name);if(input.name==='species')updateBreedSpecies();syncRecordDirty(true);}
  function bindChoices(){
   root.querySelectorAll('[data-choice]').forEach(select=>{const key=select.dataset.choice;syncChoice(key);select.onchange=()=>{
    if(busy)return;const field=select.closest('[data-choice-field]'),input=field.querySelector('[name]'),value=select.value;
@@ -277,7 +283,7 @@ function mount(root,a){
   const list=root.querySelector('#sl-breed-results'),field=input.closest('.sl-breed-field');let matches=[],active=-1;
   input.dataset.species=speciesKey(form.elements.species.value);
   const close=()=>{list.hidden=true;input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');active=-1;};
-  const select=index=>{if(busy||!matches[index])return;input.value=matches[index].en;dirty=true;close();message('저장하지 않은 변경사항이 있습니다.');input.focus();close();};
+  const select=index=>{if(busy||!matches[index])return;input.value=matches[index].en;syncRecordDirty(true);close();input.focus();close();};
   const render=()=>{if(busy)return;matches=breedMatches(form.elements.species.value,input.value);active=-1;input.removeAttribute('aria-activedescendant');list.innerHTML=matches.map((item,i)=>'<button type="button" role="option" tabindex="-1" id="sl-breed-'+i+'" data-breed-index="'+i+'" aria-selected="false">'+esc(item.name)+' · '+esc(item.en)+'</button>').join('')||'<p>'+(!g.CARESTEP_BREEDS?'품종 목록을 불러오지 못했습니다. 직접입력할 수 있습니다.':speciesKey(form.elements.species.value)==='other'?'Canine 또는 Feline을 선택하면 품종을 검색할 수 있습니다.':'검색 결과가 없습니다. 직접입력할 수 있습니다.')+'</p>';list.hidden=false;input.setAttribute('aria-expanded','true');list.querySelectorAll('[data-breed-index]').forEach(b=>{b.onmousedown=e=>e.preventDefault();b.onclick=()=>select(Number(b.dataset.breedIndex));});};
   input.onfocus=render;input.oninput=render;input.onblur=close;
   input.onkeydown=e=>{if(e.isComposing)return;if(e.key==='Escape'){close();return;}if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();if(list.hidden)render();if(!matches.length)return;active=(active+(e.key==='ArrowDown'?1:-1)+matches.length)%matches.length;list.querySelectorAll('[role=option]').forEach((b,i)=>b.setAttribute('aria-selected',String(i===active)));input.setAttribute('aria-activedescendant','sl-breed-'+active);list.querySelector('#sl-breed-'+active)?.scrollIntoView({block:'nearest'});}else if(e.key==='Enter'&&!list.hidden){e.preventDefault();if(active>=0)select(active);}};
@@ -290,7 +296,7 @@ function mount(root,a){
  function read(){const f=root.querySelector('[data-record]');if(!f)return currentRecord();const r={...currentRecord()};for(const [k] of exportFields)r[k]=f.elements[k].value;return verifyPatientIdentity(currentRecord(),r);}
  function grow(el){el.style.height='auto';el.style.height=Math.min(260,Math.max(72,el.scrollHeight+2))+'px';}
  function bindPresets(form){
-  root.querySelectorAll('[data-preset]').forEach(select=>select.onchange=()=>{if(!select.value)return;const input=form.elements[select.dataset.preset],lines=input.value.split('\n');if(!lines.includes(select.value))input.value=[input.value,select.value].filter(Boolean).join('\n');select.value='';grow(input);dirty=true;message('항목을 추가했습니다. 저장해주세요.');input.focus();});
+  root.querySelectorAll('[data-preset]').forEach(select=>select.onchange=()=>{if(!select.value)return;const input=form.elements[select.dataset.preset],lines=input.value.split('\n');if(!lines.includes(select.value))input.value=[input.value,select.value].filter(Boolean).join('\n');select.value='';grow(input);syncRecordDirty(true);input.focus();});
  }
  async function loadRecordPreferences(){
   const form=root.querySelector('[data-record]'),notice=root.querySelector('[data-preferences-notice]'),token=++preferencesSequence;
@@ -308,7 +314,8 @@ function mount(root,a){
   }catch(e){if(alive()&&form.isConnected&&token===preferencesSequence){notice.innerHTML='<p>자주 쓰는 항목을 불러오지 못했습니다. 수술 기록은 그대로 확인할 수 있습니다.</p>'+btn('retry-record-prefs','입력 항목 다시 조회');bind(notice);}}
  }
  function edit(){
-  const r=currentRecord(),canEdit=editable()&&doc.status!=='deleted';page='edit';preferencesSequence++;clearSource();
+  const r=currentRecord(),canEdit=editable()&&doc.status!=='deleted',resetBaseline=recordBaselineDoc!==doc||!dirty;page='edit';
+  if(resetBaseline){recordBaselineDoc=doc;recordInitiallyDirty=dirty;}preferencesSequence++;clearSource();
   const groups=[['환자 정보',['date','chartNumber','patientName','species','breed','age','sex','weight']],['수술 내용',['diagnosis','procedure']],['참여 인력',['surgeon','assistant1','assistant2','anesthetist']],['마취·약물',['anesthetics','drug','notes']]];
   shell('<div class="sl-toolbar"><div><strong class="sl-heading">'+(doc.id?'수술 기록':'새 수술 기록')+'</strong></div><div>'+btn('back','목록으로')+(canEdit?btn('save','저장','primary'):'')+(editable()&&doc.id?'<details class="sl-more"><summary>더 보기</summary>'+btn(doc.status==='deleted'?'restore':'delete',doc.status==='deleted'?'복원':'휴지통으로 이동',doc.status==='deleted'?'':'sl-danger')+'</details>':'')+'</div></div>'+
    '<div data-preferences-notice role="status"></div>'+
@@ -320,10 +327,11 @@ function mount(root,a){
    (doc.body.variants?'<details class="sl-original"><summary>가져온 원본·선택 이력</summary><p>'+esc(doc.body.sourceFile)+' · '+(doc.body.selected!==undefined?'원본 '+(doc.body.selected+1)+' 선택 · '+esc(doc.body.resolvedAt?.slice(0,10)):'원본 보존')+'</p>'+compareTable(doc.body.variants)+'</details>':''));
   const form=root.querySelector('[data-record]');form.onsubmit=e=>{e.preventDefault();void run(()=>save());};
   const invalidateBooking=()=>{if(sourceContext&&form.elements.date.value!==sourceContext.date)clearSource('수술일이 변경되었습니다. 불러올 자료를 다시 조회해주세요.');};
-  form.oninput=e=>{dirty=true;invalidateBooking();updateSourceApply();if(e.target.matches('textarea'))grow(e.target);if(e.target.matches('[name]')&&e.target.closest('[data-choice-field]')){e.target.closest('[data-choice-field]').dataset.custom='1';syncChoice(e.target.name);if(e.target.name==='species')updateBreedSpecies();}message('저장하지 않은 변경사항이 있습니다.');};
+  form.oninput=e=>{invalidateBooking();updateSourceApply();if(e.target.matches('textarea'))grow(e.target);if(e.target.matches('[name]')&&e.target.closest('[data-choice-field]')){e.target.closest('[data-choice-field]').dataset.custom='1';syncChoice(e.target.name);if(e.target.name==='species')updateBreedSpecies();}syncRecordDirty(true);};
   form.elements.date.onchange=invalidateBooking;
   root.querySelectorAll('[data-record] textarea').forEach(grow);
   bindPresets(form);bindChoices();bindBreedSearch();void loadStaffChoices();
+  if(resetBaseline)recordBaseline=recordSignature(read());syncRecordDirty();
   const search=root.querySelector('[data-source-search]');if(search)search.onsubmit=e=>{e.preventDefault();void run(()=>source('patients'));};
   const patientQuery=root.querySelector('[data-patient-q]');if(patientQuery)patientQuery.oninput=patientQuery.onchange=()=>{if(sourceContext?.kind==='patients'&&patientQuery.value.trim()!==sourceContext.query)clearSource('검색어가 변경되었습니다. 환자 검색을 다시 눌러주세요.');};
  }
@@ -384,7 +392,7 @@ function mount(root,a){
   }
   dirty=false;if(advance){edit();try{await nextReview(id);}catch(e){message('확정은 저장되었습니다. 다음 기록을 불러오지 못했습니다. 목록에서 다시 확인해주세요. '+e.message,true);}return;}edit();message(doc.body.keptSeparate?'각 원본을 별도 수술 기록으로 보관했습니다.':'선택한 기록을 저장했습니다. 원본은 보존했습니다.');
  }
- function confirmLeave(){return !dirty||g.confirm('저장하지 않은 입력을 버리고 목록으로 돌아갈까요?');}
+ function confirmLeave(){syncRecordDirty();return !dirty||g.confirm('저장하지 않은 입력을 버리고 목록으로 돌아갈까요?');}
  function importScreen(){
   page='import';shell('<div class="sl-toolbar"><strong class="sl-heading">엑셀 수술대장 가져오기</strong>'+btn('back','목록으로')+'</div><section class="sl-card"><p><b>'+esc(a.clinicName?.()||a.hospital?.().name||'현재 병원')+'</b>에 등록합니다.</p><p>기본 서식 또는 수술대장에서 저장한 .xlsx 파일을 선택해주세요. 비고도 함께 가져옵니다.</p>'+btn('template','기본 서식 다운로드 (.xlsx)')+'<label class="sl-file">수술대장 엑셀<input type="file" accept=".xlsx" data-ledger-file></label><div data-import-preview></div></section>');
   root.querySelector('[data-ledger-file]').onchange=e=>{const file=e.target.files[0];if(!file||busy)return;preview=null;root.querySelector('[data-import-preview]').replaceChildren();void run(async()=>{
