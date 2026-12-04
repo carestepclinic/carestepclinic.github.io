@@ -168,7 +168,7 @@
   const reset=document.getElementById('resetClinicalProtocol');if(!reset)return;reset.textContent='기본 일정 불러오기';let before=null,scope='';
   const undo=button('불러오기 취소',()=>{if(!before||scope!==identity())return;for(const [input,value] of before){input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));}before=null;undo.hidden=true;toast('불러오기 전 일정으로 돌아왔습니다.');});undo.hidden=true;reset.after(undo);
   reset.addEventListener('click',()=>{before=[...protocol.querySelectorAll('[data-protocol-path]')].map(x=>[x,x.value]);scope=identity();undo.hidden=false;protocolDirty=true;queueMicrotask(()=>protocol.querySelector('[data-protocol-path]')?.dispatchEvent(new Event('input',{bubbles:true})));},true);
-  g.addEventListener('carestep:clinical-protocol-updated',()=>{before=null;undo.hidden=true;});
+  const clear=()=>{before=null;undo.hidden=true;};g.addEventListener('carestep:clinical-protocol-updated',clear);g.addEventListener('carestep:clinical-protocol-compared',clear);
  }
  const templates=typeof CLINIC_PERMISSION_PRESETS==='undefined'?{}:CLINIC_PERMISSION_PRESETS;
  function permissionStatus(keys,feature,entitlements){
