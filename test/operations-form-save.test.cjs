@@ -81,3 +81,17 @@ for(const width of [390,1440]){
   const p=await page(t,'ops',width);await p.locator('.pt-work-settings > summary').click();await p.locator('[data-schedules]').click();await p.locator('[data-new]').click();const today=await p.evaluate(()=>new Date(Date.now()+32400000).toISOString().slice(0,10));assert.equal(await p.getByLabel('시작일',{exact:true}).inputValue(),today);assert.equal(await p.locator('button[type=submit]').isEnabled(),true);await p.locator('button[type=submit]').click();await p.locator('[data-edit=s1]').waitFor();assert.equal(await p.evaluate(()=>JSON.parse(calls.find(x=>x.path==='/operations/schedules'&&x.method==='POST').body).start),today);
  });
 }
+
+for(const width of [390,1440]){
+ for(const kind of ['assignment','note','handover'])test('restored '+kind+' closes without confirmation but protects actual changes '+width,async t=>{
+  const p=await page(t,'ops',width);if(kind==='assignment')await p.locator('[data-start]').click();else{await p.locator('[data-run]').first().click();await p.locator(kind==='note'?'[data-check="0"]':'[data-handover]').click();}
+  const field=p.locator(kind==='assignment'?'[name=occurrence]':'[name=note]'),initial=await field.inputValue();await field.fill('임시 입력');let prompts=0;p.on('dialog',d=>{prompts++;d.dismiss();});await p.locator('[data-close]').click();assert.equal(prompts,1);assert.equal(await field.inputValue(),'임시 입력');await field.fill(initial);
+  const select=p.locator(kind==='note'?'[name=state]':'[name=assignee]'),original=await select.inputValue();await select.selectOption(kind==='note'?'done':'two');await select.selectOption(original);
+  if(kind==='assignment'){const date=p.locator('[name=date]'),saved=await date.inputValue();await date.fill('2099-01-01');await date.fill(saved);await p.locator('[name=template]').selectOption('t1');await p.locator('[name=template]').selectOption('');}
+  await p.locator('[data-close]').click();assert.equal(prompts,1);assert.equal(await p.locator('dialog[open]').count(),0);assert.equal(await p.evaluate(()=>calls.filter(x=>x.method!=='GET').length),0);
+ });
+ test('unchanged memo cannot write; state-only and note-only edits can save '+width,async t=>{
+  const p=await page(t,'ops',width);await p.locator('[data-run]').first().click();await p.locator('[data-check="0"]').click();const save=p.locator('button[type=submit]');assert.equal(await save.isDisabled(),true);await p.locator('dialog form').evaluate(f=>f.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));assert.equal(await p.evaluate(()=>calls.filter(x=>x.method==='PATCH').length),0);
+  await p.locator('[name=state]').selectOption('done');assert.equal(await save.isEnabled(),true);await save.click();await p.locator('[data-run-progress]').waitFor();assert.equal(await p.evaluate(()=>runs[0].body.items[0].state),'done');await p.locator('[data-done-checks] > summary').click();await p.locator('[data-check="0"]').click();assert.equal(await save.isDisabled(),true);await p.locator('[name=note]').fill('확인한 업무 메모');assert.equal(await save.isEnabled(),true);await save.click();await p.locator('[data-run-progress]').waitFor();assert.equal(await p.evaluate(()=>runs[0].body.items[0].note),'확인한 업무 메모');assert.equal(await p.evaluate(()=>calls.filter(x=>x.method==='PATCH').length),2);
+ });
+}
