@@ -2329,6 +2329,7 @@ body:has(#builder.active-view) #r61-patient-context{position:relative;top:auto}
     <div class="care-consult-card">
       <div class="care-consult-head"><div><p class="eyebrow">CARESTEP HOME · CONSULTATION</p><h3 id="careConsultTitle">보호자 상담 답변</h3><p id="careConsultMeta">상담 내용을 불러오는 중입니다.</p></div><button id="careConsultClose" class="care-consult-close" type="button" aria-label="닫기">×</button></div>
       <div id="careConsultThread" class="care-consult-thread" aria-live="polite"><div class="schedule-board-empty">상담 대화를 불러오는 중입니다.</div></div>
+      <button id="careConsultRetry" class="btn btn-secondary" type="button" hidden>대화 다시 불러오기</button>
       <form id="careConsultForm" class="care-consult-compose">
         <label for="careConsultMessage"><b>보호자에게 보낼 답변</b></label>
         <div class="care-consult-presets" aria-label="자주 쓰는 답변"><button type="button" data-consult-preset="상태 확인했습니다. 오늘은 식사량과 활력, 구토 여부를 관찰해주세요.">상태 관찰 안내</button><button type="button" data-consult-preset="증상이 반복되거나 악화되면 바로 병원으로 연락해주세요.">악화 시 연락</button><button type="button" data-consult-preset="현재 내용만으로는 정확한 판단이 어려워 진료를 권합니다.">진료 권고</button><button type="button" data-consult-preset="확인했습니다. 추가 변화가 있으면 이 상담에 다시 남겨주세요.">추가 답변 요청</button></div>
@@ -5075,9 +5076,43 @@ let careConsultCurrentId='';
 let careConsultReplySaving=false;
 function careConsultClose(force=false){const dialog=$('careConsultDialog');if(force!==true&&(careConsultReplySaving||careConsultVisitPending?.scope===clinicReadScope())){$('careConsultStatus').textContent='처리 결과를 확인 중입니다. 잠시 기다려주세요.';return false;}if(force!==true&&dialog?.open&&$('careConsultMessage')?.value.trim()&&!confirm('아직 보내지 않은 상담 답변이 있습니다. 내용을 버리고 닫을까요?'))return false;careConsultCurrentId='';careConsultDialogRevision++;if(typeof dialog?.close==='function'&&dialog.open)dialog.close();else dialog?.removeAttribute('open');return true;}
 function renderCareConsultThread(items=[]){const box=$('careConsultThread');if(!box)return;box.innerHTML=items.length?items.map(m=>`<article class="care-consult-message ${m.senderType==='clinic'?'clinic':'guardian'}"><b>${escapeHtml(m.senderType==='clinic'?(m.senderName||'병원'):'보호자')}</b><span>${escapeHtml(m.message||'')}</span><small>${escapeHtml(m.createdAt?new Date(m.createdAt).toLocaleString('ko-KR'):'')}</small></article>`).join(''):'<div class="schedule-board-empty">아직 표시할 상담 메시지가 없습니다.</div>';box.scrollTop=box.scrollHeight;}
+let careConsultLoadPending=null;
+function careConsultLoadError(error){
+  const status=Number(error?.status),code=error?.code||error?.details?.code;
+  if(status===401)return '로그인이 만료되었거나 인증을 확인할 수 없습니다. 로그인 상태를 확인한 뒤 다시 불러와주세요.';
+  if(status===403)return '이 상담을 조회하거나 담당할 권한이 없습니다. 병원 관리자에게 권한을 확인해주세요.';
+  if(status===404)return '상담을 찾을 수 없습니다. 삭제되었거나 접근 가능한 목록이 변경되었는지 확인해주세요.';
+  if(status===409)return '다른 직원의 처리 또는 상담 상태 변경으로 불러오지 못했습니다. 담당 상태를 확인한 뒤 다시 불러와주세요.';
+  if(status===429)return '요청이 많아 잠시 대기해야 합니다. 잠시 후 다시 불러와주세요.';
+  if(code==='READ_TIMEOUT'||error?.name==='TimeoutError')return '대화 조회 시간이 초과되었습니다. 잠시 후 다시 불러와주세요.';
+  if(status>=500)return '서버가 일시적으로 응답하지 못했습니다. 잠시 후 다시 불러와주세요.';
+  if(error?.name==='TypeError'||error?.name==='AbortError'||/fetch|network|연결|네트워크/i.test(error?.message||''))return '서버 연결을 확인하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 불러와주세요.';
+  return '상담 대화를 불러오지 못했습니다. 잠시 후 다시 시도해주세요. 반복되면 병원 관리자에게 문의해주세요.';
+}
+async function loadCareConsultThread(){
+  const id=careConsultCurrentId,scope=clinicReadScope(),revision=careConsultDialogRevision;
+  if(!id||!$('careConsultDialog')?.open||careConsultReplySaving||careConsultVisitPending?.scope===scope)return;
+  if(careConsultLoadPending?.id===id&&careConsultLoadPending.scope===scope&&careConsultLoadPending.revision===revision)return;
+  const job={id,scope,revision};careConsultLoadPending=job;
+  const current=()=>careConsultLoadPending===job&&careConsultCurrentId===id&&clinicReadScope()===scope&&careConsultDialogRevision===revision&&$('careConsultDialog')?.open;
+  const retry=$('careConsultRetry'),thread=$('careConsultThread');retry.disabled=true;retry.textContent='대화 불러오는 중…';thread.setAttribute('aria-busy','true');
+  thread.innerHTML='<div class="schedule-board-empty">상담 대화를 불러오는 중입니다.</div>';$('careConsultSend').disabled=true;$('careConsultVisit').disabled=true;
+  try{
+    await saasRequest('/saas/home-followups/'+encodeURIComponent(id)+'/action',{method:'PATCH',body:JSON.stringify({status:'in_progress',assignee:careOperationActor()})});
+    if(!current())return;
+    const data=await saasRequest('/saas/home-followups/'+encodeURIComponent(id)+'/consultation');
+    if(!current())return;
+    renderCareConsultThread(data.items||[]);retry.hidden=true;$('careConsultSend').disabled=false;$('careConsultVisit').disabled=false;
+    $('careConsultStatus').textContent=$('careConsultMessage').value.trim()?'미전송 · 작성한 답변을 확인한 뒤 보내주세요.':'';
+    await saasRequest('/saas/home-followups/'+encodeURIComponent(id)+'/consultation/read',{method:'POST',body:'{}'}).catch(()=>{});
+  }catch(error){if(current()){
+    thread.innerHTML='<div class="schedule-board-empty">'+escapeHtml(careConsultLoadError(error))+'</div>';retry.hidden=false;
+    $('careConsultStatus').textContent='작성한 답변과 선택한 상태·날짜는 유지됩니다.';
+  }}finally{if(current()){thread.setAttribute('aria-busy','false');retry.disabled=false;retry.textContent='대화 다시 불러오기';}if(careConsultLoadPending===job)careConsultLoadPending=null;}
+}
 async function openCareConsultReply(id){
-  const item=[...(careConsultInboxItems||[]),...(careOperationsActions||[])].find(x=>x.id===id),dialog=$('careConsultDialog');if(!item||!dialog)return;if(dialog.open&&careConsultClose()===false)return;careConsultDialogRevision++;careConsultCurrentId=id;['careConsultVisit','careConsultVisitDate','careConsultMessage','careConsultResolve','careConsultNextStatus'].forEach(key=>{if($(key))$(key).disabled=false;});$('careConsultVisit').textContent='진료 예약·권고';$('careConsultSend').textContent='답변 보내기';$('careConsultTitle').textContent=`${item.patientName||'환자'} 보호자 상담`;$('careConsultMeta').textContent=`보호자 ${item.guardianName||'미확인'} · ${item.title||'후속관리'} · ${CONSULT_STATUS_LABELS[item.status]||'상담 확인'}`;$('careConsultThread').innerHTML='<div class="schedule-board-empty">상담 대화를 불러오는 중입니다.</div>';$('careConsultMessage').value='';$('careConsultResolve').checked=false;if($('careConsultNextStatus'))$('careConsultNextStatus').value='waiting';$('careConsultVisitDate').value=item.visitDate||localTodayIso();$('careConsultStatus').textContent='';$('careConsultSend').disabled=true;if(typeof dialog.showModal==='function'){if(!dialog.open)dialog.showModal();}else dialog.setAttribute('open','');
-  try{await saasRequest(`/saas/home-followups/${encodeURIComponent(id)}/action`,{method:'PATCH',body:JSON.stringify({status:'in_progress',assignee:careOperationActor()})});const data=await saasRequest(`/saas/home-followups/${encodeURIComponent(id)}/consultation`);if(careConsultCurrentId!==id)return;renderCareConsultThread(data.items||[]);$('careConsultSend').disabled=false;await saasRequest(`/saas/home-followups/${encodeURIComponent(id)}/consultation/read`,{method:'POST',body:'{}'}).catch(()=>{});}catch(e){if(careConsultCurrentId===id){$('careConsultThread').innerHTML=`<div class="schedule-board-empty">${escapeHtml(e.message||'상담 대화를 불러오지 못했습니다.')}</div>`;$('careConsultStatus').textContent='다른 직원이 처리 중이면 업무함을 새로고침해주세요.';}}
+  const item=[...(careConsultInboxItems||[]),...(careOperationsActions||[])].find(x=>x.id===id),dialog=$('careConsultDialog');if(!item||!dialog)return;if(dialog.open&&careConsultClose()===false)return;careConsultDialogRevision++;careConsultCurrentId=id;$('careConsultRetry').hidden=true;['careConsultVisit','careConsultVisitDate','careConsultMessage','careConsultResolve','careConsultNextStatus'].forEach(key=>{if($(key))$(key).disabled=false;});$('careConsultVisit').textContent='진료 예약·권고';$('careConsultSend').textContent='답변 보내기';$('careConsultTitle').textContent=`${item.patientName||'환자'} 보호자 상담`;$('careConsultMeta').textContent=`보호자 ${item.guardianName||'미확인'} · ${item.title||'후속관리'} · ${CONSULT_STATUS_LABELS[item.status]||'상담 확인'}`;$('careConsultThread').innerHTML='<div class="schedule-board-empty">상담 대화를 불러오는 중입니다.</div>';$('careConsultMessage').value='';$('careConsultResolve').checked=false;if($('careConsultNextStatus'))$('careConsultNextStatus').value='waiting';$('careConsultVisitDate').value=item.visitDate||localTodayIso();$('careConsultStatus').textContent='';$('careConsultSend').disabled=true;if(typeof dialog.showModal==='function'){if(!dialog.open)dialog.showModal();}else dialog.setAttribute('open','');
+  await loadCareConsultThread();
 }
 async function submitCareConsultReply(event){
   event.preventDefault();if(careConsultReplySaving||careConsultVisitPending?.scope===clinicReadScope())return;
@@ -11195,6 +11230,7 @@ $('refreshConsultInbox')?.addEventListener('click',()=>loadConsultInbox(true));
 document.querySelectorAll('[data-consult-filter]').forEach(b=>b.addEventListener('click',()=>{careConsultInboxFilter=b.dataset.consultFilter||'new';renderConsultInbox();}));
 document.querySelectorAll('[data-consult-preset]').forEach(b=>b.addEventListener('click',()=>{const input=$('careConsultMessage');if(!input)return;input.value=[input.value.trim(),b.dataset.consultPreset].filter(Boolean).join('\n');input.focus();}));
 $('careConsultVisit')?.addEventListener('click',recommendCareConsultVisit);
+$('careConsultRetry')?.addEventListener('click',loadCareConsultThread);
 $('careConsultClose')?.addEventListener('click',careConsultClose);
 $('careConsultMessage')?.addEventListener('input',()=>{$('careConsultStatus').textContent=$('careConsultMessage').value.trim()?'미전송 · 창을 닫거나 환자를 바꾸기 전에 답변을 확인해주세요.':'';});
 $('careConsultCancel')?.addEventListener('click',careConsultClose);
