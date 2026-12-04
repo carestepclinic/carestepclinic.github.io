@@ -4615,6 +4615,7 @@ const defaultHospital = {
   name: '', director: '', phone: '', address: '', website: '', logo: '', license: 'CS-2026-DEMO-001'
 };
 let hospital = loadHospital();
+let hospitalProfileBaseline=null;
 let currentFilter = '전체',currentPurpose='all';
 let currentTemplateId = 'pancreatitis';
 let clinicEducationChoice = '';
@@ -4867,8 +4868,14 @@ function openCareSearchResult(item){if(!item?.id)return;careRememberSearch(item)
 const CLINICAL_PROTOCOL_DEFAULTS={vaccines:{dog:{dhppl:{primary:14,booster:365},corona:{primary:14,booster:365},kennel:{primary:14,booster:365},rabies:{primary:365,booster:365},influenza:{primary:14,booster:365}},cat:{fvrcp:{primary:28,booster:365},felv:{primary:28,booster:365},rabies:{primary:365,booster:365}}},heartworm:{interval:28}};
 let clinicalProtocolState=JSON.parse(JSON.stringify(CLINICAL_PROTOCOL_DEFAULTS)),clinicalProtocolVersion=0;
 function clinicalProtocolValue(path,obj=clinicalProtocolState){const p=String(path).split('.');return p[0]==='heartworm'?obj.heartworm?.interval:obj.vaccines?.[p[0]]?.[p[1]]?.[p[2]];}
-function renderClinicalProtocol(){document.querySelectorAll('[data-protocol-path]').forEach(el=>{el.value=clinicalProtocolValue(el.dataset.protocolPath)||'';});const status=$('clinicalProtocolStatus');if(status){status.classList.remove('error');status.textContent=clinicalProtocolVersion?`서버 저장 버전 ${clinicalProtocolVersion}`:'현재 기본값 사용 중';}}
-let clinicalProtocolOperation=null,clinicalProtocolConflict=null;
+function renderClinicalProtocol(){document.querySelectorAll('[data-protocol-path]').forEach(el=>{el.value=clinicalProtocolValue(el.dataset.protocolPath)||'';});const status=$('clinicalProtocolStatus');if(status){delete status.dataset.compared;status.classList.remove('error');status.textContent=clinicalProtocolVersion?`서버 저장 버전 ${clinicalProtocolVersion}`:'현재 기본값 사용 중';}}
+let clinicalProtocolOperation=null,clinicalProtocolConflict=null,clinicalProtocolSavedState=null;
+function clinicalProtocolChanged(){
+ if(!clinicalProtocolSavedState)return true;
+ return [...document.querySelectorAll('[data-protocol-path]')].some(el=>!el.value.trim()||!Number.isFinite(Number(el.value))||Math.round(Number(el.value))!==Number(clinicalProtocolValue(el.dataset.protocolPath,clinicalProtocolSavedState)));
+}
+function setSettingsSaveNotice(id,copy,changed){const note=$(id+'Scope');if(note){note.dataset.dirty=String(changed);note.textContent=copy+(changed?' 변경사항을 저장해주세요.':'');}}
+
 function clinicalProtocolBlocked(){return !!multiStaffLocks.get(multiStaffKey('clinical_protocol',saasMe?.clinic?.id||''))?.blocked||!saasPermission('settings.manage',['owner','admin','vet'].includes(saasMe?.role||''));}
 function syncClinicalProtocolControls(blocked=clinicalProtocolBlocked()){
  const panel=document.querySelector('.clinical-protocol');if(!panel)return;
@@ -4876,7 +4883,7 @@ function syncClinicalProtocolControls(blocked=clinicalProtocolBlocked()){
  panel.setAttribute('aria-busy',String(busy));
  panel.querySelectorAll('input,button,select').forEach(el=>{el.disabled=blocked||busy||(comparing&&!el.closest('#clinicalProtocolComparison'));});
  const apply=$('clinicalProtocolCompareApply');if(apply)apply.disabled=blocked||busy||[...panel.querySelectorAll('[data-protocol-choice]')].some(el=>!el.value);
- const save=$('saveClinicalProtocol');if(save)save.textContent=clinicalProtocolOperation?.kind==='save'?'저장 중…':'예방 일정 규칙 저장';
+ const changed=clinicalProtocolChanged(),status=$('clinicalProtocolStatus');if(status?.dataset.compared==='true'&&!busy&&!comparing)status.textContent=changed?'비교한 내용을 적용했습니다. 저장을 눌러 반영해주세요.':'최신 저장 내용과 같습니다. 추가 저장은 필요하지 않습니다.';setSettingsSaveNotice('saveClinicalProtocol','예방 일정 규칙',changed);const save=$('saveClinicalProtocol');if(save){save.disabled=blocked||busy||comparing||!changed;save.textContent=clinicalProtocolOperation?.kind==='save'?'저장 중…':'예방 일정 규칙 저장';}
 }
 function clearClinicalProtocolComparison(){clinicalProtocolConflict=null;$('clinicalProtocolComparison')?.remove();}
 function beginClinicalProtocolOperation(kind){
@@ -4885,7 +4892,7 @@ function beginClinicalProtocolOperation(kind){
  clearClinicalProtocolComparison();const op={scope,kind};clinicalProtocolOperation=op;syncClinicalProtocolControls();return op;
 }
 function currentClinicalProtocolOperation(op){return clinicalProtocolOperation===op&&op.scope===clinicReadScope();}
-function clinicalProtocolMessage(text,error=false){const el=$('clinicalProtocolStatus');if(el){el.classList.toggle('error',error);el.textContent=text;}}
+function clinicalProtocolMessage(text,error=false){const el=$('clinicalProtocolStatus');if(el){delete el.dataset.compared;el.classList.toggle('error',error);el.textContent=text;}}
 function finishClinicalProtocolOperation(op){if(clinicalProtocolOperation!==op)return;clinicalProtocolOperation=null;syncClinicalProtocolControls();}
 function showClinicalProtocolComparison(d,scope){
  if(!d?.protocol||!Number.isFinite(Number(d.version)))throw Error('최신 일정 정보를 확인하지 못했습니다. 입력은 유지했습니다. 다시 저장해주세요.');
@@ -4907,7 +4914,7 @@ function showClinicalProtocolComparison(d,scope){
  const cancel=document.createElement('button');cancel.type='button';cancel.className='btn btn-ghost';cancel.textContent='비교 닫기 · 입력 유지';
  const context={scope,panel};clinicalProtocolConflict=context;
  const valid=()=>clinicalProtocolConflict===context&&scope===clinicReadScope()&&!clinicalProtocolOperation&&!clinicalProtocolBlocked();
- apply.onclick=()=>{if(!valid()||choices.some(x=>!x.select.value))return;for(const x of choices)x.input.value=x.select.value==='latest'?x.remote:x.mine;clinicalProtocolState=d.protocol;clinicalProtocolVersion=Number(d.version);clearClinicalProtocolComparison();syncClinicalProtocolControls();clinicalProtocolMessage('비교한 내용을 적용했습니다. 저장을 눌러 반영해주세요.');document.querySelector('[data-protocol-path]')?.dispatchEvent(new Event('input',{bubbles:true}));window.dispatchEvent(new Event('carestep:clinical-protocol-compared'));};
+ apply.onclick=()=>{if(!valid()||choices.some(x=>!x.select.value))return;for(const x of choices)x.input.value=x.select.value==='latest'?x.remote:x.mine;clinicalProtocolState=d.protocol;clinicalProtocolSavedState=JSON.parse(JSON.stringify(d.protocol));clinicalProtocolVersion=Number(d.version);clearClinicalProtocolComparison();syncClinicalProtocolControls();clinicalProtocolMessage(clinicalProtocolChanged()?'비교한 내용을 적용했습니다. 저장을 눌러 반영해주세요.':'최신 저장 내용과 같습니다. 추가 저장은 필요하지 않습니다.');$('clinicalProtocolStatus').dataset.compared='true';if(!clinicalProtocolChanged())window.dispatchEvent(new CustomEvent('carestep:clinical-protocol-updated',{detail:{protocol:clinicalProtocolState}}));document.querySelector('[data-protocol-path]')?.dispatchEvent(new Event('input',{bubbles:true}));window.dispatchEvent(new Event('carestep:clinical-protocol-compared'));};
  cancel.onclick=()=>{if(!valid())return;clearClinicalProtocolComparison();syncClinicalProtocolControls();clinicalProtocolMessage('작성한 입력을 유지했습니다. 저장할 때 최신 일정과 다시 비교합니다.');};
  const actions=document.createElement('div');actions.className='settings-actions';actions.append(apply,cancel);panel.append(actions);document.querySelector('.clinical-protocol').append(panel);clinicalProtocolMessage('다른 직원의 변경이 있어 비교가 필요합니다. 내 입력은 유지했습니다.',true);if(panel.getClientRects().length){title.tabIndex=-1;title.focus({preventScroll:true});panel.scrollIntoView({block:'nearest'});}
 }
@@ -4916,26 +4923,26 @@ async function loadClinicalProtocol(silent=true){
  clinicalProtocolMessage('일정 규칙을 불러오는 중입니다.');
  try{
   const d=saasMode==='auth'&&saasMe?await saasRequest('/saas/clinical-protocols'):{protocol:JSON.parse(JSON.stringify(CLINICAL_PROTOCOL_DEFAULTS)),version:0};if(!currentClinicalProtocolOperation(op))return;
-  clinicalProtocolState=d.protocol||JSON.parse(JSON.stringify(CLINICAL_PROTOCOL_DEFAULTS));clinicalProtocolVersion=Number(d.version)||0;renderClinicalProtocol();
+  clinicalProtocolState=d.protocol||JSON.parse(JSON.stringify(CLINICAL_PROTOCOL_DEFAULTS));clinicalProtocolVersion=Number(d.version)||0;clinicalProtocolSavedState=JSON.parse(JSON.stringify(clinicalProtocolState));renderClinicalProtocol();
   await acquireMultiStaffLock('clinical_protocol',saasMe?.clinic?.id,silent);if(!currentClinicalProtocolOperation(op))return;
   window.dispatchEvent(new CustomEvent('carestep:clinical-protocol-updated',{detail:{protocol:clinicalProtocolState}}));
  }catch(e){if(!currentClinicalProtocolOperation(op))return;clinicalProtocolMessage(e.message||'규칙을 불러오지 못했습니다. 입력은 유지했습니다.',true);if(!silent)toast(e.message||'일정 규칙을 불러오지 못했습니다.');}finally{finishClinicalProtocolOperation(op);}
 }
 function clinicalProtocolFromForm(){const out=JSON.parse(JSON.stringify(CLINICAL_PROTOCOL_DEFAULTS));document.querySelectorAll('[data-protocol-path]').forEach(el=>{const n=Math.round(Number(el.value)),p=el.dataset.protocolPath.split('.');if(!Number.isFinite(n)||n<Number(el.min)||n>Number(el.max))throw new Error(`${el.closest('.protocol-row')?.querySelector('.protocol-name')?.textContent||'일정'} 간격을 확인해주세요.`);if(p[0]==='heartworm')out.heartworm.interval=n;else out.vaccines[p[0]][p[1]][p[2]]=n;});return out;}
 async function saveClinicalProtocol(){
- if(clinicalProtocolBlocked())return;const op=beginClinicalProtocolOperation('save');if(!op)return;
+ if(clinicalProtocolBlocked()||!clinicalProtocolChanged())return;const op=beginClinicalProtocolOperation('save');if(!op)return;
  try{
   const protocol=clinicalProtocolFromForm(),baseVersion=clinicalProtocolVersion;
   const lock=await acquireMultiStaffLock('clinical_protocol',saasMe?.clinic?.id||'',false);if(!currentClinicalProtocolOperation(op)||lock?.blocked)return;
   const d=await saasRequest('/saas/clinical-protocols',{method:'PUT',body:JSON.stringify({protocol,baseVersion})});if(!currentClinicalProtocolOperation(op))return;
-  clinicalProtocolState=d.protocol||protocol;clinicalProtocolVersion=d.version;renderClinicalProtocol();window.dispatchEvent(new CustomEvent('carestep:clinical-protocol-updated',{detail:{protocol:clinicalProtocolState}}));toast('병원 접종·사상충 일정 규칙을 저장했습니다.');
+  clinicalProtocolState=d.protocol||protocol;clinicalProtocolVersion=d.version;clinicalProtocolSavedState=JSON.parse(JSON.stringify(clinicalProtocolState));renderClinicalProtocol();window.dispatchEvent(new CustomEvent('carestep:clinical-protocol-updated',{detail:{protocol:clinicalProtocolState}}));toast('병원 접종·사상충 일정 규칙을 저장했습니다.');
  }catch(e){
   if(!currentClinicalProtocolOperation(op))return;
   if(e.status===409){try{const latest=await saasRequest('/saas/clinical-protocols');if(currentClinicalProtocolOperation(op))showClinicalProtocolComparison(latest,op.scope);}catch(readError){if(currentClinicalProtocolOperation(op))clinicalProtocolMessage('최신 일정 조회 실패 · 작성한 입력은 유지했습니다. 다시 저장해주세요. '+(readError.message||''),true);}}
   else{clinicalProtocolMessage(e.message||'저장하지 못했습니다. 입력은 유지했습니다.',true);toast(e.message||'일정 규칙을 저장하지 못했습니다.');}
  }finally{finishClinicalProtocolOperation(op);}
 }
-function resetClinicalProtocol(){if(clinicalProtocolOperation||clinicalProtocolConflict||clinicalProtocolBlocked())return;clinicalProtocolState=JSON.parse(JSON.stringify(CLINICAL_PROTOCOL_DEFAULTS));renderClinicalProtocol();toast('기본값을 불러왔습니다. 저장을 눌러 적용해주세요.');}
+function resetClinicalProtocol(){if(clinicalProtocolOperation||clinicalProtocolConflict||clinicalProtocolBlocked())return;clinicalProtocolState=JSON.parse(JSON.stringify(CLINICAL_PROTOCOL_DEFAULTS));renderClinicalProtocol();syncClinicalProtocolControls();toast(clinicalProtocolChanged()?'기본값을 불러왔습니다. 저장을 눌러 적용해주세요.':'현재 저장된 기본 일정과 같습니다.');}
 let clinicClinicalReadState='loading';
 let followupScheduleRows=[],careOperationsActions=[],careAutomationRuns=[],careOperationsTeam=[],careOperationsSummary={},careRecentPatients=[],careConsultInboxItems=[],careConsultInboxCounts={},careConsultInboxFilter='new',followupScheduleLoading=false,followupScheduleView='today',followupScheduleStatus='all',followupScheduleChannel='all',followupScheduleShowCompleted=false,careOperationsFilter='all',workFirstFilter='all',careDeploymentState=null,emrSyncState=null,emrSyncLoading=false,careOperationsAutoRefreshTimer=null,careNotificationPrimed=false,careNotificationKnown=new Set(),careNotificationPreferences={consult:true,preventive:true,delivery:true,assignment:true,quietEnabled:true,workStart:'08:30',workEnd:'20:00',urgentAfterHours:true,unreadReminderMax:2};
 const careOperationsChannel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('carestep-clinic-operations'):null;
@@ -10546,9 +10553,13 @@ async function downloadDischargePackage(){
   finally{if(outputGuard.current()){currentOutput=original;renderCurrentOutput();}if(btn){btn.disabled=false;btn.textContent='퇴원·후속관리 패키지 ZIP 생성';}}
 }
 
+const HOSPITAL_PROFILE_FIELDS={hospitalName:'name',directorName:'director',hospitalPhone:'phone',hospitalAddress:'address',hospitalWebsite:'website'};
+function hospitalProfileSnapshot(fromForm=false){return JSON.stringify([...Object.entries(HOSPITAL_PROFILE_FIELDS).map(([id,key])=>String(fromForm?$(id)?.value||'':hospital[key]||'').trim()),hospital.logo||'']);}
+function hospitalProfileChanged(){return hospitalProfileBaseline!==hospitalProfileSnapshot(true);}
+function syncHospitalProfileSave(){const changed=hospitalProfileChanged();setSettingsSaveNotice('saveHospital','병원 기본정보',changed);const button=$('saveHospital');if(button)button.disabled=!changed||!settingsCanManage();}
 function hydrateSettings(){
   $('hospitalName').value=hospital.name||''; $('directorName').value=hospital.director||''; $('hospitalPhone').value=hospital.phone||''; $('hospitalAddress').value=hospital.address||''; $('hospitalWebsite').value=hospital.website||'';
-  $('logoPreview').innerHTML=hospital.logo?`<img src="${hospital.logo}" alt="로고 미리보기"/>`:'로고 미등록';
+  $('logoPreview').innerHTML=hospital.logo?`<img src="${hospital.logo}" alt="로고 미리보기"/>`:'로고 미등록';hospitalProfileBaseline=hospitalProfileSnapshot();syncHospitalProfileSave();
 }
 
 
@@ -10860,7 +10871,7 @@ $('medicationRows')?.addEventListener('click',e=>{
 $('hospitalLogo').addEventListener('change',e=>{
   const file=e.target.files?.[0]; if(!file) return;
   if(file.size>2*1024*1024){toast('로고 파일은 2MB 이하를 권장합니다.');return;}
-  const reader=new FileReader(); reader.onload=()=>{hospital.logo=reader.result; $('logoPreview').innerHTML=`<img src="${hospital.logo}" alt="로고 미리보기"/>`;}; reader.readAsDataURL(file);
+  const reader=new FileReader(); reader.onload=()=>{hospital.logo=reader.result; $('logoPreview').innerHTML=`<img src="${hospital.logo}" alt="로고 미리보기"/>`;syncHospitalProfileSave();}; reader.readAsDataURL(file);
 });
 
 $('onboarding')?.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!settingsCanManage())return;if(b.dataset.onboardingSection!==undefined)ClinicSettings.openSection(Number(b.dataset.onboardingSection));else if(b.dataset.onboardingGo==='records')ClinicSettings.openSection(2);else if(b.dataset.onboardingAction&&!b.closest('#onboardingPayment'))handleOnboardingAction(b.dataset.onboardingAction);});
@@ -10884,9 +10895,10 @@ $('openOperationsSettings')?.addEventListener('click',()=>{go('settings');setTim
  $('voiceAdminStatus')?.addEventListener('change',()=>{if(voiceAdminKey())voiceLoadAdmin();});
 
 $('saveHospital').addEventListener('click',()=>{
+  if(!settingsCanManage()||!hospitalProfileChanged())return;
+  if(!$('hospitalName').value.trim()){toast('병원명을 입력해주세요.');return;}
   hospital.name=$('hospitalName').value.trim(); hospital.director=$('directorName').value.trim(); hospital.phone=$('hospitalPhone').value.trim(); hospital.address=$('hospitalAddress').value.trim(); hospital.website=$('hospitalWebsite').value.trim();
-  if(!hospital.name){toast('병원명을 입력해주세요.');return;}
-  saveHospitalData(); window.dispatchEvent(new Event('carestep:hospital-saved')); refreshQrData(); renderHospitalMeta(); renderBuilder(); if(saasMode==='auth'&&hospital.name&&hospital.phone)markOnboardingStep('profile').catch(()=>{}); toast('병원정보가 저장되었습니다.');
+  saveHospitalData(); hospitalProfileBaseline=hospitalProfileSnapshot();syncHospitalProfileSave(); window.dispatchEvent(new Event('carestep:hospital-saved')); refreshQrData(); renderHospitalMeta(); renderBuilder(); if(saasMode==='auth'&&hospital.name&&hospital.phone)markOnboardingStep('profile').catch(()=>{}); toast('병원정보가 저장되었습니다.');
 });
 $('clearHospital').addEventListener('click',async()=>{if(!await window.ClinicSettings?.confirmHospitalReset?.())return;hospital={...defaultHospital};saveHospitalData();hydrateSettings();renderHospitalMeta();renderBuilder();toast('병원정보를 초기화했습니다.');});
 

@@ -209,10 +209,11 @@
   function saveScope(id,inputs,copy,successEvent){
    const button=$(id);if(!button||$(id+'Scope'))return;
    const note=document.createElement('p');note.id=id+'Scope';note.className='clinic-save-scope';note.setAttribute('role','status');note.textContent=copy;note.dataset.dirty='false';button.parentElement.before(note);
-   const clean=()=>{note.dataset.dirty='false';note.textContent=copy;};
-   for(const input of inputs)input.addEventListener('input',()=>{note.dataset.dirty='true';note.textContent=copy+' 변경사항을 저장해주세요.';});
-   if(successEvent)window.addEventListener(successEvent,clean);
-   else button.addEventListener('click',()=>{if($('hospitalName')?.value.trim())clean();});
+   const sync=()=>{if(id==='saveHospital')global.syncHospitalProfileSave?.();else global.syncClinicalProtocolControls?.();};
+   for(const input of inputs){input.addEventListener('input',sync);input.addEventListener('change',sync);}
+   if(successEvent)window.addEventListener(successEvent,sync);
+   if(id==='saveClinicalProtocol')window.addEventListener('carestep:clinical-protocol-compared',sync);
+   sync();
   }
   saveScope('saveHospital',['hospitalName','directorName','hospitalPhone','hospitalAddress','hospitalWebsite'].map($).filter(Boolean),'병원 기본정보','carestep:hospital-saved');
   saveScope('saveClinicalProtocol',[...document.querySelectorAll('[data-protocol-path]')],'예방 일정 규칙','carestep:clinical-protocol-updated');
