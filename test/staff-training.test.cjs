@@ -12,7 +12,7 @@ const browserTest=existsSync(workerFixture)?test:test.skip;
 async function stopPublication(f,id,actor=f.owner){return f.api('/versions/'+id+'/withdraw','POST',{revision:(await f.doc(id,actor)).document.revision},actor);}
 browserTest('clinic education hides edit audit while preserving server logs and clinical content',async t=>{
  const f=fixture(t),d=await localSop(f,'합성 감사로그 표시 확인');await f.publish(d.versionId);
- const p=await pageFor(t,f,'owner',390);await p.getByRole('button',{name:'병원 SOP',exact:true}).click();await p.getByRole('button',{name:'자료·검토 열기',exact:true}).click();
+ const p=await pageFor(t,f,'owner',390);await p.getByRole('button',{name:'병원 SOP',exact:true}).click();await p.getByRole('button',{name:'업무지침 열기',exact:true}).click();
  await p.locator('.st-reading').waitFor();assert.equal(await p.getByText('작성·검토 이력',{exact:true}).count(),0);assert.equal(await p.getByText('검토 항목 처리 이력',{exact:false}).count(),0);
  assert.ok((await f.doc(d.versionId)).document.audit.length>0);assert.ok(await p.locator('.st-reading').isVisible());
 });

@@ -146,6 +146,7 @@
   }
   function closeDialog(){
    if(busy){notice('처리 결과를 확인하고 있습니다.');return false;}
+   if(dirty&&dialog?.syncEditorState)dialog.syncEditorState();
    if(dirty&&adapter.common&&global.CarestepHqWorkspace){global.CarestepHqWorkspace.discard(dialog,()=>{dirty=false;closeDialog();});return false;}
    if(dirty&&!global.confirm('저장하지 않은 변경사항을 취소하고 닫을까요?'))return false;
    const old=dialog;dialog=null;dirty=false;activeDoc=null;activeAssignment=null;activeSupplement=null;
@@ -156,14 +157,14 @@
    returnFocus=document.activeElement;dialog=document.createElement('dialog');dialog.className='st-dialog'+(wide?' st-wide':'');dialog.setAttribute('aria-labelledby','stDialogTitle');
    dialog.innerHTML=`<header><h2 id="stDialogTitle">${esc(title)}</h2>${btn('닫기','close')}</header><p class="st-status" data-dialog-status role="status" aria-live="polite"></p><div class="st-dialog-body">${body}</div>`;
    dialog.addEventListener('cancel',e=>{e.preventDefault();closeDialog();});
-   dialog.addEventListener('click',handle);dialog.addEventListener('input',()=>{if(dialog?.querySelector('[data-editor],[data-supplement-create],[data-supplement-apply],[data-gap-review]'))dirty=true;});
+   dialog.addEventListener('click',handle);const edited=()=>{if(dialog?.syncEditorState)dialog.syncEditorState();else if(dialog?.querySelector('[data-editor],[data-supplement-create],[data-supplement-apply],[data-gap-review]'))dirty=true;};dialog.addEventListener('input',edited);dialog.addEventListener('change',edited);
    document.body.append(dialog);if(adapter.common)global.CarestepHqWorkspace?.documentView(dialog,'직원 교육자료');dialog.showModal();return true;
   }
   async function mutate(action){
    if(busy)return;
    loadedAt=0;listPending=null;
    const current=identity,epoch=sequence;busy=true;root.setAttribute('aria-busy','true');
-   const controls=[...root.querySelectorAll('button'),...(dialog?.querySelectorAll('button')||[])];controls.forEach(b=>{b.dataset.wasDisabled=b.disabled?'1':'0';b.disabled=true;});
+   const controls=[...root.querySelectorAll('button'),...(dialog?.querySelectorAll('button,input,select,textarea')||[])];controls.forEach(b=>{b.dataset.wasDisabled=b.disabled?'1':'0';b.disabled=true;});
    try{return await action(()=>epoch===sequence&&current===(adapter.identity?.()||''));}
    catch(e){if(epoch===sequence)notice(e.message||'요청 결과를 확인하지 못했습니다. 새로고침 후 상태를 확인해주세요.',true);}
    finally{busy=false;root.removeAttribute('aria-busy');controls.forEach(b=>{b.disabled=b.dataset.wasDisabled==='1';delete b.dataset.wasDisabled;});}
@@ -269,7 +270,11 @@
    const body=`<p>한 줄에 한 항목을 입력하고 해당 영역에 사용한 근거를 선택하세요. 저장하면 다시 ‘작성 중’ 상태가 됩니다.</p><form data-editor>${d.body.sections.map((s,i)=>`<section data-section="${s.key}"><label>${names[i]}<textarea rows="6" data-items>${esc(s.items.map(x=>x.text).join('\n'))}</textarea></label><b class="st-label">사용한 근거</b>${refsInputs([...new Set(s.items.flatMap(x=>x.sourceIds))],d.sources)}</section>`).join('')}
     <h3>평가문항 ${d.kind==='sop'?'(선택)':'5개'}</h3>${(d.kind==='sop'?d.body.quiz:Array.from({length:5},(_,i)=>d.body.quiz[i]||{question:'',options:['','','',''],answer:0,explanation:'',sourceIds:[]})).map((q,i)=>`<fieldset data-question><legend>문항 ${i+1}</legend><label>질문<input data-question-text value="${esc(q.question)}" required></label><div class="st-options">${q.options.map((o,j)=>`<label>선택지 ${j+1}<input data-option value="${esc(o)}" required></label>`).join('')}</div><label>정답<select data-answer>${[0,1,2,3].map(j=>`<option value="${j}" ${j===q.answer?'selected':''}>선택지 ${j+1}</option>`).join('')}</select></label><label>해설<textarea rows="2" data-explanation required>${esc(q.explanation)}</textarea></label>${refsInputs(q.sourceIds,d.sources)}</fieldset>`).join('')}
     <label>추가 검토 필요 항목<textarea rows="3" data-gaps placeholder="보완이 끝난 항목은 삭제하세요. 남아 있으면 승인할 수 없습니다.">${esc(d.body.gaps.join('\n'))}</textarea></label><div class="st-actions">${btn('초안 저장','save','',true)}</div></form>`;
-   if(showDialog('교육자료 수정',body,true))activeDoc=d;
+   if(showDialog('교육자료 수정',body,true)){
+    activeDoc=d;const editor=dialog,baseline=JSON.stringify(editorBody());
+    editor.syncEditorState=()=>{if(dialog!==editor)return;dirty=JSON.stringify(editorBody())!==baseline;editor.querySelector('[data-st=save]').disabled=busy||!dirty;};
+    editor.syncEditorState();
+   }
   }
   function editorBody(){
    const form=dialog.querySelector('[data-editor]'),selected=node=>[...node.querySelectorAll('.st-reference-checks input:checked')].map(x=>x.value);
@@ -318,7 +323,7 @@
   function assignDialog(id){
    const c=data.courses.find(x=>x.id===id),assigned=new Set(data.assignments.filter(a=>a.version_id===id).map(a=>a.user_id));
    showDialog('직원에게 교육 배정',`<p><b>${esc(c?.title)}</b> · v${c?.version}</p><form data-assign><label>직원 검색<input type="search" data-member-search placeholder="직원 이름"></label><div class="st-actions">${btn('검색 결과 전체 선택','member-select')}${btn('선택 해제','member-clear')}</div><p data-member-count role="status"></p><fieldset><legend>교육 대상 직원</legend>${data.members.map(m=>`<label class="st-choice" data-member-name="${esc(m.display_name.toLowerCase())}"><input type="checkbox" name="member" value="${esc(m.id)}" ${assigned.has(m.id)?'disabled':''}> ${esc(m.display_name)}${assigned.has(m.id)?' · 이미 배정됨':''}</label>`).join('')||'<p>활성 직원이 없습니다.</p>'}</fieldset><label>교육 기한 (선택)<input type="date" name="dueDate"></label><p>이미 배정된 직원의 이수 기록은 유지됩니다.</p>${btn('선택 직원에게 배정','assign-submit',`data-id="${esc(id)}"`,true)}</form>`);
-   const f=dialog.querySelector('[data-assign]'),update=()=>{f.querySelector('[data-member-count]').textContent='선택 '+f.querySelectorAll('[name=member]:checked:not(:disabled)').length+'명 · 이미 배정 '+data.members.filter(m=>assigned.has(m.id)).length+'명';};f.querySelector('[data-member-search]').oninput=e=>{const q=e.target.value.trim().toLowerCase();f.querySelectorAll('[data-member-name]').forEach(label=>label.hidden=!label.dataset.memberName.includes(q));};f.onchange=update;f.querySelector('[data-st=member-select]').onclick=()=>{f.querySelectorAll('[data-member-name]:not([hidden]) input:not(:disabled)').forEach(x=>x.checked=true);update();};f.querySelector('[data-st=member-clear]').onclick=()=>{f.querySelectorAll('[name=member]').forEach(x=>x.checked=false);update();};update();
+   const f=dialog.querySelector('[data-assign]'),update=()=>{f.querySelector('[data-member-count]').textContent='선택 '+f.querySelectorAll('[name=member]:checked:not(:disabled)').length+'명 · 이미 배정 '+data.members.filter(m=>assigned.has(m.id)).length+'명';f.querySelector('[data-st=assign-submit]').disabled=busy||!f.querySelector('[name=member]:checked:not(:disabled)');};f.querySelector('[data-member-search]').oninput=e=>{const q=e.target.value.trim().toLowerCase();f.querySelectorAll('[data-member-name]').forEach(label=>label.hidden=!label.dataset.memberName.includes(q));};f.onchange=update;f.querySelector('[data-st=member-select]').onclick=()=>{f.querySelectorAll('[data-member-name]:not([hidden]) input:not(:disabled)').forEach(x=>x.checked=true);update();};f.querySelector('[data-st=member-clear]').onclick=()=>{f.querySelectorAll('[name=member]').forEach(x=>x.checked=false);update();};update();
   }
   function gapReviewDialog(){
    const d=activeDoc;if(!d||!actor().capabilities.review)return;
@@ -408,7 +413,7 @@
     await completeMutation(()=>request(a==='generate'?(body.format==='practice'?'/generate-topic':'/generate'):'/courses',body),r=>openDocument(r.versionId));return;
    }
    if(a==='save'){
-    const d=activeDoc,body=editorBody();
+    dialog.syncEditorState?.();if(!dirty)return;const d=activeDoc,body=editorBody();
     await completeMutation(()=>request('/versions/'+d.id,{revision:d.revision,body},'PUT'),()=>openDocument(d.id));return;
    }
    if(a==='review'||a==='publish'||a==='republish'||a==='revise'||a==='withdraw'){
@@ -418,7 +423,7 @@
     await completeMutation(()=>request('/versions/'+d.id+'/'+a,{revision:d.revision,checks,reviewerName}),r=>openDocument(r.versionId||d.id,'',a==='revise'));return;
    }
    if(a==='assign-submit'){
-    const f=dialog.querySelector('[data-assign]'),userIds=[...f.querySelectorAll('[name=member]:checked')].map(x=>x.value);if(!userIds.length){notice('교육 대상 직원을 선택해주세요.',true);return;}
+    const f=dialog.querySelector('[data-assign]'),userIds=[...f.querySelectorAll('[name=member]:checked:not(:disabled)')].map(x=>x.value);if(!userIds.length){notice('교육 대상 직원을 선택해주세요.',true);return;}
     await completeMutation(()=>request('/versions/'+id+'/assign',{userIds,dueDate:f.elements.dueDate.value}),r=>notice(r.count+'명에게 교육을 배정했습니다. 중복 배정은 제외했습니다.'));return;
    }
    if(a==='enroll'){
