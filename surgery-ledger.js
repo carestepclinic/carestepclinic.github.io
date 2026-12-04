@@ -151,7 +151,7 @@ function mount(root,a){
  let disposed=false,busy=false,dirty=false,page='list',doc=null,items=[],next='',counts={},status='active',q='',from='',to='',preferences=null,preview=null,importAt=0,imported=0,sequence=0;
  let classification={surgeon:'',diagnosis:'',procedure:''},suggestionRecords=[],stopSearch=false,prefsPending=null,prefsAt=0,prefsEpoch=0;
  const currentFilter=()=>({status,q,from,to,...classification});
- let listPosition=null,loadedPages=1,listLoaded=false,listDirty=false,sourceDraft=null,sourceContext=null,pendingSaved=null,savedId='',importResult=null,preferencesSequence=0,settingsSavedPending=false,staffNames=null,staffRequest=null;
+ let listPosition=null,loadedPages=1,listLoaded=false,listDirty=false,sourceDraft=null,sourceContext=null,pendingSaved=null,savedId='',importResult=null,preferencesSequence=0,settingsSavedPending=false,settingsBaseline='',staffNames=null,staffRequest=null;
  const request=async(path,options)=>{if(!alive())throw Error('병원 또는 계정이 변경되었습니다.');const r=await a.request(path,options);if(!alive())throw Error('병원 또는 계정이 변경되었습니다.');return r;};
  const post=(path,b)=>request(path,{method:'POST',body:JSON.stringify(b)});
  const message=(s,error=false)=>root.querySelectorAll('[data-ledger-message],[data-ledger-feedback]').forEach(n=>{n.textContent=s;n.classList.toggle('sl-error',error);});
@@ -159,7 +159,7 @@ function mount(root,a){
   if(busy||!alive())return;busy=true;root.setAttribute('aria-busy','true');
   root.querySelectorAll('button,input,textarea,select').forEach(b=>{b.dataset.wasDisabled=b.disabled?'1':'0';b.disabled=true;});
   try{await fn();}catch(e){if(alive())message(e.message,true);}
-  finally{busy=false;if(alive()){root.removeAttribute('aria-busy');root.querySelectorAll('[data-was-disabled]').forEach(b=>{b.disabled=b.dataset.wasDisabled==='1';delete b.dataset.wasDisabled;});}}
+  finally{busy=false;if(alive()){root.removeAttribute('aria-busy');root.querySelectorAll('[data-was-disabled]').forEach(b=>{b.disabled=b.dataset.wasDisabled==='1';delete b.dataset.wasDisabled;});syncSettingsDirty();}}
  }
  const btn=(action,label,cls='')=>'<button type="button" data-ledger="'+action+'" class="'+cls+'">'+label+'</button>';
  const currentRecord=()=>doc?.body.record||doc?.body.variants?.[0]?.record||{};
@@ -392,7 +392,7 @@ function mount(root,a){
   }
   dirty=false;if(advance){edit();try{await nextReview(id);}catch(e){message('확정은 저장되었습니다. 다음 기록을 불러오지 못했습니다. 목록에서 다시 확인해주세요. '+e.message,true);}return;}edit();message(doc.body.keptSeparate?'각 원본을 별도 수술 기록으로 보관했습니다.':'선택한 기록을 저장했습니다. 원본은 보존했습니다.');
  }
- function confirmLeave(){syncRecordDirty();return !dirty||g.confirm('저장하지 않은 입력을 버리고 목록으로 돌아갈까요?');}
+ function confirmLeave(){syncRecordDirty();syncSettingsDirty();return !dirty||g.confirm('저장하지 않은 입력을 버리고 목록으로 돌아갈까요?');}
  function importScreen(){
   page='import';shell('<div class="sl-toolbar"><strong class="sl-heading">엑셀 수술대장 가져오기</strong>'+btn('back','목록으로')+'</div><section class="sl-card"><p><b>'+esc(a.clinicName?.()||a.hospital?.().name||'현재 병원')+'</b>에 등록합니다.</p><p>기본 서식 또는 수술대장에서 저장한 .xlsx 파일을 선택해주세요. 비고도 함께 가져옵니다.</p>'+btn('template','기본 서식 다운로드 (.xlsx)')+'<label class="sl-file">수술대장 엑셀<input type="file" accept=".xlsx" data-ledger-file></label><div data-import-preview></div></section>');
   root.querySelector('[data-ledger-file]').onchange=e=>{const file=e.target.files[0];if(!file||busy)return;preview=null;root.querySelector('[data-import-preview]').replaceChildren();void run(async()=>{
@@ -415,8 +415,21 @@ function mount(root,a){
  async function showImportResult(){
   if(!importResult)return;const result=importResult;await load(false,{status:result.status,q:'',from:'',to:''});listPosition=null;importResult=null;message(result.message);
  }
+ function readSettings(){
+  const f=root.querySelector('[data-settings]'),body={};
+  for(const [k] of settings)body[k]=[...new Set(f.elements[k].value.split('\n').map(v=>normalizeText(({procedures:'procedure',anesthetics:'anesthetics',drugs:'drug'})[k]||k,v)).filter(Boolean))];
+  body.bundles=[...root.querySelectorAll('.sl-bundle')].map(row=>Object.fromEntries(['name','diagnosis','procedure'].map(k=>[k,row.querySelector('[data-bundle="'+k+'"]').value.trim()])));
+  return body;
+ }
+ function syncSettingsDirty(){
+  if(page!=='settings'||!root.querySelector('[data-settings]'))return;
+  const save=root.querySelector('[data-ledger="save-settings"]');
+  if(settingsSavedPending){if(save)save.disabled=true;return;}
+  dirty=JSON.stringify(readSettings())!==settingsBaseline;
+  if(save)save.disabled=busy||!dirty||!editable()||!a.can('clinical.settings');
+ }
  function bundleRow(b={}){return '<div class="sl-grid sl-bundle"><label>묶음 이름<input data-bundle="name" maxlength="100" value="'+esc(b.name||'')+'"></label><label>진단명<textarea data-bundle="diagnosis" maxlength="3000">'+esc(b.diagnosis||'')+'</textarea></label><label>수술명<textarea data-bundle="procedure" maxlength="3000">'+esc(b.procedure||'')+'</textarea></label>'+btn('remove-bundle','묶음 삭제')+'</div>';}
- async function configuration(){await prefs();settingsSavedPending=false;page='settings';shell('<div class="sl-toolbar"><strong class="sl-heading">우리 병원 입력 항목</strong><div>'+btn('back','목록으로')+btn('save-settings','설정 저장','primary')+'<button type="button" data-ledger="reload-saved-settings" hidden>저장한 설정 다시 조회</button></div></div><p>한 줄에 하나씩 입력하세요. 목록에 없는 내용도 직접 입력할 수 있습니다.</p><form data-settings class="sl-card sl-grid sl-settings">'+settings.map(([key,label])=>'<label>'+label+'<textarea name="'+key+'" rows="6">'+esc(preferences[key].join('\n'))+'</textarea></label>').join('')+'</form><section class="sl-card"><h3>진단·수술 묶음</h3><p>자주 쓰는 진단과 수술명을 함께 저장합니다. 약물·용량은 포함하지 않습니다.</p><div data-bundles>'+ (preferences.bundles||[]).map(bundleRow).join('')+'</div>'+btn('add-bundle','묶음 추가')+'</section>');root.querySelector('[data-settings]').oninput=()=>dirty=true;root.querySelector('[data-bundles]').oninput=()=>dirty=true;}
+ async function configuration(){await prefs();settingsSavedPending=false;page='settings';shell('<div class="sl-toolbar"><strong class="sl-heading">우리 병원 입력 항목</strong><div>'+btn('back','목록으로')+btn('save-settings','설정 저장','primary')+'<button type="button" data-ledger="reload-saved-settings" hidden>저장한 설정 다시 조회</button></div></div><p>한 줄에 하나씩 입력하세요. 목록에 없는 내용도 직접 입력할 수 있습니다.</p><form data-settings class="sl-card sl-grid sl-settings">'+settings.map(([key,label])=>'<label>'+label+'<textarea name="'+key+'" rows="6">'+esc(preferences[key].join('\n'))+'</textarea></label>').join('')+'</form><section class="sl-card"><h3>진단·수술 묶음</h3><p>자주 쓰는 진단과 수술명을 함께 저장합니다. 약물·용량은 포함하지 않습니다.</p><div data-bundles>'+ (preferences.bundles||[]).map(bundleRow).join('')+'</div>'+btn('add-bundle','묶음 추가')+'</section>');settingsBaseline=JSON.stringify(readSettings());root.querySelector('[data-settings]').oninput=syncSettingsDirty;root.querySelector('[data-bundles]').oninput=syncSettingsDirty;syncSettingsDirty();}
  async function reloadSavedSettings(){
   try{await configuration();message('우리 병원 설정을 저장했습니다.');}
   catch(e){
@@ -546,12 +559,11 @@ function mount(root,a){
    case 'template':downloadWorkbook([],'수술대장_기본서식.xlsx');message('기본 서식을 저장했습니다. 수술일·환자명·수술명은 필수입니다.');break;
    case 'import-errors':if(preview?.errors?.length)download('수술대장_가져오기_오류.txt','text/plain;charset=utf-8',preview.errors.join('\r\n'));break;
    case 'settings':if(editable()&&a.can('clinical.settings'))await configuration();break;
-   case 'add-bundle':if(a.can('clinical.settings')){const el=root.querySelector('[data-bundles]');if(el.children.length>=50)throw Error('묶음은 50개까지 저장할 수 있습니다.');el.insertAdjacentHTML('beforeend',bundleRow());bind(el);dirty=true;}break;
-   case 'remove-bundle':if(a.can('clinical.settings')){b.closest('.sl-bundle').remove();dirty=true;}break;
+   case 'add-bundle':if(a.can('clinical.settings')){const el=root.querySelector('[data-bundles]');if(el.children.length>=50)throw Error('묶음은 50개까지 저장할 수 있습니다.');el.insertAdjacentHTML('beforeend',bundleRow());bind(el);syncSettingsDirty();}break;
+   case 'remove-bundle':if(a.can('clinical.settings')){b.closest('.sl-bundle').remove();syncSettingsDirty();}break;
    case 'save-settings':{
-    if(!editable()||!a.can('clinical.settings')||settingsSavedPending)break;const f=root.querySelector('[data-settings]'),body={revision:preferences.revision};
-    for(const [k] of settings)body[k]=[...new Set(f.elements[k].value.split('\n').map(v=>normalizeText(({procedures:'procedure',anesthetics:'anesthetics',drugs:'drug'})[k]||k,v)).filter(Boolean))];
-    body.bundles=[...root.querySelectorAll('.sl-bundle')].map(row=>Object.fromEntries(['name','diagnosis','procedure'].map(k=>[k,row.querySelector('[data-bundle="'+k+'"]').value.trim()])));if(body.bundles.some(b=>!b.name||!b.procedure))throw Error('묶음 이름과 수술명을 입력해주세요.');
+    if(!editable()||!a.can('clinical.settings')||settingsSavedPending)break;syncSettingsDirty();if(!dirty)break;
+    const body={revision:preferences.revision,...readSettings()};if(body.bundles.some(b=>!b.name||!b.procedure))throw Error('묶음 이름과 수술명을 입력해주세요.');
     await post(base+'/preferences',body);dirty=false;settingsSavedPending=true;await reloadSavedSettings();break;
    }
    case 'reload-saved-settings':if(settingsSavedPending&&editable()&&a.can('clinical.settings'))await reloadSavedSettings();break;
