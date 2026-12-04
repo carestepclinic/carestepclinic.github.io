@@ -5111,7 +5111,7 @@ async function loadCareConsultThread(){
   }}finally{if(current()){thread.setAttribute('aria-busy','false');retry.disabled=false;retry.textContent='대화 다시 불러오기';}if(careConsultLoadPending===job)careConsultLoadPending=null;}
 }
 async function openCareConsultReply(id){
-  const item=[...(careConsultInboxItems||[]),...(careOperationsActions||[])].find(x=>x.id===id),dialog=$('careConsultDialog');if(!item||!dialog)return;if(dialog.open&&careConsultClose()===false)return;careConsultDialogRevision++;careConsultCurrentId=id;$('careConsultRetry').hidden=true;['careConsultVisit','careConsultVisitDate','careConsultMessage','careConsultResolve','careConsultNextStatus'].forEach(key=>{if($(key))$(key).disabled=false;});$('careConsultVisit').textContent='진료 예약·권고';$('careConsultSend').textContent='답변 보내기';$('careConsultTitle').textContent=`${item.patientName||'환자'} 보호자 상담`;$('careConsultMeta').textContent=`보호자 ${item.guardianName||'미확인'} · ${item.title||'후속관리'} · ${CONSULT_STATUS_LABELS[item.status]||'상담 확인'}`;$('careConsultThread').innerHTML='<div class="schedule-board-empty">상담 대화를 불러오는 중입니다.</div>';$('careConsultMessage').value='';$('careConsultResolve').checked=false;if($('careConsultNextStatus'))$('careConsultNextStatus').value='waiting';$('careConsultVisitDate').value=item.visitDate||localTodayIso();$('careConsultStatus').textContent='';$('careConsultSend').disabled=true;if(typeof dialog.showModal==='function'){if(!dialog.open)dialog.showModal();}else dialog.setAttribute('open','');
+  const item=[...(careConsultInboxItems||[]),...(careOperationsActions||[])].find(x=>x.id===id),dialog=$('careConsultDialog');if(!item||!dialog)return;if(dialog.open&&careConsultClose()===false)return;careConsultDialogRevision++;careConsultCurrentId=id;$('careConsultRetry').hidden=true;document.querySelectorAll('[data-consult-preset]').forEach(b=>b.disabled=false);['careConsultVisit','careConsultVisitDate','careConsultMessage','careConsultResolve','careConsultNextStatus'].forEach(key=>{if($(key))$(key).disabled=false;});$('careConsultVisit').textContent='진료 예약·권고';$('careConsultSend').textContent='답변 보내기';$('careConsultTitle').textContent=`${item.patientName||'환자'} 보호자 상담`;$('careConsultMeta').textContent=`보호자 ${item.guardianName||'미확인'} · ${item.title||'후속관리'} · ${CONSULT_STATUS_LABELS[item.status]||'상담 확인'}`;$('careConsultThread').innerHTML='<div class="schedule-board-empty">상담 대화를 불러오는 중입니다.</div>';$('careConsultMessage').value='';$('careConsultResolve').checked=false;if($('careConsultNextStatus'))$('careConsultNextStatus').value='waiting';$('careConsultVisitDate').value=item.visitDate||localTodayIso();$('careConsultStatus').textContent='';$('careConsultSend').disabled=true;if(typeof dialog.showModal==='function'){if(!dialog.open)dialog.showModal();}else dialog.setAttribute('open','');
   await loadCareConsultThread();
 }
 async function submitCareConsultReply(event){
@@ -5119,7 +5119,7 @@ async function submitCareConsultReply(event){
   const id=careConsultCurrentId,message=$('careConsultMessage').value.trim(),button=$('careConsultSend'),out=$('careConsultStatus'),resolve=$('careConsultResolve').checked;
   if(!id)return;if(!message){out.textContent='보호자에게 보낼 답변을 입력해주세요.';return;}
   const scope=clinicReadScope(),revision=careConsultDialogRevision,current=()=>clinicReadScope()===scope&&careConsultCurrentId===id&&careConsultDialogRevision===revision;
-  const controls=['careConsultMessage','careConsultSend','careConsultVisit','careConsultVisitDate','careConsultResolve','careConsultNextStatus'].map(key=>$(key)).filter(Boolean).map(el=>({el,disabled:el.disabled}));let restored=false;
+  const controls=[...['careConsultMessage','careConsultSend','careConsultVisit','careConsultVisitDate','careConsultResolve','careConsultNextStatus'].map(key=>$(key)).filter(Boolean),...document.querySelectorAll('[data-consult-preset]')].map(el=>({el,disabled:el.disabled}));let restored=false;
   const restore=()=>{controls.forEach(({el,disabled})=>el.disabled=disabled);button.textContent='답변 보내기';restored=true;};
   careConsultReplySaving=true;controls.forEach(({el})=>el.disabled=true);button.textContent='전송 중…';out.textContent='';
   try{
@@ -11228,7 +11228,7 @@ $('sessionRestoreLogin')?.addEventListener('click',saasCancelRestoreAndLogin);
 $('careConsultForm')?.addEventListener('submit',submitCareConsultReply);
 $('refreshConsultInbox')?.addEventListener('click',()=>loadConsultInbox(true));
 document.querySelectorAll('[data-consult-filter]').forEach(b=>b.addEventListener('click',()=>{careConsultInboxFilter=b.dataset.consultFilter||'new';renderConsultInbox();}));
-document.querySelectorAll('[data-consult-preset]').forEach(b=>b.addEventListener('click',()=>{const input=$('careConsultMessage');if(!input)return;input.value=[input.value.trim(),b.dataset.consultPreset].filter(Boolean).join('\n');input.focus();}));
+document.querySelectorAll('[data-consult-preset]').forEach(b=>b.addEventListener('click',()=>{const input=$('careConsultMessage');if(!input||input.disabled||b.disabled)return;input.value=[input.value.trim(),b.dataset.consultPreset].filter(Boolean).join('\n');input.focus();}));
 $('careConsultVisit')?.addEventListener('click',recommendCareConsultVisit);
 $('careConsultRetry')?.addEventListener('click',loadCareConsultThread);
 $('careConsultClose')?.addEventListener('click',careConsultClose);
