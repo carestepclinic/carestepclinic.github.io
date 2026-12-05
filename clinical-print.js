@@ -1,7 +1,7 @@
 /* Print snapshots only. No patient writes, external services, or inferred clinical findings. */
 (function(g){
  'use strict';
- const version='20261116-print-polish',esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const version='20261205-dental-reference',esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const cssText=v=>JSON.stringify(String(v??'')).replace(/</g,'\\3c ').replace(/[\r\n\f]/g,' ');
  const base=()=>new URL('.',document.baseURI).href;
  function age(birth,date){if(!/^\d{4}-\d{2}-\d{2}$/.test(birth||'')||!/^\d{4}-\d{2}-\d{2}$/.test(date||''))return '';const [y,m,d]=date.split('-').map(Number),[by,bm,bd]=birth.split('-').map(Number),n=(y-by)*12+m-bm-(d<bd?1:0);return n<0?'':n<1?'1개월 미만':[n>=12?Math.floor(n/12)+'세':'',n%12?n%12+'개월':''].filter(Boolean).join(' ');}
@@ -77,7 +77,8 @@
  function lowResolution(root){const seen=new Set();for(const img of root.querySelectorAll('img')){if(/^data:image\/svg|\.svg(?:[?#]|$)/i.test(img.src))continue;const width=img.offsetWidth,height=img.offsetHeight;if(!width||!height)continue;const scale=Math.min(width/img.naturalWidth,height/img.naturalHeight);if(Number.isFinite(scale)&&96/scale<150)seen.add(img.src);}return seen.size;}
  async function prepare(win,o={}){
   if(!win||win.closed)return;const d=win.document,asset=n=>new URL(n,base()).href;
-  const legacy=[...d.querySelectorAll('style')].map(s=>stripAtRules(s.textContent)).join('\n');
+  // The paged preview owns the outer gutter; standalone dental padding would overflow narrow screens.
+  const legacy=[...d.querySelectorAll('style')].map(s=>stripAtRules(s.textContent)).join('\n')+(o.kind==='dental'?'\nbody{padding:0}':'');
   const snapshot=d.createElement('div');snapshot.className='cp-record cp-'+(o.kind||'record');
   for(const el of [...d.body.children])if(!el.matches('style,script,.ap-controls,.dn-print-toolbar,.record-print-toolbar,.toolbar'))snapshot.append(el.cloneNode(true));
   snapshot.querySelectorAll('button,input,select,script,style').forEach(n=>n.remove());
@@ -86,6 +87,8 @@
   if(o.kind==='anesthesia')snapshot.querySelectorAll('.print-page>header').forEach(h=>{h.querySelector('h1')?.remove();h.className='cp-interval';if(h.dataset.printRange){h.querySelector('p').textContent=h.dataset.printRange;}});
   snapshot.querySelectorAll('.photos:empty,.dn-print-images:empty').forEach(n=>n.remove());
   organize(snapshot,o.kind);
+  const dentalReference=o.kind==='dental'?(snapshot.querySelector('.dn-index-reference')?.outerHTML||''):'';
+  if(dentalReference)snapshot.querySelectorAll('.dn-index-reference').forEach(n=>n.remove());
   const summary=o.summaryHTML||'',guardian=o.guardianHTML||'';
   const landscape=o.landscape===true,width=landscape?297:210,height=landscape?210:297;
   const ui='*{box-sizing:border-box}body{margin:0;background:#e8eeeb;color:#263a35;font:14px/1.5 CarestepPrint,sans-serif}.cp-tools{position:sticky;top:0;z-index:50;padding:12px 18px;background:white;border-bottom:1px solid #bdcec6;display:flex;gap:8px 18px;flex-wrap:wrap;align-items:center}.cp-tools button,.cp-tools select{font:inherit;padding:8px 12px;border:1px solid #9fb8af;border-radius:5px;background:white;color:#195e52}.cp-tools button:disabled{opacity:.5}.cp-chart-options{flex-basis:100%;max-height:30vh;overflow:auto}.cp-chart-options summary{cursor:pointer}.cp-chart-options label{display:inline-block;margin:6px 16px 4px 0}.cp-tools small,.cp-status{flex-basis:100%;margin:0}.cp-status[data-error=true]{color:#a72c20}.cp-pages{padding:18px 0}.cp-pages[aria-busy=true]{visibility:hidden;height:0;overflow:hidden}.pagedjs_page{background:white;margin:0 auto 20px;box-shadow:0 2px 10px #203a3020}.cp-pages .pagedjs_pages{zoom:var(--cp-zoom,1)}.cp-print-block{display:none}@media print{@page{size:A4 '+(landscape?'landscape':'portrait')+';margin:0}html,body{margin:0!important;padding:0!important;background:white!important}.cp-tools{display:none!important}.cp-pages{padding:0}.cp-pages .pagedjs_pages{zoom:1!important}.pagedjs_page{margin:0!important;box-shadow:none!important;break-after:page}.pagedjs_page:last-child{break-after:auto}body:not([data-print-ready=true]) .cp-pages{display:none}body:not([data-print-ready=true]) .cp-print-block{display:block;padding:20mm}body[data-monochrome=true] .pagedjs_pages{filter:grayscale(1)}}';
@@ -120,6 +123,7 @@
      part.innerHTML='<h2 id="cp-note-'+n+'" data-cp-note="'+n+'">'+esc(label||'상세 소견')+' · 별첨 '+n+'</h2>';const original=d.createElement('div');original.className='cp-original-note';while(cell.firstChild)original.append(cell.firstChild);part.append(original);notes.append(part);cell.innerHTML='<a class="cp-note-link" href="#cp-note-'+n+'" data-cp-ref="'+n+'">별첨 '+n+' · <span class="cp-note-page">00</span>쪽</a>';
     }if(noteNumber)content.append(notes);
     if(o.kind!=='dental'||mode.value!=='full')content.insertAdjacentHTML('beforeend','<p class="cp-endnote">'+(mode.value==='guardian'?'저장된 진료 안내 내용입니다.':o.kind==='ward'?'예정은 실제 시행을 뜻하지 않습니다.':'미기록·미검사·평가 불가는 정상 판정을 뜻하지 않습니다.')+'</p>');
+    if(dentalReference){content.querySelectorAll('.dn-index-reference').forEach(n=>n.remove());content.insertAdjacentHTML('beforeend',dentalReference);}
     let section=o.title;for(const el of content.querySelectorAll('h2,h3,p,table,figure')){if(el.closest('.cp-heading'))continue;if(el.matches('h2,h3'))section=el.textContent;el.dataset.cpSection=section;}
     content.querySelectorAll('.cp-note').forEach(el=>{if(el.textContent.length<350)el.classList.add('cp-keep');});
     content.querySelectorAll('table').forEach((table,i)=>{table.dataset.cpTable=String(i);if(table.matches('.ap-matrix')){const count=table.querySelector('thead tr')?.children.length-1;if(count>0&&count<=5){table.classList.add('cp-matrix-short');table.style.width=(29+count*24)+'mm';}}});
