@@ -115,3 +115,6 @@
 .chr .chr-choice-panel textarea{min-height:44px}
 .chr .chr-choice-panel [hidden],.chr label[hidden]{display:none!important}
 @media(max-width:480px){.chr .chr-choice-grid{grid-template-columns:minmax(0,1fr)}.chr .chr-choice-panel select,.chr .chr-food-choice select{max-width:100%;width:100%}}
+
+/* Keep numeric entry readable on narrow phones without shrinking units. */
+@media(max-width:360px){.chr .chr-compact-grid{grid-template-columns:minmax(0,1fr)}.chr .chr-compact-grid [data-exam-match]:has([data-unit]){grid-column:auto}}

@@ -112,7 +112,7 @@ for(const width of [320,390,768,1440,1920])test('compact grouped exams: readable
  if(process.env.CHR_SHOTS){fs.mkdirSync(process.env.CHR_SHOTS,{recursive:true});await p.locator('[data-panel=exam]').screenshot({path:path.join(process.env.CHR_SHOTS,'compact-group-'+width+'.png')});}await p.close();
 });
 test('compact grouped exams: all conditions retain one input per measurement',async()=>{
- const p=await page();await begin(p);for(const c of ['diabetes','cardiac','cushing','addison','hypothyroid','hyperthyroid','imha','ple'])await p.locator('[data-condition='+c+']').check();const counts=await p.locator('[data-panel=exam] [data-field]').evaluateAll(es=>es.reduce((r,e)=>{r[e.dataset.field]=(r[e.dataset.field]||0)+1;return r;},{}));assert.ok(Object.values(counts).every(n=>n===1));assert.equal(await p.locator('[data-exam-group=hormone] [data-field="measurements.tt4"]').isVisible(),true);assert.equal(await p.locator('[data-exam-group=other] [data-field="examNotes.histopathology"]').isVisible(),true);await p.close();
+ const p=await page();await begin(p);for(const c of ['diabetes','cardiac','cushing','addison','hypothyroid','hyperthyroid','imha','ple'])await p.locator('[data-condition='+c+']').check();const counts=await p.locator('[data-panel=exam] [data-field]').evaluateAll(es=>es.reduce((r,e)=>{r[e.dataset.field]=(r[e.dataset.field]||0)+1;return r;},{}));assert.ok(Object.values(counts).every(n=>n===1));assert.equal(await p.locator('[data-exam-group=hormone] [data-field="measurements.tt4"]').isVisible(),true);assert.equal(await p.locator('[data-exam-group=other] [data-choice-for="examNotes.histopathology"] select').first().isVisible(),true);await p.close();
 });
 
 test('workflow: stable patient groups preserve same-name separate patients and old visits',async()=>{
@@ -251,10 +251,10 @@ for(const width of [390,1440])test('nine disease choices wrap without overflow a
  await p.close();
 });
 
-test('new visit requires explicit disease choice and autosaves after identity is ready',async()=>{
+test('new visit requires explicit first save then autosaves later edits',async()=>{
  const p=await page();await p.locator('[data-act=new]').click();assert.equal(await p.locator('[data-condition]:checked').count(),0);
  await p.locator('[data-name]').fill('합성 자동 저장');await p.locator('[data-species]').selectOption('dog');await p.waitForTimeout(1700);assert.equal(await p.evaluate(()=>state.records.length),0);
- await p.locator('[data-condition=diabetes]').check();await p.locator('[data-field="measurements.glucose"]').fill('123');await p.waitForFunction(()=>state.records.length===1&&state.records[0].body.chronicChart.measurements.glucose===123);
+ await p.locator('[data-condition=diabetes]').check();await p.locator('[data-field="measurements.glucose"]').fill('123');await p.waitForTimeout(1700);assert.equal(await p.evaluate(()=>state.records.length),0);await save(p);assert.equal(await p.evaluate(()=>state.records[0].body.chronicChart.measurements.glucose),123);await p.locator('[data-field="measurements.glucose"]').fill('125');await p.waitForFunction(()=>state.records.length===1&&state.records[0].body.chronicChart.measurements.glucose===125);
  assert.deepEqual(await p.evaluate(()=>state.records[0].body.chronicChart.conditions),['diabetes']);await p.close();
 });
 test('patient switching protects numeric-only drafts before first save',async()=>{
@@ -324,14 +324,14 @@ for(const [condition,key,value] of [['imha','reticulocytes','125.5'],['ple','alb
  const symptom=condition==='imha'?'pallor':'ascites';await p.locator('[data-field="symptoms.'+symptom+'"]').selectOption('present');
  await p.locator('[data-panel=exam] details').first().evaluate(e=>e.open=true);
  await p.locator('[data-field="measurements.'+(condition==='imha'?'wbc':'ionizedCalcium')+'"]').fill('1.1');
- const note=condition==='imha'?'immuneEvidence':'proteinLoss';await p.locator('[data-field="examNotes.'+note+'"]').fill('합성 추가 평가');await save(p);
+ const note=condition==='imha'?'immuneEvidence':'proteinLoss';const noteInput=condition==='imha'?p.locator('[data-choice-for="examNotes.immuneEvidence"] textarea'):p.locator('[data-field="examNotes.'+note+'"]');await noteInput.fill('합성 추가 평가');await save(p);
  await p.reload();await p.locator('[data-act=print]').waitFor();assert.equal(await field.inputValue(),value);
  const pop=p.waitForEvent('popup');await p.locator('[data-act=print]').click();const out=await pop;await out.locator('.summary').waitFor();await out.locator('input[type=checkbox]').first().check();const text=await out.locator('body').innerText();assert.ok(text.includes(value));assert.match(text,/합성 추가 평가/);assert.ok(text.includes(condition==='imha'?'IMHA':'PLE'));await out.close();
  await p.locator('[data-act=recheck]').click();assert.equal(await field.inputValue(),'');assert.equal(await p.locator('[data-field="symptoms.'+symptom+'"]').inputValue(),'');await section(p,'compare');assert.ok((await p.locator('[data-comparison]').innerText()).includes(value));await p.close();
 });
 for(const width of [390,1440])test('IMHA/PLE compact main fields, optional diagnostics and species guidance '+width,async()=>{
  const p=await page(width);await quick(p);await p.locator('[data-condition=imha]').check();await p.locator('[data-condition=ple]').check();await p.locator('[data-condition=ckd]').uncheck();
- assert.equal(await p.locator('[data-field="measurements.pcv"]').isVisible(),true);assert.equal(await p.locator('[data-field="measurements.cobalamin"]').isVisible(),true);assert.equal(await p.locator('[data-field="examNotes.histopathology"]').isVisible(),true);
+ assert.equal(await p.locator('[data-field="measurements.pcv"]').isVisible(),true);assert.equal(await p.locator('[data-field="measurements.cobalamin"]').isVisible(),true);assert.equal(await p.locator('[data-choice-for="examNotes.histopathology"] select').first().isVisible(),true);
  await p.locator('.chr-guide').evaluate(e=>e.open=true);assert.match(await p.locator('.chr-guide').innerText(),/고양이.*응집형/s);assert.match(await p.locator('.chr-guide').innerText(),/개의 재검 간격/);
  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
  if(process.env.CHR_SHOTS){fs.mkdirSync(process.env.CHR_SHOTS,{recursive:true});await p.screenshot({path:path.join(process.env.CHR_SHOTS,'imha-ple-'+width+'.png'),fullPage:true});}
@@ -454,4 +454,16 @@ for(const width of [390,1440])test('expanded choices chronic IMHA PLE imaging sa
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));if(process.env.CHR_SHOTS){await panel('immuneEvidence').scrollIntoViewIfNeeded();await p.screenshot({path:path.join(process.env.CHR_SHOTS,'expanded-chronic-'+width+'.png')});}
  await panel('bloodSmear').locator('input[value="특이 소견 없음"]').check();assert.equal(await panel('bloodSmear').locator('input[value="구형적혈구"]').isChecked(),false);await panel('bloodSmear').locator('input[value="혈소판 응집"]').check();assert.equal(await panel('bloodSmear').locator('input[value="특이 소견 없음"]').isChecked(),false);await save(p);
  await p.locator('[data-act=recheck]').click();assert.equal(await panel('bloodSmear').locator('input:checked').count(),0);assert.equal(await panel('immuneEvidence').locator('select').first().inputValue(),'');await panel('immuneEvidence').locator('select').first().selectOption('음성');await save(p);await section(p,'compare');assert.match(await p.locator('[data-comparison]').innerText(),/SAT/);await p.close();
+});
+
+for(const width of [390,1440])test('cardiac murmur dropdown save reload print and blank recheck '+width,async()=>{
+ const p=await page(width);await begin(p);await p.locator('[data-condition=cardiac]').check();await section(p,'exam');
+ const field=p.locator('[data-field="symptoms.murmur"]');assert.equal(await field.inputValue(),'');
+ assert.deepEqual(await field.locator('option').allTextContents(),['미확인','없음','G1','G2','G3','G4','G5','G6','평가 불가']);
+ await field.selectOption('grade3');await save(p);assert.equal(await p.evaluate(()=>state.records[0].body.chronicChart.symptoms.murmur),'grade3');
+ await p.reload();await p.locator('[data-section=exam]').waitFor();await section(p,'exam');assert.equal(await field.inputValue(),'grade3');
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+ const printed=p.waitForEvent('popup');await p.locator('[data-act=print]').click();const out=await printed;await out.waitForLoadState();assert.match(await out.locator('body').innerText(),/심잡음.*Murmur/);assert.match(await out.locator('body').innerText(),/G3/);await out.close();
+ await p.locator('[data-act=recheck]').click();assert.equal(await field.inputValue(),'');
+ await field.selectOption('absent');await save(p);assert.equal(await p.evaluate(()=>state.records[state.records.length-1].body.chronicChart.symptoms.murmur),'absent');await p.close();
 });
