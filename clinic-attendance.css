@@ -14,3 +14,5 @@
 .att-day .att-red-date{color:#a63535}.att-public-holiday{display:block;font-size:11px;line-height:1.35;color:#a63535;overflow-wrap:anywhere;white-space:normal}.att-pick-grid [aria-pressed=true] .att-public-holiday{color:inherit}.att-holiday-source{margin:10px 0;font-size:12px;color:#526775}.att-holiday-source p{margin:7px 0}.att-holiday-unavailable{color:#795b22;font-size:12px}
 
 .att .att-day .att-public-holiday{color:#a63535}
+
+.att-schedule-dialog [data-fill-summary]{padding:10px 12px;border:1px solid #d6e2e1;border-radius:8px;background:#f1f7f5;overflow-wrap:anywhere}.att-fill-selection-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:6px 0;border-bottom:1px solid #e2eae8}.att-fill-selection-row>span:last-child{display:flex;gap:6px}.att-fill-selection-row button{margin:0}.att-fill-selection-row small{white-space:nowrap}
