@@ -131,16 +131,32 @@
   }
 
   function breakSummary(list){return (list||[]).map(b=>local(b.start).replace('T',' ')+' ~ '+local(b.end).replace('T',' ')).join('\n')||'구간 미등록';}
-  function breakEditor(d,initial=[]){
+  function breakEditor(d,initial=[],bounds=()=>({start:utc(d.querySelector('[name=inAt]')?.value),end:utc(d.querySelector('[name=outAt]')?.value)})){
    const rest=d.querySelector('[name=breakMinutes]'),section=document.createElement('details');section.className='att-break-editor';section.open=initial.length>0;section.innerHTML='<summary>휴게 시작·종료 시각 · 선택 입력</summary><p>시각을 입력하면 합계가 실제 휴게시간에 반영됩니다. 구간 없이 총 시간만 입력해도 됩니다.</p><input type="hidden" name="breaks"><div data-break-rows></div>'+button('휴게 구간 추가','data-break-add')+'<small data-break-total></small>';rest.closest('label').after(section);const hidden=section.querySelector('[name=breaks]'),rows=section.querySelector('[data-break-rows]');let serial=0;
    function read(){return [...rows.children].map(r=>({start:utc(r.querySelector('[data-break-start]').value),end:utc(r.querySelector('[data-break-end]').value)}));}
-   function sync(){const list=read();hidden.value=JSON.stringify(list);const valid=list.length&&list.every(b=>b.start&&b.end&&b.end>b.start);if(valid)rest.value=String(list.reduce((n,b)=>n+(Date.parse(b.end)-Date.parse(b.start))/60000,0));section.querySelector('[data-break-total]').textContent=list.length?(valid?'휴게 구간 합계 '+rest.value+'분':'각 구간의 시작·종료 시각을 입력해주세요.'):'총 휴게시간 입력값을 유지합니다.';rest.readOnly=list.length>0;}
-   function append(b){const r=document.createElement('div'),id=++serial;r.className='att-break-row';r.innerHTML=input('휴게 시작','breakStart'+id,local(b.start),'datetime-local','data-break-start required')+input('휴게 종료','breakEnd'+id,local(b.end),'datetime-local','data-break-end required')+button('삭제','data-break-remove');rows.append(r);r.querySelector('[data-break-remove]').onclick=()=>{r.remove();sync();d.refresh();};}
+   function sync(){const list=read(),limit=bounds(),errors=list.map(b=>!b.start||!b.end?'시작·종료 시각을 입력해주세요.':b.end<=b.start?'종료 시각은 시작보다 뒤여야 합니다.':!limit.end?'퇴근 시각을 입력한 뒤 휴게 구간을 확인해주세요.':limit.start&&b.start<limit.start||limit.end&&b.end>limit.end?'실제 근무시간 안의 휴게 구간을 입력해주세요.':'');
+    for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++)if(list[i].start&&list[i].end&&list[j].start&&list[j].end&&list[i].start<list[j].end&&list[j].start<list[i].end){errors[i]='다른 휴게 구간과 시간이 겹칩니다.';errors[j]=errors[i];}
+    hidden.value=JSON.stringify(list);const valid=!errors.some(Boolean);if(list.length&&valid)rest.value=String(list.reduce((n,b)=>n+(Date.parse(b.end)-Date.parse(b.start))/60000,0));
+    [...rows.children].forEach((row,i)=>{row.querySelector('[data-break-error]').textContent=errors[i];row.querySelectorAll('[data-break-start],[data-break-end]').forEach(x=>{x.setAttribute('aria-invalid',String(!!errors[i]));x.setCustomValidity(errors[i]);});});
+    section.querySelector('[data-break-total]').textContent=list.length?(valid?'휴게 구간 합계 '+rest.value+'분':'표시된 휴게 구간을 수정해주세요. 합계는 유효한 구간으로만 갱신됩니다.'):'총 휴게시간 입력값을 유지합니다.';rest.readOnly=list.length>0;return valid;
+   }
+   function append(b){const r=document.createElement('div'),id=++serial;r.className='att-break-row';r.innerHTML=input('휴게 시작','breakStart'+id,local(b.start),'datetime-local','data-break-start required')+input('휴게 종료','breakEnd'+id,local(b.end),'datetime-local','data-break-end required')+button('삭제','data-break-remove')+'<small data-break-error role="status" id="att-break-error-'+id+'"></small>';rows.append(r);r.querySelectorAll('input').forEach(x=>x.setAttribute('aria-describedby','att-break-error-'+id));r.querySelector('[data-break-remove]').onclick=()=>{r.remove();sync();d.refresh();};}
    function restore(list){rows.replaceChildren();for(const b of list)append(b);sync();}
    restore(initial);section.querySelector('[data-break-add]').onclick=()=>{if(rows.children.length>=12)return;append({});sync();section.open=true;d.refresh();};section.addEventListener('input',()=>{sync();d.refresh();});
+   const canSave=d.canSave;d.canSave=()=>sync()&&(!canSave||canSave());
    d.breaks=()=>JSON.parse(hidden.value);d.restoreBreaks=restore;const update=d.updateFields;d.updateFields=()=>{update?.();section.querySelectorAll('input,button').forEach(x=>x.disabled=busy||!!d.conflicted||rest.disabled);section.querySelector('[data-break-add]').disabled=busy||!!d.conflicted||rest.disabled||rows.children.length>=12;rest.readOnly=rows.children.length>0;};d.resetDirty();
   }
-  function differenceDialog(id){const r=data.items.find(r=>r.id===id),p=r&&plan(r.user_id,r.work_date);if(!r||!p)return;const d=show('예정 출퇴근과 차이 확인','<p>'+esc(name(r.user_id))+' · '+r.work_date+'</p>'+comparison([['출근',local(p.start_at),local(r.in_at)],['퇴근',local(p.end_at),local(r.out_at)]],'근무표','실제 기록')+'<label>확인 사유<textarea name="differenceReason" maxlength="1000" required></textarea></label><small>시간을 바꾸거나 결근으로 처리하지 않습니다. 같은 시간 차이는 다시 표시하지 않고 기록·근무시간이 바뀌면 재확인합니다.</small>',d=>send({action:'difference.review',month,revision:data.differenceRevision,id:r.id,recordRevision:r.revision,scheduleRevision:p.revision,reason:d.querySelector('[name=differenceReason]').value}));if(d){d.canSave=()=>!!d.querySelector('[name=differenceReason]').value.trim();d.refresh();}}
+  function differenceDialog(id){let r=data.items.find(r=>r.id===id),p=r&&plan(r.user_id,r.work_date),revision=data.differenceRevision;const targetMonth=month;if(!r||!p)return;
+   const content=()=>comparison([['출근',local(p.start_at),local(r.in_at)],['퇴근',local(p.end_at),local(r.out_at)],['휴게시간',minutes(p.break_minutes),minutes(r.break_minutes)]],'근무표','실제 기록');
+   const d=show('예정 출퇴근과 차이 확인','<p>'+esc(name(r.user_id))+' · '+r.work_date+'</p><div data-difference-values>'+content()+'</div><label>확인 사유<textarea name="differenceReason" maxlength="1000" required></textarea></label><small>시간을 바꾸거나 결근으로 처리하지 않습니다. 같은 시간 차이는 다시 표시하지 않고 기록·근무시간이 바뀌면 재확인합니다.</small>',d=>send({action:'difference.review',month:targetMonth,revision,id:r.id,recordRevision:r.revision,scheduleRevision:p.revision,reason:d.querySelector('[name=differenceReason]').value}));
+   if(!d)return;d.canSave=()=>!!d.querySelector('[name=differenceReason]').value.trim();
+   d.onConflict=()=>conflictLoad(d,()=>a.request('/attendance?month='+targetMonth+'&userId='+encodeURIComponent(r.user_id)),(latest,box)=>{
+    const record=latest.items.find(x=>x.id===id),schedule=record&&latest.plans.find(x=>x.user_id===record.user_id&&x.work_date===record.work_date);
+    if(!record||!schedule||schedule.kind!=='work'||latest.monthClosed||!latest.manager){box.innerHTML='<p>기록·근무표 또는 처리 권한이 변경되어 저장할 수 없습니다. 작성한 사유는 유지했습니다.</p>';return;}
+    r=record;p=schedule;revision=latest.differenceRevision;d.querySelector('[data-difference-values]').innerHTML=content();box.innerHTML='<p>최신 근무표·출퇴근 기록으로 갱신했습니다. 작성한 사유는 유지했습니다.</p>'+button('최신 내용 확인 · 사유 유지','data-difference-rebase');
+    box.querySelector('[data-difference-rebase]').onclick=()=>{if(busy)return;d.conflicted=false;box.replaceChildren();d.querySelector('[data-error]').textContent='최신 내용을 확인했습니다. 사유를 확인한 뒤 저장하세요.';d.refresh();};
+   });d.refresh();
+  }
   function differenceNote(id){const x=data.differenceReviews?.find(x=>x.id===id);return x?'<p class="att-difference-note">'+(x.current?'근태 차이 확인 완료':'근태 차이 변경 · 재확인 필요')+' · '+esc(x.reason)+'</p>':'';}
   function weeklyDialog(){const k=epoch,d=show('주간 근무시간 요약','<p>월요일–일요일 · 월 경계에 걸친 주도 포함합니다. 야간 근무는 출근일 기준으로 집계하며, 계약시간 차이를 법정 연장근로나 수당으로 자동 확정하지 않습니다.</p><div data-weekly-state role="status"></div><div data-weekly-body></div>'+button('다시 조회','data-weekly-retry'),async()=>{});if(!d)return;d.classList.add('att-ops-dialog');let reading=false;d.canSave=()=>false;d.querySelector('[type=submit]').hidden=true;d.updateFields=()=>d.querySelector('[data-weekly-retry]').disabled=reading;
    async function read(){reading=true;d.refresh();d.querySelector('[data-weekly-state]').textContent='주간 기록을 확인하고 있습니다.';try{const result=await a.request('/attendance?settings=weekly&month='+month+(user?'&userId='+encodeURIComponent(user):''));if(!valid(k)||dialog!==d)return;d.querySelector('[data-weekly-body]').innerHTML='<div class="att-table-wrap"><table><thead><tr><th>주간·직원</th><th>예정 근무</th><th>실제 근무</th><th>주 계약시간</th><th>계약 대비 초과</th><th>확인할 기록</th></tr></thead><tbody>'+result.weeks.map(w=>'<tr><th>'+w.start+' ~ '+w.end+'<br>'+esc(w.name)+'</th><td>'+minutes(w.planned)+'</td><td>'+minutes(w.actual)+(w.running||w.missing?'<small>완료 기록만 집계</small>':'')+'</td><td>'+(w.contract===null?'미설정·해당 없음':minutes(w.contract))+'</td><td>'+minutes(w.excess)+'</td><td>근무 중 '+w.running+'건 · 출근 미기록 '+w.missing+'건</td></tr>').join('')+'</tbody></table></div>';d.querySelector('[data-weekly-state]').textContent='';}catch(e){if(dialog===d)d.querySelector('[data-weekly-state]').textContent=e.message||'주간 기록을 불러오지 못했습니다.';}finally{if(dialog===d){reading=false;d.refresh();}}}d.querySelector('[data-weekly-retry]').onclick=()=>void read();void read();
@@ -225,7 +241,7 @@
   async function clockIn(){if(busy)return;busy=true;render();try{await send({action:'clock.in'});await load();}catch(e){error=e.message;}finally{busy=false;render();}}
   async function ownRecord(){if(busy||loading)return;const k=epoch;month=selfDate.slice(0,7);selected=selfDate;user=data.userId;await load();if(valid(k))root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});}
   function checkout(r){
-   let current=r,ready=false,fetching=false,touched=false;const k=epoch;
+   let current=r,ready=false,fetching=false,touched=false,serverTime=data.serverNow,observedAt=performance.now();const k=epoch;
    const d=show('퇴근 기록','<p data-clock-context>'+esc(r.work_date)+' '+time(r.in_at)+' 출근</p>'+input('실제 휴게시간(분)','breakMinutes','','number','min="0" max="2160" required')+'<small data-rest-guide>본인의 근무표를 확인하고 있습니다.</small><div data-clock-retry></div>',d=>send({action:'clock.out',id:current.id,revision:current.revision,breakMinutes:Number(d.querySelector('[name=breakMinutes]').value),breaks:d.breaks?.()}));
    if(!d)return;const field=d.querySelector('[name=breakMinutes]');field.addEventListener('input',()=>touched=true);d.canSave=()=>ready&&!fetching;d.updateFields=()=>{field.disabled=busy||fetching||!ready;};
    async function read(){
@@ -233,7 +249,7 @@
     try{
      const latest=await a.request('/attendance?month='+r.work_date.slice(0,7)+'&userId='+encodeURIComponent(r.user_id));if(!valid(k)||dialog!==d)return;
      if(!latest.open||latest.open.id!==r.id){d.querySelector('[data-rest-guide]').textContent='출퇴근 상태가 변경되었습니다. 창을 닫으면 최신 기록을 표시합니다.';d.querySelector('[data-clock-context]').textContent=latest.items.find(x=>x.id===r.id)?.out_at?'이미 퇴근 처리된 기록입니다.':'현재 출근 기록을 다시 확인해주세요.';void load();return;}
-     current=latest.open;const p=latest.plans.find(x=>x.user_id===r.user_id&&x.work_date===r.work_date);
+     current=latest.open;serverTime=latest.serverNow;observedAt=performance.now();const p=latest.plans.find(x=>x.user_id===r.user_id&&x.work_date===r.work_date);
      if(!touched)field.value=current.break_minutes>0?current.break_minutes:(p?.kind==='work'?p.break_minutes:'');
      d.querySelector('[data-clock-context]').textContent=current.work_date+' '+time(current.in_at)+' 출근';
      d.querySelector('[data-rest-guide]').textContent=touched?'직접 입력한 휴게시간을 유지했습니다. 실제 쉰 시간을 확인해주세요.':current.break_minutes>0?'기록에 입력된 휴게시간입니다. 실제 쉰 시간을 확인해주세요.':p?.kind==='work'?'근무표의 휴게시간을 제안합니다. 실제 쉰 시간으로 수정해주세요.':'등록된 휴게시간이 없습니다. 실제 쉰 시간을 입력해주세요. 쉬지 않았다면 0분을 입력해주세요.';
@@ -241,7 +257,7 @@
     }catch(e){if(valid(k)&&dialog===d){d.querySelector('[data-error]').textContent=e.message||'본인의 근무표를 불러오지 못했습니다.';d.querySelector('[data-clock-retry]').innerHTML=button('근무표 다시 확인','data-read-clock');d.querySelector('[data-read-clock]').onclick=()=>void read();}}
     finally{fetching=false;if(valid(k)&&dialog===d)d.refresh();}
    }
-   d.onConflict=async()=>{d.conflicted=false;await read();};breakEditor(d,r.breaks||[]);d.addEventListener('input',()=>touched=true);d.querySelector('[data-break-add]').addEventListener('click',()=>touched=true);void read();
+   d.onConflict=async()=>{d.conflicted=false;await read();};breakEditor(d,r.breaks||[],()=>({start:current.in_at,end:new Date(Date.parse(serverTime)+performance.now()-observedAt).toISOString()}));d.addEventListener('input',()=>touched=true);d.querySelector('[data-break-add]').addEventListener('click',()=>touched=true);void read();
   }
   function editDialog(id,date){
    let base=record(id,date);const manager=data.manager,pending=data.requests.find(x=>x.user_id===id&&x.work_date===date&&x.status==='pending');if(!manager&&pending){requestView(pending.id);return;}
