@@ -10,3 +10,7 @@
 .att-roster{margin-top:18px;padding:16px;border:1px solid #d6e2e1;border-radius:10px;background:#fff}.att-roster-list{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.att-roster-person{display:flex;flex-wrap:wrap;align-items:center;gap:5px 12px;padding:9px 12px;border:1px solid #d6e2e1;border-radius:8px;max-width:100%;overflow-wrap:anywhere}.att-roster-person small{flex-basis:100%}.att-roster-person.work,.att-chip.work{background:#eef6f4;color:#16665e}.att-roster-person.holiday,.att-chip.holiday{background:#f3f5f6;color:#526775}.att-roster-person.unregistered,.att-chip.unregistered{background:#fff8eb;color:#795b22}.att-roster>small{display:block}@media(max-width:700px){.att-roster{padding:10px}.att-roster-person{flex:1 1 140px}}
 
 .att-hours-dialog [data-hours-copy]{margin:12px 0;padding:12px;background:#f1f7f5;border:1px solid #cbded9;border-radius:8px}.att-hours-dialog [data-hours-copy]>label{display:flex;align-items:center;gap:10px;margin:10px 0}.att-hours-dialog [data-copy-source]{width:auto}.att-hours-dialog [data-copy-preview] p{margin:6px 0}.att-hours-dialog [data-copy-result]:empty{display:none}
+
+.att-day .att-red-date{color:#a63535}.att-public-holiday{display:block;font-size:11px;line-height:1.35;color:#a63535;overflow-wrap:anywhere;white-space:normal}.att-pick-grid [aria-pressed=true] .att-public-holiday{color:inherit}.att-holiday-source{margin:10px 0;font-size:12px;color:#526775}.att-holiday-source p{margin:7px 0}.att-holiday-unavailable{color:#795b22;font-size:12px}
+
+.att .att-day .att-public-holiday{color:#a63535}
