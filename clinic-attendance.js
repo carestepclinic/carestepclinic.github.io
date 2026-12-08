@@ -149,7 +149,10 @@
   function requestView(id){const r=data.requests.find(x=>x.id===id);if(!r)return;const d=show('제출한 정정 요청',requestSummary(r)+'<small>관리자 승인 후 출퇴근 기록에 반영됩니다.</small>',async()=>{});if(d){d.canSave=()=>false;d.querySelector('[type=submit]').hidden=true;d.refresh();}}
   function requestDialog(id){
    const r=data.requests.find(x=>x.id===id),p=r.proposal,old=recordValues(record(r.user_id,r.work_date)),proposed={inAt:local(p.inAt),outAt:local(p.outAt),breakMinutes:String(p.breakMinutes),note:p.note||''};
-   show('정정 요청 검토','<p>'+esc(name(r.user_id))+' · '+r.work_date+'</p>'+comparison(recordFields.map(([n,l])=>[l,old[n],proposed[n]]),'현재 기록','정정 요청')+'<p>사유: '+esc(r.reason)+'</p><label>처리<select name="decision"><option value="approve">반영</option><option value="reject">반려</option></select></label><label>반려 사유<textarea name="reason" maxlength="1000"></textarea></label>',d=>send({action:'request.'+d.querySelector('[name=decision]').value,id:r.id,revision:r.revision,reason:d.querySelector('[name=reason]').value}));
+   const d=show('정정 요청 검토','<p>'+esc(name(r.user_id))+' · '+r.work_date+'</p>'+comparison(recordFields.map(([n,l])=>[l,old[n],proposed[n]]),'현재 기록','정정 요청')+'<p>사유: '+esc(r.reason)+'</p><label>처리<select name="decision"><option value="approve">반영</option><option value="reject">반려</option></select></label><label data-rejection-reason hidden>반려 사유<textarea name="reason" maxlength="1000"></textarea></label>',d=>send({action:'request.'+d.querySelector('[name=decision]').value,id:r.id,revision:r.revision,reason:d.querySelector('[name=reason]').value}));
+   if(!d)return;const decision=d.querySelector('[name=decision]'),reason=d.querySelector('[name=reason]');
+   d.canSave=()=>decision.value==='approve'||(decision.value==='reject'&&!!reason.value.trim());
+   d.updateFields=()=>{const reject=decision.value==='reject';d.querySelector('[data-rejection-reason]').hidden=!reject;reason.required=reject;};d.refresh();
   }
   function hoursSummary(hours){const names=['일','월','화','수','목','금','토'],describe=x=>x.kind==='unset'?'미설정':x.kind==='holiday'?'휴진':x.start+'–'+x.end+(x.overnight?' (다음 날)':'')+' · 예정 휴게 '+x.rest+'분';return [...hours.week.map((x,i)=>names[i]+'요일: '+describe(x)),...hours.exceptions.map(x=>x.date+' '+x.label+': '+describe(x))].join('\n');}
   function hoursDialog(){
