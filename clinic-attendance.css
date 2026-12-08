@@ -36,3 +36,6 @@
 
 /* Keep employee names visible while reading monthly totals on small screens. */
 @media(max-width:700px){.att .att-stats tr>th:first-child{position:sticky;left:0;z-index:1;background:#fff;box-shadow:1px 0 0 #d6e2e1}.att .att-stats thead th:first-child{background:#edf5f3;z-index:2}}
+
+/* Keep calendar names and attendance times on one compact row when space allows. */
+.att .att-day .att-day-people>.att-chip{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;column-gap:6px;row-gap:0;font-size:12px;line-height:1.5}.att .att-day .att-day-people>.att-chip>span{min-width:0;font-size:inherit;line-height:inherit;overflow-wrap:anywhere}.att .att-day .att-day-people>.att-chip>small{flex:0 0 auto;max-width:100%;font-size:inherit;line-height:inherit;overflow-wrap:anywhere}
