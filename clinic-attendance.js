@@ -11,7 +11,7 @@
  const holidayName=date=>publicHolidays[date.slice(0,4)]?.[date.slice(5)]||'';
  const holidayBadge=date=>holidayName(date)?'<small class="att-public-holiday">'+esc(holidayName(date))+'</small>':'';
  function mount(root,a){
-  root.classList.add('att');let scope='',epoch=0,seq=0,data=null,month=day().slice(0,7),selected=day(),user='',rosterFilter='',loading=false,dialog=null,busy=false,disposed=false,error='',retry=null,selfToday=null,selfDate='';
+  root.classList.add('att');let scope='',epoch=0,seq=0,data=null,month=day().slice(0,7),selected=day(),user='',rosterFilter='',inboxOpen=false,loading=false,dialog=null,busy=false,disposed=false,error='',retry=null,selfToday=null,selfDate='';
   const valid=k=>!disposed&&a.ready()&&scope===a.identity()&&k===epoch;
   const name=id=>data?.members.find(m=>m.id===id)?.name||data?.roster?.members.find(m=>m.id===id)?.name||'직원';
   const orderedIds=ids=>[...new Set(ids)].sort((a,b)=>name(a).localeCompare(name(b),'ko')||a.localeCompare(b));
@@ -43,7 +43,7 @@
    }catch(e){if(valid(key)&&r===seq)error=e.message||'기록을 불러오지 못했습니다.';}
    finally{if(valid(key)&&r===seq){loading=false;render();}}
   }
-  async function open(targetDate,targetUser){if(scope!==a.identity()){epoch++;pendingReads.clear();scope=a.identity();data=null;selfToday=null;selfDate='';retry=null;user='';rosterFilter='';month=day().slice(0,7);selected=day();close(true);}disposed=false;if(!dialog){if(/^\d{4}-\d{2}-\d{2}$/.test(targetDate||'')){month=targetDate.slice(0,7);selected=targetDate;user='';rosterFilter='';}if(typeof targetUser==='string')user=targetUser;await load();if(targetDate)root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});}}
+  async function open(targetDate,targetUser){if(scope!==a.identity()){epoch++;pendingReads.clear();scope=a.identity();data=null;selfToday=null;selfDate='';retry=null;user='';rosterFilter='';inboxOpen=false;month=day().slice(0,7);selected=day();close(true);}disposed=false;if(!dialog){if(/^\d{4}-\d{2}-\d{2}$/.test(targetDate||'')){month=targetDate.slice(0,7);selected=targetDate;user='';rosterFilter='';}if(typeof targetUser==='string')user=targetUser;await load();if(targetDate)root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});}}
   async function send(body){const clean=JSON.stringify(body);if(!retry||retry.clean!==clean)retry={clean,key:crypto.randomUUID()};const k=epoch;const r=await a.request('/attendance',{method:'POST',body:JSON.stringify({...body,requestKey:retry.key})});if(!valid(k))throw Error('계정이 변경되었습니다.');retry=null;pendingReads.clear();return r;}
   function button(label,attrs='',kind=''){return '<button type="button" '+attrs+' class="'+kind+'">'+label+'</button>';}
   function render(){
@@ -56,7 +56,7 @@
    if(data?.monthClosed)root.querySelectorAll('[data-plan-edit],[data-edit],[data-review],[data-request],[data-leave-group]').forEach(b=>{b.disabled=true;b.title='마감된 달입니다. 정산·월 마감에서 해제 후 수정할 수 있습니다.';});
    root.querySelector('[data-swap]')?.addEventListener('click',swapDialog);
    root.querySelector('[data-operations]')?.addEventListener('click',()=>operationsDialog());bindIssues();root.querySelector('[data-weekly]')?.addEventListener('click',weeklyDialog);
-   if(loading||error||busy)root.querySelectorAll('[data-swap],[data-weekly],[data-operations],[data-issue],[data-allowance],[data-leave-new],[data-leave-group],[data-fill-holidays],[data-plan],[data-plan-edit],[data-manual],[data-edit],[data-review],[data-request],[data-request-view],[data-csv]').forEach(b=>b.disabled=true);
+   if(loading||error||busy)root.querySelectorAll('[data-swap],[data-weekly],[data-operations],[data-issue],[data-issue-confirm],[data-allowance],[data-leave-new],[data-leave-group],[data-fill-holidays],[data-plan],[data-plan-edit],[data-manual],[data-edit],[data-review],[data-request],[data-request-view],[data-csv]').forEach(b=>b.disabled=true);
    root.querySelector('[data-allowance]')?.addEventListener('click',allowanceDialog);root.querySelector('[data-leave-new]')?.addEventListener('click',leaveDialog);root.querySelectorAll('[data-leave-group]').forEach(b=>b.onclick=()=>leaveReview(b.dataset.leaveGroup));
    root.querySelector('[data-refresh]').onclick=()=>void load();root.querySelector('[data-clock]').onclick=()=>current?checkout(current):completed?void ownRecord():void clockIn();root.querySelector('[data-hours-settings]')?.addEventListener('click',hoursDialog);
    root.querySelector('[data-fill-holidays]')?.addEventListener('click',()=>bulkScheduleDialog(true));root.querySelector('[data-plan]')?.addEventListener('click',()=>scheduleDialog());root.querySelector('[data-manual]')?.addEventListener('click',()=>editDialog(user||data.userId,selected));
@@ -166,8 +166,22 @@
   }
 
   const settlementLabels={work:'근무일',off:'일반 휴무일',weekly:'주휴일',public:'공휴일',agreed:'약정휴일'};
-  function issuePanel(){if(!data.operationsEnabled)return '';const list=(data?.issues||[]).filter(x=>!user||x.userId===user);return '<details class="att-work-inbox" '+(list.length?'open':'')+'><summary>확인할 근태 업무 · '+list.length+'건'+(data.monthClosed?' · 마감됨':'')+'</summary><div class="att-issue-list">'+list.map((x,i)=>'<div><span><b>'+esc(name(x.userId))+'</b> · '+x.date+' · '+esc(x.label)+'</span>'+button('열기','data-issue="'+i+'"')+'</div>').join('')+(list.length?'':'<p>조회 월에 확인할 근태 업무가 없습니다.</p>')+'</div></details>';}
-  function bindIssues(){const list=(data?.issues||[]).filter(x=>!user||x.userId===user);root.querySelectorAll('[data-issue]').forEach(b=>b.onclick=()=>{const x=list[Number(b.dataset.issue)];if(x.type==='difference'&&data.manager&&!data.monthClosed)return differenceDialog(x.id);if(x.type==='leave')return leaveReview(x.id);if(x.type==='request')return data.manager?requestDialog(x.id):requestView(x.id);if(x.type==='profile')return operationsDialog('profiles');selected=x.date;rosterFilter='';render();root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});});}
+  function issuePanel(){if(!data.operationsEnabled)return '';const list=(data?.issues||[]).filter(x=>!user||x.userId===user);return '<details class="att-work-inbox" '+(inboxOpen?'open':'')+'><summary>확인할 근태 업무 · '+list.length+'건'+(data.monthClosed?' · 마감됨':'')+'</summary><div class="att-issue-list">'+list.map((x,i)=>'<div><span><b>'+esc(name(x.userId))+'</b> · '+x.date+' · '+esc(x.label)+'</span>'+'<span class="att-issue-actions">'+button('열기','data-issue="'+i+'"')+(data.manager?button('확인','data-issue-confirm="'+i+'" '+(data.monthClosed?'disabled title="마감된 달입니다."':''),'att-primary'):'')+'</span></div>').join('')+(list.length?'':'<p>조회 월에 확인할 근태 업무가 없습니다.</p>')+'</div></details>';}
+  function bindIssues(){const inbox=root.querySelector('.att-work-inbox');if(inbox)inbox.ontoggle=()=>{if(inbox.isConnected)inboxOpen=inbox.open;};const list=(data?.issues||[]).filter(x=>!user||x.userId===user);root.querySelectorAll('[data-issue-confirm]').forEach(b=>b.onclick=()=>confirmIssue(list[Number(b.dataset.issueConfirm)]));root.querySelectorAll('[data-issue]').forEach(b=>b.onclick=()=>{const x=list[Number(b.dataset.issue)];if(x.type==='difference'&&data.manager&&!data.monthClosed)return differenceDialog(x.id);if(x.type==='leave')return leaveReview(x.id);if(x.type==='request')return data.manager?requestDialog(x.id):requestView(x.id);if(x.type==='profile')return operationsDialog('profiles');selected=x.date;rosterFilter='';render();root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});});}
+  async function confirmIssue(issue){
+   if(!issue||loading||busy||dialog||!data?.manager||data.monthClosed)return;
+   const k=epoch,targetMonth=month;await load();if(!valid(k)||month!==targetMonth||error)return;
+   if(!data.manager||data.monthClosed){error='권한 또는 월 마감 상태가 변경되었습니다. 최신 상태를 확인해주세요.';render();return;}
+   const current=(data.issues||[]).find(x=>x.type===issue.type&&x.id===issue.id&&x.userId===issue.userId&&x.date===issue.date);
+   if(!current){const el=root.querySelector('.att-status');if(el)el.textContent='이미 처리되었거나 상태가 변경된 항목입니다. 목록을 갱신했습니다.';return;}
+   selected=current.date;rosterFilter='';render();
+   if(current.type==='difference')return differenceDialog(current.id);
+   if(current.type==='review'){const r=data.items.find(x=>x.id===current.id);if(r?.out_at&&plan(current.userId,current.date))return reviewDialog(current.id);return scheduleDialog(current.userId,current.date);}
+   if(current.type==='request')return requestDialog(current.id);
+   if(current.type==='leave')return leaveReview(current.id);
+   if(current.type==='profile')return operationsDialog('profiles');
+   if(['missing','open'].includes(current.type))return editDialog(current.userId,current.date);
+  }
   function operationsDialog(initial='summary'){
    let state=null,mode='',target='',reading=false,latest=null,listScroll=0,profilesOpen=initial==='profiles';const d=show('근태 정산·마감 및 직원 기준','<p>'+month+' · '+(data.manager?'전체 직원':'내 기록')+'</p><div data-ops-state role="status"></div><div data-ops-summary></div><div data-ops-editor></div>'+button('최신 내용 조회','data-ops-retry'),async()=>{await send(payload());});if(!d)return;d.classList.add('att-ops-dialog');const k=epoch,el=n=>d.querySelector('[name="'+n+'"]'),value=n=>el(n)?.value||'',content=d.querySelector('[data-ops-summary]'),editor=d.querySelector('[data-ops-editor]');
    function payload(){const common={action:mode,month,revision:mode==='profile.save'?state.profileRevision:state.revision,reason:value('opsReason')};if(mode==='profile.save')return {...common,profile:{userId:target,kind:value('profileKind'),joined:value('joined'),left:value('left'),weeklyHours:Number(value('weeklyHours')),weeklyHoliday:Number(value('weeklyHoliday')),reviewOn:value('reviewOn'),note:value('profileNote')}};if(mode==='settlement.save'){const r=state.items.find(x=>x.id===target);return {...common,id:r.id,recordRevision:r.recordRevision,scheduleRevision:r.scheduleRevision,dayType:value('dayType'),overtime:Number(value('overtime')),holiday:Number(value('holiday')),night:Number(value('night'))};}return {...common,token:state.token,ackIssues:!!el('ackIssues')?.checked};}
