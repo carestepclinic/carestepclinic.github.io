@@ -502,3 +502,97 @@ test('roster offers the other employee’s unfinished month without replacing th
  assert.equal(await p.locator('[data-extra=month]').inputValue(),'2026-10');
  assert.equal(await p.locator('[data-extra=note]').inputValue(),'가상 10월 비고');
 });
+
+const recordMonth='2026-10',recordEmployee='account:staff';
+const recordQuery='id='+recordEmployee+'&payroll=1&month='+recordMonth;
+const fileRefund={employer:'가상 병원',payDate:recordMonth+'-20',earnings:[{name:'기본급',amount:2400000,calculation:'가상 월 고정액'}],deductions:[{name:'연말정산소득세',amount:-22000,calculation:'가상 환급'}],note:''};
+async function payrollRecordWrite(f,action,data={}){
+ const model=await f.api('GET',null,f.owner,recordQuery);
+ return f.post({action,id:recordEmployee,month:recordMonth,payrollRevision:model.revision,sourceToken:model.preparation.token,...data});
+}
+async function prepareRecordedStatement(f,p){
+ await draftForCycle(p,recordMonth);
+ await finalizeCycle(p);
+ await p.locator('[data-pay-paid]').waitFor();
+}
+test('employee switch refreshes the selected month before re-enabling payment actions',async t=>{
+ const f=await fixture(t,390),p=f.p;
+ await f.post({action:'save',id:'account:vet',person:{name:'가상 두 번째 직원'}});
+ await prepareRecordedStatement(f,p);
+ const roster=p.locator('[data-payroll-roster]');
+ await roster.locator('summary').click();
+ const selector=p.locator('[data-payroll-employee]');
+ await selector.selectOption('account:vet');
+ await p.getByRole('heading',{name:'가상 두 번째 직원',exact:true}).waitFor();
+ await payrollRecordWrite(f,'payroll.paid',{date:'2026-10-20'});
+ await selector.selectOption(recordEmployee);
+ await p.getByText('지급 완료 · 2026-10-20',{exact:true}).waitFor();
+ assert.equal(await p.locator('[data-pay-paid]').count(),0);
+});
+test('opening payroll with stale data keeps the draft and compares only truly conflicting input',async t=>{
+ const f=await fixture(t,1440),p=f.p;
+ await draftForCycle(p,recordMonth);
+ await p.locator('[data-pay-save]').click();
+ await p.locator('[data-extra-status]').filter({hasText:'저장했습니다.'}).waitFor();
+ await p.locator('[data-extra=note]').fill('가상 작성 중 비고');
+ await p.locator('[data-tab=basic]').click();
+ const prev=await f.api('GET',null,f.owner,recordQuery);
+ await payrollRecordWrite(f,'payroll.save',{draft:{...prev.draft,payDate:'2026-10-25'}});
+ await p.locator('[data-tab=payroll]').click();
+ await p.waitForFunction(()=>document.querySelector('[data-extra=payDate]')?.value==='2026-10-25');
+ assert.equal(await p.locator('[data-pay-draft-conflict]').count(),0);
+ assert.equal(await p.locator('[data-extra=note]').inputValue(),'가상 작성 중 비고');
+});
+test('payment date correction shows the changed date, original date, and reason without a new payment',async t=>{
+ const f=await fixture(t,390),p=f.p;await prepareRecordedStatement(f,p);
+ await p.locator('[data-extra=paidDate]').fill('2026-10-20');await p.locator('[data-pay-paid]').click();
+ await p.getByText('지급 완료 · 2026-10-20',{exact:true}).waitFor();
+ await p.getByText('지급·교부 이력',{exact:true}).click();
+ await p.locator('[data-pay-date-edit="0"]').click();
+ await p.locator('[data-extra=eventCorrectionDate]').fill('2026-10-21');
+ assert.ok(await p.locator('[data-date-save]').isDisabled());
+ await p.locator('[data-extra=eventCorrectionReason]').fill('가상 이체 내역 확인');
+ await p.evaluate(()=>failPost=true);
+ await p.locator('[data-date-save]').click();
+ await p.locator('[data-extra-status]').filter({hasText:'시험 저장 실패'}).waitFor();
+ assert.equal(await p.locator('[data-extra=eventCorrectionReason]').inputValue(),'가상 이체 내역 확인');
+ await p.locator('[data-date-save]').click();
+ await p.getByText('지급 완료 · 2026-10-21',{exact:true}).waitFor();
+ assert.match(await p.locator('[data-payment-history]').innerText(),/2026-10-20 → 2026-10-21/);
+ const state=await f.api('GET',null,f.owner,recordQuery);
+ assert.equal(state.events.filter(x=>x.type==='payroll.paid').length,1);
+ assert.equal(state.events[0].originalDate,'2026-10-20');
+});
+test('CSV emits a negative refund as a numeric field and names the employee and month',async t=>{
+ const f=await fixture(t,390),p=f.p;await draftForCycle(p,recordMonth);
+ await payrollRecordWrite(f,'payroll.save',{draft:fileRefund});
+ // Open the remote draft to use the complete saved rows for export.
+ await p.reload();await card(p);await p.locator('[data-tab=payroll]').click();await p.locator('[data-extra=month]').waitFor();
+ await p.locator('[data-extra=month]').fill(recordMonth);
+ await p.locator('[data-pay-save]').waitFor();
+ const who=await p.locator('h2').first().innerText();
+ const pending=p.waitForEvent('download');await p.getByRole('button',{name:'준비 자료 CSV'}).click();
+ const download=await pending,csv=fs.readFileSync(await download.path(),'utf8');
+ const row=csv.split(/\r?\n/).find(line=>line.includes('연말정산소득세'));
+ assert.match(row,/"연말정산소득세",-22000,"가상 환급"/);
+ assert.equal(download.suggestedFilename(),'급여준비-2026-10-'+who+'.csv');
+});
+test('duplicate document shows the original permission and downloads the existing file',async t=>{
+ const f=await fixture(t,390),p=f.p;await card(p);await saved(p);await p.locator('[data-tab=documents]').click();
+ const data=Buffer.from('%PDF-1.4 synthetic fixture file');
+ const upload=async name=>{
+  await p.locator('[data-file]').setInputFiles({name,mimeType:'application/pdf',buffer:data});
+  await p.locator('[data-upload]').click();
+ };
+ await upload('등록한 가상 문서.pdf');
+ await p.locator('[data-docs]').getByText('등록한 가상 문서.pdf',{exact:true}).waitFor();
+ await p.locator('[data-employee-access]').check();
+ await upload('다른 이름.pdf');
+ const found=p.locator('[data-doc-match]');
+ await found.getByText('이미 등록된 문서',{exact:true}).waitFor();
+ assert.match(await found.innerText(),/등록한 가상 문서\.pdf · \d{4}-\d{2}-\d{2} · 관리자만 조회/);
+ assert.equal(await p.locator('[data-download]').count(),1);
+ const ready=p.waitForEvent('download');await found.getByRole('button',{name:'기존 문서 다운로드'}).click();
+ assert.equal((await ready).suggestedFilename(),'등록한 가상 문서.pdf');
+ assert.equal(f.objects.size,1);
+});
