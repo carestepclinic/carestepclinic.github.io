@@ -414,3 +414,16 @@ for(const width of [390,1280])browserTest('separate SOP entry preserves document
  assert.equal(await p.locator('.st-tabs [data-tab=mine]').count(),0);await p.evaluate(async()=>{app.prepareSection('education');await app.open();});
  assert.equal(await p.locator('.st-tabs [data-tab=sop]').count(),0);assert.equal(await p.locator('.st-tabs [data-tab=mine]').count(),1);assert.ok(await p.locator('body').evaluate(e=>e.scrollWidth<=innerWidth+1));
 });
+
+browserTest('education opened for one personnel card provides a scoped return and clears it on normal navigation',async t=>{
+ const f=fixture(t),p=await pageFor(t,f,'owner',390);
+ await p.evaluate(async()=>{
+  window.backToStaff=0;
+  await app.open({trainingPerson:{id:'staff',name:'가상 직원'},returnToPersonnel:()=>window.backToStaff++});
+ });
+ const back=p.getByRole('button',{name:'인사카드로 돌아가기',exact:true});
+ await back.click();
+ assert.equal(await p.evaluate(()=>window.backToStaff),1);
+ await p.evaluate(async()=>{app.leave();await app.open();});
+ assert.equal(await back.count(),0);
+});
