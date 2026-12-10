@@ -1,0 +1,14 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+require('../clinic-payroll-estimate.js');
+const {estimate,defaults,tax}=globalThis.ClinicPayrollEstimate;
+const e=(basic=2500000,meal=200000)=>[{name:'기본급',amount:basic},{name:'식대',amount:meal}];
+const get=(month='2026-12',o={},rows=e(),overrides={},pay=month)=>estimate(month,pay,rows,{...defaults(),...o},overrides);
+const amounts=r=>Object.fromEntries(Object.entries(r.values).map(([k,v])=>[k,v.amount]));
+test('2026 ordinary employee six deductions in KRW',()=>assert.deepEqual(amounts(get()),{'국민연금':118750,'건강보험':89870,'장기요양보험료':11800,'고용보험':22500,'소득세':35600,'지방소득세':3560}));
+test('meal exemption is conditional and only first 200000 is excluded',()=>{assert.equal(get('2026-12',{},e(2500000,250000)).wage,2550000);assert.equal(get('2026-12',{mealExempt:false}).wage,2700000);assert.equal(get('2026-12',{},e(2500000,'')).wage,2500000);});
+test('official table bracket boundaries, dependent children and alternative withholding',()=>{assert.equal(tax(2500000,1,0,100),35600);assert.equal(tax(2509999,1,0,100),35600);assert.equal(tax(2510000,1,0,100),35940);assert.equal(tax(3000000,3,1,100),11110);assert.equal(tax(2500000,1,0,80),28480);assert.equal(tax(2500000,1,0,120),42720);assert.equal(tax(500000,1,0,100),0);assert.equal(tax(10000000,1,0,100),1507400);});
+test('invalid family settings do not silently calculate zero',()=>{const r=get('2026-12',{family:1,children:1});assert.equal(r.values['소득세'],undefined);assert.equal(r.values['지방소득세'],undefined);assert.match(r.alerts.join(' '),/가족/);});
+test('insurance and income tax follow different months',()=>{const r=get('2026-02',{},e(),{},'2026-03');assert.equal(r.values['소득세'].amount,35600);assert.equal(get('2026-02').values['소득세'],undefined);});
+test('half year pension limits and year-specific LTC; unverified premiums stay blank',()=>{assert.equal(get('2026-06',{},e(10000000,0)).values['국민연금'].amount,302570);assert.equal(get('2026-07',{},e(10000000,0)).values['국민연금'].amount,313020);const r=get('2027-01');assert.equal(r.values['국민연금'].amount,125000);assert.equal(r.values['장기요양보험료'].amount,12490);assert.equal(r.values['고용보험'],undefined);assert.equal(get('2027-07').values['국민연금'],undefined);assert.equal(get('2028-01').wage,null);});
+test('manual income tax including zero drives local tax; separately billed health cannot imply LTC',()=>{assert.equal(get('2026-12',{},e(),{'소득세':20100}).values['지방소득세'].amount,2010);assert.equal(get('2026-12',{},e(),{'소득세':0}).values['지방소득세'].amount,0);assert.equal(get('2026-12',{},e(),{'건강보험':0}).values['장기요양보험료'],undefined);});
+test('unknown earnings and missing or duplicate basic pay never give a misleading total',()=>{for(const rows of [[],e('',200000),[...e(),{name:'기본급',amount:5000}],[...e(),{name:'연장수당',amount:50000}]])assert.deepEqual(amounts(get('2026-12',{},rows)),{});});
