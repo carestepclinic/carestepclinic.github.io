@@ -1,0 +1,197 @@
+(function(g){
+ 'use strict';
+ const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const day=()=>new Date(Date.now()+32400000).toISOString().slice(0,10);
+ const btn=(title,key)=>'<button type="button" data-staff-action="'+key+'">'+title+'</button>';
+ const field=(title,key,value='',type='text',attrs='')=>'<label>'+title+'<input data-staff-field="'+key+'" type="'+type+'" value="'+esc(value)+'" '+attrs+'></label>';
+ const csvCell=value=>typeof value==='number'&&Number.isFinite(value)?String(value):'"'+String(value??'').replace(/^(?:[\t\r\n]|\s*[=+@-])/,"'$&").replace(/"/g,'""')+'"';
+ const statusLabel={active:'재직',leave:'휴직',retired:'퇴직'};
+ const payLabel={unpaid:'지급 전',paid:'지급 완료',balance:'정산 차액 있음',review:'지급 내역 확인 필요'};
+ function download(filename,rows){
+  const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ }
+ function table(rows){
+  if(rows.length<2)return '<p>출력할 자료가 없습니다.</p>';
+  return '<div class="personnel-table"><table><thead><tr>'+rows[0].map(n=>'<th scope="col">'+esc(n)+'</th>').join('')+'</tr></thead><tbody>'+rows.slice(1).map(r=>'<tr>'+r.map(value=>'<td>'+esc(value)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+ }
+ function print(title,clinic,content){
+  const frame=document.createElement('iframe');frame.title=title;frame.style.cssText='position:fixed;width:1px;height:1px;left:-10000px';document.body.append(frame);
+  const doc=frame.contentDocument;doc.open();doc.write('<!doctype html><html lang="ko"><meta charset="utf-8"><title>'+esc(title)+'</title><style>body{font:11pt sans-serif;color:#183639}table{border-collapse:collapse;width:100%}td,th{border:1px solid #aabdbd;padding:7px;overflow-wrap:anywhere}thead{display:table-header-group}tr{break-inside:avoid}@page{size:A4;margin:15mm}</style><h1>'+esc(title)+'</h1><p>'+esc(clinic)+' · '+esc(day())+'</p>'+content+'</html>');doc.close();
+  const clear=()=>frame.remove();frame.contentWindow.onafterprint=clear;setTimeout(()=>{if(frame.isConnected){frame.contentWindow.print();setTimeout(clear,60000);}},150);
+ }
+ function registerRows(items){
+  const headers=['성명','성별','생년월일','주소','이력','업무','입사일','최근 계약 체결·갱신일','계약 시작','계약 종료','고용 형태','재직 상태','퇴직일','퇴직 사유','확인 필요'];
+  return [headers,...items.map(x=>{
+   const issues=[['성별',x.sex],['생년월일',x.birthDate],['주소',x.address],['이력',x.career],['업무',x.job],['입사일',x.joined],...(x.status==='retired'?[['퇴직일',x.left],['퇴직 사유',x.endReason]]:[])].filter(([,v])=>!v).map(([name])=>name);
+   return [x.name,({male:'남',female:'여',unspecified:'미기재'})[x.sex]||'',x.birthDate,x.address,x.career,x.job,x.joined,x.renewed,x.contractStart,x.contractEnd,x.employmentType,statusLabel[x.status]||x.status,x.left,x.endReason,issues.join(' · ')];
+  })];
+ }
+ function ledgerRows(items,month){
+  const headers=['급여 월','성명','생년월일','입사일','업무','상태','명세서 차수','명세서 지급일','실제 지급·환급일','실제 지급·환급 금액','근로일수','근로시간(분)','연장(분)','야간(분)','휴일(분)','미확정 근태','구분','항목','금액','계산방법','명세서 실지급액'];
+  const rows=[headers];
+  for(const x of items){
+   const prefix=[month,x.name,x.birthDate,x.joined,x.job];
+   const stage=x.stage==='none'?'미작성':x.stage==='draft'?'초안 작성 중':'확정';
+   const label=[stage,payLabel[x.payment]].filter(Boolean).join(' · ');
+   const v=x.versions.at(-1);
+   if(!v){rows.push([...prefix,label]);continue;}
+   const condition=v.minutes===null?'근태 계정 미연결':v.attendanceClosed?'근태 마감':'근태 미마감';
+   const base=[...prefix,label+' · '+condition,v.version,v.payDate];
+   const time=[v.days,v.minutes,v.overtime,v.night,v.holiday,v.unreviewed];
+   const amounts=[...v.earnings.map(l=>['지급',l]),...v.deductions.map(l=>['공제',l])];
+   rows.push([...base,'','',...time,'최신 확정 금액','','','',v.net]);
+   for(const [kind,line] of amounts)rows.push([...base,'','',...time,kind,line.name,line.amount,line.calculation]);
+   for(const e of x.events){
+    const reconciled=e.type==='payroll.reconciled',needsReview=x.payment==='review';
+    const kind=reconciled?'누적 지급액 확인':e.type==='payroll.adjusted'?(e.amount<0?'실제 환급':'실제 추가 지급'):'실제 지급';
+    const version=x.versions.find(row=>row.version===e.version),amount=e.amount??(e.type==='payroll.paid'?version?.net:'');
+    const accounted=reconciled||needsReview;
+    rows.push([...prefix,label,e.version,version?.payDate||'',e.date,accounted?'':amount,'','','','','','',kind+(needsReview?' · 이체 내역 확인 필요':''),'','',accounted&&typeof amount==='number'?'이력상 '+amount.toLocaleString('ko-KR')+'원':'']);
+   }
+  }
+  return rows;
+ }
+ function create(a){
+  const forms=new Map(),receipt=new Map();let registerOpen=false,ledgerOpen=false,ledgerMonth=day().slice(0,7);
+  function exports(host,kind,requestedMonth){
+   const ledger=kind==='ledger',title=ledger?'사업장 임금대장':'근로자 명부';
+   const panel=document.createElement('details');panel.className='personnel-panel';panel.dataset.staffExport=kind;panel.open=ledger?ledgerOpen:registerOpen;
+   panel.innerHTML='<summary>'+title+'</summary>'+ (ledger?field('급여 월','ledgerMonth',requestedMonth||ledgerMonth,'month'):'')+
+    '<p role="status" data-staff-export-state></p><div class="personnel-bar">'+btn('다시 조회','read')+btn('CSV 다운로드','download')+btn('인쇄·PDF','print')+'</div><div data-staff-report></div>';
+   host.append(panel);
+   const msg=panel.querySelector('[data-staff-export-state]'),result=panel.querySelector('[data-staff-report]'),input=panel.querySelector('[data-staff-field]');
+   let rows=null,serial=0;
+   const buttons=[...panel.querySelectorAll('[data-staff-action=print],[data-staff-action=download]')];
+   const setReady=ready=>buttons.forEach(b=>b.disabled=!ready);
+   setReady(false);
+   async function read(){
+    const seq=++serial,m=input?.value;
+    if(ledger&&!/^\d{4}-\d{2}$/.test(m||''))return;
+    if(ledger)ledgerMonth=m;
+    rows=null;setReady(false);result.replaceChildren();msg.textContent='자료를 불러오고 있습니다…';
+    try{
+     const data=await a.request('/personnel?'+(ledger?'wageLedger=1&month='+encodeURIComponent(m):'staffRegister=1'));
+     if(!panel.isConnected||seq!==serial)return;
+     rows=ledger?ledgerRows(data.items,m):registerRows(data.items);
+     result.innerHTML=table(rows);msg.textContent=ledger?'확정본과 실제 처리 기록을 표시합니다. 초안 금액은 장부에 포함하지 않습니다.':'기존 인사정보에서 가져왔습니다. 빈 필수 항목은 해당 인사카드에서 보완할 수 있습니다.';
+     setReady(rows.length>1);
+    }catch(error){if(panel.isConnected&&seq===serial)msg.textContent=error.message||'조회하지 못했습니다. 다시 조회해주세요.';}
+   }
+   panel.ontoggle=()=>{if(ledger)ledgerOpen=panel.open;else registerOpen=panel.open;if(panel.open)void read();};
+   if(panel.open)queueMicrotask(()=>{if(panel.isConnected)void read();});
+   if(input)input.onchange=()=>void read();
+   panel.querySelector('[data-staff-action=read]').onclick=()=>void read();
+   panel.querySelector('[data-staff-action=download]').onclick=()=>{if(rows)download(title+(ledger?'-'+input.value:'-'+day())+'.csv',rows);};
+   panel.querySelector('[data-staff-action=print]').onclick=()=>{if(rows)print(title+(ledger?' · '+input.value:''),a.clinicName(),table(rows));};
+  }
+  function person(host,p,kind){
+   const key=p.id+'|'+kind,state=forms.get(key)||{open:false,input:{},note:'',changed:false};forms.set(key,state);
+   const panel=document.createElement('details');panel.className='personnel-panel';panel.dataset.staffPerson=kind;panel.open=state.open;
+   panel.innerHTML='<summary>'+({contracts:'근로계약서 이력·교부',exit:'퇴직 마감',certificate:'사용증명서 발급'})[kind]+'</summary><div data-staff-person-body></div>';host.append(panel);
+   const body=panel.querySelector('[data-staff-person-body]');
+   const v=(name,fallback='')=>state.input[name]??fallback;
+   let exit=null,loadTicket=0;
+   function paint(){
+    const records=(a.current()||p).staffRecords||{};
+    const note='<p data-staff-person-state role="status">'+esc(state.note)+'</p>'+(receipt.has(key)?btn('저장된 내역 다시 불러오기','refresh'):'');
+    if(kind==='contracts'){
+     const docs=(a.current()||p).documents?.filter(x=>!x.archived)||[];
+     body.innerHTML=note+'<div class="personnel-grid">'+field('계약 체결·갱신일','signedOn',v('signedOn'),'date','max="'+day()+'"')+field('적용 시작일','start',v('start',p.contractStart),'date')+field('적용 종료일','end',v('end',p.contractEnd),'date')+
+      '<label>저장된 계약서<select data-staff-field="documentId"><option value="">문서 선택</option>'+docs.map(doc=>'<option value="'+esc(doc.id)+'" '+(doc.id===v('documentId')?'selected':'')+'>'+esc(doc.name)+'</option>').join('')+'</select></label></div>'+btn('계약 이력 등록','contract')+btn('문서 탭 열기','documents')+
+      (records.contracts||[]).slice().reverse().map(c=>'<article class="personnel-panel"><strong>'+esc(c.signedOn)+' 체결 · '+esc(c.start)+' ~ '+esc(c.end||'종료일 미정')+'</strong><p>'+esc((a.current()||p).documents?.find(x=>x.id===c.documentId)?.name||'연결 문서')+'</p>'+
+       (c.deliveries||[]).map(x=>'<p>'+esc(x.date)+' · '+(x.method==='paper'?'종이':'전자문서')+' 교부</p>').join('')+
+       '<details><summary>실제 교부 기록</summary>'+field('교부일','delivery-'+c.id,v('delivery-'+c.id),'date','max="'+day()+'"')+
+       '<label>교부 방법<select data-staff-field="method-'+esc(c.id)+'"><option value="">선택</option><option value="paper" '+(v('method-'+c.id)==='paper'?'selected':'')+'>종이</option><option value="electronic" '+(v('method-'+c.id)==='electronic'?'selected':'')+'>전자문서</option></select></label>'+
+       btn('교부 기록 저장','deliver:'+c.id)+'</details></article>').join('');
+    }else if(kind==='exit'){
+     if(!exit){body.innerHTML=note+btn('퇴직 자료 조회','read-exit');bind();return;}
+     if(!exit.left){body.innerHTML=note+'<p>재직·계약에 실제 퇴사일을 저장하면 이 날짜를 기준으로 마감 업무를 확인할 수 있습니다.</p>'+btn('재직·계약 열기','employment');bind();return;}
+     const prior=exit.review?.left===exit.left?exit.review:{};
+     const tasks=[['attendance','마지막 근태 확인'],['leave','연차·미사용분 확인'],['payroll','마지막 급여·금품 정산 확인'],['documents','증명서·문서 교부 확인'],['account','계정 이용 중지 확인']];
+     body.innerHTML=note+'<p>퇴사일 '+esc(exit.left)+' · 청산 기한 '+esc(exit.deadline)+'</p><p>'+esc(exit.payrollMonth)+' 급여 · '+esc(({draft:'초안',finalized:'확정',none:'미작성'})[exit.payState])+' · '+esc(payLabel[exit.payment])+' · '+(exit.delivered?'명세서 교부 기록 있음':'명세서 교부 기록 없음')+'</p>'+
+      '<p>계정 상태 '+esc(({active:'이용 중',unlinked:'미연결',disabled:'이용 중지',inactive:'이용 중지'})[exit.accountStatus]||exit.accountStatus)+'</p>'+
+      tasks.map(([key,label])=>'<label><input type="checkbox" data-staff-field="'+key+'" '+(v(key,prior?.[key])?'checked':'')+'> '+label+'</label>').join(' ')+
+      '<div class="personnel-grid">'+field('실제 확인일','checkedOn',v('checkedOn',prior?.checkedOn||day()),'date','max="'+day()+'"')+field('별도로 합의한 청산 기한','agreedDue',v('agreedDue',prior?.agreedDue),'date')+field('합의 사유','agreementReason',v('agreementReason',prior?.agreementReason),'text','maxlength="500"')+'</div>'+
+      '<div class="personnel-bar">'+btn('확인 기록 저장','exit')+btn('퇴직 월 급여 열기','exit-payroll')+btn('근태·연차 열기','attendance')+btn('계정·권한 열기','account')+btn('퇴직 자료 새로 확인','read-exit')+'</div>';
+    }else{
+     const labels={service:'재직 기간',job:'업무',position:'직책',salary:'임금'};
+     body.innerHTML=note+'<p>근로자가 요청한 항목을 선택하고 인쇄하세요. 실제 교부 후 발급 기록을 남길 수 있습니다.</p>'+
+      Object.entries(labels).map(([key,label])=>'<label><input type="checkbox" data-staff-field="'+key+'" '+(v(key,false)?'checked':'')+'> '+label+'</label>').join(' ')+
+      '<div class="personnel-grid">'+field('요청받은 임금 기재 내용','salaryText',v('salaryText'),'text','maxlength="300"')+field('실제 발급일','issuedOn',v('issuedOn',day()),'date','max="'+day()+'"')+'</div>'+
+      '<div class="personnel-bar">'+btn('증명서 인쇄·PDF','certificate-print')+btn('발급 기록 저장','certificate')+'</div>'+
+      (records.certificates||[]).slice().reverse().map(c=>'<p>'+esc(c.issuedOn)+' · '+esc(Object.keys(c.facts).map(key=>labels[key]).join(' · '))+'</p>').join('');
+    }
+    bind();
+   }
+   function collect(){
+    const values={};
+    for(const input of body.querySelectorAll('[data-staff-field]'))values[input.dataset.staffField]=input.type==='checkbox'?input.checked:input.value;
+    return values;
+   }
+   function bind(){
+    for(const input of body.querySelectorAll('[data-staff-field]'))input.oninput=()=>{state.input=collect();state.changed=true;};
+    for(const control of body.querySelectorAll('[data-staff-action]'))control.onclick=()=>void handle(control.dataset.staffAction);
+   }
+   async function readExit(){
+    const seq=++loadTicket;state.note='퇴직 자료를 불러오고 있습니다…';paint();
+    try{const result=await a.request('/personnel?id='+encodeURIComponent(p.id)+'&staffExit=1');if(!panel.isConnected||seq!==loadTicket)return;exit=result;state.note='';}
+    catch(error){if(!panel.isConnected||seq!==loadTicket)return;state.note=error.message||'퇴직 자료를 불러오지 못했습니다.';}
+    paint();
+   }
+   async function handle(action){
+    if(!panel.isConnected||a.busy())return;
+    const values=collect();
+    if(['documents','employment','attendance','account'].includes(action)){a.navigate(action);return;}
+    if(action==='exit-payroll'){a.navigate('payroll',exit.payrollMonth);return;}
+    if(action==='read-exit'){await readExit();return;}
+    if(action==='refresh'){if(await a.refresh()){receipt.delete(key);state.note='저장된 내역을 확인했습니다.';if(kind==='exit'){await readExit();return;}}paint();return;}
+    let payload;
+    if(action==='contract')payload={action:'contract.record',contract:{signedOn:values.signedOn,start:values.start,end:values.end,documentId:values.documentId}};
+    else if(action.startsWith('deliver:')){
+     const id=action.slice(8);payload={action:'contract.deliver',contractId:id,date:values['delivery-'+id],method:values['method-'+id]};
+    }else if(action==='exit')payload={action:'exit.review',left:exit.left,review:values};
+    else if(action.startsWith('certificate')){
+     const labels={service:'재직 기간',job:'업무',position:'직책',salary:'임금'},fields=Object.keys(labels).filter(k=>values[k]),profile=p.profile||{};
+     const facts={service:profile.joined&&(profile.left||p.status!=='retired')?profile.joined+' ~ '+(profile.left||'재직 중'):'',job:p.job,position:p.position,salary:values.salaryText?.trim()};
+     if(!fields.length||fields.some(k=>!facts[k])){state.input=values;state.note='직원이 요청한 항목을 선택하고 해당 값을 확인해주세요.';paint();return;}
+     if(action==='certificate-print'){print('사용증명서',a.clinicName(),table([['항목','내용'],['성명',p.name],...fields.map(k=>[labels[k],facts[k]])]));return;}
+     payload={action:'staff.certificate',certificate:{fields,salary:values.salaryText,issuedOn:values.issuedOn}};
+    }
+    if(!payload)return;
+    state.input=values;
+    const ack=await a.save(payload,()=>{
+     state.changed=false;state.input={};state.note='저장했습니다.';receipt.delete(key);
+    });
+    if(!panel.isConnected)return;
+    if(!ack)return;
+    if(ack.pending){state.note='저장은 완료됐습니다. 최신 내역만 다시 불러오세요.';receipt.set(key,true);paint();return;}
+    if(kind==='exit')await readExit();else paint();
+   }
+   panel.ontoggle=()=>{state.open=panel.open;if(panel.open&&kind==='exit')void readExit();};
+   paint();
+   if(panel.open&&kind==='exit')void readExit();
+  }
+  function dirty(){return [...forms.values()].some(x=>x.changed);}
+  function reset(){forms.clear();receipt.clear();registerOpen=false;ledgerOpen=false;}
+  return {exports,person,dirty,reset};
+ }
+ function shiftMonth(date,months){
+  const [y,m,d]=date.split('-').map(Number),x=new Date(Date.UTC(y,m-1+months,1));
+  x.setUTCDate(Math.min(d,new Date(Date.UTC(x.getUTCFullYear(),x.getUTCMonth()+1,0)).getUTCDate()));
+  return x.toISOString().slice(0,10);
+ }
+ function previousDay(date){return new Date(Date.parse(date+'T00:00:00Z')-86400000).toISOString().slice(0,10);}
+ function leaveEstimate(joined,asOf,qualified){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(joined||'')||asOf<joined)return null;
+  let months=(Number(asOf.slice(0,4))-Number(joined.slice(0,4)))*12+Number(asOf.slice(5,7))-Number(joined.slice(5,7));
+  if(shiftMonth(joined,months)>asOf)months--;
+  if(months<12){
+   const cap=Math.min(11,months),days=Math.min(cap,qualified||0),next=shiftMonth(joined,Math.min(12,months+1));
+   return {days,cap,from:joined,to:previousDay(shiftMonth(joined,12)),next,first:true};
+  }
+  const years=Math.floor(months/12),eligible=Math.min(25,15+Math.max(0,Math.floor((years-1)/2)));
+  return {days:qualified?eligible:0,cap:eligible,from:shiftMonth(joined,years*12),to:previousDay(shiftMonth(joined,(years+1)*12)),next:shiftMonth(joined,(years+1)*12),first:false};
+ }
+ g.ClinicStaffEssentials={create,leaveEstimate};
+})(globalThis);

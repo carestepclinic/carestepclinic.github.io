@@ -59,7 +59,14 @@
    root.querySelector('[data-personnel-return]')?.addEventListener('click',returnPersonnel);root.querySelector('[data-operations]')?.addEventListener('click',()=>operationsDialog('summary',personnelLink?.tab==='payroll'&&personnelLink.user===user&&personnelLink.month===month?user:''));bindIssues();root.querySelector('[data-weekly]')?.addEventListener('click',weeklyDialog);
    if(loading||error||busy)root.querySelectorAll('[data-swap],[data-weekly],[data-operations],[data-issue],[data-issue-confirm],[data-allowance],[data-leave-new],[data-leave-group],[data-fill-holidays],[data-plan],[data-plan-edit],[data-manual],[data-edit],[data-review],[data-request],[data-request-view],[data-csv]').forEach(b=>b.disabled=true);
    root.querySelector('[data-allowance]')?.addEventListener('click',allowanceDialog);root.querySelector('[data-leave-new]')?.addEventListener('click',leaveDialog);root.querySelectorAll('[data-leave-group]').forEach(b=>b.onclick=()=>leaveReview(b.dataset.leaveGroup));
-   root.querySelector('[data-refresh]').onclick=()=>void load();root.querySelector('[data-clock]').onclick=()=>current?checkout(current):completed?void ownRecord():void clockIn();root.querySelector('[data-hours-settings]')?.addEventListener('click',hoursDialog);
+   root.querySelector('[data-refresh]').onclick=()=>void load();root.querySelector('[data-clock]').onclick=()=>current?checkout(current):completed?void ownRecord():void clockIn();
+   if(current&&current.work_date>='2026-12-10'&&current.work_date===local(data.serverNow).slice(0,10)){
+    const requested=current.breakRequest?.state==='requested',section=document.createElement('div');section.className='att-actions';
+    section.innerHTML=button(requested?'휴게 미사용 요청 철회':'4시간 근무일 휴게 미사용 요청','data-rest-request '+(loading||busy?'disabled':''));
+    if(requested)section.insertAdjacentHTML('afterbegin','<small>본인 요청 기록됨 · 실제 근로가 4시간인 경우에만 적용됩니다.</small>');
+    root.querySelector('.att-clock').after(section);
+    section.querySelector('button').onclick=()=>restRequest(current,requested);
+   }root.querySelector('[data-hours-settings]')?.addEventListener('click',hoursDialog);
    root.querySelector('[data-fill-holidays]')?.addEventListener('click',()=>bulkScheduleDialog(true));root.querySelector('[data-plan]')?.addEventListener('click',()=>scheduleDialog());root.querySelector('[data-manual]')?.addEventListener('click',()=>editDialog(user||data.userId,selected));
    root.querySelector('[data-month]').onchange=e=>{if(!/^\d{4}-\d{2}$/.test(e.target.value))return;month=e.target.value;selected=month+'-01';void load();};
    for(const [attr,delta] of [['prev',-1],['next',1]])root.querySelector('[data-'+attr+']').onclick=()=>{const d=new Date(month+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+delta);month=d.toISOString().slice(0,7);selected=month+'-01';void load();};
@@ -91,7 +98,7 @@
    }
    return html+'</div><details class="att-holiday-source"><summary>공휴일 표시 안내</summary><p>2026–2027년 대한민국 공휴일·대체공휴일 · 2026-12-08 확인. 공휴일 표시는 직원별 휴무·근무표·근무시간 계산을 변경하지 않습니다. 이후 지정되는 임시공휴일은 자료 갱신이 필요합니다.</p><a href="https://www.kasa.go.kr/prog/plcyBrf/brief/kor/sub01_01_04/view.do?plcyBrfNo=431" target="_blank" rel="noopener">우주항공청 월력요항</a></details>'+(!publicHolidays[month.slice(0,4)]?'<p class="att-holiday-unavailable">이 연도의 공휴일 자료는 아직 제공되지 않습니다. 병원 휴진일은 별도로 확인해주세요.</p>':'');
   }
-  function details(){const ids=orderedIds([...data.plans.filter(p=>p.work_date===selected).map(p=>p.user_id),...data.items.filter(p=>p.work_date===selected).map(p=>p.user_id),...data.requests.filter(p=>p.work_date===selected).map(p=>p.user_id)]);if(data.manager&&rosterFilter==='unregistered')ids.push(...data.members.filter(m=>m.status==='active'&&(!user||m.id===user)&&rosterKind(m.id,selected)==='unregistered').map(m=>m.id));if(!ids.length)ids.push(user||data.userId);const shown=orderedIds(ids).filter(id=>(!user||id===user)&&(matchesRoster(id,selected)));return '<section data-day-details class="att-details"><div class="att-toolbar"><h4>'+selected+' · '+(data.manager?'근태 상세':'내 출퇴근 상세')+'</h4>'+button('변경 이력','data-history')+'</div>'+(!shown.length?'<p>선택한 날짜에 이 조건에 해당하는 '+(data.manager?'직원이':'내 기록이')+' 없습니다.</p>':'')+shown.map(id=>{const r=record(id,selected),p=plan(id,selected),c=r?.calculation,display=attendanceStatus(r,p,selected),req=data.requests.filter(q=>q.user_id===id&&q.work_date===selected);return '<article><div class="att-toolbar"><b>'+esc(name(id))+'</b><span class="att-chip '+display.kind+'">'+display.label+'</span></div><p>근무표: '+(p?(p.kind==='leave'?leaveLabel(id,selected):p.kind==='holiday'?'휴무':(ownLeave(id,selected)?leaveLabel(id,selected)+' · ':'')+time(p.start_at)+'–'+time(p.end_at)+(local(p.end_at).slice(0,10)!==selected?' (다음 날)':'')+' · 휴게 '+p.break_minutes+'분'):'미등록')+'</p><p>'+(r?'출근 '+time(r.in_at)+(r.out_at?' · 퇴근 '+local(r.out_at).replace('T',' '):' · '+display.label)+' · 실제 휴게 '+r.break_minutes+'분':'등록된 출퇴근 기록 없음')+'</p>'+(r?.out_at?'<p>실제 근무 '+minutes(c.net)+' · 계획 초과 '+minutes(c.overtime)+' · 휴일근무 '+minutes(c.holiday)+'</p>':'')+(r?.note?'<p>'+esc(r.note)+'</p>':'')+(r?.breaks?.length?'<details><summary>휴게 시각 · '+r.breaks.length+'구간</summary><pre>'+esc(breakSummary(r.breaks))+'</pre></details>':'')+differenceNote(r?.id)+'<div class="att-actions">'+(data.manager&&!ownLeave(id,selected)?button(p?'근무표 수정':'근무표 등록','data-plan-edit="'+esc(id)+'"'):'')+(!data.manager&&req.some(q=>q.status==='pending')?button('승인 대기 · 제출 내용','data-request-view="'+esc(req.find(q=>q.status==='pending').id)+'"'):button(data.manager?'기록 보완':'누락·정정 요청','data-edit="'+esc(id)+'"'))+(data.manager&&r?.out_at&&p&&!c.confirmed?button('근무시간 확인','data-review="'+esc(r.id)+'"'):'')+'</div>'+req.map(q=>'<div class="att-request">정정 요청 · '+({pending:'승인 대기',approved:'반영 완료',rejected:'반려'}[q.status])+' · '+esc(q.reason)+(q.decision?' · '+esc(q.decision):'')+(data.manager&&q.status==='pending'?button('검토','data-request="'+esc(q.id)+'"'):'')+'</div>').join('')+'</article>';}).join('')+'</section>';}
+  function details(){const ids=orderedIds([...data.plans.filter(p=>p.work_date===selected).map(p=>p.user_id),...data.items.filter(p=>p.work_date===selected).map(p=>p.user_id),...data.requests.filter(p=>p.work_date===selected).map(p=>p.user_id)]);if(data.manager&&rosterFilter==='unregistered')ids.push(...data.members.filter(m=>m.status==='active'&&(!user||m.id===user)&&rosterKind(m.id,selected)==='unregistered').map(m=>m.id));if(!ids.length)ids.push(user||data.userId);const shown=orderedIds(ids).filter(id=>(!user||id===user)&&(matchesRoster(id,selected)));return '<section data-day-details class="att-details"><div class="att-toolbar"><h4>'+selected+' · '+(data.manager?'근태 상세':'내 출퇴근 상세')+'</h4>'+button('변경 이력','data-history')+'</div>'+(!shown.length?'<p>선택한 날짜에 이 조건에 해당하는 '+(data.manager?'직원이':'내 기록이')+' 없습니다.</p>':'')+shown.map(id=>{const r=record(id,selected),p=plan(id,selected),c=r?.calculation,display=attendanceStatus(r,p,selected),req=data.requests.filter(q=>q.user_id===id&&q.work_date===selected);return '<article><div class="att-toolbar"><b>'+esc(name(id))+'</b><span class="att-chip '+display.kind+'">'+display.label+'</span></div><p>근무표: '+(p?(p.kind==='leave'?leaveLabel(id,selected):p.kind==='holiday'?'휴무':(ownLeave(id,selected)?leaveLabel(id,selected)+' · ':'')+time(p.start_at)+'–'+time(p.end_at)+(local(p.end_at).slice(0,10)!==selected?' (다음 날)':'')+' · 휴게 '+p.break_minutes+'분'):'미등록')+'</p><p>'+(r?'출근 '+time(r.in_at)+(r.out_at?' · 퇴근 '+local(r.out_at).replace('T',' '):' · '+display.label)+' · 실제 휴게 '+r.break_minutes+'분':'등록된 출퇴근 기록 없음')+'</p>'+ (r?.breakOutcome?'<small>'+esc(({applied:'4시간 휴게 미사용 요청 반영',review:'휴게시간 확인 필요',notApplied:r.breakRequest?.state==='withdrawn'?'휴게 미사용 요청 철회':'휴게 미사용 요청 미반영'})[r.breakOutcome]||'')+'</small>':'')+(r?.out_at?'<p>실제 근무 '+minutes(c.net)+' · 계획 초과 '+minutes(c.overtime)+' · 휴일근무 '+minutes(c.holiday)+'</p>':'')+(r?.note?'<p>'+esc(r.note)+'</p>':'')+(r?.breaks?.length?'<details><summary>휴게 시각 · '+r.breaks.length+'구간</summary><pre>'+esc(breakSummary(r.breaks))+'</pre></details>':'')+differenceNote(r?.id)+'<div class="att-actions">'+(data.manager&&!ownLeave(id,selected)?button(p?'근무표 수정':'근무표 등록','data-plan-edit="'+esc(id)+'"'):'')+(!data.manager&&req.some(q=>q.status==='pending')?button('승인 대기 · 제출 내용','data-request-view="'+esc(req.find(q=>q.status==='pending').id)+'"'):button(data.manager?'기록 보완':'누락·정정 요청','data-edit="'+esc(id)+'"'))+(data.manager&&r?.out_at&&p&&!c.confirmed?button('근무시간 확인','data-review="'+esc(r.id)+'"'):'')+'</div>'+req.map(q=>'<div class="att-request">정정 요청 · '+({pending:'승인 대기',approved:'반영 완료',rejected:'반려'}[q.status])+' · '+esc(q.reason)+(q.decision?' · '+esc(q.decision):'')+(data.manager&&q.status==='pending'?button('검토','data-request="'+esc(q.id)+'"'):'')+'</div>').join('')+'</article>';}).join('')+'</section>';}
   function statistics(){return '<section class="att-stats"><div class="att-toolbar"><h4>월별 통계</h4>'+button('CSV 다운로드','data-csv')+'</div><small>선택한 직원의 한 달 전체 기록입니다. 근무·휴무 필터와 관계없이 집계합니다.</small><div class="att-table-wrap"><table><thead><tr><th>직원</th><th>근태 기록(건)</th><th>실제 근무</th><th>확인된 계획 초과</th><th>확인된 휴무일 근무</th><th>확인 대기</th><th>기록 확인 필요</th></tr></thead><tbody>'+data.stats.filter(t=>!user||t.userId===user).map(visibleStats).map(t=>'<tr><th>'+esc(t.name)+'</th><td>'+t.days+'</td><td>'+minutes(t.minutes)+'</td><td>'+minutes(t.overtime)+'</td><td>'+minutes(t.holiday)+'</td><td>'+t.pending+'</td><td>'+t.needsCheck+(t.running?'<small class="att-running-note">근무 중 '+t.running+'건</small>':'')+'</td></tr>').join('')+'</tbody></table></div><small>근무 중인 기록은 확인 대기·기록 확인 필요 건수에서 제외합니다. 예정 종료 후 미퇴근 기록은 확인 필요로 표시하며, 퇴근 전 기록은 근무시간 합계에서 제외합니다. 야간·월말 근무도 출근일에 집계합니다. 계획 초과 시간은 근무표 대비 계산값이며, 수당은 별도로 정산합니다.</small></section>';}
   const leaveStates={pending:'승인 대기',approved:'승인 완료',rejected:'반려',withdrawn:'신청 취소',cancel_pending:'취소 승인 대기',cancelled:'휴가 취소'};
   const ownLeave=(id,date)=>data?.leaves?.find(l=>l.userId===id&&l.date===date&&['approved','cancel_pending'].includes(l.status));
@@ -102,6 +109,61 @@
    return '<section class="att-leave-panel"><details '+(pending?'open':'')+'><summary>휴가 신청·처리 내역 · '+groups.size+'건'+(pending?' · 확인 대기 '+pending+'건':'')+'</summary><div class="att-leave-list">'+([...groups.values()].map(ls=>{const l=ls[0];return '<article><div><b>'+esc(name(l.userId))+' · '+esc(l.label)+'</b><small>'+ls.map(x=>x.date.slice(5)).join(', ')+'</small></div><span class="att-leave-state '+l.status+'">'+leaveStates[l.status]+'</span>'+button(data.manager&&['pending','cancel_pending'].includes(l.status)?'검토':'상세','data-leave-group="'+esc(l.groupId)+'"')+'</article>';}).join('')||'<p>이 달의 휴가 내역이 없습니다.</p>')+'</div></details></section>';
   }
   function leaveStatistics(){if(!data.leaveEnabled)return '';return '<details class="att-leave-stats"><summary>월별 휴무·휴가 통계</summary><div class="att-table-wrap"><table><thead><tr><th>직원</th><th>일반 휴무</th><th>휴가 합계</th><th>연차·반차</th><th>병가</th><th>기타</th><th>휴가 시간</th><th>대기 날짜</th></tr></thead><tbody>'+(data.leaveStats||[]).filter(t=>!user||t.userId===user).map(t=>'<tr><th>'+esc(t.name)+'</th><td>'+t.holidayDays+'일</td><td>'+t.leaveDays+'일</td><td>'+t.annualDays+'일</td><td>'+t.sickDays+'일</td><td>'+t.otherDays+'일</td><td>'+minutes(t.leaveMinutes)+'</td><td>'+t.pending+'일</td></tr>').join('')+'</tbody></table></div><small>승인된 휴가만 집계합니다. 반차는 0.5일이며 시간은 원래 근무표와 실제 근무할 시간의 차이입니다. 취소 승인 전까지는 휴가로 집계합니다. 연차 부여·잔여는 상단 메뉴에서 확인합니다. 급여는 별도로 정산합니다.</small></details>';}
+  function mountLeaveEstimate(editor,source,members,d){
+   const section=document.createElement('details');section.className='att-allowance-unmatched';
+   section.innerHTML='<summary>연차 부여 예정과 산정 근거</summary><div class="att-form-grid"><label>직원<select name="estimateWorker"><option value="">직원 선택</option>'+members.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name)+'</option>').join('')+'</select></label>'+
+    '<label>부여 기준<select name="estimateMode"><option value="statutory">법정 적용 확인 · 입사일 기준</option><option value="clinic">병원 자체 부여 기준</option></select></label>'+
+    input('기준일','estimateDay',day(),'date')+input('확인한 월 개근 개월 수','estimateMonths','','number','min="0" max="11" step="1"')+
+    '<label><input type="checkbox" name="estimateApplicable"> 법정 적용과 저장된 근무 기준을 확인했습니다</label><label><input type="checkbox" name="estimateQualified"> 직전 1년 출근율 80% 이상을 확인했습니다</label>'+
+    input('병원 기준으로 확인한 일수','estimateClinicDays','','number','min="0" max="366" step="0.5"')+'</div><p role="status" data-estimate-guide></p>'+button('선택한 직원의 부여 양식에 넣기','data-estimate-use');
+   editor.querySelector('.att-allowance-rows').before(section);
+   const named=name=>section.querySelector('[name="'+name+'"]'),guide=section.querySelector('[data-estimate-guide]'),apply=section.querySelector('[data-estimate-use]');
+   let candidate=null;
+   function update(){
+    const id=named('estimateWorker').value,mode=named('estimateMode').value,asOf=named('estimateDay').value;
+    const profile=source.profiles?.find(x=>x.userId===id);
+    const result=profile&&asOf&&g.ClinicStaffEssentials.leaveEstimate(profile.joined,asOf,named('estimateMonths').value);
+    const clinic=mode==='clinic';
+    for(const name of ['estimateApplicable','estimateQualified','estimateMonths'])named(name).closest('label').hidden=clinic;
+    named('estimateClinicDays').closest('label').hidden=!clinic;
+    candidate=null;apply.disabled=true;
+    if(!id){guide.textContent='먼저 부여할 직원을 선택하세요.';return;}
+    if(clinic){
+     const input=named('estimateClinicDays');
+     guide.textContent='병원에서 확정한 일수를 기존 부여 양식에 넣습니다. 사용 기간을 확인하세요.';
+     if(input.value!==''&&input.checkValidity())candidate={id,days:Number(input.value),reason:'병원 자체 부여 기준'};
+    }else{
+     if(!result||profile.kind!=='employee'||profile.weeklyHours<15){guide.textContent='입사일이나 주당 근무 기준을 확인해주세요. 개별 기준이 필요한 경우 병원 자체 부여 기준을 선택하세요.';return;}
+     const months=named('estimateMonths'),qual=named('estimateQualified'),eligible=named('estimateApplicable').checked;
+     months.closest('label').hidden=!result.first;qual.closest('label').hidden=result.first;
+     if(result.first){
+      guide.textContent='입사 첫해 · 확인 가능한 개근 최대 '+result.cap+'개월 · 다음 기준일 '+result.next;
+      if(eligible&&months.value!==''&&months.checkValidity()&&Number(months.value)<=result.cap&&result.days>0)candidate={...result,id,reason:'입사일 기준, 확인한 월 개근 '+months.value+'개월'};
+     }else{
+      guide.textContent='입사일 기준 최대 '+result.cap+'일 · 다음 확인일 '+result.next;
+      if(eligible&&qual.checked)candidate={...result,days:result.cap,id,reason:'입사일 기준, 직전 근속연도 출근율 확인'};
+      else guide.textContent+=' · 출근율이 80% 미만이거나 기준이 다르면 실제 부여일수를 확인해 직접 입력하세요.';
+     }
+    }
+    apply.disabled=!candidate;
+   }
+   section.addEventListener('change',update);section.addEventListener('input',update);
+   apply.onclick=()=>{
+    if(!candidate)return;
+    const rows=[...editor.querySelectorAll('[data-allowance-row]')],selected=rows.find(row=>row.dataset.allowanceRow===candidate.id);
+    if(!selected)return;
+    if(rows.some(row=>row!==selected&&row.querySelector('[data-allowance-chosen]').checked&&row.querySelector('[data-base]').value!=='')){
+     guide.textContent='다른 직원의 일수가 입력되어 있습니다. 기존 내용을 저장하거나 선택을 정리한 뒤 넣어주세요.';return;
+    }
+    for(const row of rows)row.querySelector('[data-allowance-chosen]').checked=row===selected;
+    const value=name=>editor.querySelector('[name="'+name+'"]');
+    if(candidate.from){value('grantYear').value=candidate.from.slice(0,4);value('grantFrom').value=candidate.from;value('grantTo').value=candidate.to;}
+    selected.querySelector('[data-base]').value=candidate.days;
+    if(!value('grantReason').value.trim())value('grantReason').value=candidate.reason;
+    guide.textContent='부여 양식에 넣었습니다. 사용 기간과 일수를 확인하고 저장하세요.';d.refresh();
+   };
+   update();
+  }
   function allowanceDialog(){
    const k=epoch;let source=null,reading=false,editing=false,old=null,year=month.slice(0,4),latest=null,listScroll=0,savedNotice=false;
    const d=show(data.manager?'연차 부여·잔여 관리':'내 연차·잔여 확인','<div class="att-toolbar"><label>조회 연도<input name="allowanceYear" type="number" min="2000" max="2199" value="'+year+'"></label>'+button('다시 조회','data-allowance-refresh')+'</div><p data-allowance-state role="status"></p><div data-allowance-content></div><div data-allowance-editor hidden></div>',async()=>{await send({action:'allowance.save',revision:source.revision,accounts:drafts()});});
@@ -123,6 +185,7 @@
     editor.querySelector('[data-allowance-back]').onclick=async()=>{if(d.dataset.dirty==='true'&&!await g.ClinicDialog.confirm({message:'작성한 연차 부여 내용을 닫을까요?',confirmLabel:'입력 닫기',valid:()=>valid(k)}))return;if(!valid(k)||dialog!==d)return;returnToList();};
     editor.querySelector('[data-allowance-all]')?.addEventListener('click',()=>{editor.querySelectorAll('[data-allowance-chosen]').forEach(c=>c.checked=true);d.refresh();});editor.querySelector('[data-allowance-none]')?.addEventListener('click',()=>{editor.querySelectorAll('[data-allowance-chosen]').forEach(c=>c.checked=false);d.refresh();});
     editor.querySelector('[data-allowance-fill]')?.addEventListener('click',()=>{const n=field('bulkDays');if(n.value===''||!n.checkValidity()){n.reportValidity();return;}editor.querySelectorAll('[data-allowance-row]').forEach(r=>{if(r.querySelector('[data-allowance-chosen]').checked)r.querySelector('[data-base]').value=n.value;});d.refresh();});
+    if(!account&&g.ClinicStaffEssentials?.leaveEstimate)mountLeaveEstimate(editor,source,members,d);
     if(!account){let previousYear=value('grantYear');field('grantYear').addEventListener('change',()=>{const y=value('grantYear');if(/^\d{4}$/.test(y)){if(value('grantFrom')===previousYear+'-01-01')field('grantFrom').value=y+'-01-01';if(value('grantTo')===previousYear+'-12-31')field('grantTo').value=y+'-12-31';previousYear=y;}d.refresh();});}
     d.resetDirty();
    }
@@ -181,7 +244,7 @@
    if(current.type==='request')return requestDialog(current.id);
    if(current.type==='leave')return leaveReview(current.id);
    if(current.type==='profile')return operationsDialog('profiles');
-   if(['missing','open'].includes(current.type))return editDialog(current.userId,current.date);
+   if(['missing','open','rest'].includes(current.type))return editDialog(current.userId,current.date);
   }
   function operationsDialog(initial='summary',employee=''){
    let state=null,mode='',target='',reading=false,latest=null,listScroll=0,profilesOpen=initial==='profiles';const d=show(employee?'직원 근태 정산':'근태 정산·마감 및 직원 기준',(employee?button(returnLabel(),'data-linked-return'):'')+'<p>'+month+' · '+(employee?esc(name(employee)):data.manager?'전체 직원':'내 기록')+'</p><div data-ops-state role="status"></div><div data-ops-summary></div><div data-ops-editor></div>'+button('최신 내용 조회','data-ops-retry'),async()=>{await send(payload());});if(!d)return;d.classList.add('att-ops-dialog');const k=epoch,el=n=>d.querySelector('[name="'+n+'"]'),value=n=>el(n)?.value||'',content=d.querySelector('[data-ops-summary]'),editor=d.querySelector('[data-ops-editor]');d.querySelector('[data-linked-return]')?.addEventListener('click',returnPersonnel);
@@ -258,6 +321,11 @@
   }
   const input=(label,name,value,type='text',extra='')=>'<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+extra+'></label>';
   function employeeOptions(id){return data.members.filter(m=>m.status==='active'&&(!user||m.id===user)).map(m=>'<option value="'+esc(m.id)+'" '+(m.id===id?'selected':'')+'>'+esc(m.name)+'</option>').join('');}
+  function restRequest(row,withdraw){
+   const notice=withdraw?'기록한 요청을 철회합니다.':'실제 하루 근로가 정확히 4시간인 경우에 휴게를 이용하지 않을 것을 직원 본인이 요청합니다. 실제 근로가 4시간을 넘으면 휴게 확인이 필요합니다.';
+   const d=show(withdraw?'휴게 미사용 요청 철회':'4시간 근무일 휴게 미사용 요청','<p>'+esc(notice)+'</p>',()=>send({action:withdraw?'break.withdraw':'break.request',id:row.id,revision:row.revision}));
+   if(d)d.querySelector('[type=submit]').textContent=withdraw?'요청 철회':'직원 본인 요청 저장';
+  }
   async function clockIn(){if(busy)return;busy=true;render();try{await send({action:'clock.in'});await load();}catch(e){error=e.message;}finally{busy=false;render();}}
   async function ownRecord(){if(busy||loading)return;const k=epoch;month=selfDate.slice(0,7);selected=selfDate;user=data.userId;await load();if(valid(k))root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});}
   function checkout(r){
@@ -273,6 +341,7 @@
      if(!touched)field.value=current.break_minutes>0?current.break_minutes:(p?.kind==='work'?p.break_minutes:'');
      d.querySelector('[data-clock-context]').textContent=current.work_date+' '+time(current.in_at)+' 출근';
      d.querySelector('[data-rest-guide]').textContent=touched?'직접 입력한 휴게시간을 유지했습니다. 실제 쉰 시간을 확인해주세요.':current.break_minutes>0?'기록에 입력된 휴게시간입니다. 실제 쉰 시간을 확인해주세요.':p?.kind==='work'?'근무표의 휴게시간을 제안합니다. 실제 쉰 시간으로 수정해주세요.':'등록된 휴게시간이 없습니다. 실제 쉰 시간을 입력해주세요. 쉬지 않았다면 0분을 입력해주세요.';
+     if(current.breakRequest?.state==='requested')d.querySelector('[data-rest-guide]').textContent+=' · 본인이 남긴 휴게 미사용 요청은 실제 근로가 4시간인 경우에만 적용됩니다.';
      ready=true;d.conflicted=false;d.querySelector('[data-error]').textContent='';if(!touched)d.resetDirty();
     }catch(e){if(valid(k)&&dialog===d){d.querySelector('[data-error]').textContent=e.message||'본인의 근무표를 불러오지 못했습니다.';d.querySelector('[data-clock-retry]').innerHTML=button('근무표 다시 확인','data-read-clock');d.querySelector('[data-read-clock]').onclick=()=>void read();}}
     finally{fetching=false;if(valid(k)&&dialog===d)d.refresh();}

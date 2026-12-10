@@ -1,6 +1,6 @@
 const {test,before,after}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http'),{pathToFileURL}=require('node:url'),{chromium}=require('playwright');
 const root=path.resolve(__dirname,'..'),apiRoot=process.env.TRAINING_WORKER_ROOT;let browser,server,url,base,serial=0;const sessions=new Map();
-before(async()=>{({fixture:base}=await import(pathToFileURL(path.join(apiRoot,'test/helpers/personnel-fixture.mjs')).href));server=http.createServer(async(req,res)=>{const u=new URL(req.url,'http://local');try{const m=u.pathname.match(/^\/test\/(\d+)\/(personnel|attendance)$/);if(m){const f=sessions.get(m[1]);let text='';for await(const c of req)text+=c;const b=text?JSON.parse(text):null,r=m[2]==='personnel'?await f.api(req.method,b,f.actor,u.search.slice(1)):await f.c.staffAttendance(new Request('https://test.invalid/saas/attendance'+u.search,{method:req.method,...(b?{body:JSON.stringify(b)}:{})}),f.env,f.actor);res.setHeader('Content-Type','application/json');res.end(JSON.stringify(r));return;}if(u.pathname==='/'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(`<!doctype html><html lang="ko"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:16px;font-family:Arial}*{box-sizing:border-box}</style><link rel="stylesheet" href="/clinic-personnel.css"><div id="root"></div><script src="/clinic-dialog.js"></script><script src="/clinic-payroll-estimate.js"></script><script src="/clinic-personnel-payroll.js"></script><script src="/clinic-personnel.js"></script><script src="/practice-tools.js"></script><script>let identity='a',failPost=false,failGet=false;let nav=null;const calls=[];const adapter={ready:()=>true,identity:()=>identity,can:()=>false,patient:()=>null,clinicName:()=> '가상 병원',navigate:(...v)=>{nav=v},request:async(p,o={})=>{calls.push([p,o.method]);if(failPost&&o.method==='POST'){failPost=false;throw Error('시험 저장 실패')}if(failGet&&(!o.method||o.method==='GET')){failGet=false;throw Error('시험 조회 실패')}const r=await fetch('/test/${u.searchParams.get('id')}'+p,o),d=await r.json();if(!r.ok)throw Object.assign(Error(d.error),{status:r.status});return d;}};const view=${u.searchParams.has('shell')?'PracticeTools':'ClinicPersonnel'}.mount(document.getElementById('root'),adapter);${u.searchParams.has('shell')?"view.prepareTab('personnel');":''}view.open();</script></html>`);return;}const f=path.join(root,u.pathname.slice(1));if(!f.startsWith(root)||!fs.existsSync(f)){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',f.endsWith('.css')?'text/css':'text/javascript');res.end(fs.readFileSync(f));}catch(e){res.writeHead(e.statusCode||500,{'Content-Type':'application/json'});res.end(JSON.stringify({error:e.message}));}});await new Promise(r=>server.listen(0,'127.0.0.1',r));url='http://127.0.0.1:'+server.address().port;browser=await chromium.launch({executablePath:process.env.HQ_TEST_BROWSER,headless:true});});
+before(async()=>{({fixture:base}=await import(pathToFileURL(path.join(apiRoot,'test/helpers/personnel-fixture.mjs')).href));server=http.createServer(async(req,res)=>{const u=new URL(req.url,'http://local');try{const m=u.pathname.match(/^\/test\/(\d+)\/(personnel|attendance)$/);if(m){const f=sessions.get(m[1]);let text='';for await(const c of req)text+=c;const b=text?JSON.parse(text):null,r=m[2]==='personnel'?await f.api(req.method,b,f.actor,u.search.slice(1)):await f.c.staffAttendance(new Request('https://test.invalid/saas/attendance'+u.search,{method:req.method,...(b?{body:JSON.stringify(b)}:{})}),f.env,f.actor);res.setHeader('Content-Type','application/json');res.end(JSON.stringify(r));return;}if(u.pathname==='/'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(`<!doctype html><html lang="ko"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:16px;font-family:Arial}*{box-sizing:border-box}</style><link rel="stylesheet" href="/clinic-personnel.css"><div id="root"></div><script src="/clinic-dialog.js"></script><script src="/clinic-payroll-estimate.js"></script><script src="/clinic-staff-essentials.js"></script><script src="/clinic-personnel-payroll.js"></script><script src="/clinic-personnel.js"></script><script src="/practice-tools.js"></script><script>let identity='a',failPost=false,failGet=false;let nav=null;const calls=[];const adapter={ready:()=>true,identity:()=>identity,can:()=>false,patient:()=>null,clinicName:()=> '가상 병원',navigate:(...v)=>{nav=v},request:async(p,o={})=>{calls.push([p,o.method]);if(failPost&&o.method==='POST'){failPost=false;throw Error('시험 저장 실패')}if(failGet&&(!o.method||o.method==='GET')){failGet=false;throw Error('시험 조회 실패')}const r=await fetch('/test/${u.searchParams.get('id')}'+p,o),d=await r.json();if(!r.ok)throw Object.assign(Error(d.error),{status:r.status});return d;}};const view=${u.searchParams.has('shell')?'PracticeTools':'ClinicPersonnel'}.mount(document.getElementById('root'),adapter);${u.searchParams.has('shell')?"view.prepareTab('personnel');":''}view.open();</script></html>`);return;}const f=path.join(root,u.pathname.slice(1));if(!f.startsWith(root)||!fs.existsSync(f)){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',f.endsWith('.css')?'text/css':'text/javascript');res.end(fs.readFileSync(f));}catch(e){res.writeHead(e.statusCode||500,{'Content-Type':'application/json'});res.end(JSON.stringify({error:e.message}));}});await new Promise(r=>server.listen(0,'127.0.0.1',r));url='http://127.0.0.1:'+server.address().port;browser=await chromium.launch({executablePath:process.env.HQ_TEST_BROWSER,headless:true});});
 after(async()=>{await browser?.close();await new Promise(r=>server.close(r));});
 async function fixture(t,width=1440,role='owner',shell=false){const f=base(t),id=String(++serial);f.actor=f[role];sessions.set(id,f);t.after(()=>sessions.delete(id));const p=await browser.newPage({viewport:{width,height:960}});p.setDefaultTimeout(6500);const errors=[];p.on('pageerror',e=>errors.push(e.message));await p.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());await p.goto(url+'/?id='+id+(shell?'&shell=1':''));await p.locator('[data-people]').waitFor();t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});return {...f,p};}
 async function card(p,id='account:staff'){await p.locator('[data-person="'+id+'"]').click();await p.locator('[name=name]').waitFor();}
@@ -595,4 +595,44 @@ test('duplicate document shows the original permission and downloads the existin
  const ready=p.waitForEvent('download');await found.getByRole('button',{name:'기존 문서 다운로드'}).click();
  assert.equal((await ready).suggestedFilename(),'등록한 가상 문서.pdf');
  assert.equal(f.objects.size,1);
+});
+
+test('manager register exports the saved roster with missing fields and never exposes it to an employee',async t=>{
+ const f=await fixture(t,390),p=f.p;await card(p);await saved(p);
+ await p.locator('[data-back]').click();
+ const details=p.locator('[data-staff-export=register]');
+ await details.locator('summary').click();
+ await details.getByRole('columnheader',{name:'확인 필요'}).waitFor();
+ const event=p.waitForEvent('download');await details.getByRole('button',{name:'CSV 다운로드'}).click();
+ assert.match((await event).suggestedFilename(),/^근로자 명부-/);
+ const {p:staff}=await fixture(t,390,'staff');
+ assert.equal(await staff.locator('[data-staff-export]').count(),0);
+});
+test('personnel adds contract delivery, wage ledger and exit document controls without replacing pending edits',async t=>{
+ const f=await fixture(t,1440),p=f.p,id='account:staff';await card(p);await saved(p);
+ await f.post({action:'document.add',id,name:'가상 계약.pdf',dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 synthetic file').toString('base64'),employeeAccess:false});
+ await p.locator('[data-back]').click();await card(p);await p.locator('[name=phone]').fill('작성 중인 정보');
+ await p.locator('[data-tab=employment]').click();
+ const contract=p.locator('[data-staff-person=contracts]');await contract.locator('summary').click();
+ await contract.locator('[data-staff-field=signedOn]').fill('2026-10-05');
+ await contract.locator('[data-staff-field=start]').fill('2026-10-05');
+ const option=(await f.api('GET',null,f.owner,'id='+id)).card.documents[0].id;
+ await contract.locator('[data-staff-field=documentId]').selectOption(option);
+ await contract.getByRole('button',{name:'계약 이력 등록'}).click();
+ await contract.getByText('2026-10-05 체결 · 2026-10-05 ~ 종료일 미정',{exact:true}).waitFor();
+ await contract.getByText('실제 교부 기록',{exact:true}).click();
+ await contract.locator('[data-staff-field^=delivery-]').fill('2026-10-06');
+ await contract.locator('[data-staff-field^=method-]').selectOption('paper');
+ await contract.getByRole('button',{name:'교부 기록 저장'}).click();
+ await contract.getByText('2026-10-06 · 종이 교부',{exact:true}).waitFor();
+ await p.locator('[data-tab=hr]').click();
+ await p.locator('[data-staff-person=exit] summary').click();
+ await p.getByText('재직·계약에 실제 퇴사일을 저장하면 이 날짜를 기준으로 마감 업무를 확인할 수 있습니다.',{exact:true}).waitFor();
+ await p.locator('[data-staff-person=certificate] summary').click();
+ assert.ok(await p.getByRole('button',{name:'증명서 인쇄·PDF'}).isVisible());
+ await p.locator('[data-tab=payroll]').click();await p.locator('[data-pay-start]').waitFor();
+ const ledger=p.locator('[data-staff-export=ledger]');
+ await ledger.locator('summary').click();
+ await ledger.getByRole('columnheader',{name:'실제 지급·환급 금액'}).waitFor();
+ await p.locator('[data-tab=basic]').click();assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중인 정보');
 });
