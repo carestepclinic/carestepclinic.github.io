@@ -636,6 +636,37 @@ test('personnel adds contract delivery, wage ledger and exit document controls w
  await ledger.getByRole('columnheader',{name:'실제 지급·환급 금액'}).waitFor();
  await p.locator('[data-tab=basic]').click();assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중인 정보');
 });
+test('business wage ledger prints separate A4 staff sections with item amounts and payment information',async t=>{
+ const f=await fixture(t),p=f.p,month='2026-11';
+ for(const [id,name,amount] of [['account:staff','가상 직원 가',2400000],['account:vet','가상 직원 나',3100000]]){
+  await f.post({action:'save',id,person:{name}});
+  const prep=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+  await f.post({action:'payroll.finalize',id,month,payrollRevision:prep.revision,sourceToken:prep.preparation.token,confirmed:true,reason:'인쇄 검증',draft:{employer:'가상 병원',payDate:'2026-11-25',earnings:[{name:'기본급',amount,calculation:'가상 월급 기준'},{name:'식대',amount:200000,calculation:'고정 식대'}],deductions:[{name:'건강보험',amount:80000,calculation:'가상 공제 기준'}]}});
+ }
+ await p.reload();await card(p);await p.locator('[data-tab=payroll]').click();
+ const panel=p.locator('[data-staff-export=ledger]');await panel.locator('summary').click();
+ await panel.locator('[data-staff-field=ledgerMonth]').fill(month);await panel.locator('[data-staff-field=ledgerMonth]').dispatchEvent('change');
+ const print=panel.locator('[data-staff-action=print]');await panel.getByText('가상 직원 가',{exact:true}).first().waitFor();
+ await p.evaluate(()=>{
+  const create=document.createElement.bind(document);
+  document.createElement=(tag,...args)=>{
+   const elem=create(tag,...args);
+   if(tag==='iframe')queueMicrotask(()=>{elem.contentWindow.print=()=>{window.ledgerPrinted=elem.contentDocument.documentElement.outerHTML;};});
+   return elem;
+  };
+ });
+ await print.click();await p.waitForFunction(()=>!!window.ledgerPrinted);
+ const html=await p.evaluate(()=>window.ledgerPrinted),printed=await browser.newPage();t.after(()=>printed.close());
+ await printed.setContent(html);
+ const section=printed.locator('.ledger-person').filter({hasText:'가상 직원 가'});
+ assert.match(await section.innerText(),/지급 항목[\s\S]*2,400,000원[\s\S]*공제 항목[\s\S]*80,000원[\s\S]*실지급액 2,520,000원/);
+ assert.equal(await section.locator('.ledger-total').count(),2);
+ assert.equal(await printed.locator('.ledger-person').filter({hasText:'가상 직원 나'}).evaluate(el=>getComputedStyle(el).breakBefore),'page');
+ assert.match(await printed.locator('.ledger-person').filter({hasText:'가상 직원 나'}).innerText(),/3,100,000원/);
+ const pdf=await printed.pdf({preferCSSPageSize:true});
+ assert.ok((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length>=2);
+});
+
 test('workforce shows finalized attendance differences and acknowledges them without remaking the statement',async t=>{
  const f=await fixture(t,390),p=f.p,id='account:staff',month='2026-11',q='id='+id+'&payroll=1&month='+month;
  await f.post({action:'save',id,person:{name:'가상 직원'}});

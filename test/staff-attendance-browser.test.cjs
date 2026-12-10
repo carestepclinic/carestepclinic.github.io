@@ -522,6 +522,33 @@ test('inbox missing schedule routes to schedule input without approving record',
  const f=await fixture(t),p=f.p;await f.post(record());await refreshDay(p);await p.locator('.att-work-inbox summary').click();await p.locator('.att-issue-list>div').filter({hasText:'근무시간 확인'}).getByRole('button',{name:'확인',exact:true}).click();await p.locator('dialog [name=start]').waitFor();assert.equal(await p.locator('[name=employee]').inputValue(),'staff');assert.equal((await f.api()).items[0].calculation.confirmed,false);
 });
 
+test('workday flow confirms absence separately from a missing punch',async t=>{
+ const f=await fixture(t,390),p=f.p;await f.post(schedule());await refreshDay(p);
+ await p.locator('.att-work-inbox summary').click();await p.locator('[data-issue-absence]').click();
+ await p.locator('dialog [name=kind]').selectOption('absent');await p.locator('[name=payTreatment]').selectOption('unpaid');
+ assert.equal(await p.locator('dialog [type=submit]').isEnabled(),false);
+ await p.locator('[name=reason]').fill('가상 결근 확인');await p.locator('dialog [type=submit]').click();
+ await p.locator('[data-absence-edit]').filter({hasText:'수정'}).waitFor();
+ assert.match(await p.locator('[data-day-details]').innerText(),/결근 · 무급/);
+ const data=await f.api();assert.equal(data.items.length,0);assert.equal(data.issues.length,0);
+});
+test('workday flow resumes a closed record and preserves each actual interval',async t=>{
+ const f=await fixture(t,390,'staff'),p=f.p;const date='2026-12-08';
+ f.setClock(date+'T00:00:00.000Z');await f.post({action:'clock.in'});
+ const row=(await f.api()).open;
+ f.setClock(date+'T03:00:00.000Z');await f.post({action:'clock.out',id:row.id,revision:row.revision,breakMinutes:0});await refreshDay(p,date);
+ f.setClock(date+'T08:00:00.000Z');await p.locator('[data-clock-resume]').click();
+ await p.locator('[data-clock]').filter({hasText:'퇴근 기록'}).waitFor();
+ f.setClock(date+'T11:00:00.000Z');await p.locator('[data-clock]').click();
+ await p.waitForFunction(()=>!document.querySelector('[name=breakMinutes]').disabled);
+ assert.match(await p.locator('[data-clock-context]').innerText(),/17:00 다시 출근/);
+ await p.locator('[name=breakMinutes]').fill('0');await p.locator('dialog [type=submit]').click();
+ await p.locator('[data-clock-resume]').waitFor();const saved=(await f.api()).items[0];
+ assert.equal(saved.id,row.id);assert.equal(saved.calculation.net,360);assert.equal(saved.segments.length,2);
+ await p.locator('[data-edit="staff"]').click();assert.equal(await p.locator('[data-work-segment]').count(),2);
+ assert.equal(await p.locator('dialog [type=submit]').isEnabled(),false);
+});
+
 test('employee can request and withdraw four-hour rest explicitly and still record attendance',async t=>{
  const f=await fixture(t,390,'staff'),p=f.p;f.setClock('2026-12-10T00:00:00.000Z');
  await p.locator('[data-clock]').click();await p.locator('[data-rest-request]').waitFor();

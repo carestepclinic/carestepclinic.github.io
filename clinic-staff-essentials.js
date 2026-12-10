@@ -21,13 +21,14 @@
   const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
   const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
- function table(rows){
+ function table(rows,hasTotal=false){
   if(rows.length<2)return '<p>출력할 자료가 없습니다.</p>';
-  return '<div class="personnel-table"><table><thead><tr>'+rows[0].map(n=>'<th scope="col">'+esc(n)+'</th>').join('')+'</tr></thead><tbody>'+rows.slice(1).map(r=>'<tr>'+r.map(value=>'<td>'+esc(value)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+  return '<div class="personnel-table"><table><thead><tr>'+rows[0].map(n=>'<th scope="col">'+esc(n)+'</th>').join('')+'</tr></thead><tbody>'+rows.slice(1).map((r,i)=>'<tr'+(hasTotal&&i===rows.length-2?' class="ledger-total"':'')+'>'+r.map(value=>'<td>'+esc(value)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
  }
- function print(title,clinic,content){
+ const ledgerStyle='body.ledger{color:#172b33} .ledger-person+ .ledger-person{break-before:page} .ledger-person h2{margin:0 0 7px;font-size:16pt;color:#183c43;break-after:avoid} .ledger-person h3{margin:12px 0 4px;font-size:11pt;color:#183c43;break-after:avoid} .ledger-meta{font-size:9pt;line-height:1.5;margin:4px 0} .ledger-person th{background:#e9f2f1;text-align:left} .ledger-person th,.ledger-person td{padding:5px 7px;border:1px solid #bccccc} .ledger-person .ledger-total td{font-weight:700;background:#f2f7f6} .ledger-values th:first-child{width:23%} .ledger-values td:nth-child(2){width:20%;text-align:right;font-variant-numeric:tabular-nums} .ledger-events th:first-child{width:20%} .ledger-events th:nth-child(2){width:34%} .ledger-events td:last-child{text-align:right;font-variant-numeric:tabular-nums} .ledger-person p{widows:2;orphans:2} .ledger-person td{line-height:1.45} .ledger-person td:last-child{word-break:keep-all} .ledger-person h2,.ledger-person h3,.ledger-total{print-color-adjust:exact}';
+ function print(title,clinic,content,ledger=false){
   const frame=document.createElement('iframe');frame.title=title;frame.style.cssText='position:fixed;width:1px;height:1px;left:-10000px';document.body.append(frame);
-  const doc=frame.contentDocument;doc.open();doc.write('<!doctype html><html lang="ko"><meta charset="utf-8"><title>'+esc(title)+'</title><style>body{font:11pt sans-serif;color:#183639}table{border-collapse:collapse;width:100%}td,th{border:1px solid #aabdbd;padding:7px;overflow-wrap:anywhere}thead{display:table-header-group}tr{break-inside:avoid}@page{size:A4;margin:15mm}</style><h1>'+esc(title)+'</h1><p>'+esc(clinic)+' · '+esc(day())+'</p>'+content+'</html>');doc.close();
+  const doc=frame.contentDocument;doc.open();doc.write('<!doctype html><html lang="ko"><meta charset="utf-8"><title>'+esc(title)+'</title><style>body{font:11pt sans-serif;color:#183639}table{border-collapse:collapse;width:100%}td,th{border:1px solid #aabdbd;padding:7px;overflow-wrap:anywhere}thead{display:table-header-group}tr{break-inside:avoid}@page{size:A4;margin:15mm}'+(ledger?ledgerStyle:'')+'</style><body class="'+(ledger?'ledger':'')+'"><h1>'+esc(title)+'</h1><p>'+esc(clinic)+' · '+esc(day())+'</p>'+content+'</body></html>');doc.close();
   const clear=()=>frame.remove();frame.contentWindow.onafterprint=clear;setTimeout(()=>{if(frame.isConnected){frame.contentWindow.print();setTimeout(clear,60000);}},150);
  }
  function registerRows(items){
@@ -64,6 +65,35 @@
   }
   return rows;
  }
+ function ledgerPrint(items,month,clinic){
+  const won=n=>Number.isSafeInteger(n)?n.toLocaleString('ko-KR')+'원':'미확인';
+  const label=(name,value)=>name+' '+(value===null||value===undefined||value===''?'미기재':value);
+  const line=(title,text)=>'<p class="ledger-meta">'+esc(title+' · '+text)+'</p>';
+  const section=(title,rows,style,hasTotal=false)=>rows.length<2?'':'<h3>'+esc(title)+'</h3><div class="'+style+'">'+table(rows,hasTotal)+'</div>';
+  return items.map(x=>{
+   const v=x.versions.at(-1),id=v?.identity;
+   const name=id?.name||x.name||'직원',stage=x.stage==='none'?'미작성':x.stage==='draft'?'초안 작성 중':'확정';
+   const meta=[label('생년월일',id?id.birthDate:x.birthDate),label('입사일',id?id.joined:x.joined),label('업무',id?id.job:x.job),label('식별번호',id?.identifier||x.employeeNumber)].join(' · ');
+   const intro='<section class="ledger-person"><h2>'+esc(name)+'</h2>'+line('사업장·급여월',[clinic,month].filter(Boolean).join(' · '))+line('직원 정보',meta)+line('상태',[stage,payLabel[x.payment]].filter(Boolean).join(' · '));
+   if(!v)return intro+'<p>확정 금액이 없습니다.</p></section>';
+   const time=[label('근로일수',v.days),label('실제 근로(분)',v.minutes),label('연장(분)',v.overtime),label('야간(분)',v.night),label('휴일(분)',v.holiday),label('미확정 근태',v.unreviewed)].join(' · ');
+   const values=(lines,totalName)=>[['항목','금액','계산방법'],...lines.map(l=>[l.name,won(l.amount),l.calculation]),[totalName,won(lines.reduce((n,l)=>n+l.amount,0)),'']];
+   const payments=x.events.map(e=>{
+    const reconciled=e.type==='payroll.reconciled',needsReview=x.payment==='review';
+    const kind=reconciled?'누적 지급액 확인':e.type==='payroll.adjusted'?(e.amount<0?'실제 환급':'실제 추가 지급'):'실제 지급';
+    const amount=e.amount??(e.type==='payroll.paid'?x.versions.find(row=>row.version===e.version)?.net:null);
+    return [e.date,kind+' · '+e.version+'차',needsReview||reconciled?'이력상 '+won(amount)+(needsReview?' · 확인 필요':''):won(amount)];
+   });
+   return intro+line('확정 명세서',v.version+'차 · 명세서 지급일 '+(v.payDate||'미기재')+' · '+(v.minutes===null?'근태 계정 미연결':v.attendanceClosed?'근태 마감':'근태 미마감'))+line('근태',time)+
+    section('지급 항목',values(v.earnings,'지급 합계'),'ledger-values',true)+section('공제 항목',values(v.deductions,'공제 합계'),'ledger-values',true)+
+    '<p><strong>명세서 실지급액 '+esc(won(v.net))+'</strong></p>'+
+    section('실제 지급·환급 기록',[['처리 날짜','구분','금액·확인 상태'],...payments],'ledger-events')+
+    section('확정 당시 급여 기준',[['항목','금액','계산방법'],...(id?.basis||[]).map(l=>[l.name,won(l.amount),l.calculation])],'ledger-values')+
+    (id?.familyBasis?line('가족수당 산정 근거',id.familyBasis):'')+
+    (id?.legacy?line('확정 당시 정보','이전 장부의 일부 항목만 보존됨'):'')+
+    (x.retentionFrom?line('보존','기준일 '+x.retentionFrom+' · 기한 '+keepThrough(x.retentionFrom)):'')+'</section>';
+  }).join('');
+ }
  function create(a){
   const forms=new Map(),receipt=new Map();let registerOpen=false,ledgerOpen=false,ledgerMonth=day().slice(0,7);
   function exports(host,kind,requestedMonth){
@@ -73,7 +103,7 @@
     '<p role="status" data-staff-export-state></p><div class="personnel-bar">'+btn('다시 조회','read')+btn('CSV 다운로드','download')+btn('인쇄·PDF','print')+'</div><div data-staff-report></div>';
    host.append(panel);
    const msg=panel.querySelector('[data-staff-export-state]'),result=panel.querySelector('[data-staff-report]'),input=panel.querySelector('[data-staff-field]');
-   let rows=null,serial=0;
+   let rows=null,ledgerItems=null,serial=0;
    const buttons=[...panel.querySelectorAll('[data-staff-action=print],[data-staff-action=download]')];
    const setReady=ready=>buttons.forEach(b=>b.disabled=!ready);
    setReady(false);
@@ -81,11 +111,11 @@
     const seq=++serial,m=input?.value;
     if(ledger&&!/^\d{4}-\d{2}$/.test(m||''))return;
     if(ledger)ledgerMonth=m;
-    rows=null;setReady(false);result.replaceChildren();msg.textContent='자료를 불러오고 있습니다…';
+    rows=null;ledgerItems=null;setReady(false);result.replaceChildren();msg.textContent='자료를 불러오고 있습니다…';
     try{
      const data=await a.request('/personnel?'+(ledger?'wageLedger=1&month='+encodeURIComponent(m):'staffRegister=1'));
      if(!panel.isConnected||seq!==serial)return;
-     rows=ledger?ledgerRows(data.items,m):registerRows(data.items);
+     rows=ledger?ledgerRows(data.items,m):registerRows(data.items);if(ledger)ledgerItems=data.items;
      result.innerHTML=table(rows);msg.textContent=ledger?'확정본과 실제 처리 기록을 표시합니다. 초안 금액은 장부에 포함하지 않습니다.':'기존 인사정보에서 가져왔습니다. 빈 필수 항목은 해당 인사카드에서 보완할 수 있습니다.';
      setReady(rows.length>1);
     }catch(error){if(panel.isConnected&&seq===serial)msg.textContent=error.message||'조회하지 못했습니다. 다시 조회해주세요.';}
@@ -95,7 +125,7 @@
    if(input)input.onchange=()=>void read();
    panel.querySelector('[data-staff-action=read]').onclick=()=>void read();
    panel.querySelector('[data-staff-action=download]').onclick=()=>{if(rows)download(title+(ledger?'-'+input.value:'-'+day())+'.csv',rows);};
-   panel.querySelector('[data-staff-action=print]').onclick=()=>{if(rows)print(title+(ledger?' · '+input.value:''),a.clinicName(),table(rows));};
+   panel.querySelector('[data-staff-action=print]').onclick=()=>{if(rows){const clinic=a.clinicName();print(title+(ledger?' · '+input.value:''),clinic,ledger?ledgerPrint(ledgerItems,input.value,clinic):table(rows),ledger);}};
   }
   function person(host,p,kind){
    const key=p.id+'|'+kind,state=forms.get(key)||{open:false,input:{},note:'',changed:false};forms.set(key,state);
