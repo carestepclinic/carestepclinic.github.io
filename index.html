@@ -38,6 +38,7 @@ window.CarestepStabilization=(()=>{
   <meta name="carestep-build" content="v10.7-A-data-integrity-stabilization" />
   <meta name="description" content="진료 기록, 처방·처치 계산, 입원·마취 관리, 보호자 안내와 직원 교육을 연결하는 동물병원 진료·운영 플랫폼입니다." />
   <style>
+#saasMemberList [data-from-personnel]{outline:2px solid #176e67;outline-offset:2px}
 :root {
   --bg: #f5f7fb;
   --panel: #ffffff;
@@ -1788,6 +1789,7 @@ body:has(#builder.active-view) #r61-patient-context{position:relative;top:auto}
               </div>
               <div id="saasInviteResult" class="saas-invite-result"></div>
             </div>
+            <div id="personnelTeamReturn" hidden><span data-team-origin aria-live="polite"></span> <button class="btn btn-secondary" type="button" onclick="returnFromPersonnelTeam()">인사카드로 돌아가기</button></div>
             <div id="saasMemberList" class="saas-member-list"><div class="voice-empty">로그인 후 직원 목록을 불러옵니다.</div></div>
           </div>
           <section class="panel account-ux-card permission-guide" aria-labelledby="permissionGuideTitle">
@@ -4263,6 +4265,19 @@ function applyAccountRoleVisibility(){
   $('clinicDeletionBox')?.classList.toggle('ux-role-hidden',role!=='owner');
 }
 
+let personnelTeamOrigin=null,personnelTeamRowsScope='';
+function returnFromPersonnelTeam(){if(!personnelTeamOrigin||personnelTeamOrigin.scope!==clinicReadScope())return;go('practice',{practiceTab:'personnel'});}
+function syncPersonnelTeam(look=false){
+ const host=$('personnelTeamReturn'),list=$('saasMemberList');if(!host||!list)return;
+ const o=personnelTeamOrigin,show=!!(o&&o.scope===clinicReadScope()&&carestepActiveView()==='account'&&window.ClinicNavigation?.accountAllowed('team')&&!host.closest('[data-account-pane]').hidden);
+ host.hidden=!show;for(const el of list.querySelectorAll('[data-from-personnel]'))el.removeAttribute('data-from-personnel');
+ if(!show){host.querySelector('[data-team-origin]').textContent='';return;}
+ const row=o.userId&&personnelTeamRowsScope===o.scope?[...list.querySelectorAll('[data-member-id]')].find(el=>el._member?.userId===o.userId):null;
+ if(row)row.setAttribute('data-from-personnel','');
+ const label=host.querySelector('[data-team-origin]');label.textContent=o.userId?(row?'선택한 직원 · '+row._member.displayName:o.name+' · 연결된 계정 확인 중'):'인사카드 · '+o.name+' · 계정 미연결';
+ if(look&&o.userId&&!row&&personnelTeamRowsScope===o.scope)label.textContent=o.name+' · 목록에서 연결된 계정을 찾을 수 없습니다.';
+ if(row&&!o.focused){o.focused=true;row.tabIndex=-1;requestAnimationFrame(()=>{if(personnelTeamOrigin===o&&row.isConnected&&!host.hidden){row.focus({preventScroll:true});row.scrollIntoView({block:'center'});}});}
+}
 async function saasLoadMembers(){
   if(saasMode!=='auth'){renderSaasMembers([]);return;}
   try{const d=await saasRequest('/saas/members',{method:'GET'});renderSaasMembers(d.members||[]);}catch(e){if($('saasMemberList'))$('saasMemberList').innerHTML=`<div class="voice-empty">${escapeHtml(e.message||'직원 목록 오류')}</div>`;}
@@ -4270,7 +4285,7 @@ async function saasLoadMembers(){
 function renderSaasMembers(rows,onlyId=''){
   const host=$('saasMemberList');if(!host)return;const el=onlyId?document.createElement('div'):host;if(!onlyId){if($('saasMemberCount'))$('saasMemberCount').textContent=`${rows.length}명`;if($('accountUxMembers'))$('accountUxMembers').textContent=`${rows.length}명`;}
   const can=saasMode==='auth'&&saasPermission('team.manage',['owner','admin'].includes(saasMe?.role))&&saasHasFeature('teamManagement');
-  if(!rows.length){el.innerHTML=uxEmptyState(can?'아직 직원 계정이 없습니다.':'등록된 직원이 없습니다.',can?'첫 직원을 초대하면 각자 계정으로 CARESTEP을 사용할 수 있습니다.':'원장·관리자이 직원을 초대하면 여기에 표시됩니다.',can?'invite':'',can?'첫 직원 초대하기':'');bindUxEmptyActions(el);return;}
+  if(!onlyId)personnelTeamRowsScope=clinicReadScope();if(!rows.length){el.innerHTML=uxEmptyState(can?'아직 직원 계정이 없습니다.':'등록된 직원이 없습니다.',can?'첫 직원을 초대하면 각자 계정으로 CARESTEP을 사용할 수 있습니다.':'원장·관리자이 직원을 초대하면 여기에 표시됩니다.',can?'invite':'',can?'첫 직원 초대하기':'');bindUxEmptyActions(el);syncPersonnelTeam(true);return;}
   el.innerHTML=rows.map(x=>{
     const owner=x.role==='owner',disabled=!can||owner||(x.userId===saasMe?.user?.id&&saasMe?.role!=='owner');
     return `<div class="saas-member" data-member-id="${escapeHtml(x.membershipId)}" data-permission-revision="${escapeHtml(x.permissions?.revision||'')}"><div><b>${escapeHtml(x.displayName)}</b><small>${escapeHtml(x.email)} · ${escapeHtml(saasRoleLabel(x.role))}</small></div><select class="input" data-member-role ${disabled?'disabled':''}><option value="staff" ${x.role==='staff'?'selected':''}>직원</option><option value="vet" ${x.role==='vet'?'selected':''}>수의사</option><option value="admin" ${x.role==='admin'?'selected':''}>관리자</option>${owner?'<option value="owner" selected>원장</option>':''}</select><select class="input" data-member-status ${disabled?'disabled':''}><option value="active" ${x.status==='active'?'selected':''}>정상</option><option value="suspended" ${x.status==='suspended'?'selected':''}>중지</option></select><button class="btn btn-secondary" data-member-save type="button" ${disabled?'disabled':''}>저장</button><button class="btn btn-ghost" data-member-revoke type="button" ${disabled?'disabled':''}>로그아웃</button>${permissionMemberEditor(x,can)}</div>`;
@@ -4279,7 +4294,7 @@ function renderSaasMembers(rows,onlyId=''){
   bindMemberPermissions(el);
   el.querySelectorAll('[data-member-save]').forEach(b=>b.addEventListener('click',()=>saasSaveMember(b.closest('[data-member-id]'))));
   el.querySelectorAll('[data-member-revoke]').forEach(b=>b.addEventListener('click',()=>saasRevokeMemberSessions(b.closest('[data-member-id]'))));
-  if(onlyId){const old=[...host.querySelectorAll('[data-member-id]')].find(x=>x.dataset.memberId===onlyId),next=el.firstElementChild;if(old&&next){const y=scrollY;old.replaceWith(next);scrollTo({top:y,behavior:'instant'});}}
+  if(onlyId){const old=[...host.querySelectorAll('[data-member-id]')].find(x=>x.dataset.memberId===onlyId),next=el.firstElementChild;if(old&&next){const y=scrollY;old.replaceWith(next);scrollTo({top:y,behavior:'instant'});}}syncPersonnelTeam(true);
 }
 async function saasCreateInvite(){
   const btn=$('saasCreateInvite');try{
@@ -4543,6 +4558,7 @@ function setAccountTab(tab='my',focusId=''){
   document.querySelectorAll('[data-account-tab]').forEach(b=>{const on=b.dataset.accountTab===next;b.classList.toggle('active',on);b.setAttribute('aria-selected',on?'true':'false');b.tabIndex=on?0:-1;});
   document.querySelectorAll('[data-account-pane]').forEach(p=>{const on=p.dataset.accountPane===next;p.classList.toggle('active',on);p.hidden=!on;});
   try{localStorage.setItem(ACCOUNT_TAB_STORAGE_KEY,next);}catch{}
+  if(typeof syncPersonnelTeam==='function'){if(next!=='team')personnelTeamOrigin=null;syncPersonnelTeam();}
   if(saasMode==='auth'&&carestepActiveView()==='account')saasLoadAccountTab(next);
   if(carestepActiveView()==='account'){window.ClinicNavigation?.sync('account');carestepRecordHistory('account');}
   if(focusId)setTimeout(()=>{const el=$(focusId);if(el){for(let parent=el.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;el.scrollIntoView({behavior:'smooth',block:'center'});try{el.focus({preventScroll:true});}catch{el.focus();}}},90);
@@ -6147,6 +6163,7 @@ function go(view,options={}){
   if(options.practiceTab&&view==='practice'&&window.CarestepPractice?.prepareTab(options.practiceTab,()=>go(view,options))===false)return false;
   if(options.trainingSection&&view==='training'&&saasCanView(view)&&window.CarestepTraining?.prepareSection(options.trainingSection)===false)return false;
   if(options.accountTab&&view==='account'&&!window.ClinicNavigation?.accountAllowed(options.accountTab))return false;
+  if(view!=='account'||!options.personnelAccount)personnelTeamOrigin=null;else if(options.accountTab==='team'&&previousView==='practice'&&window.CarestepPractice?.route()==='personnel'){personnelTeamOrigin={scope:clinicReadScope(),userId:String(options.personnelAccount.userId||''),name:String(options.personnelAccount.name||'직원'),focused:false};}else personnelTeamOrigin=null;
   if(currentCasePhase==='completed'&&(view==='library'||view==='builder'))beginNewCase(false,true);
   if(!saasCanView(view)){const featureByView={library:'library',builder:'builder',followup:'followupAutomation',voice:'customerVoice',pilot:'pilotAnalytics'};toast(featureByView[view]&&roleUiCanView(view)?saasFeatureMessage(featureByView[view]):'현재 역할에 필요한 화면만 표시하고 있습니다.');view=roleUiProfile().defaultView;}
   if(['practice','training','dashboard','patients','library','builder','followup','onboarding','settings','account','voice','pilot'].includes(view)){try{sessionStorage.setItem(SAAS_LAST_VIEW_SESSION_KEY,view);}catch{}}
@@ -11469,7 +11486,7 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 <script src="clinical-assist.js?v=20261103-clinical-assist"></script>
 
 
-<script id="clinic-module-manifest" type="application/json">{"personnel":["clinic-payroll-estimate.js?v=20261210-deductions","clinic-personnel-payroll.js?v=20261210-deductions","clinic-personnel.js?v=20261210-personnel-flow"],"attendance":["clinic-attendance.js?v=20261210-personnel-flow"],"dental":["dental-record.js?v=20261205-dental-reference","dental-workflow.js?v=20261203-continuity"],"neuro":["neuro-record.js?v=20261203-continuity"],"ophthalmic":["ophthalmic-record.js?v=20261203-continuity"],"chronic":["ophthalmic-record.js?v=20261203-continuity","chronic-choices.js?v=20261112-record-choices-2","chronic-record.js?v=20261203-record-noop"],"calc":["prescription-review-core.js?v=20261127-calculator-reads","practice-prescription-safety.js?v=20261127-calculator-reads","practice-acid-base.js?v=20261026tb1","practice-calcium-transfusion.js?v=20261031-calc-cleanup-2","practice-emergency.js?v=20261031-calc-cleanup-2","practice-potassium-mix.js?v=20261031-calc-cleanup-2","practice-cri-presets.js?v=20261031-calc-clarity-1","practice-nutrition-foods.js?v=20261031-prunus","practice-nutrition.js?v=20261031-food1","practice-anesthesia-cri.js?v=20261128-calculator-flow","practice-cardiac.js?v=20261128-calculator-flow","practice-calculator-workspace.js?v=20261127-clinic-stock-echo","practice-calcium-guided.js?v=20261026ca1","practice-fluid-plan.js?v=20261031-calc-cleanup-2"],"healthcheck":["healthcheck-record.js?v=20261203-continuity"],"consents":["consent-pagination.js?v=20261121-consent-navigation","surgery-consent-form.js?v=20261128-consent-ink","consent-ink.js?v=20261128-consent-ink","clinic-support.js?v=20261203-support-noop"],"bookings":["consent-pagination.js?v=20261121-consent-navigation","surgery-consent-form.js?v=20261128-consent-ink","consent-ink.js?v=20261128-consent-ink","clinic-support.js?v=20261203-support-noop"],"ledger":["surgery-ledger.js?v=20261204-settings-state"],"purchases":["clinic-purchases.js?v=20261203-receive-current"],"clinical":["prescription-review-core.js?v=20261127-calculator-reads","anesthesia-efficiency.js?v=20261115-anesthesia-ward-usability","anesthesia-dashboard.js?v=20261120-team-controls","anesthesia-record.js?v=20261119-weight-button","clinical-compact.js?v=20261031-care-consistency-1","clinical-efficiency.js?v=20261201-ward-recurring","ward-fluid-care.js?v=20261031-prunus","clinical-workspace.js?v=20261203-support-noop","practice-prescription-safety.js?v=20261127-calculator-reads"]}</script>
+<script id="clinic-module-manifest" type="application/json">{"personnel":["clinic-payroll-estimate.js?v=20261210-deductions","clinic-personnel-payroll.js?v=20261210-staff-reconcile","clinic-personnel.js?v=20261210-staff-reconcile"],"attendance":["clinic-attendance.js?v=20261210-personnel-flow"],"dental":["dental-record.js?v=20261205-dental-reference","dental-workflow.js?v=20261203-continuity"],"neuro":["neuro-record.js?v=20261203-continuity"],"ophthalmic":["ophthalmic-record.js?v=20261203-continuity"],"chronic":["ophthalmic-record.js?v=20261203-continuity","chronic-choices.js?v=20261112-record-choices-2","chronic-record.js?v=20261203-record-noop"],"calc":["prescription-review-core.js?v=20261127-calculator-reads","practice-prescription-safety.js?v=20261127-calculator-reads","practice-acid-base.js?v=20261026tb1","practice-calcium-transfusion.js?v=20261031-calc-cleanup-2","practice-emergency.js?v=20261031-calc-cleanup-2","practice-potassium-mix.js?v=20261031-calc-cleanup-2","practice-cri-presets.js?v=20261031-calc-clarity-1","practice-nutrition-foods.js?v=20261031-prunus","practice-nutrition.js?v=20261031-food1","practice-anesthesia-cri.js?v=20261128-calculator-flow","practice-cardiac.js?v=20261128-calculator-flow","practice-calculator-workspace.js?v=20261127-clinic-stock-echo","practice-calcium-guided.js?v=20261026ca1","practice-fluid-plan.js?v=20261031-calc-cleanup-2"],"healthcheck":["healthcheck-record.js?v=20261203-continuity"],"consents":["consent-pagination.js?v=20261121-consent-navigation","surgery-consent-form.js?v=20261128-consent-ink","consent-ink.js?v=20261128-consent-ink","clinic-support.js?v=20261203-support-noop"],"bookings":["consent-pagination.js?v=20261121-consent-navigation","surgery-consent-form.js?v=20261128-consent-ink","consent-ink.js?v=20261128-consent-ink","clinic-support.js?v=20261203-support-noop"],"ledger":["surgery-ledger.js?v=20261204-settings-state"],"purchases":["clinic-purchases.js?v=20261203-receive-current"],"clinical":["prescription-review-core.js?v=20261127-calculator-reads","anesthesia-efficiency.js?v=20261115-anesthesia-ward-usability","anesthesia-dashboard.js?v=20261120-team-controls","anesthesia-record.js?v=20261119-weight-button","clinical-compact.js?v=20261031-care-consistency-1","clinical-efficiency.js?v=20261201-ward-recurring","ward-fluid-care.js?v=20261031-prunus","clinical-workspace.js?v=20261203-support-noop","practice-prescription-safety.js?v=20261127-calculator-reads"]}</script>
 <script src="clinic-lazy-modules.js?v=20261121-loading"></script>
 <script src="clinic-inpatients.js?v=20261106-workflow9"></script>
 <script src="clinic-workflow-state.js?v=20261128-workflow-colors"></script>

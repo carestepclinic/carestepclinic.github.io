@@ -51,19 +51,25 @@ for(const width of [390,900,1440])test(`Clinic billing uses shared typography, b
 const organization=readFileSync(resolve(root,'clinic-organization.js'),'utf8');
 const management=organization.slice(organization.indexOf(' function mountHospitalManagement(){'),organization.indexOf(' function mount(){'));
 const tabFunction=source.slice(source.indexOf('function setAccountTab('),source.indexOf('function initAccountUx('));
+const settingsProfile=source.slice(source.indexOf('const HOSPITAL_PROFILE_FIELDS='),source.indexOf('function hydrateSettings()'));
+const saveNotice=source.split('\n').find(line=>line.startsWith('function setSettingsSaveNotice('));
 const accountKeyHandler=source.slice(source.indexOf("    tabs.addEventListener('keydown',e=>"),source.indexOf("    tabs.addEventListener('keydown',e=>")+source.slice(source.indexOf("    tabs.addEventListener('keydown',e=>")).indexOf('\n'));
 for(const width of [390,1440])test(`Hospital management tabs remain readable and preserve controls at ${width}px`,async t=>{
  const context=await browser.newContext({viewport:{width,height:1000}});t.after(()=>context.close());
  await context.route('**/*',route=>route.request().url().startsWith(origin)?route.continue():route.abort());
  const page=await context.newPage();page.setDefaultTimeout(5000);await page.goto(origin);
  await page.evaluate(()=>{$('appView');function $(id){return document.getElementById(id);}window.$=$;$('appView').classList.remove('hidden');$('loginView').classList.add('hidden');window.ACCOUNT_TABS=new Set(['my','team','billing','security','legal']);window.ACCOUNT_TAB_STORAGE_KEY='test';window.saasMode='demo';window.carestepActiveView=()=>document.querySelector('.view.active-view')?.id;window.carestepRecordHistory=()=>{};});
+ await page.evaluate('(()=>{const $=window.$,hospital={},settingsCanManage=()=>true;let hospitalProfileBaseline=null;'+saveNotice+'\n'+settingsProfile+'\nhospitalProfileBaseline=hospitalProfileSnapshot(true);window.syncHospitalProfileSave=syncHospitalProfileSave;window.acceptSyntheticHospitalSave=()=>{hospitalProfileBaseline=hospitalProfileSnapshot(true);};})()');
  await page.evaluate('(()=>{const global=window;const $=window.$;'+management+'\nmountHospitalManagement();mountHospitalManagement();})()');
  await page.evaluate('(()=>{'+tabFunction+'\nwindow.setAccountTab=setAccountTab;})()');
  await page.evaluate('(()=>{const tabs=document.getElementById("accountTabs");'+accountKeyHandler+'})()');
- await page.evaluate(()=>{document.getElementById('hospitalName').dispatchEvent(new Event('input',{bubbles:true}));});
- assert.equal(await page.locator('#saveHospitalScope').getAttribute('data-dirty'),'true');
- await page.evaluate(()=>window.dispatchEvent(new Event('carestep:hospital-saved')));
- assert.equal(await page.locator('#saveHospitalScope').getAttribute('data-dirty'),'false');
+ const original=await page.locator('#hospitalName').inputValue();
+ const setHospitalName=value=>page.evaluate(v=>{const el=document.getElementById('hospitalName');el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}));},value);
+ await setHospitalName(original);assert.equal(await page.locator('#saveHospital').isDisabled(),true);assert.equal(await page.locator('#saveHospitalScope').getAttribute('data-dirty'),'false');
+ await setHospitalName(original+' 시험 변경');assert.equal(await page.locator('#saveHospital').isEnabled(),true);assert.equal(await page.locator('#saveHospitalScope').getAttribute('data-dirty'),'true');
+ await setHospitalName(original);assert.equal(await page.locator('#saveHospital').isDisabled(),true);
+ await setHospitalName(original+' 새 이름');await page.evaluate(()=>{window.acceptSyntheticHospitalSave();window.dispatchEvent(new Event('carestep:hospital-saved'));});
+ assert.equal(await page.locator('#saveHospital').isDisabled(),true);assert.equal(await page.locator('#saveHospitalScope').getAttribute('data-dirty'),'false');
  assert.equal(await page.locator('#saveHospitalScope').evaluate(e=>getComputedStyle(e).display),'none');
 
  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('carestep:clinical-protocol-updated')));
