@@ -239,7 +239,7 @@ for(const width of [390,1440]){
  test('payroll draft finalize publish and correction keeps immutable history '+width,async t=>{const f=await fixture(t,width),p=f.p;await card(p);await saved(p);await p.locator('[data-tab=payroll]').click();await p.locator('[data-pay-start]').waitFor();await p.locator('[data-extra=month]').fill('2026-11');await p.locator('[data-extra=month]').dispatchEvent('change');await p.locator('[data-pay-start]').waitFor();await p.locator('[data-pay-start]').click();await p.locator('[data-extra=payDate]').fill('2026-11-30');await p.locator('[data-extra=earnAmount0]').fill('3000000');await p.locator('[data-extra=earnCalculation0]').fill('월 고정액');await p.locator('[data-pay-save]').click();await p.locator('[data-extra-status]').filter({hasText:'저장했습니다.'}).waitFor();await p.locator('[data-pay-confirm]').check();await p.locator('[data-extra=confirmReason]').fill('급여·근태 확인');await p.locator('[data-pay-finalize]').click();await p.locator('[data-pay-publish]').waitFor();await p.locator('[data-pay-publish]').click();await p.locator('[data-pay-unpublish]').waitFor();const own=await f.api('GET',null,f.staff,'id=account:staff&payroll=1&month=2026-11');assert.equal(own.statement.gross,3000000);await p.locator('[data-slip-print]').click();const text=await p.evaluate(()=>{const el=document.querySelector('iframe');el.contentWindow.print=()=>{};return el.contentDocument.body.innerText;});assert.match(text,/3,000,000원/);assert.match(text,/월 고정액/);await p.locator('[data-extra=correctionReason]').fill('수당 정정');await p.locator('[data-pay-correct]').click();await p.locator('[data-pay-save]').waitFor();assert.equal((await f.api('GET',null,f.staff,'id=account:staff&payroll=1&month=2026-11')).statement.version,1);assert.equal(await p.locator('[data-extra=confirmReason]').inputValue(),'');assert.ok(await p.locator('[data-pay-unpublish]').isEnabled());assert.equal((await f.api('GET',null,f.owner,'id=account:staff&payroll=1&month=2026-11')).versions.length,1);assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);});
 }
 test('payroll successful write failed refresh retries GET only and retains other drafts',async t=>{const f=await fixture(t),p=f.p;await card(p);await saved(p);await p.locator('[name=phone]').fill('보존할 연락처');await p.locator('[data-tab=hr]').click();await p.locator('[data-check="join.contract"]').check();await p.evaluate(()=>failGet=true);await p.locator('[data-check-save="join.contract"]').click();await p.locator('[data-extra-status]').filter({hasText:'저장은 완료됐습니다.'}).waitFor();const writes=await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length);assert.equal(await p.locator('[data-check-save="join.contract"]').isDisabled(),true);await p.locator('[data-extra-reload]').click();await p.locator('[data-extra-status]').filter({hasText:'최신 자료를 확인했습니다.'}).waitFor();assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),writes);await p.locator('[data-tab=basic]').click();assert.equal(await p.locator('[name=phone]').inputValue(),'보존할 연락처');});
-test('payroll failed save keeps draft and concurrent revisions require choice',async t=>{const f=await fixture(t),p=f.p;await card(p);await saved(p);await p.locator('[data-tab=payroll]').click();await p.locator('[data-pay-start]').waitFor();await p.locator('[data-pay-start]').click();await p.locator('[data-extra=earnAmount0]').fill('3000000');await p.locator('[data-extra=earnCalculation0]').fill('월 고정액');await p.evaluate(()=>failPost=true);await p.locator('[data-pay-save]').click();await p.locator('[data-extra-status]').filter({hasText:'시험 저장 실패'}).waitFor();assert.equal(await p.locator('[data-extra=earnAmount0]').inputValue(),'3000000');await p.locator('[data-pay-save]').click();await p.locator('[data-extra-status]').filter({hasText:'저장했습니다.'}).waitFor();await p.locator('[data-extra=earnAmount0]').fill('3100000');const month=await p.locator('[data-extra=month]').inputValue(),r=await f.api('GET',null,f.owner,'id=account:staff&payroll=1&month='+month);await f.post({action:'payroll.save',id:'account:staff',month,payrollRevision:r.revision,sourceToken:r.preparation.token,draft:{...r.draft,note:'다른 관리자 수정'}});await p.locator('[data-extra-reload]').click();await p.locator('[data-pay-use-local]').waitFor();assert.equal(await p.locator('[data-extra=earnAmount0]').inputValue(),'3100000');assert.equal(await p.locator('[data-pay-save]').isDisabled(),true);await p.locator('[data-pay-use-local]').click();assert.equal(await p.locator('[data-pay-save]').isEnabled(),true);});
+test('payroll failed save keeps draft and nonoverlapping changes merge',async t=>{const f=await fixture(t),p=f.p;await card(p);await saved(p);await p.locator('[data-tab=payroll]').click();await p.locator('[data-pay-start]').waitFor();await p.locator('[data-pay-start]').click();await p.locator('[data-extra=earnAmount0]').fill('3000000');await p.locator('[data-extra=earnCalculation0]').fill('월 고정액');await p.evaluate(()=>failPost=true);await p.locator('[data-pay-save]').click();await p.locator('[data-extra-status]').filter({hasText:'시험 저장 실패'}).waitFor();assert.equal(await p.locator('[data-extra=earnAmount0]').inputValue(),'3000000');await p.locator('[data-pay-save]').click();await p.locator('[data-extra-status]').filter({hasText:'저장했습니다.'}).waitFor();await p.locator('[data-extra=earnAmount0]').fill('3100000');const month=await p.locator('[data-extra=month]').inputValue(),r=await f.api('GET',null,f.owner,'id=account:staff&payroll=1&month='+month);await f.post({action:'payroll.save',id:'account:staff',month,payrollRevision:r.revision,sourceToken:r.preparation.token,draft:{...r.draft,note:'다른 관리자 수정'}});await p.locator('[data-extra-reload]').click();await p.locator('[data-extra=note]').filter({visible:true}).waitFor();await p.waitForFunction(()=>document.querySelector('[data-extra=note]')?.value==='다른 관리자 수정');assert.equal(await p.locator('[data-extra=earnAmount0]').inputValue(),'3100000');assert.equal(await p.locator('[data-pay-draft-conflict]').count(),0);assert.equal(await p.locator('[data-pay-save]').isEnabled(),true);});
 
 
 test('payroll uncertain HR save followed by refresh retries original request without duplicates',async t=>{const f=await fixture(t),p=f.p;await card(p);await saved(p);await p.locator('[data-tab=hr]').click();await p.locator('[data-extra=value]').fill('담당 변경');await p.locator('[data-extra=reason]').fill('협의');await p.evaluate(()=>{const original=window.fetch;let drop=true;window.fetch=async(path,opts={})=>{const r=await original(path,opts);if(drop&&opts.method==='POST'&&JSON.parse(opts.body).action==='hr.change.save'){drop=false;throw Error('응답 연결 끊김');}return r;};});await p.locator('[data-hr-save]').click();await p.locator('[data-extra-status]').filter({hasText:'응답 연결 끊김'}).waitFor();await p.locator('[data-extra-reload]').click();await p.locator('[data-extra-status]').filter({hasText:'최신 자료를 확인했습니다.'}).waitFor();await p.locator('[data-hr-save]').click();await p.locator('[data-extra-status]').filter({hasText:'저장했습니다.'}).waitFor();assert.equal((await f.api('GET',null,f.owner,'id=account:staff')).card.hrChanges.length,1);});
@@ -387,4 +387,118 @@ test('payroll actual dates are independent by month and retained only in their o
  await p.locator('[data-extra=month]').fill('2026-09');
  await p.locator('[data-extra=paidDate]').waitFor();
  assert.equal(await p.locator('[data-extra=paidDate]').inputValue(),'2026-09-21');
+});
+
+async function draftForCycle(p,month='2026-10'){
+ await card(p);await saved(p);await p.locator('[data-tab=payroll]').click();await p.locator('[data-pay-start]').waitFor();
+ await p.locator('[data-extra=month]').fill(month);
+ await p.locator('[data-pay-content]').filter({hasText:'급여 준비 자료 · '+month}).waitFor();
+ await p.locator('[data-pay-start]').click();
+ await p.locator('[data-extra=payDate]').fill(month+'-20');
+ await p.locator('[data-extra=earnAmount0]').fill('2400000');
+ await p.locator('[data-extra=earnCalculation0]').fill('가상 기본급');
+}
+async function finalizeCycle(p){
+ await p.locator('[data-extra=confirmReason]').fill('가상 근태 확인');
+ await p.locator('[data-pay-confirm]').check();await p.locator('[data-pay-finalize]').click();
+}
+test('payroll compares only the edited row when amounts collide, retaining both independent changes',async t=>{
+ const f=await fixture(t,390),p=f.p,id='account:staff',m='2026-10',q='id='+id+'&payroll=1&month='+m;
+ await draftForCycle(p,m);await p.locator('[data-pay-save]').click();
+ await p.locator('[data-extra-status]').filter({hasText:'저장했습니다.'}).waitFor();
+ await p.locator('[data-extra=earnAmount0]').fill('2500000');
+ await p.locator('[data-extra=note]').fill('로컬 메모');
+ const old=await f.api('GET',null,f.owner,q);
+ await f.post({action:'payroll.save',id,month:m,payrollRevision:old.revision,sourceToken:old.preparation.token,draft:{...old.draft,payDate:m+'-25',earnings:old.draft.earnings.map(row=>({...row,amount:2450000}))}});
+ await p.locator('[data-pay-month]').click();
+ const comparison=p.locator('[data-pay-draft-conflict]');
+ await comparison.waitFor();
+ assert.equal(await comparison.locator('fieldset').count(),1);
+ assert.match(await comparison.locator('legend').innerText(),/기본급/);
+ assert.ok(await comparison.locator('[data-pay-resolve]').isDisabled());
+ await comparison.locator('[value=local]').check();await comparison.locator('[data-pay-resolve]').click();
+ assert.equal(await p.locator('[data-extra=payDate]').inputValue(),m+'-25');
+ assert.equal(await p.locator('[data-extra=note]').inputValue(),'로컬 메모');
+ assert.equal(await p.locator('[data-extra=earnAmount0]').inputValue(),'2500000');
+ await p.locator('[data-pay-save]').click();
+ await p.locator('[data-extra-status]').filter({hasText:'저장했습니다.'}).waitFor();
+ assert.equal((await f.api('GET',null,f.owner,q)).draft.payDate,m+'-25');
+});
+test('payroll correction keeps existing payment and presents only the adjustment for a new amount',async t=>{
+ const f=await fixture(t,1440),p=f.p,m='2026-10';
+ await draftForCycle(p,m);await finalizeCycle(p);
+ await p.locator('[data-extra=paidDate]').fill(m+'-20');await p.locator('[data-pay-paid]').click();
+ await p.getByText('지급 완료 · 2026-10-20',{exact:true}).waitFor();
+ await p.locator('[data-extra=correctionReason]').fill('가상 문구 수정');await p.locator('[data-pay-correct]').click();
+ await p.locator('[data-extra=note]').fill('가상 작성');
+ await finalizeCycle(p);await p.getByText('확정 명세서 · 2차',{exact:true}).waitFor();
+ assert.equal(await p.locator('[data-pay-paid]').count(),0);
+ assert.equal(await p.locator('[data-pay-adjusted]').count(),0);
+ assert.ok(await p.locator('[data-pay-delivered]').isVisible());
+ await p.locator('[data-extra=correctionReason]').fill('가상 추가 지급');await p.locator('[data-pay-correct]').click();
+ await p.locator('[data-extra=earnAmount0]').fill('2450000');await finalizeCycle(p);
+ await p.locator('[data-pay-adjusted]').waitFor();
+ const pay=await f.api('GET',null,f.owner,'id=account:staff&payroll=1&month='+m);
+ assert.equal(pay.settlement.remaining,pay.versions[2].net-pay.versions[0].net);
+ assert.ok(pay.settlement.remaining>0);
+ assert.ok(await p.getByText('정정 차액 · 추가 지급 '+pay.settlement.remaining.toLocaleString('ko-KR')+'원',{exact:true}).isVisible());
+ await p.locator('[data-extra=adjustedDate]').fill(m+'-21');await p.locator('[data-extra=adjustedReason]').fill('가상 실제 차액 지급');await p.locator('[data-pay-adjusted]').click();
+ await p.getByText('지급 완료 · 2026-10-20',{exact:true}).waitFor();
+ assert.equal(await p.locator('[data-pay-adjusted]').count(),0);
+});
+test('manager opens another employee for the same month and can return to both unsaved drafts',async t=>{
+ const f=await fixture(t,390),p=f.p,m='2026-10';await draftForCycle(p,m);
+ await p.locator('[data-tab=basic]').click();await p.locator('[name=phone]').fill('가상 연락처 작성');
+ await p.locator('[data-tab=payroll]').click();
+ await p.locator('[data-extra=note]').fill('가상 급여 비고 작성');
+ await f.post({action:'save',id:'account:vet',person:{name:'가상 둘째 직원'}});
+ await p.locator('[data-payroll-roster] summary').click();
+ const selector=p.locator('[data-payroll-employee]');
+ await selector.selectOption('account:vet');await p.getByRole('heading',{name:'가상 둘째 직원',exact:true}).waitFor();
+ await p.locator('[data-pay-content]').filter({hasText:'급여 준비 자료 · '+m}).waitFor();
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),m);
+ await selector.selectOption('account:staff');
+ await p.locator('[data-extra=note]').waitFor();
+ assert.equal(await p.locator('[data-extra=note]').inputValue(),'가상 급여 비고 작성');
+ await p.locator('[data-tab=basic]').click();
+ assert.equal(await p.locator('[name=phone]').inputValue(),'가상 연락처 작성');
+});
+test('history skips pages with no matching employee and retries from the latest successful cursor',async t=>{
+ const f=await fixture(t,390),p=f.p;await card(p);await saved(p);
+ const insert=f.sqlite.prepare("INSERT INTO care_calc_presets(id,clinic_id,body_cipher,approved_by,revision,active,created_at,updated_at) VALUES(?,?,?,?,1,0,?,?)");
+ for(let i=0;i<101;i++){
+  const d='2030-03-01T00:00:00.000Z',key='rx_personnel_audit_synthetic_'+String(i).padStart(4,'0');
+  insert.run(key,f.owner.clinic_id,'enc:'+JSON.stringify({personId:'other-employee',at:d,key}),f.owner.user_id,d,d);
+ }
+ await p.evaluate(()=>{
+  const fetch=adapter.request;let fail=true;
+  adapter.request=(path,opts)=>{
+   if(fail&&path.includes('history=1&cursor=')&&!path.endsWith('cursor=')){fail=false;throw Error('가상 조회 실패');}
+   return fetch(path,opts);
+  };
+ });
+ await p.locator('[data-tab=history]').click();
+ await p.getByRole('button',{name:'이력 조회 다시 시도'}).waitFor();
+ assert.equal(await p.getByText('변경 이력이 없습니다.',{exact:true}).count(),0);
+ await p.getByRole('button',{name:'이력 조회 다시 시도'}).click();
+ await p.locator('[data-history] details').first().waitFor();
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[0].endsWith('history=1&cursor=')).length),1);
+});
+
+test('roster offers the other employee’s unfinished month without replacing their draft',async t=>{
+ const f=await fixture(t,390),p=f.p;
+ await f.post({action:'save',id:'account:vet',person:{name:'가상 둘째 직원'}});
+ await draftForCycle(p,'2026-10');await p.locator('[data-extra=note]').fill('가상 10월 비고');
+ await p.locator('[data-payroll-roster] summary').click();
+ const selector=p.locator('[data-payroll-employee]');
+ await selector.selectOption('account:vet');await p.getByRole('heading',{name:'가상 둘째 직원',exact:true}).waitFor();
+ await p.locator('[data-pay-content]').filter({hasText:'급여 준비 자료 · 2026-10'}).waitFor();
+ await p.locator('[data-extra=month]').fill('2026-11');
+ await p.locator('[data-pay-content]').filter({hasText:'급여 준비 자료 · 2026-11'}).waitFor();
+ await selector.selectOption('account:staff');
+ const resume=p.getByRole('button',{name:'작성 중인 2026-10 급여 열기'});
+ await resume.click();
+ await p.locator('[data-extra=note]').waitFor();
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),'2026-10');
+ assert.equal(await p.locator('[data-extra=note]').inputValue(),'가상 10월 비고');
 });
