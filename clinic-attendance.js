@@ -115,15 +115,18 @@
     '<label>부여 기준<select name="estimateMode"><option value="statutory">법정 적용 확인 · 입사일 기준</option><option value="clinic">병원 자체 부여 기준</option></select></label>'+
     input('기준일','estimateDay',day(),'date')+input('확인한 월 개근 개월 수','estimateMonths','','number','min="0" max="11" step="1"')+
     '<label><input type="checkbox" name="estimateApplicable"> 법정 적용과 저장된 근무 기준을 확인했습니다</label><label><input type="checkbox" name="estimateQualified"> 직전 1년 출근율 80% 이상을 확인했습니다</label>'+
-    input('병원 기준으로 확인한 일수','estimateClinicDays','','number','min="0" max="366" step="0.5"')+'</div><p role="status" data-estimate-guide></p>'+button('선택한 직원의 부여 양식에 넣기','data-estimate-use');
+    input('병원 기준으로 확인한 일수','estimateClinicDays','','number','min="0" max="366" step="0.5"')+'</div><p role="status" data-estimate-guide></p>'+button('선택한 직원의 부여 양식에 넣기','data-estimate-use')+button('출근율 확인용 휴가 조회','data-estimate-evidence')+'<div data-estimate-evidence-result role="status"></div>';
    editor.querySelector('.att-allowance-rows').before(section);
    const named=name=>section.querySelector('[name="'+name+'"]'),guide=section.querySelector('[data-estimate-guide]'),apply=section.querySelector('[data-estimate-use]');
-   let candidate=null;
+   const evidenceButton=section.querySelector('[data-estimate-evidence]'),evidenceResult=section.querySelector('[data-estimate-evidence-result]');let candidate=null,evidenceQuery='',evidenceTicket=0;
    function update(){
     const id=named('estimateWorker').value,mode=named('estimateMode').value,asOf=named('estimateDay').value;
     const profile=source.profiles?.find(x=>x.userId===id);
     const result=profile&&asOf&&g.ClinicStaffEssentials.leaveEstimate(profile.joined,asOf,named('estimateMonths').value);
     const clinic=mode==='clinic';
+    const query=clinic||!result||!id?'':'/attendance?settings=leave-evidence&userId='+encodeURIComponent(id)+'&from='+(result.first?profile.joined:result.priorFrom)+'&to='+(result.first?asOf:result.priorTo);
+    if(query!==evidenceQuery){evidenceQuery=query;evidenceTicket++;evidenceButton.disabled=false;evidenceResult.replaceChildren();}
+    evidenceButton.hidden=!query;
     for(const name of ['estimateApplicable','estimateQualified','estimateMonths'])named(name).closest('label').hidden=clinic;
     named('estimateClinicDays').closest('label').hidden=!clinic;
     candidate=null;apply.disabled=true;
@@ -150,6 +153,17 @@
     }
     apply.disabled=!candidate;
    }
+   evidenceButton.onclick=async()=>{
+    if(!evidenceQuery)return;
+    const ticket=++evidenceTicket;evidenceButton.disabled=true;evidenceResult.textContent='승인된 휴가를 조회하고 있습니다.';
+    try{
+     const r=await a.request(evidenceQuery);
+     if(ticket!==evidenceTicket||!section.isConnected)return;
+     const labels={maternity:'출산전후휴가',parental:'육아휴직',partner:'배우자 출산전후휴가',family:'가족돌봄휴가',reduced:'근로시간 단축'};
+     evidenceResult.innerHTML='<p>'+esc(r.from)+' ~ '+esc(r.to)+'</p>'+(!r.items.length?'<p>연결된 법정휴가 기록이 없습니다.</p>':'<p>'+Object.entries(labels).map(([key,label])=>{const days=r.items.filter(x=>x.category===key);return days.length?esc(label)+' '+days.length+'일'+(key==='reduced'?' · '+days.reduce((n,x)=>n+x.minutes,0)+'분':''):'';}).filter(Boolean).join(' / ')+'</p><small>출근으로 보는 기간과 적용 요건을 확인한 후 위의 출근율·개근에 반영하세요.</small>');
+    }catch(error){if(ticket===evidenceTicket&&section.isConnected)evidenceResult.textContent=error.message||'조회하지 못했습니다. 다시 조회해주세요.';}
+    finally{if(section.isConnected&&ticket===evidenceTicket)evidenceButton.disabled=false;}
+   };
    section.addEventListener('change',update);section.addEventListener('input',update);
    apply.onclick=()=>{
     if(!candidate)return;

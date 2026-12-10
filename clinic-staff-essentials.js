@@ -217,7 +217,7 @@
    return {days,cap,from:joined,to:previousDay(shiftMonth(joined,12)),next,first:true};
   }
   const years=Math.floor(months/12),eligible=Math.min(25,15+Math.max(0,Math.floor((years-1)/2)));
-  return {days:qualified?eligible:0,cap:eligible,from:shiftMonth(joined,years*12),to:previousDay(shiftMonth(joined,(years+1)*12)),next:shiftMonth(joined,(years+1)*12),first:false};
+  return {days:qualified?eligible:0,cap:eligible,from:shiftMonth(joined,years*12),priorFrom:shiftMonth(joined,(years-1)*12),priorTo:previousDay(shiftMonth(joined,years*12)),to:previousDay(shiftMonth(joined,(years+1)*12)),next:shiftMonth(joined,(years+1)*12),first:false};
  }
  g.ClinicStaffEssentials={create,leaveEstimate};
 })(globalThis);

@@ -550,6 +550,8 @@ test('verified annual-leave recommendation fills one existing grant form without
  await p.locator('[data-estimate-use]').click();
  assert.equal(await p.locator('[data-allowance-row=staff] [data-base]').inputValue(),'7');
  assert.equal(await p.locator('[name=grantFrom]').inputValue(),'2027-04-01');
+ await p.locator('[data-estimate-evidence]').click();
+ await p.locator('[data-estimate-evidence-result]').getByText('2026-04-01 ~ 2027-03-31',{exact:true}).waitFor();
 });
 test('workforce hourly leave deducts actual share and protected leave stays private on the shared roster',async t=>{
  const f=await fixture(t,390),p=f.p;
@@ -567,6 +569,10 @@ test('workforce hourly leave deducts actual share and protected leave stays priv
  r=await f.api();const legal=r.leaves.find(x=>x.category==='parental');assert.ok(legal);assert.equal(legal.returnOn,'2026-12-12');
  const other=await f.c.staffAttendance(new Request('https://test.invalid/saas/attendance?month=2026-12'),f.env,f.vet);
  assert.doesNotMatch(JSON.stringify(other),/parental|육아휴직/);
+ const query='settings=leave-evidence&userId=staff&from=2026-01-01&to=2026-12-31';
+ const evidence=await f.api('GET',null,query);
+ assert.deepEqual(Array.from(evidence.items,x=>x.category),['parental']);
+ await assert.rejects(f.c.staffAttendance(new Request('https://test.invalid/saas/attendance?'+query),f.env,f.vet),e=>e.statusCode===403);
 });
 test('workforce preview includes a prior-month shift in the same week before saving',async t=>{
  const f=await fixture(t,390),p=f.p;
