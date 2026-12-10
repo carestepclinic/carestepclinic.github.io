@@ -43,7 +43,7 @@
    }catch(e){if(valid(key)&&r===seq)error=e.message||'기록을 불러오지 못했습니다.';}
    finally{if(valid(key)&&r===seq){loading=false;render();}}
   }
-  async function open(targetDate){if(scope!==a.identity()){epoch++;pendingReads.clear();scope=a.identity();data=null;selfToday=null;selfDate='';retry=null;user='';rosterFilter='';month=day().slice(0,7);selected=day();close(true);}disposed=false;if(!dialog){if(/^\d{4}-\d{2}-\d{2}$/.test(targetDate||'')){month=targetDate.slice(0,7);selected=targetDate;user='';rosterFilter='';}await load();if(targetDate)root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});}}
+  async function open(targetDate,targetUser){if(scope!==a.identity()){epoch++;pendingReads.clear();scope=a.identity();data=null;selfToday=null;selfDate='';retry=null;user='';rosterFilter='';month=day().slice(0,7);selected=day();close(true);}disposed=false;if(!dialog){if(/^\d{4}-\d{2}-\d{2}$/.test(targetDate||'')){month=targetDate.slice(0,7);selected=targetDate;user='';rosterFilter='';}if(typeof targetUser==='string')user=targetUser;await load();if(targetDate)root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});}}
   async function send(body){const clean=JSON.stringify(body);if(!retry||retry.clean!==clean)retry={clean,key:crypto.randomUUID()};const k=epoch;const r=await a.request('/attendance',{method:'POST',body:JSON.stringify({...body,requestKey:retry.key})});if(!valid(k))throw Error('계정이 변경되었습니다.');retry=null;pendingReads.clear();return r;}
   function button(label,attrs='',kind=''){return '<button type="button" '+attrs+' class="'+kind+'">'+label+'</button>';}
   function render(){
