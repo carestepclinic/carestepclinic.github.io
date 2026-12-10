@@ -522,6 +522,29 @@ test('inbox missing schedule routes to schedule input without approving record',
  const f=await fixture(t),p=f.p;await f.post(record());await refreshDay(p);await p.locator('.att-work-inbox summary').click();await p.locator('.att-issue-list>div').filter({hasText:'근무시간 확인'}).getByRole('button',{name:'확인',exact:true}).click();await p.locator('dialog [name=start]').waitFor();assert.equal(await p.locator('[name=employee]').inputValue(),'staff');assert.equal((await f.api()).items[0].calculation.confirmed,false);
 });
 
+test('workforce close weekly summary separates decided days and inactive employee can be corrected historically',async t=>{
+ const f=await fixture(t,390),p=f.p;await f.post(schedule());
+ await f.post({action:'profile.save',revision:0,reason:'가상 퇴직일 기록',profile:{userId:'staff',kind:'employee',joined:'2026-01-01',left:'2026-12-08',weeklyHours:40,weeklyHoliday:0}});
+ await f.post({action:'absence.save',userId:'staff',date:'2026-12-07',month:'2026-12',revision:0,scheduleRevision:1,kind:'absent',payTreatment:'unpaid',reason:'가상 미출근'});
+ f.sqlite.prepare("UPDATE clinic_members SET status='suspended' WHERE user_id='staff'").run();
+ await refreshDay(p,'2026-12-07');
+ await p.locator('[data-user]').selectOption('staff');
+ await p.locator('[data-weekly]').click();
+ const week=p.locator('[data-weekly-body] tr').filter({hasText:'2026-12-07 ~ 2026-12-13'});
+ await week.getByText('확정된 미출근 1일',{exact:false}).waitFor();
+ assert.match(await week.innerText(),/출근 미기록 0건/);
+ await p.locator('[data-close]').click();
+ assert.equal(await p.locator('[data-plan-edit="staff"]').count(),0);
+ await p.locator('[data-edit="staff"]').click();
+ await p.locator('[name=outAt]').fill('2026-12-07T18:00');await p.locator('[name=reason]').fill('가상 출퇴근 보완');
+ await p.locator('dialog [type=submit]').click();
+ await p.waitForFunction(()=>!document.querySelector('dialog')&&!document.querySelector('[data-refresh]').disabled);
+ assert.equal((await f.api()).items[0].user_id,'staff');
+ assert.equal((await f.api()).absences.length,0);
+ await p.locator('[data-day="2026-12-09"]').click();
+ assert.equal(await p.locator('[data-manual]').isEnabled(),false);
+});
+
 test('workday flow confirms absence separately from a missing punch',async t=>{
  const f=await fixture(t,390),p=f.p;await f.post(schedule());await refreshDay(p);
  await p.locator('.att-work-inbox summary').click();await p.locator('[data-issue-absence]').click();

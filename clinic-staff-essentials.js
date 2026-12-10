@@ -150,10 +150,10 @@
      if(!exit){body.innerHTML=note+btn('퇴직 자료 조회','read-exit');bind();return;}
      if(!exit.left){body.innerHTML=note+'<p>재직·계약에 실제 퇴사일을 저장하면 이 날짜를 기준으로 마감 업무를 확인할 수 있습니다.</p>'+btn('재직·계약 열기','employment');bind();return;}
      const prior=exit.review?.left===exit.left?exit.review:{};
-     const tasks=[['attendance','마지막 근태 확인'],['leave','연차·미사용분 확인'],['payroll','마지막 급여·금품 정산 확인'],['documents','증명서·문서 교부 확인'],['account','계정 이용 중지 확인']];
+     const tasks=[['attendance','마지막 근태 확인'],['leave','연차·미사용분 확인'],['payroll','마지막 급여·금품 정산 확인'],['documents','증명서·문서 교부 확인']];
      body.innerHTML=note+'<p>퇴사일 '+esc(exit.left)+' · 청산 기한 '+esc(exit.deadline)+'</p><p>'+esc(exit.payrollMonth)+' 급여 · '+esc(({draft:'초안',finalized:'확정',none:'미작성'})[exit.payState])+' · '+esc(payLabel[exit.payment])+' · '+(exit.delivered?'명세서 교부 기록 있음':'명세서 교부 기록 없음')+'</p>'+
       (exit.finalStatement?'<p><strong>최종 임금명세서 '+exit.finalStatement.version+'차</strong>'+(exit.deliveries?.length?' · '+exit.deliveries.map(x=>esc(x.date+' · '+(deliveryWays[x.method]||'방법 미기록')+(x.reissued?' · 재교부':''))).join(' / '):' · 교부 확인 필요')+'</p>':'')+
-      '<p>계정 상태 '+esc(({active:'이용 중',unlinked:'미연결',disabled:'이용 중지',inactive:'이용 중지'})[exit.accountStatus]||exit.accountStatus)+'</p>'+
+      '<p data-exit-account>계정 상태 · '+esc(({active:exit.left<=exit.today?'이용 중 · 중지 필요':'이용 중',unlinked:'인사카드에 연결된 계정 없음',suspended:'이용 중지 확인됨',disabled:'이용 중지 확인됨',inactive:'이용 중지 확인됨'})[exit.accountStatus]||exit.accountStatus)+'</p>'+
       tasks.map(([key,label])=>'<label><input type="checkbox" data-staff-field="'+key+'" '+(v(key,prior?.[key])?'checked':'')+'> '+label+'</label>').join(' ')+
       '<div class="personnel-grid">'+field('실제 확인일','checkedOn',v('checkedOn',prior?.checkedOn||day()),'date','max="'+day()+'"')+field('별도로 합의한 청산 기한','agreedDue',v('agreedDue',prior?.agreedDue),'date')+field('합의 사유','agreementReason',v('agreementReason',prior?.agreementReason),'text','maxlength="500"')+'</div>'+
       '<div class="personnel-bar">'+btn('확인 기록 저장','exit')+btn(exit.finalStatement?'명세서 교부 기록 열기':'퇴직 월 급여 열기','exit-payroll')+(exit.finalStatement&&a.printStatement?btn('최종 명세서 인쇄·PDF','exit-print'):'')+(a.canReadAttendance?.()!==false?btn('근태·연차 열기','attendance'):'')+btn('계정·권한 열기','account')+btn('퇴직 자료 새로 확인','read-exit')+'</div>';
@@ -199,7 +199,7 @@
    async function handle(action){
     if(!panel.isConnected||a.busy())return;
     const values=collect();
-    if(['documents','employment','attendance','account'].includes(action)){a.navigate(action);return;}
+    if(['documents','employment','attendance','account'].includes(action)){a.navigate(action,kind==='exit'&&action==='attendance'?exit.payrollMonth:undefined);return;}
     if(action==='exit-payroll'){a.navigate('payroll',exit.payrollMonth);return;}
     if(action==='exit-print'){if(exit?.finalStatement)a.printStatement?.(exit.finalStatement);return;}
     if(action==='read-exit'){await readExit();return;}

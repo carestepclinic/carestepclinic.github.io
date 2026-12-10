@@ -9,7 +9,7 @@
   const extra=g.ClinicPersonnelPayroll?.create({identity:a.identity,ready:a.ready,request:a.request,refresh:refreshExtra,navigateTab:extraNavigate,openAttendance,openPayrollEmployee:(id,month)=>readCard(id,null,month)});
   const essentials=g.ClinicStaffEssentials?.create({
    request:a.request,clinicName:()=>a.clinicName?.()||'',current:()=>card?.card,busy:()=>busy||loading||extra?.busy(),canReadAttendance:()=>list?.attendanceManager!==false||card?.card.userId===list?.selfId,printStatement:statement=>extra?.print(statement),
-   navigate:(next,month)=>{if(next==='account'){openTeam();return;}tab=next;renderCard(month,false,null,next==='payroll');},
+   navigate:(next,month)=>{if(next==='account'){openTeam();return;}if(next==='attendance'&&month&&card?.card.userId)summaryMonths.set(card.card.userId,month);tab=next;renderCard(month,false,null,next==='payroll');},
    async save(payload,onAck){
     let result=null;
     await operation(async n=>{

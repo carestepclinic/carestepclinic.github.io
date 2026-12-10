@@ -636,6 +636,46 @@ test('personnel adds contract delivery, wage ledger and exit document controls w
  await ledger.getByRole('columnheader',{name:'실제 지급·환급 금액'}).waitFor();
  await p.locator('[data-tab=basic]').click();assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중인 정보');
 });
+test('workforce close shows the live account state and opens the retirement month',async t=>{
+ const f=await fixture(t,390),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await remoteProfile(f,'staff',{joined:'2026-01-01',left:'2026-11-30'});
+ await p.reload();await card(p);await p.locator('[data-tab=hr]').click();
+ const exit=p.locator('[data-staff-person=exit]');await exit.locator('summary').click();
+ await exit.getByText('계정 상태 · 이용 중 · 중지 필요',{exact:true}).waitFor();
+ assert.equal(await exit.locator('[data-staff-field=account]').count(),0);
+ f.sqlite.prepare("UPDATE clinic_members SET status='suspended' WHERE user_id='staff'").run();
+ await exit.getByRole('button',{name:'퇴직 자료 새로 확인'}).click();
+ await exit.getByText('계정 상태 · 이용 중지 확인됨',{exact:true}).waitFor();
+ await exit.getByRole('button',{name:'근태·연차 열기'}).click();
+ assert.equal(await p.locator('[data-month]').inputValue(),'2026-11');
+});
+
+test('workforce close payroll shows pending dates, comparison and prepared CSV',async t=>{
+ const f=await fixture(t,390),p=f.p,id='account:staff',month='2026-11',date='2026-11-20',q='id='+id+'&payroll=1&month='+month;
+ const attend=(action,query='')=>f.c.staffAttendance(new Request('https://test.invalid/attendance?'+query,{method:action?'POST':'GET',...(action?{body:JSON.stringify({requestKey:crypto.randomUUID(),...action})}:{})}),f.env,f.owner);
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await attend({action:'schedule.save',userId:'staff',date,kind:'work',startAt:date+'T00:00:00.000Z',endAt:date+'T09:00:00.000Z',breakMinutes:60,revision:0});
+ const absence={action:'absence.save',userId:'staff',date,month,revision:0,scheduleRevision:1,reason:'PRIVATE_SYNTHETIC_ABSENCE',kind:'excused',payTreatment:'review'};
+ await attend(absence);
+ const get=()=>f.api('GET',null,f.owner,q),before=await get();
+ const draft={employer:'가상 병원',payDate:'2026-11-25',earnings:[{name:'기본급',amount:1200000,calculation:'가상 기준'}],deductions:[]};
+ await f.post({action:'payroll.save',id,month,payrollRevision:before.revision,sourceToken:before.preparation.token,draft});
+ await p.reload();await card(p);await p.locator('[data-tab=payroll]').click();await p.locator('[data-extra=month]').fill(month);await p.locator('[data-extra=month]').dispatchEvent('change');
+ const preview=p.locator('[data-pay-pending-absence]');
+ await preview.getByText(date+' · 기타 미근무 승인',{exact:false}).waitFor();
+ const downloadPromise=p.waitForEvent('download');await p.locator('[data-prep-csv]').click();
+ const download=await downloadPromise,stream=await download.createReadStream(),chunks=[];for await(const x of stream)chunks.push(x);
+ const csv=Buffer.concat(chunks).toString('utf8');assert.match(csv,/2026-11-20","기타 미근무 승인","급여 정산에서 확인/);assert.doesNotMatch(csv,/PRIVATE_SYNTHETIC_ABSENCE/);
+ const final=await get();
+ await f.post({action:'payroll.finalize',id,month,payrollRevision:final.revision,sourceToken:final.preparation.token,confirmed:true,reason:'검토 완료',draft});
+ await attend({...absence,revision:1,kind:'absent',payTreatment:'unpaid'});
+ await p.reload();await card(p);await p.locator('[data-tab=payroll]').click();await p.locator('[data-extra=month]').fill(month);await p.locator('[data-extra=month]').dispatchEvent('change');
+ const row=p.locator('[data-pay-attendance-review] tr').filter({hasText:date});await row.waitFor();
+ assert.match(await row.innerText(),/기타 미근무 승인 · 급여 정산에서 확인[\s\S]*결근 · 무급/);
+ assert.equal((await get()).versions[0].net,1200000);
+});
+
 test('business wage ledger prints separate A4 staff sections with item amounts and payment information',async t=>{
  const f=await fixture(t),p=f.p,month='2026-11';
  for(const [id,name,amount] of [['account:staff','가상 직원 가',2400000],['account:vet','가상 직원 나',3100000]]){
