@@ -80,7 +80,7 @@
    else if(['salary','hr','payroll'].includes(tab)){const host=document.createElement('div');body.append(host);extra?.render(host,{person:p,revision:card.revision,manager:manager(),stored:card.stored,kind:tab,requestedMonth,showPayrollRoster,freshPayrollPerson,staffEssentials:essentials,clinicName:a.clinicName?.()||''});}
    if(manager()&&card.stored){
     if(tab==='employment')essentials?.person(body,p,'contracts');
-    if(tab==='hr'){essentials?.person(body,p,'exit');essentials?.person(body,p,'certificate');}
+    if(tab==='hr'){essentials?.person(body,p,'departure');essentials?.person(body,p,'exit');essentials?.person(body,p,'certificate');}
    }
    if(tab==='salary'&&manager()){const details=document.createElement('details');details.className='personnel-panel';details.open=salaryOpen;details.ontoggle=()=>{if(details.isConnected)salaryOpen=details.open;};details.innerHTML='<summary>이전 연도별 총액 · 보관자료</summary><fieldset data-salary-box></fieldset>';body.append(details);salaryEditor();}
    root.querySelector('[data-card-form]').onsubmit=e=>{e.preventDefault();void save();};root.querySelector('[data-card-form]').oninput=e=>{const el=e.target;if(el.hasAttribute('data-profile-reason'))profileReason=el.value;if(el.name in labels)draft[el.name]=el.value;if(el.dataset.profile)draft.profile[el.dataset.profile]=['weeklyHours','weeklyHoliday'].includes(el.dataset.profile)?Number(el.value):el.value;updateDirty();};root.querySelector('[data-card-form]').onchange=e=>{const el=e.target;if(el.hasAttribute('data-profile-reason'))profileReason=el.value;if(el.name in labels)draft[el.name]=el.value;if(el.dataset.profile)draft.profile[el.dataset.profile]=['weeklyHours','weeklyHoliday'].includes(el.dataset.profile)?Number(el.value):el.value;updateDirty();};

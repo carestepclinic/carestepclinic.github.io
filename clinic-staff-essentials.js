@@ -5,6 +5,15 @@
  const btn=(title,key)=>'<button type="button" data-staff-action="'+key+'">'+title+'</button>';
  const field=(title,key,value='',type='text',attrs='')=>'<label>'+title+'<input data-staff-field="'+key+'" type="'+type+'" value="'+esc(value)+'" '+attrs+'></label>';
  const csvCell=value=>typeof value==='number'&&Number.isFinite(value)?String(value):'"'+String(value??'').replace(/^(?:[\t\r\n]|\s*[=+@-])/,"'$&").replace(/"/g,'""')+'"';
+ function keepThrough(date){
+  if(!date)return '';
+  const [y,m,d]=date.split('-').map(Number),last=new Date(Date.UTC(y+3,m,0)).getUTCDate();
+  return (y+3)+date.slice(4,8)+String(Math.min(d,last)).padStart(2,'0');
+ }
+ const departureKinds={enroll:'자격 취득',withdraw:'자격 상실',retirement:'퇴직급여'};
+ const departureTypes={pension:'국민연금',health:'건강보험',employment:'고용보험',industrial:'산재보험',severance:'퇴직급여'};
+ const departureStates={pending:'확인 대기',submitted:'전달·신고함',completed:'완료',notApplicable:'해당 없음'};
+ const select=(title,key,options,current)=>'<label>'+title+'<select data-staff-field="'+key+'">'+Object.entries(options).map(([id,label])=>'<option value="'+id+'" '+(current===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label>';
  const statusLabel={active:'재직',leave:'휴직',retired:'퇴직'};
  const payLabel={unpaid:'지급 전',paid:'지급 완료',balance:'정산 차액 있음',review:'지급 내역 확인 필요'};
  function download(filename,rows){
@@ -21,26 +30,28 @@
   const clear=()=>frame.remove();frame.contentWindow.onafterprint=clear;setTimeout(()=>{if(frame.isConnected){frame.contentWindow.print();setTimeout(clear,60000);}},150);
  }
  function registerRows(items){
-  const headers=['성명','성별','생년월일','주소','이력','업무','입사일','최근 계약 체결·갱신일','계약 시작','계약 종료','고용 형태','재직 상태','퇴직일','퇴직 사유','확인 필요'];
+  const headers=['성명','성별','생년월일','주소','이력','업무','입사일','최근 계약 체결·갱신일','계약 시작','계약 종료','고용 형태','재직 상태','퇴직일','퇴직 사유','보존 기준일','보존 기한','확인 필요'];
   return [headers,...items.map(x=>{
    const issues=[['성별',x.sex],['생년월일',x.birthDate],['주소',x.address],['이력',x.career],['업무',x.job],['입사일',x.joined],...(x.status==='retired'?[['퇴직일',x.left],['퇴직 사유',x.endReason]]:[])].filter(([,v])=>!v).map(([name])=>name);
-   return [x.name,({male:'남',female:'여',unspecified:'미기재'})[x.sex]||'',x.birthDate,x.address,x.career,x.job,x.joined,x.renewed,x.contractStart,x.contractEnd,x.employmentType,statusLabel[x.status]||x.status,x.left,x.endReason,issues.join(' · ')];
+   return [x.name,({male:'남',female:'여',unspecified:'미기재'})[x.sex]||'',x.birthDate,x.address,x.career,x.job,x.joined,x.renewed,x.contractStart,x.contractEnd,x.employmentType,statusLabel[x.status]||x.status,x.left,x.endReason,x.left,x.keepThrough,issues.join(' · ')];
   })];
  }
  function ledgerRows(items,month){
-  const headers=['급여 월','성명','생년월일','입사일','업무','상태','명세서 차수','명세서 지급일','실제 지급·환급일','실제 지급·환급 금액','근로일수','근로시간(분)','연장(분)','야간(분)','휴일(분)','미확정 근태','구분','항목','금액','계산방법','명세서 실지급액'];
+  const headers=['급여 월','성명','생년월일','입사일','업무','상태','명세서 차수','명세서 지급일','실제 지급·환급일','실제 지급·환급 금액','근로일수','근로시간(분)','연장(분)','야간(분)','휴일(분)','미확정 근태','구분','항목','금액','계산방법','명세서 실지급액','직원 식별번호','계산 근거 상태','가족수당 산정 근거','보존 기준일','보존 기한'];
   const rows=[headers];
   for(const x of items){
-   const prefix=[month,x.name,x.birthDate,x.joined,x.job];
+   const v=x.versions.at(-1),identity=v?.identity;
+   const prefix=[month,identity?.name||x.name,identity?(identity.birthDate||''):x.birthDate,identity?(identity.joined||''):x.joined,identity?(identity.job||''):x.job];
    const stage=x.stage==='none'?'미작성':x.stage==='draft'?'초안 작성 중':'확정';
    const label=[stage,payLabel[x.payment]].filter(Boolean).join(' · ');
-   const v=x.versions.at(-1);
    if(!v){rows.push([...prefix,label]);continue;}
    const condition=v.minutes===null?'근태 계정 미연결':v.attendanceClosed?'근태 마감':'근태 미마감';
    const base=[...prefix,label+' · '+condition,v.version,v.payDate];
    const time=[v.days,v.minutes,v.overtime,v.night,v.holiday,v.unreviewed];
    const amounts=[...v.earnings.map(l=>['지급',l]),...v.deductions.map(l=>['공제',l])];
-   rows.push([...base,'','',...time,'최신 확정 금액','','','',v.net]);
+   const evidence=[identity?.identifier||x.employeeNumber,identity?.legacy?'당시 인사정보 일부만 보존':identity?'확정 시 보존':'이전 장부',identity?.familyBasis||'',x.retentionFrom||'',keepThrough(x.retentionFrom)];
+   rows.push([...base,'','',...time,'최신 확정 금액','','','',v.net,...evidence]);
+   for(const item of identity?.basis||[])rows.push([...base,'','',...time,'급여 기준',item.name,item.amount,item.calculation,'',...evidence]);
    for(const [kind,line] of amounts)rows.push([...base,'','',...time,kind,line.name,line.amount,line.calculation]);
    for(const e of x.events){
     const reconciled=e.type==='payroll.reconciled',needsReview=x.payment==='review';
@@ -88,7 +99,7 @@
   function person(host,p,kind){
    const key=p.id+'|'+kind,state=forms.get(key)||{open:false,input:{},note:'',changed:false};forms.set(key,state);
    const panel=document.createElement('details');panel.className='personnel-panel';panel.dataset.staffPerson=kind;panel.open=state.open;
-   panel.innerHTML='<summary>'+({contracts:'근로계약서 이력·교부',exit:'퇴직 마감',certificate:'사용증명서 발급'})[kind]+'</summary><div data-staff-person-body></div>';host.append(panel);
+   panel.innerHTML='<summary>'+({contracts:'근로계약서 이력·교부',exit:'퇴직 마감',certificate:'사용증명서 발급',departure:'4대보험 신고·퇴직급여'})[kind]+'</summary><div data-staff-person-body></div>';host.append(panel);
    const body=panel.querySelector('[data-staff-person-body]');
    const v=(name,fallback='')=>state.input[name]??fallback;
    let exit=null,loadTicket=0;
@@ -99,7 +110,7 @@
      const docs=(a.current()||p).documents?.filter(x=>!x.archived)||[];
      body.innerHTML=note+'<div class="personnel-grid">'+field('계약 체결·갱신일','signedOn',v('signedOn'),'date','max="'+day()+'"')+field('적용 시작일','start',v('start',p.contractStart),'date')+field('적용 종료일','end',v('end',p.contractEnd),'date')+
       '<label>저장된 계약서<select data-staff-field="documentId"><option value="">문서 선택</option>'+docs.map(doc=>'<option value="'+esc(doc.id)+'" '+(doc.id===v('documentId')?'selected':'')+'>'+esc(doc.name)+'</option>').join('')+'</select></label></div>'+btn('계약 이력 등록','contract')+btn('문서 탭 열기','documents')+
-      (records.contracts||[]).slice().reverse().map(c=>'<article class="personnel-panel"><strong>'+esc(c.signedOn)+' 체결 · '+esc(c.start)+' ~ '+esc(c.end||'종료일 미정')+'</strong><p>'+esc((a.current()||p).documents?.find(x=>x.id===c.documentId)?.name||'연결 문서')+'</p>'+
+      (records.contracts||[]).slice().reverse().map(c=>'<article class="personnel-panel"><strong>'+esc(c.signedOn)+' 체결 · '+esc(c.start)+' ~ '+esc(c.end||'종료일 미정')+'</strong>'+((a.current()||p).profile?.left?'<small> · 보존 기한 '+esc(keepThrough((a.current()||p).profile.left))+'</small>':'')+'<p>'+esc((a.current()||p).documents?.find(x=>x.id===c.documentId)?.name||'연결 문서')+'</p>'+
        (c.deliveries||[]).map(x=>'<p>'+esc(x.date)+' · '+(x.method==='paper'?'종이':'전자문서')+' 교부</p>').join('')+
        '<details><summary>실제 교부 기록</summary>'+field('교부일','delivery-'+c.id,v('delivery-'+c.id),'date','max="'+day()+'"')+
        '<label>교부 방법<select data-staff-field="method-'+esc(c.id)+'"><option value="">선택</option><option value="paper" '+(v('method-'+c.id)==='paper'?'selected':'')+'>종이</option><option value="electronic" '+(v('method-'+c.id)==='electronic'?'selected':'')+'>전자문서</option></select></label>'+
@@ -114,6 +125,19 @@
       tasks.map(([key,label])=>'<label><input type="checkbox" data-staff-field="'+key+'" '+(v(key,prior?.[key])?'checked':'')+'> '+label+'</label>').join(' ')+
       '<div class="personnel-grid">'+field('실제 확인일','checkedOn',v('checkedOn',prior?.checkedOn||day()),'date','max="'+day()+'"')+field('별도로 합의한 청산 기한','agreedDue',v('agreedDue',prior?.agreedDue),'date')+field('합의 사유','agreementReason',v('agreementReason',prior?.agreementReason),'text','maxlength="500"')+'</div>'+
       '<div class="personnel-bar">'+btn('확인 기록 저장','exit')+btn('퇴직 월 급여 열기','exit-payroll')+btn('근태·연차 열기','attendance')+btn('계정·권한 열기','account')+btn('퇴직 자료 새로 확인','read-exit')+'</div>';
+    }else if(kind==='departure'){
+     const current=a.current()||p,profile=current.profile||{},mode=v('kind','enroll'),retirement=mode==='retirement';
+     const docs=(current.documents||[]).filter(x=>!x.archived),entries=(records.departure||[]).slice().reverse();
+     body.innerHTML=note+'<p>외부에서 실제로 처리한 신고·퇴직급여의 날짜와 증빙을 기록합니다.</p><div class="personnel-grid">'+
+      select('업무','kind',departureKinds,mode)+(retirement?'':select('보험','type',Object.fromEntries(Object.entries(departureTypes).slice(0,4)),v('type','pension')))+
+      field(retirement?'퇴사일':'자격 변동일','eventOn',v('eventOn',mode==='enroll'?profile.joined:profile.left),'date','max="'+day()+'"')+
+      select('처리 상태','status',departureStates,v('status','pending'))+field('세무사 전달·신고일','submittedOn',v('submittedOn'),'date','max="'+day()+'"')+
+      field(retirement?'실제 지급일':'접수 완료일','completedOn',v('completedOn'),'date','max="'+day()+'"')+
+      (retirement?field('확정 금액(원)','amount',v('amount'),'number','min="0" step="1"'):'')+
+      field('접수번호·증빙 설명·해당 없음 사유','reference',v('reference'),'text','maxlength="300"')+
+      '<label>저장된 증빙<select data-staff-field="evidenceId"><option value="">선택</option>'+docs.map(doc=>'<option value="'+esc(doc.id)+'" '+(doc.id===v('evidenceId')?'selected':'')+'>'+esc(doc.name)+'</option>').join('')+'</select></label></div>'+
+      '<div class="personnel-bar">'+btn('처리 기록 저장','departure')+btn('문서 탭 열기','documents')+'</div>'+
+      (entries.length?table([['업무', '기준일','상태','전달일','완료일','금액','증빙'],...entries.map(x=>[departureKinds[x.kind]+' · '+departureTypes[x.type],x.eventOn,departureStates[x.status],x.submittedOn,x.completedOn,x.amount==null?'':x.amount.toLocaleString('ko-KR')+'원',[x.reference,(current.documents||[]).find(d=>d.id===x.evidenceId)?.name].filter(Boolean).join(' · ')])]):'');
     }else{
      const labels={service:'재직 기간',job:'업무',position:'직책',salary:'임금'};
      body.innerHTML=note+'<p>근로자가 요청한 항목을 선택하고 인쇄하세요. 실제 교부 후 발급 기록을 남길 수 있습니다.</p>'+
@@ -131,6 +155,7 @@
    }
    function bind(){
     for(const input of body.querySelectorAll('[data-staff-field]'))input.oninput=()=>{state.input=collect();state.changed=true;};
+    body.querySelector('[data-staff-field=kind]')?.addEventListener('change',()=>{state.input={...state.input,...collect()};delete state.input.eventOn;paint();});
     for(const control of body.querySelectorAll('[data-staff-action]'))control.onclick=()=>void handle(control.dataset.staffAction);
    }
    async function readExit(){
@@ -151,6 +176,7 @@
     else if(action.startsWith('deliver:')){
      const id=action.slice(8);payload={action:'contract.deliver',contractId:id,date:values['delivery-'+id],method:values['method-'+id]};
     }else if(action==='exit')payload={action:'exit.review',left:exit.left,review:values};
+    else if(action==='departure')payload={action:'staff.departure',entry:{...values,type:values.kind==='retirement'?'severance':values.type,amount:values.amount?Number(values.amount):null}};
     else if(action.startsWith('certificate')){
      const labels={service:'재직 기간',job:'업무',position:'직책',salary:'임금'},fields=Object.keys(labels).filter(k=>values[k]),profile=p.profile||{};
      const facts={service:profile.joined&&(profile.left||p.status!=='retired')?profile.joined+' ~ '+(profile.left||'재직 중'):'',job:p.job,position:p.position,salary:values.salaryText?.trim()};

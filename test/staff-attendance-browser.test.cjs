@@ -545,4 +545,36 @@ test('verified annual-leave recommendation fills one existing grant form without
  assert.equal(await p.locator('[name=grantTo]').inputValue(),'2027-03-31');
  const r=await f.api('GET',null,'settings=allowance&year=2026');
  assert.equal(r.accounts.length,0);
+ await p.locator('[name=estimateDay]').fill('2027-04-01');
+ await p.locator('[name=estimateMonths]').fill('7');
+ await p.locator('[data-estimate-use]').click();
+ assert.equal(await p.locator('[data-allowance-row=staff] [data-base]').inputValue(),'7');
+ assert.equal(await p.locator('[name=grantFrom]').inputValue(),'2027-04-01');
+});
+test('workforce hourly leave deducts actual share and protected leave stays private on the shared roster',async t=>{
+ const f=await fixture(t,390),p=f.p;
+ await f.post(schedule('2026-12-10'));await f.post(schedule('2026-12-11'));await refreshDay(p,'2026-12-10');
+ await p.locator('[data-leave-new]').click();await p.locator('[name=employee]').selectOption('staff');
+ await p.locator('[name=leaveKind]').selectOption('hourAm');await p.locator('[name=remainStart]').fill('11:00');await p.locator('[name=remainRest]').fill('60');
+ await p.locator('[data-leave-all]').click();
+ assert.equal(await p.locator('dialog [type=submit]').isEnabled(),false);
+ await p.locator('[name=hourlyConfirmed]').check();await p.locator('dialog [type=submit]').click();
+ await p.waitForFunction(()=>!document.querySelector('dialog'));
+ let r=await f.api();assert.equal(r.leaves[0].label,'시간 연차');assert.equal(r.leaves[0].days,.25);
+ await refreshDay(p,'2026-12-11');await p.locator('[data-leave-new]').click();await p.locator('[name=employee]').selectOption('staff');
+ await p.locator('[name=leaveKind]').selectOption('parental');await p.locator('[name=leavePaid]').selectOption('review');await p.locator('[name=leaveReturnOn]').fill('2026-12-12');
+ await p.locator('[data-leave-all]').click();await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));
+ r=await f.api();const legal=r.leaves.find(x=>x.category==='parental');assert.ok(legal);assert.equal(legal.returnOn,'2026-12-12');
+ const other=await f.c.staffAttendance(new Request('https://test.invalid/saas/attendance?month=2026-12'),f.env,f.vet);
+ assert.doesNotMatch(JSON.stringify(other),/parental|육아휴직/);
+});
+test('workforce preview includes a prior-month shift in the same week before saving',async t=>{
+ const f=await fixture(t,390),p=f.p;
+ await putHours(f,{...hospitalHours(),weeklyAlertHours:12});
+ await f.post(schedule('2026-11-30'));await refreshDay(p,'2026-12-01');
+ await p.locator('[data-plan]').click();await p.locator('[name=employee]').selectOption('staff');
+ await planReady(p);
+ await p.getByText('변경 후 주간 근무시간 · 병원 기준 확인 1건',{exact:true}).waitFor();
+ assert.match(await p.locator('dialog details').filter({hasText:'변경 후 주간 근무시간'}).innerText(),/2026-11-30 ~ 2026-12-06.*8시간.*16시간/);
+ assert.equal(scheduleRows(f).length,1);
 });
