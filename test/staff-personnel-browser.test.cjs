@@ -326,7 +326,7 @@ test('team account link shows selected employee by ID only and checks identity o
 
 for(const width of [390,1440])test('payroll delivery marks are single and redelivery is explicit '+width,async t=>{
  const f=await fixture(t,width),p=f.p;await card(p);await saved(p);await p.locator('[data-tab=payroll]').click();await p.locator('[data-pay-start]').waitFor();const m='2026-10';await p.locator('[data-extra=month]').fill(m);await p.locator('[data-pay-content]').filter({hasText:'급여 준비 자료 · '+m}).waitFor();await p.locator('[data-pay-start]').click();await p.locator('[data-extra=payDate]').fill(m+'-20');await p.locator('[data-extra=earnAmount0]').fill('2400000');await p.locator('[data-extra=earnCalculation0]').fill('가상 계약 월 급여');await p.locator('[data-pay-confirm]').check();await p.locator('[data-extra=confirmReason]').fill('시험 근태 확인');await p.locator('[data-pay-finalize]').click();
- await p.locator('[data-pay-paid]').waitFor();await p.locator('[data-extra=paidDate]').fill(m+'-20');await p.locator('[data-pay-paid]').click();await p.getByText('지급 완료 · 2026-10-20',{exact:true}).waitFor();assert.equal(await p.locator('[data-pay-paid]').count(),0);assert.equal(await p.locator('[data-extra=deliveredDate]').inputValue(),'');await p.locator('[data-extra=deliveredDate]').fill(m+'-21');await p.locator('[data-pay-delivered]').click();await p.getByText('명세서 교부 완료 · 2026-10-21',{exact:true}).waitFor();assert.equal(await p.locator('[data-pay-delivered]').count(),0);await p.locator('[data-redeliver-panel] summary').click();assert.equal(await p.locator('[data-pay-redeliver]').isDisabled(),true);await p.locator('[data-extra=redeliveredDate]').fill(m+'-22');await p.locator('[data-extra=redeliveryReason]').fill('가상 재교부 요청');await p.locator('[data-pay-redeliver]').click();await p.getByText('지급·교부 이력',{exact:true}).click();await p.getByText('2026-10-22 · 명세서 재교부 · 1차 · 가상 재교부 요청',{exact:true}).waitFor();const result=await f.api('GET',null,f.owner,'id=account:staff&payroll=1&month='+m);assert.equal(result.events.length,3);assert.equal(result.versions.length,1);assert.equal(result.publishedVersion,0);
+ await p.locator('[data-pay-paid]').waitFor();await p.locator('[data-extra=paidDate]').fill(m+'-20');await p.locator('[data-pay-paid]').click();await p.getByText('지급 완료 · 2026-10-20',{exact:true}).waitFor();assert.equal(await p.locator('[data-pay-paid]').count(),0);assert.equal(await p.locator('[data-extra=deliveredDate]').inputValue(),'');await p.locator('[data-extra=deliveredDate]').fill(m+'-21');await p.locator('[data-extra=deliveredMethod]').selectOption('paper');await p.locator('[data-pay-delivered]').click();await p.getByText('명세서 교부 완료 · 2026-10-21 · 종이',{exact:true}).waitFor();assert.equal(await p.locator('[data-pay-delivered]').count(),0);await p.locator('[data-redeliver-panel] summary').click();assert.equal(await p.locator('[data-pay-redeliver]').isDisabled(),true);await p.locator('[data-extra=redeliveredDate]').fill(m+'-22');await p.locator('[data-extra=redeliveredMethod]').selectOption('electronic');await p.locator('[data-extra=redeliveryReason]').fill('가상 재교부 요청');await p.locator('[data-pay-redeliver]').click();await p.getByText('지급·교부 이력',{exact:true}).click();await p.getByText('2026-10-22 · 명세서 재교부 · 전자문서 · 1차 · 가상 재교부 요청',{exact:true}).waitFor();const result=await f.api('GET',null,f.owner,'id=account:staff&payroll=1&month='+m);assert.equal(result.events.length,3);assert.equal(result.versions.length,1);assert.equal(result.publishedVersion,0);
 });
 
 for(const width of [390,1440]){
@@ -635,4 +635,19 @@ test('personnel adds contract delivery, wage ledger and exit document controls w
  await ledger.locator('summary').click();
  await ledger.getByRole('columnheader',{name:'실제 지급·환급 금액'}).waitFor();
  await p.locator('[data-tab=basic]').click();assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중인 정보');
+});
+test('workforce shows finalized attendance differences and acknowledges them without remaking the statement',async t=>{
+ const f=await fixture(t,390),p=f.p,id='account:staff',month='2026-11',q='id='+id+'&payroll=1&month='+month;
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ const before=await f.api('GET',null,f.owner,q);
+ await f.post({action:'payroll.finalize',id,month,payrollRevision:before.revision,sourceToken:before.preparation.token,confirmed:true,reason:'가상 확인',draft:{employer:'가상 병원',payDate:'2026-11-25',earnings:[{name:'기본급',amount:2400000,calculation:'가상 기준'}],deductions:[]}});
+ await f.c.staffAttendance(new Request('https://test.invalid/saas/attendance',{method:'POST',body:JSON.stringify({action:'record.save',requestKey:'ui-synthetic-time-correction',userId:f.staff.user_id,date:'2026-11-20',revision:0,inAt:'2026-11-20T00:00:00.000Z',outAt:'2026-11-20T09:00:00.000Z',breakMinutes:60,reason:'가상 근태 보완'})}),f.env,f.owner);
+ await p.reload();await card(p);await p.locator('[data-tab=payroll]').click();await p.locator('[data-extra=month]').fill(month);await p.locator('[data-extra=month]').dispatchEvent('change');
+ await p.getByText('근태 재확인 필요',{exact:true}).waitFor();
+ const summary=p.locator('[data-pay-attendance-review]');
+ assert.match(await summary.getByRole('row',{name:/실제 근로/}).innerText(),/0\s+480/);
+ await summary.locator('[data-extra=attendanceReviewReason]').fill('산출 금액 유지');
+ await summary.locator('[data-pay-attendance-ack]').click();
+ await p.getByText('변경된 근태 확인 완료',{exact:true}).waitFor();
+ assert.equal((await f.api('GET',null,f.owner,q)).versions.length,1);
 });

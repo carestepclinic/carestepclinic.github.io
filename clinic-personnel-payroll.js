@@ -139,7 +139,7 @@
   async function mutate(payload,onAck){if(working||ctx.kind==='payroll'&&active.payStale)return;const n=serial;locked(true);try{await send({...payload,id:active.person.id,revision:active.revision});if(!valid(n))return;active.cache=null;if(payload.action.startsWith('salary.term.'))active.payStale=true;onAck?.();active.pending=true;active.message='저장은 완료됐습니다. 최신 자료를 확인하고 있습니다.';const r=await a.refresh();if(!valid(n))return;setPerson(r.card,r.revision);if(ctx.kind==='payroll'){const p=await a.request('/personnel?id='+encodeURIComponent(active.person.id)+'&payroll=1&month='+active.month);if(!valid(n))return;acceptPay(p);}active.pending=false;active.message='저장했습니다.';}catch(e){if(valid(n)){if(ctx.kind==='payroll'&&(e.status||e.statusCode)===409){active.payStale=true;active.confirmed=null;}active.message=(active.pending?'저장은 완료됐습니다. 목록만 다시 불러와주세요. ':'')+(e.message||'처리하지 못했습니다. 작성 내용은 유지됩니다.');}}finally{working=false;if(valid(n))draw();}}
   function adoptPay(p){active.payConflict=false;active.payDraft=p.draft?copy(p.draft):null;active.payBase=copy(active.payDraft);if(active.payDraft){restorePending(active.payDraft);active.payBase=copy(active.payDraft);}active.payInitial=null;active.payBasis=copy(p.draft?.preparation?.basis||p.preparation?.basis||null);active.basisReview=null;active.payRevision=p.revision;if(!active.payDraft){active.confirmed=null;active.forms.reason='';active.baseline.reason='';}}
   function movePayrollMonth(month){if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||month===active.month)return false;if(payNavigationDirty(active)||active.forms.reason!==active.baseline.reason||active.forms.correctionReason!==active.baseline.correctionReason){tell('작성 중인 급여를 먼저 저장해주세요. 현재 월과 작성 내용은 유지됩니다.');return false;}active.month=month;active.payroll=active.payDraft=active.payBase=active.payInitial=active.payBasis=active.basisReview=active.confirmed=null;active.forms.reason=active.baseline.reason='';active.forms.correctionReason=active.baseline.correctionReason='';active.payStale=false;active.payConflict=false;return true;}
-  function render(target,c){if(identity!==a.identity()){reset();identity=a.identity();}body=target;ctx=c;serial++;active=state(c);if(active.revision<=c.revision)setPerson(c.person,c.revision);const blockedMonthChange=c.kind==='payroll'&&c.requestedMonth&&c.requestedMonth!==active.month&&!movePayrollMonth(c.requestedMonth);if(c.showPayrollRoster)active.rosterOpen=true;draw();if(c.kind==='payroll'&&c.stored&&!blockedMonthChange)void reload(c.freshPayrollPerson);}
+  function render(target,c){if(identity!==a.identity()){reset();identity=a.identity();}body=target;ctx=c;serial++;active=state(c);if(active.revision<=c.revision)setPerson(c.person,c.revision);const blockedMonthChange=c.kind==='payroll'&&c.requestedMonth&&c.requestedMonth!==active.month&&!movePayrollMonth(c.requestedMonth);if(c.showPayrollRoster)active.rosterOpen=true;if(c.focusDelivery)active.focusDelivery=c.requestedMonth;draw();if(c.kind==='payroll'&&c.stored&&!blockedMonthChange)void reload(c.freshPayrollPerson);}
   function draw(){if(!body?.isConnected||!active)return;checkConfirmation();body.innerHTML='<div class="personnel-bar"><span data-extra-status role="status">'+esc(active.message)+'</span>'+(ctx.kind==='payroll'&&ctx.stored?'':button(active.pending?'저장된 자료 다시 불러오기':'최신 자료 조회','data-extra-reload'))+'</div>'+(active.pending?'<p>추가 저장 전에 저장된 자료를 다시 확인해주세요. 작성 중인 다른 항목은 유지됩니다.</p>':'');body.querySelector('[data-extra-reload]')?.addEventListener('click',reload);
    if(!ctx.stored){body.insertAdjacentHTML('beforeend','<p>기본 인사정보를 먼저 저장해주세요.</p>');return;}
    if(ctx.kind==='salary')salary();else if(ctx.kind==='hr')hr();else payroll();
@@ -313,7 +313,7 @@
   function payroll(){const p=active.payroll;body.insertAdjacentHTML('beforeend','<div class="personnel-bar">'+field('급여 월','month',active.month,'month')+button(active.pending?'저장된 급여 자료 다시 불러오기':'급여 자료 새로고침','data-extra-reload data-pay-month')+'</div><div data-pay-content></div>');const changeMonth=()=>{const month=body.querySelector('[data-extra=month]').value;if(!month||month===active.month)return;if(!movePayrollMonth(month)){body.querySelector('[data-extra=month]').value=active.month;return;}draw();void reload();};body.querySelector('[data-extra=month]').onchange=changeMonth;body.querySelector('[data-pay-month]').onclick=()=>{if(body.querySelector('[data-extra=month]').value===active.month)void reload();else changeMonth();};
    if(ctx.manager){mountPayrollRoster();ctx.staffEssentials?.exports(body,'ledger',active.month);}
    const el=body.querySelector('[data-pay-content]');if(!p){el.textContent=active.payStale?'급여 자료를 불러오지 못했습니다. 위에서 다시 불러올 수 있습니다.':'자료를 불러오는 중입니다.';return;}if(!ctx.manager){el.innerHTML=p.statement?statementHTML(p.statement)+button('내 명세서 인쇄·PDF','data-slip-print'):'<p>이 달에 공개된 확정 명세서가 없습니다.</p>';el.querySelector('[data-slip-print]')?.addEventListener('click',()=>print(p.statement));return;}
-   el.innerHTML=preparation(p.preparation)+'<div class="personnel-bar">'+button('준비 자료 CSV','data-prep-csv')+button('근태 정산 열기','data-attendance '+(!active.person.userId?'disabled title="직원 계정을 연결하면 정산을 확인할 수 있습니다"':''))+'</div>';el.querySelector('[data-attendance]').onclick=()=>{if(active.person.userId&&!working&&!active.pending){active.payStale=true;a.openAttendance(active.month,true);}};el.querySelector('[data-prep-csv]').onclick=()=>exportCSV(p);pendingTermPanel(el);
+   el.innerHTML=preparation(p.preparation)+'<div class="personnel-bar">'+button('준비 자료 CSV','data-prep-csv')+(ctx.attendanceManager===false?'':button('근태 정산 열기','data-attendance '+(!active.person.userId?'disabled title="직원 계정을 연결하면 정산을 확인할 수 있습니다"':'')))+'</div>';el.querySelector('[data-attendance]')?.addEventListener('click',()=>{if(active.person.userId&&!working&&!active.pending){active.payStale=true;a.openAttendance(active.month,true);}});el.querySelector('[data-prep-csv]').onclick=()=>exportCSV(p);pendingTermPanel(el);
    renderPayrollConflict(el,p);
    const last=p.versions.at(-1);if(!active.payDraft&&!last){el.insertAdjacentHTML('beforeend',button('급여 초안 작성','data-pay-start class="primary"'));el.querySelector('[data-pay-start]').disabled=!!active.payStale||pendingTerm();el.querySelector('[data-pay-start]').onclick=()=>{if(active.payStale||working||pendingTerm())return;const basis=p.preparation.basis;active.payDraft={employer:ctx.clinicName,month:active.month,payDate:'',earnings:basis.at?copy(basis.at.lines):basis.legacy!=null?[line('세전 월급 · 구성 확인 필요',basis.legacy,'')]:defaultEarnings.map(name=>line(name)),deductions:defaultDeductions.map(name=>line(name)),note:''};if((p.preparation.profile?.kind||'employee')==='employee')startDeductions(active.payDraft,p.deductionPreference);active.payBase=null;active.payInitial=copy(active.payDraft);active.payBasis=copy(basis);active.confirmed=null;active.payRevision=p.revision;draw();active.payInitial=copy(active.payDraft);};}
    if(active.payDraft){const d=active.payDraft;renderBasisReview(el);el.insertAdjacentHTML('beforeend','<section class="personnel-panel"><h3>월별 급여 초안</h3><p class="personnel-muted">고지서·세무사 자료와 비교해 금액과 산출 근거를 수정할 수 있습니다. 빈 항목은 저장·명세서에서 제외되며, 정산 환급액은 공제에 음수로 입력합니다.</p><div class="personnel-grid">'+field('병원명','employer',d.employer,'text','maxlength="160"')+field('지급일','payDate',d.payDate,'date')+'</div><h4>지급 항목</h4>'+linesHTML(d.earnings,'earn')+'<h4>공제 항목</h4><div data-deduction-panel></div><p data-pending-deductions role="status" hidden></p>'+linesHTML(d.deductions,'deduct')+'<p data-pay-total></p><label>안내·비고<textarea data-extra="note" maxlength="2000">'+esc(d.note)+'</textarea></label>'+button('급여 초안 저장','data-pay-save class="primary"')+'<div class="personnel-panel"><label><input type="checkbox" data-pay-confirm> 지급액·공제액·계산방법을 최종 확인했습니다.</label>'+(needsConfirmationReason(p.preparation)?field('미확정 근태·월중 변경 등 확인 사유','confirmReason',active.forms.reason,'text','maxlength="500"'):'')+'<p data-pay-issues hidden></p>'+button('저장하고 명세서 확정','data-pay-finalize')+'</div></section>');const section=el.querySelector('section');for(const k of ['employer','payDate','note'])section.querySelector('[data-extra="'+k+'"]').oninput=e=>{d[k]=e.target.value;if(k==='payDate'){resumeSavedEstimate(d,section,sum);sum();}else updatePayControls();};const sum=()=>{syncDeductions(d,section);paintPending(d,section);section.querySelector('[data-pay-total]').textContent='세전 '+money(d.earnings.reduce((n,x)=>n+Number(x.amount||0),0))+' − 공제 '+money(d.deductions.reduce((n,x)=>n+Number(x.amount||0),0))+(deductionSessions.has(d)||pendingNames(d).length?' = 예상 실지급 (입력된 공제 기준) ':' = 실지급 ')+money(d.earnings.reduce((n,x)=>n+Number(x.amount||0),0)-d.deductions.reduce((n,x)=>n+Number(x.amount||0),0));updatePayControls();};deductionPanel(d,section,sum);bindLines(d.earnings,'earn',(row,key)=>{if(key==='amount'||key==='name')resumeSavedEstimate(d,section,sum);sum();});bindLines(d.deductions,'deduct',(row,key)=>{if(row)resumeSavedEstimate(d,section,sum);const auto=deductionSessions.get(d);if(!auto&&row&&key!=='calculation'&&(row.calculation.startsWith('예상 · ')||(d.pendingDeductions||[]).includes(itemKey(row.name))&&!row.calculation&&key==='amount')){row.calculation=row.amount===''?'':'직접 입력액';section.querySelector('[data-extra=deductCalculation'+d.deductions.indexOf(row)+']').value=row.calculation;}if(auto&&row){auto.manual.add(row);if(key==='calculation')auto.generated.delete(row);if(key!=='calculation'&&(auto.generated.delete(row)||row.calculation.startsWith('예상 · ')||row.calculation==='직접 입력액'||(key==='amount'&&!row.calculation&&row.amount!==''))){row.calculation=row.amount===''?'':'직접 입력액';const input=section.querySelector('[data-extra=deductCalculation'+d.deductions.indexOf(row)+']');if(input)input.value=row.calculation;}}sum();});sum();section.querySelector('[data-extra=confirmReason]')?.addEventListener('input',e=>{active.forms.reason=e.target.value;updatePayControls();});section.querySelector('[data-pay-confirm]').onchange=e=>{active.confirmed=e.target.checked?confirmationStamp(active):null;updatePayControls();};updatePayControls();section.querySelector('[data-pay-save]').onclick=()=>{if(!paySaveNeeded(active)||active.payStale||active.payConflict||active.basisReview||working||pendingTerm())return;void mutate({action:'payroll.save',month:active.month,payrollRevision:active.payRevision??p.revision,sourceToken:p.preparation.token,draft:{...d,estimateActive:estimateMode(d),pendingDeductions:pendingNames(d),earnings:cleanLines(d.earnings),deductions:cleanLines(d.deductions)}},()=>{active.payDraft=null;active.payBase=null;});};section.querySelector('[data-pay-finalize]').onclick=()=>{updatePayControls();if(section.querySelector('[data-pay-finalize]').disabled)return;void mutate({action:'payroll.finalize',sourceToken:p.preparation.token,draft:{...d,estimateActive:estimateMode(d),pendingDeductions:pendingNames(d),earnings:cleanLines(d.earnings),deductions:cleanLines(d.deductions)},month:active.month,payrollRevision:active.payRevision??p.revision,confirmed:section.querySelector('[data-pay-confirm]').checked,reason:needsConfirmationReason(p.preparation)?active.forms.reason:''},()=>{active.payDraft=null;active.payBase=null;active.forms.reason=active.baseline.reason='';});};}
@@ -321,9 +321,9 @@
   }
   function payrollRosterLabel(person){
    const stage={'none':'미작성',draft:'초안',finalized:'확정'}[person.stage];
-   if(person.stage!=='finalized')return stage;
+   if(person.stage!=='finalized')return [stage,person.attendanceRecheck?'근태 재확인 필요':''].filter(Boolean).join(' · ');
    const payment={unpaid:'지급 전',paid:'지급 완료',balance:'정산 차액 있음',review:'지급 확인 필요'}[person.payment];
-   return [stage,payment,person.delivered?'교부 완료':'교부 전'].filter(Boolean).join(' · ');
+   return [stage,person.attendanceRecheck?'근태 재확인 필요':'',payment,person.delivered?'교부 완료':'교부 전'].filter(Boolean).join(' · ');
   }
   function mountPayrollRoster(){
    const panel=document.createElement('details');
@@ -379,6 +379,28 @@
    };
    if(panel.open)queueMicrotask(()=>void read());
   }
+  const deliveryLabels={paper:'종이',electronic:'전자문서',portal:'직원 본인 공개'};
+  function deliveryMethod(name,selected,allowPortal){
+   return '<label>실제 교부 방법<select data-extra="'+name+'"><option value="">방법 선택</option>'+Object.entries(deliveryLabels).filter(([k])=>k!=='portal'||allowPortal).map(([k,label])=>'<option value="'+k+'" '+(selected===k?'selected':'')+'>'+label+'</option>').join('')+'</select></label>';
+  }
+  function mountAttendanceReview(el,p,editing,sendAction,busyDraft){
+   const review=p.attendanceReview;
+   if(!review?.required&&!review?.acknowledged)return;
+   const fields={minutes:'실제 근로(분)',overtime:'연장(분)',night:'야간(분)',holiday:'휴일(분)',days:'근태 기록 건수',unreviewed:'정산 미확정 건수',closed:'근태 마감',linked:'근태 연결'};
+   const label=(key,value)=>value==null?'기록 없음':key==='closed'?(value?'마감':'미마감'):key==='linked'?(value?'연결됨':'미연결'):String(value);
+   const rows=Object.entries(fields).filter(([key])=>review.confirmed[key]!==review.current[key]).map(([key,title])=>'<tr><th scope="row">'+title+'</th><td>'+esc(label(key,review.confirmed[key]))+'</td><td>'+esc(label(key,review.current[key]))+'</td></tr>');
+   const panel=document.createElement('details');panel.className='personnel-panel';panel.dataset.payAttendanceReview='';panel.open=review.required;
+   panel.innerHTML='<summary>'+(review.required?'근태 재확인 필요':'변경된 근태 확인 완료')+'</summary>'+
+    (rows.length?'<div class="personnel-table"><table><thead><tr><th>항목</th><th>확정 당시</th><th>현재</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div>':'<p>근태 합계는 같고 출퇴근·휴가 또는 정산 기록이 변경됐습니다.</p>')+
+    (review.acknowledged?'<p>'+esc(review.reason)+'</p>':busyDraft?'<p>정정 초안에서 이 달 급여를 다시 확인할 수 있습니다.</p>':
+    '<p>급여 금액이나 산출 근거에 영향이 있으면 정정 초안을 만드세요. 기존 명세서로 처리할 경우 사유를 남길 수 있습니다.</p>'+field('기존 명세서 유지 사유','attendanceReviewReason',editing.attendanceReviewReason,'text','maxlength="500"')+button('비교 확인·명세서 유지','data-pay-attendance-ack'));
+   el.querySelector('[data-slip-print]').closest('section').prepend(panel);
+   const reason=panel.querySelector('[data-extra=attendanceReviewReason]'),save=panel.querySelector('[data-pay-attendance-ack]');
+   if(!save)return;
+   const sync=()=>{editing.attendanceReviewReason=reason.value;save.disabled=active.payStale||!reason.value.trim();};
+   reason.oninput=sync;sync();
+   save.onclick=()=>{if(!save.disabled)sendAction('attendance_review',{sourceToken:p.preparation.token,reason:reason.value.trim()},()=>{editing.attendanceReviewReason='';});};
+  }
   function renderStatementPanel(el,p,last){
    const events=p.events.filter(event=>event.version===last.version);
    const settlement=p.settlement||{state:'unpaid'};
@@ -387,19 +409,28 @@
    const forms=active.eventForms??={};
    const editing=forms[scope]??={paid:'',delivered:'',redelivered:'',redeliveryReason:'',adjusted:'',reconciled:'',adjustedReason:'',reconciledReason:'',reconciledAmount:''};
    const busyDraft=!!active.payDraft;
-   const done=(label,event)=>'<span class="personnel-muted">'+label+' · '+esc(event.date)+'</span>';
-   const record=(event,key,dateLabel,actionLabel,doneLabel)=>event?done(doneLabel,event):busyDraft?'':field(dateLabel,key+'Date',editing[key],'date','max="'+today()+'"')+button(actionLabel,'data-pay-'+key);
-   const again=delivered&&!busyDraft?'<details data-redeliver-panel><summary>명세서 재교부 기록</summary>'+field('실제 재교부일','redeliveredDate',editing.redelivered,'date','max="'+today()+'"')+field('재교부 사유','redeliveryReason',editing.redeliveryReason,'text','maxlength="500"')+button('재교부 기록 저장','data-pay-redeliver')+'</details>':'';
+   const done=(label,event)=>'<span class="personnel-muted">'+label+' · '+esc(event.date)+(event.type==='payroll.delivered'?' · '+(deliveryLabels[event.method]||'방법 미기록'):'')+'</span>';
+   const canUsePortal=p.publishedVersion===last.version&&active.person.userId&&last.employeeUserId===active.person.userId&&ctx.accountActive!==false;
+   const record=(event,key,dateLabel,actionLabel,doneLabel)=>event?done(doneLabel,event):busyDraft?'':field(dateLabel,key+'Date',editing[key],'date','max="'+today()+'"')+(key==='delivered'?deliveryMethod('deliveredMethod',editing.deliveredMethod,canUsePortal):'')+button(actionLabel,'data-pay-'+key);
+   const again=delivered&&!busyDraft?'<details data-redeliver-panel '+(active.focusDelivery===active.month?'open':'')+'><summary>명세서 재교부 기록</summary>'+field('실제 재교부일','redeliveredDate',editing.redelivered,'date','max="'+today()+'"')+deliveryMethod('redeliveredMethod',editing.redeliveredMethod,canUsePortal)+field('재교부 사유','redeliveryReason',editing.redeliveryReason,'text','maxlength="500"')+button('재교부 기록 저장','data-pay-redeliver')+'</details>':'';
    const settlementInfo=paymentStatus(settlement,record,editing,busyDraft);
+   const focusDelivery=active.focusDelivery===active.month;
    const dateForm=(active.dateCorrections??={})[active.month];
    const showHistory=!!dateForm||!!active.paymentHistoryOpen?.[active.month];
    const published=p.publishedVersion;
    const publication='<p>직원 공개 상태 · '+(published?published+'차 명세서 공개 중':'공개된 명세서 없음')+'</p>';
    const showLatest=!busyDraft&&active.person.userId&&published!==last.version;
    el.insertAdjacentHTML('beforeend','<section class="personnel-panel"><h3>확정 명세서 · '+last.version+'차</h3>'+statementHTML(last)+publication+'<div class="personnel-bar">'+button('명세서 인쇄·PDF','data-slip-print')+(showLatest?button('이 직원 본인에게 공개','data-pay-publish'):'')+(published?button('본인 공개 중지','data-pay-unpublish'):'')+'</div>'+(!busyDraft?field('정정 사유','correctionReason',active.forms.correctionReason,'text','maxlength="500"')+button('정정 초안 만들기','data-pay-correct'):'')+'<div class="personnel-bar">'+settlementInfo+record(delivered,'delivered','실제 교부일','명세서 교부 기록','명세서 교부 완료')+'</div>'+again+'<p>지급 완료는 이체 내역을 기록합니다. 본인 공개와 교부 기록은 별도로 처리합니다.</p>'+(p.events.length?'<details data-payment-history '+(showHistory?'open':'')+'><summary>지급·교부 이력</summary>'+p.events.map(event=>paymentEventHTML(event,p.versions)).join('')+'<div data-pay-date-form></div></details>':'')+'</section>'+(p.versions.length>1?'<details class="personnel-panel"><summary>이전 확정 명세서</summary>'+p.versions.slice(0,-1).map(x=>'<div><strong>'+x.version+'차 · '+esc(x.confirmedAt.slice(0,10))+'</strong>'+statementHTML(x)+button('이 버전 인쇄','data-old-slip="'+x.version+'"')+'</div>').join('')+'</details>':''));
+   if(focusDelivery){
+    active.focusDelivery=null;
+    const target=el.querySelector('[data-extra="deliveredDate"],[data-extra="redeliveredDate"],[data-slip-print]');
+    const delivery=el.querySelector('[data-extra="deliveredDate"]')||el.querySelector('[data-extra="redeliveredDate"]')||target;
+    delivery?.focus();
+   }
    el.querySelector('[data-slip-print]').onclick=()=>print(last);
    for(const b of el.querySelectorAll('[data-old-slip]'))b.onclick=()=>print(p.versions.find(x=>x.version===Number(b.dataset.oldSlip)));
    const sendAction=(action,values,ack)=>void mutate({action:'payroll.'+action,month:active.month,payrollRevision:p.revision,...values},ack);
+   mountAttendanceReview(el,p,editing,sendAction,busyDraft);
    bindPaymentDateCorrection(el,p,sendAction);
    el.querySelector('[data-pay-publish]')?.addEventListener('click',()=>sendAction('publish',{publish:true}));
    el.querySelector('[data-pay-unpublish]')?.addEventListener('click',()=>sendAction('publish',{publish:false}));
@@ -413,23 +444,24 @@
     const date=el.querySelector('[data-extra="'+key+'Date"]'),control=el.querySelector('[data-pay-'+(key==='redelivered'?'redeliver':key)+']');
     if(!date||!control)continue;
     const reason=el.querySelector('[data-extra="'+({redelivered:'redeliveryReason',adjusted:'adjustedReason',reconciled:'reconciledReason'}[key]||'')+'"]');
+    const method=el.querySelector('[data-extra="'+key+'Method"]');
     const reviewedAmount=key==='reconciled'?el.querySelector('[data-extra=reconciledAmount]'):null;
     const sync=()=>{
-     editing[key]=date.value;
+     editing[key]=date.value;if(method)editing[key+'Method']=method.value;
      if(reason)editing[reason.dataset.extra]=reason.value;
      if(reviewedAmount)editing.reconciledAmount=reviewedAmount.value;
      const amount=Number(reviewedAmount?.value);
-     control.disabled=active.payStale||!date.value||date.value>today()||!!reason&&!reason.value.trim()||!!reviewedAmount&&(reviewedAmount.value===''||!Number.isSafeInteger(amount)||amount<0||amount>10000000000);
+     control.disabled=active.payStale||!date.value||date.value>today()||!!method&&!method.value||!!reason&&!reason.value.trim()||!!reviewedAmount&&(reviewedAmount.value===''||!Number.isSafeInteger(amount)||amount<0||amount>10000000000);
     };
-    date.oninput=sync;if(reason)reason.oninput=sync;if(reviewedAmount)reviewedAmount.oninput=sync;sync();
+    date.oninput=sync;if(method)method.onchange=sync;if(reason)reason.oninput=sync;if(reviewedAmount)reviewedAmount.oninput=sync;sync();
     control.onclick=()=>{
      if(control.disabled)return;
-     const values={date:date.value};
+     const values={date:date.value};if(method)values.method=method.value;
      if(reason)values.reason=reason.value.trim();
      if(key==='adjusted')values.amount=settlement.remaining;
      if(reviewedAmount)values.amount=Number(reviewedAmount.value);
      sendAction(key,values,()=>{
-      editing[key]='';if(reason)editing[reason.dataset.extra]='';if(reviewedAmount)editing.reconciledAmount='';
+      editing[key]='';if(method)editing[key+'Method']='';if(reason)editing[reason.dataset.extra]='';if(reviewedAmount)editing.reconciledAmount='';
      });
     };
    }
@@ -489,9 +521,10 @@
    return {'payroll.paid':'지급 완료','payroll.delivered':'명세서 교부','payroll.redelivered':'명세서 재교부','payroll.adjusted':event.amount<0?'환급':'추가 지급','payroll.reconciled':'누적 지급액 확인'}[event.type]||'처리 기록';
   }
   function paymentEventHTML(event,versions){
+   if(event.type==='payroll.attendance_review')return '<p>'+esc(event.at?.slice(0,10))+' · 근태 재확인 · '+event.version+'차 · '+esc(event.note)+'</p>';
    if(event.type==='payroll.date_corrected')return '<p>날짜 정정 · '+esc(event.previousDate)+' → '+esc(event.date)+' · '+event.version+'차 · '+esc(event.note)+'</p>';
    const amount=event.amount??(event.type==='payroll.paid'?versions.find(v=>v.version===event.version)?.net:undefined);
-   const text=esc(event.date)+' · '+paymentEventLabel(event)+(amount===undefined?'':' '+money(Math.abs(amount)))+' · '+event.version+'차'+(event.note?' · '+esc(event.note):'')+(event.originalDate?' · 최초 기록 '+esc(event.originalDate):'');
+   const text=esc(event.date)+' · '+paymentEventLabel(event)+(event.method?' · '+esc(deliveryLabels[event.method]||'방법 미기록'):'')+(amount===undefined?'':' '+money(Math.abs(amount)))+' · '+event.version+'차'+(event.note?' · '+esc(event.note):'')+(event.originalDate?' · 최초 기록 '+esc(event.originalDate):'');
    const edit=Number.isSafeInteger(event.eventIndex)?button('날짜 정정','data-pay-date-edit="'+event.eventIndex+'" aria-label="'+esc(paymentEventLabel(event)+' '+event.date+' 날짜 정정')+'"'):'';
    return '<div class="personnel-bar"><p>'+text+'</p>'+edit+'</div>';
   }
@@ -506,7 +539,7 @@
    return String(value||'').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').trim().slice(0,64).replace(/[. ]+$/,'')||'직원';
   }
   function reset(){serial++;states.clear();active=null;body=null;ctx=null;working=false;}
-  return {render,dirty,busy:()=>working,reset};
+  return {render,dirty,busy:()=>working,reset,print};
  }
  g.ClinicPersonnelPayroll={create};
 })(window);

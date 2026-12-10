@@ -12,8 +12,10 @@
   if(feature&&(e?.accessBlocked||e?.plan?.features?.[feature.key]===false))return {allowed:action==='read'&&!!id,code:'plan',label:action==='read'&&id?'기존 기록 조회 가능':'구독 기능 확인 필요',detail:'요금제·구독에서 현재 계약을 확인해주세요.'};
   return {allowed:true,code:'allowed',label:action==='read'?'조회 가능':'작성 가능'};
  }
- const permissionGroup=key=>key.startsWith('clinical.')?'진료':({patients:'환자·문진',records:'환자·문진',materials:'보호자 관리',followup:'보호자 관리',messages:'보호자 관리',training:'병원 운영',operations:'병원 운영',purchases:'병원 운영',stats:'병원 운영',settings:'설정·계정',billing:'설정·계정',team:'설정·계정'})[key.split('.')[0]]||'설정·계정';
+ const permissionGroup=key=>key.startsWith('clinical.')?'진료':({patients:'환자·문진',records:'환자·문진',materials:'보호자 관리',followup:'보호자 관리',messages:'보호자 관리',training:'병원 운영',operations:'병원 운영',purchases:'병원 운영',stats:'병원 운영',settings:'설정·계정',billing:'설정·계정',team:'설정·계정',attendance:'병원 운영',personnel:'병원 운영'})[key.split('.')[0]]||'설정·계정';
  const permissionHelp={
+ 'attendance.manage':'직원 근무표, 근태 승인, 휴가·연차와 월 마감을 관리합니다.',
+ 'personnel.manage':'직원 인사카드·문서와 급여·임금대장을 조회하고 관리합니다.',
  'clinical.calculate':'환자 선택 없이 계산할 수 있습니다. 환자 정보와 보호자 자료 조회는 별도 권한입니다.',
  'records.read':'환자 건강 타임라인과 사전문진을 조회합니다. 진료 기록지는 아래 진료 권한에서 선택합니다.',
  'records.edit':'건강기록 작성, 문진 확인·연결에 사용합니다. 환자 연결에는 환자·보호자 수정 권한도 필요합니다.',
@@ -26,7 +28,7 @@
  'clinical.approve':'진료 계획·프로토콜과 약물 안전성 요약을 검토·확정합니다.',
  'clinical.settings':'병원 약품 함량·분말 조제 기준·진료 계산 서식을 관리합니다.'
  };
- function groups(catalog){const m=new Map();for(const [k,label] of catalog.filter(x=>!['clinical.scope','permissions.v2','permissions.v3'].includes(x[0]))){const group=permissionGroup(k);if(!m.has(group))m.set(group,[]);m.get(group).push([k,label]);}return m;}
+ function groups(catalog){const m=new Map();for(const [k,label] of catalog.filter(x=>!CLINIC_PERMISSION_INTERNAL.includes(x[0]))){const group=permissionGroup(k);if(!m.has(group))m.set(group,[]);m.get(group).push([k,label]);}return m;}
  function decoratePermissions(root=document){
   for(const card of root.querySelectorAll('[data-member-id]')){
    const grid=card.querySelector('.member-permission-grid');if(!grid||grid.dataset.grouped)continue;grid.dataset.grouped='true';
@@ -39,7 +41,7 @@
  function guide(){
   const box=document.querySelector('.permission-guide-groups');if(!box||typeof CLINIC_PERMISSIONS==='undefined')return;
   box.innerHTML=[...groups(CLINIC_PERMISSIONS)].map(([name,items])=>'<section class="permission-guide-group"><h4>'+esc(name)+'</h4><ul>'+items.map(x=>'<li>'+esc(x[1])+(permissionHelp[x[0]]?'<small class="cs-permission-help">'+esc(permissionHelp[x[0]])+'</small>':'')+'</li>').join('')+'</ul></section>').join('');
-  document.querySelectorAll('.permission-guide-count').forEach(x=>x.textContent=CLINIC_PERMISSIONS.filter(x=>!['clinical.scope','permissions.v2','permissions.v3'].includes(x[0])).length+'개');
+  document.querySelectorAll('.permission-guide-count').forEach(x=>x.textContent=CLINIC_PERMISSIONS.filter(x=>!CLINIC_PERMISSION_INTERNAL.includes(x[0])).length+'개');
  }
  function capabilitySummary(){
   const box=document.getElementById('billingContractComparison');if(!box||typeof saasMe==='undefined'||!saasMe)return;
