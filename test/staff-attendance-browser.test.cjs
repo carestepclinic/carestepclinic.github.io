@@ -544,7 +544,7 @@ test('allowance staff sees only own balances and has no grant controls',async t=
 test('allowance empty selection cannot submit and restored original values are not dirty',async t=>{const f=await fixture(t),p=f.p;await f.post({action:'allowance.save',revision:0,accounts:[allowanceAccount()]});await allowanceOpen(p);await p.locator('[data-allowance-new]').click();await p.locator('[data-allowance-none]').click();await p.locator('[name=grantReason]').fill('선택 없음');assert.equal(await p.locator('dialog [type=submit]').isDisabled(),true);const before=await f.api('GET',null,'settings=allowance&year=2026');await p.locator('dialog form').dispatchEvent('submit');assert.equal((await f.api('GET',null,'settings=allowance&year=2026')).revision,before.revision);});
 for(const width of [390,1440])test('operations profile and settlement UI preserve records, use responsive layout and retain failed input '+width,async t=>{const f=await fixture(t,width),p=f.p;await f.post(schedule());await f.post(record());await refreshDay(p,'2026-12-07');const before=JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all());await p.locator('[data-operations]').click();await p.locator('dialog summary').filter({hasText:'직원 재직·근무 기준'}).click();await p.locator('[data-ops-profile="staff"]').click();await p.locator('[name=joined]').fill('2026-01-01');await p.locator('[name=weeklyHours]').fill('40');await p.locator('[name=opsReason]').fill('근로 계약 확인');await p.evaluate(()=>failPost=true);await p.locator('dialog [type=submit]').click();await p.locator('[data-error]').filter({hasText:'시험 연결 실패'}).waitFor();assert.equal(await p.locator('[name=weeklyHours]').inputValue(),'40');assert.equal(await p.locator('[name=joined]').inputValue(),'2026-01-01');await p.locator('dialog [type=submit]').click();await p.locator('[data-ops-export]').waitFor();await p.locator('dialog [data-close]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));await p.locator('[data-operations]').click();await p.locator('[data-ops-record]').click();await p.locator('[name=dayType]').selectOption('work');await p.locator('[name=overtime]').fill('0');await p.locator('[name=holiday]').fill('0');await p.locator('[name=opsReason]').fill('정산 기준 확인');assert.equal(await p.locator('[name=night]').inputValue(),'0');const box=await p.locator('dialog').boundingBox();assert.ok(box.width<=width);if(process.env.ATTENDANCE_SCREENSHOT_DIR){fs.mkdirSync(process.env.ATTENDANCE_SCREENSHOT_DIR,{recursive:true});await p.screenshot({path:path.join(process.env.ATTENDANCE_SCREENSHOT_DIR,'operations-'+width+'.png')});}await p.locator('dialog [type=submit]').click();await p.locator('[data-ops-export]').waitFor();await p.locator('dialog [data-close]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));assert.equal(JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all()),before);await p.locator('[data-operations]').click();await p.locator('[data-ops-export]').waitFor();assert.match(await p.locator('[data-ops-summary]').innerText(),/근무일/);});
 test('operations leave selection displays allowance, pending and selection balance without another confirmation',async t=>{const f=await fixture(t),p=f.p;await f.post(schedule('2026-12-10'));await f.post({action:'allowance.save',revision:0,accounts:[{userId:'staff',year:'2026',from:'2026-01-01',to:'2026-12-31',base:2,carry:0,adjustment:0,reason:'확정'}]});await refreshDay(p,'2026-12-10');await p.locator('[data-leave-new]').click();await p.locator('[name=employee]').selectOption('staff');await p.locator('[data-leave-day]:checked').waitFor();assert.match(await p.locator('[data-leave-balance]').innerText(),/현재 잔여 2일.*선택분 승인 후 1일/);await p.locator('[data-leave-none]').click();assert.match(await p.locator('[data-leave-balance]').innerText(),/날짜를 선택/);assert.equal(await p.locator('dialog [type=submit]').isDisabled(),true);await p.locator('[data-leave-all]').click();await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));assert.equal(f.sqlite.prepare('SELECT status FROM care_staff_leave').get().status,'approved');});
-test('operations inbox opens the matching correction in one step',async t=>{const f=await fixture(t),p=f.p;await f.post(schedule());await f.post(record());f.actor=f.staff;await f.post({...record(),action:'request.submit',revision:1,reason:'퇴근 정정'});f.actor=f.owner;await refreshDay(p,'2026-12-07');await p.locator('.att-work-inbox summary').click();const row=p.locator('.att-issue-list>div').filter({hasText:'정정 요청 검토'});await row.getByRole('button',{name:'열기'}).click();assert.match(await p.locator('dialog').innerText(),/퇴근 정정/);assert.equal(f.sqlite.prepare('SELECT status FROM care_staff_attendance_requests').get().status,'pending');});
+test('operations inbox opens the matching correction in one step',async t=>{const f=await fixture(t),p=f.p;await f.post(schedule());await f.post(record());f.actor=f.staff;await f.post({...record(),action:'request.submit',revision:1,reason:'퇴근 정정'});f.actor=f.owner;await refreshDay(p,'2026-12-07');await p.locator('.att-work-inbox summary').click();const row=p.locator('.att-issue-list>div').filter({hasText:'출퇴근 정정 요청'});await row.getByRole('button',{name:'정정 요청 검토',exact:true}).click();assert.match(await p.locator('dialog').innerText(),/퇴근 정정/);assert.equal(f.sqlite.prepare('SELECT status FROM care_staff_attendance_requests').get().status,'pending');});
 test('operations monthly close export freezes values, reopen keeps snapshot and reasons',async t=>{const f=await fixture(t),p=f.p;await f.post({...schedule('2026-11-30')});await f.post({...record('2026-11-30')});await p.locator('[data-month]').fill('2026-11');await p.locator('[data-month]').dispatchEvent('change');await refreshDay(p,'2026-11-30');await p.locator('[data-operations]').click();await p.locator('[data-ops-close]').click();await p.locator('[name=ackIssues]').check();await p.locator('[name=opsReason]').fill('월 내역 확인');await p.locator('dialog [type=submit]').click();await p.locator('[data-ops-export]').waitFor();await p.locator('dialog [data-close]').click();await p.waitForFunction(()=>!document.querySelector('dialog')&&!document.querySelector('[data-refresh]').disabled);assert.equal(await p.locator('[data-edit="staff"]').isDisabled(),true);await p.locator('[data-operations]').click();await p.locator('[data-ops-export]').waitFor();assert.match(await p.locator('[data-ops-summary]').innerText(),/마감 완료/);const dl=p.waitForEvent('download');await p.locator('[data-ops-export]').click();const download=await dl,csv=fs.readFileSync(await download.path(),'utf8');assert.match(csv,/미확정/);assert.match(csv,/540/);await p.locator('[data-ops-close]').click();await p.locator('[name=opsReason]').fill('원본 정정');await p.locator('dialog [type=submit]').click();await p.locator('[data-ops-export]').waitFor();await p.locator('dialog [data-close]').click();await p.waitForFunction(()=>!document.querySelector('dialog')&&!document.querySelector('[data-refresh]').disabled);assert.equal(await p.locator('[data-edit="staff"]').isEnabled(),true);});
 test('month close lists next-day work before punch-in and becomes available after scheduled end',async t=>{
  const f=await fixture(t,390),p=f.p,date='2026-11-30';
@@ -654,7 +654,7 @@ for(const width of [390,1440]){
   await p.locator('.att-issue-list>div').filter({hasText:'근무시간 확인'}).getByRole('button',{name:'확인',exact:true}).click();await p.locator('dialog h3').filter({hasText:'근무시간 확인'}).waitFor();assert.equal((await f.api()).items[0].calculation.confirmed,false);assert.ok(await p.locator('dialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1));await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog')&&!document.querySelector('[data-refresh]').disabled);const after=(await f.api()).items[0];for(const k of ['in_at','out_at','break_minutes','note'])assert.equal(after[k],before[k]);assert.equal(after.calculation.confirmed,true);assert.equal(await p.locator('.att-issue-list>div').filter({hasText:'근무시간 확인'}).count(),0);
  });
  test('inbox difference confirm preserves mandatory reason and failed draft '+width,async t=>{
-  const f=await fixture(t,width),p=f.p;await f.post(schedule());await f.post({...record(),inAt:'2026-12-07T01:00:00.000Z'});await refreshDay(p);await p.locator('.att-work-inbox summary').click();await p.locator('.att-issue-list>div').filter({hasText:'예정 출퇴근과 차이'}).getByRole('button',{name:'확인',exact:true}).click();await p.locator('[name=differenceReason]').waitFor();assert.equal(await p.locator('dialog [type=submit]').isEnabled(),false);await p.locator('[name=differenceReason]').fill('확인 사유');await p.evaluate(()=>failPost=true);await p.locator('dialog [type=submit]').click();await p.locator('[data-error]').filter({hasText:'시험 연결 실패'}).waitFor();assert.equal(await p.locator('[name=differenceReason]').inputValue(),'확인 사유');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog')&&!document.querySelector('[data-refresh]').disabled);assert.equal((await f.api()).differenceReviews[0].reason,'확인 사유');assert.equal((await f.api()).items[0].in_at,'2026-12-07T01:00:00.000Z');
+  const f=await fixture(t,width),p=f.p;await f.post(schedule());await f.post({...record(),inAt:'2026-12-07T01:00:00.000Z'});await refreshDay(p);await p.locator('.att-work-inbox summary').click();await p.locator('.att-issue-list>div').filter({hasText:'예정 출퇴근과 차이'}).getByRole('button',{name:'차이 사유 확인',exact:true}).click();await p.locator('[name=differenceReason]').waitFor();assert.equal(await p.locator('dialog [type=submit]').isEnabled(),false);await p.locator('[name=differenceReason]').fill('확인 사유');await p.evaluate(()=>failPost=true);await p.locator('dialog [type=submit]').click();await p.locator('[data-error]').filter({hasText:'시험 연결 실패'}).waitFor();assert.equal(await p.locator('[name=differenceReason]').inputValue(),'확인 사유');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog')&&!document.querySelector('[data-refresh]').disabled);assert.equal((await f.api()).differenceReviews[0].reason,'확인 사유');assert.equal((await f.api()).items[0].in_at,'2026-12-07T01:00:00.000Z');
  });
  test('inbox navigation leaf font and spacing match '+width,async t=>{
   const f=await fixture(t,width),p=f.p,html=fs.readFileSync(path.join(root,'index.html'),'utf8'),nav=html.match(/<nav class="nav-list clinic-navigation"[\s\S]*?<\/nav>/)[0];await p.setContent('<html class="clinic-calm"><link rel="stylesheet" href="'+url+'/clinic-navigation.css"><link rel="stylesheet" href="'+url+'/clinic-calm.css"><div id="appView"><div class="sidebar">'+nav+'</div></div></html>');await p.locator('[data-nav-group=operations] summary').click();const result=await p.locator('[data-nav-group=operations] .nav-item').evaluateAll(items=>items.map(e=>{const c=getComputedStyle(e.querySelector('b')||e);return [c.fontFamily,c.fontSize,c.fontWeight,c.lineHeight,getComputedStyle(e).padding].join('|');}));assert.equal(new Set(result).size,1);assert.equal(await p.locator('[data-nav-group=operations] [data-tab=personnel]').getAttribute('class'),'nav-item nav-sub');
@@ -1141,6 +1141,8 @@ for(const width of [390,1440])test('prior-month inbox groups open work and navig
   if(!await panel.evaluate(el=>el.open))await panel.locator('summary').click();
  };
  await current();
+ await p.locator('[data-user]').selectOption('staff');
+ await p.locator('[data-roster-filter]').selectOption('work');
  await panel.locator('summary').filter({hasText:'이전 달 미처리 근태 업무 · 3건'}).waitFor();
  assert.deepEqual(await panel.getByRole('heading').allTextContents(),['2026-11 · 2건','2026-10 · 1건']);
  const openTask=label=>panel.getByRole('button',{name:new RegExp(label+' 열기')}).click();
@@ -1150,12 +1152,18 @@ for(const width of [390,1440])test('prior-month inbox groups open work and navig
  assert.match(await dialog.innerText(),new RegExp(requestDate));
  assert.equal(await month.inputValue(),'2026-10');
  await dialog.locator('[data-close]').click();
- await current();
+ const back=p.getByRole('button',{name:'미처리 근태 업무로 돌아가기'});
+ await back.click();
+ await panel.locator('summary').waitFor();
+ assert.equal(await month.inputValue(),dec);
+ assert.equal(await p.locator('[data-user]').inputValue(),'staff');
+ assert.equal(await p.locator('[data-roster-filter]').inputValue(),'work');
+ assert.equal(await panel.evaluate(el=>el.open),true);
  await openTask('휴가 승인 대기');
  await dialog.getByRole('heading',{name:'휴가 상세·처리',exact:true}).waitFor();
  await dialog.locator('[name=leaveAction] option[value="leave.approve"]').waitFor({state:'attached'});
  await dialog.locator('[data-close]').click();
- await current();
+ await back.click();
  await openTask('퇴근 기록 확인');
  await p.locator('[data-day-details] h4').filter({hasText:openDate}).waitFor();
  assert.equal(await month.inputValue(),nov);
@@ -1238,4 +1246,25 @@ test('stale segmented attendance keeps the draft and can continue after comparin
  await d.locator('[type=submit]').click();
  await d.waitFor({state:'hidden'});
  assert.equal((await f.api()).items[0].note,'가상 근무 구간 메모');
+});
+
+for(const width of [390,1440])test('inbox provides one action for an active correction or leave request '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07',leaveDate='2026-12-10';
+ const submit=b=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({requestKey:crypto.randomUUID(),...b})}),f.env,f.staff);
+ assert.equal((await submit({...record(date),action:'request.submit'})).ok,true);
+ await f.post(schedule(leaveDate));
+ assert.equal((await submit({action:'leave.submit',type:'annual',part:'full',days:[{date:leaveDate,scheduleRevision:1}],reason:'가상 휴가'})).ok,true);
+ await p.locator('[data-refresh]').click();
+ const inbox=p.locator('.att-work-inbox').first();
+ await inbox.locator('summary').click();
+ const writes=await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length);
+ for(const [label,action,title] of [['출퇴근 정정 요청','정정 요청 검토','정정 요청 검토'],['휴가 승인 대기','휴가 승인 검토','휴가 상세·처리']]){
+  const row=inbox.locator('.att-issue-list > div').filter({hasText:label});
+  assert.equal(await row.getByRole('button').count(),1);
+  await row.getByRole('button',{name:action,exact:true}).click();
+  const dialog=p.locator('dialog');
+  await dialog.getByRole('heading',{name:title,exact:true}).waitFor();
+  await dialog.locator('[data-close]').click();
+ }
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),writes);
 });

@@ -1266,3 +1266,33 @@ for(const width of [390,1440])test('monthly payroll query errors stay in that ta
  assert.deepEqual(await readTerms(),original);
  assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
 });
+
+for(const width of [390,1440])test('personnel back immediately restores the filtered roster and retries a failed refresh '+width,async t=>{
+ const {p}=await fixture(t,width);
+ const entry=p.locator('[data-person="account:staff"]'),query=p.locator('[data-query]'),filter=p.locator('[data-filter]');
+ const staffName=await entry.locator('xpath=ancestor::tr/th').innerText();
+ await query.fill(staffName);await filter.selectOption('all');await card(p);
+ let finishRefresh,refreshStarted;
+ const paused=new Promise(resolve=>{finishRefresh=resolve;});
+ const started=new Promise(resolve=>{refreshStarted=resolve;});
+ let requests=0;
+ await p.route(/\/personnel$/,async route=>{
+  if(++requests===1){refreshStarted();await paused;await route.fulfill({status:503,json:{ok:false,error:'명단 조회 실패'}});}
+  else await route.continue();
+ });
+ await p.locator('[data-back]').click();await started;
+ try{
+  await p.getByRole('heading',{name:'직원 명단',exact:true}).waitFor();
+  assert.equal(await query.inputValue(),staffName);
+  assert.equal(await filter.inputValue(),'all');
+  assert.equal(await entry.count(),1);
+ }finally{finishRefresh();}
+ const retry=p.getByRole('button',{name:'다시 불러오기',exact:true});
+ await retry.waitFor();
+ assert.match(await p.locator('[data-personnel-status]').innerText(),/마지막으로 불러온 명단/);
+ await retry.click();
+ await p.getByRole('button',{name:'새로고침',exact:true}).waitFor();
+ assert.equal(await query.inputValue(),staffName);
+ assert.equal(await filter.inputValue(),'all');
+ assert.equal(requests,2);
+});
