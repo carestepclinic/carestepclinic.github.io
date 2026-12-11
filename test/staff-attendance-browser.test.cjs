@@ -166,6 +166,29 @@ test('approved leave can change pay and cancel for the selected date inside its 
  const final=await f.api();assert.equal(final.leaves[0].status,'cancelled');assert.equal(final.leaves[1].status,'approved');
 });
 
+test('long leave evidence displays credited periods without writing annual allowances',async t=>{
+ const f=await fixture(t,390),p=f.p;
+ await f.post({action:'profile.save',revision:0,reason:'가상 가입',profile:{userId:'staff',kind:'employee',joined:'2026-04-01',left:'',reviewOn:'',weeklyHours:40,weeklyHoliday:0,note:''}});
+ await f.post({action:'leave.period.save',revision:1,period:{userId:'staff',from:'2026-10-01',returnOn:'2027-02-01',category:'parental',paid:'review'},reason:'가상 휴직'});
+ await allowanceOpen(p);await p.locator('[data-allowance-new]').click();
+ await p.getByText('연차 부여 예정과 산정 근거',{exact:true}).click();
+ await p.locator('[name=estimateWorker]').selectOption('staff');
+ await p.locator('[name=estimateDay]').fill('2027-04-01');
+ await p.locator('[data-estimate-evidence]').click();
+ await p.locator('[data-estimate-evidence-result]').getByText('육아휴직 · 2026-10-01 ~ 2027-01-31 · 출근으로 보는 기간',{exact:true}).waitFor();
+ assert.equal((await f.api('GET',null,'settings=allowance&year=2026')).accounts.length,0);
+});
+test('month-end schedule preview blocks a shift crossing into next month leave',async t=>{
+ const f=await fixture(t,390),p=f.p;
+ await f.post({action:'leave.period.save',revision:0,period:{userId:'staff',from:'2027-01-01',returnOn:'2027-02-01',category:'parental',paid:'review'},reason:'가상 새해 휴직'});
+ await refreshDay(p,'2026-12-31');await p.locator('[data-plan]').click();
+ await p.locator('[name=employee]').selectOption('staff');
+ await p.locator('[name=from]').fill('2026-12-31');await p.locator('[name=to]').fill('2026-12-31');
+ await p.locator('[name=start]').fill('22:00');await p.locator('[name=end]').fill('06:00');await p.locator('[name=overnight]').check();
+ await p.locator('[data-plan-preview]').getByText('장기 휴직 기간',{exact:true}).waitFor();
+ assert.ok(await p.locator('dialog [type=submit]').isDisabled());
+});
+
 async function refreshDay(p,date='2026-12-07'){await p.locator('[data-refresh]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);await p.locator('[data-day="'+date+'"]').click();}
 for(const width of [390,1440])test('named calendar includes scheduled staff beside actual attendance and distinguishes holidays '+width,async t=>{
  const f=await fixture(t,width),p=f.p;await f.post(schedule());await f.post({...schedule(),userId:'vet'});await f.post({...schedule(),userId:'owner',kind:'holiday',startAt:'',endAt:'',breakMinutes:0});await f.post(record());await refreshDay(p);

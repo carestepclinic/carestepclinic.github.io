@@ -692,6 +692,28 @@ test('personnel adds contract delivery, wage ledger and exit document controls w
  await ledger.getByRole('columnheader',{name:'실제 지급·환급 금액'}).waitFor();
  await p.locator('[data-tab=basic]').click();assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중인 정보');
 });
+test('rehire keeps other personnel drafts and opens the former retirement review',async t=>{
+ const f=await fixture(t,390),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 직원',status:'retired'}});
+ await remoteProfile(f,'staff',{joined:'2026-01-01',left:'2026-09-30'});
+ await f.post({action:'exit.review',id,left:'2026-09-30',review:{checkedOn:'2026-10-01',leave:true}});
+ await p.reload();await p.locator('[data-filter]').selectOption('all');await card(p);
+ await p.locator('[name=phone]').fill('작성 중인 가상 연락처');
+ await p.locator('[data-tab=employment]').click();
+ const rehire=p.locator('[data-staff-person=rehire]');
+ await rehire.locator('summary').click();
+ await rehire.locator('[data-staff-field=rehireOn]').fill('2026-11-01');
+ await rehire.locator('[data-staff-field=rehireReason]').fill('가상 재입사');
+ await rehire.getByRole('button',{name:'재입사 등록',exact:true}).click();
+ await rehire.getByText('2026-11-01 ~ 재직 중',{exact:true}).waitFor();
+ await p.locator('[data-tab=hr]').click();
+ const exit=p.locator('[data-staff-person=exit]');await exit.locator('summary').click();
+ await exit.getByText('이전 재직 기간의 퇴직 마감입니다.',{exact:true}).waitFor();
+ await exit.getByText('당시 확인 완료 · 연차·미사용분 확인',{exact:true}).waitFor();
+ await p.locator('[data-tab=basic]').click();
+ assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중인 가상 연락처');
+});
+
 test('workforce close shows the live account state and opens the retirement month',async t=>{
  const f=await fixture(t,390),p=f.p,id='account:staff';
  await f.post({action:'save',id,person:{name:'가상 직원'}});

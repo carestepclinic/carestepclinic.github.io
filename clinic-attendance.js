@@ -77,10 +77,17 @@
    root.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>editDialog(b.dataset.edit,selected));root.querySelectorAll('[data-review]').forEach(b=>b.onclick=()=>reviewDialog(b.dataset.review));root.querySelectorAll('[data-absence-edit]').forEach(b=>b.onclick=()=>absenceDialog(b.dataset.absenceEdit,selected));root.querySelectorAll('[data-segment-edit]').forEach(b=>b.onclick=()=>segmentDialog(b.dataset.segmentEdit,selected,record(b.dataset.segmentEdit,selected)));
    root.querySelectorAll('[data-request]').forEach(b=>b.onclick=()=>requestDialog(b.dataset.request));root.querySelector('[data-history]')?.addEventListener('click',historyDialog);root.querySelector('[data-csv]')?.addEventListener('click',exportCsv);
   }
+  function employmentAt(profile,date){
+   if(!profile)return {};
+   return [...(profile.priorEmployments||[]),profile].find(p=>(!p.joined||p.joined<=date)&&(!p.left||date<=p.left))||null;
+  }
+  function periodIntersects(period,id,start,end){
+   return period.userId===id&&Date.parse(start)<Date.parse(period.returnOn+'T00:00:00+09:00')&&Date.parse(end)>Date.parse(period.from+'T00:00:00+09:00');
+  }
   function canEditAttendance(id,date){
-   if(!data.manager||data.members.find(m=>m.id===id)?.status==='active')return true;
-   const p=data.employmentProfiles?.find(x=>x.userId===id);
-   return !!p?.left&&p.left<=day(data.serverNow)&&date<=p.left&&(!p.joined||date>=p.joined);
+   const profile=data.employmentProfiles?.find(x=>x.userId===id),period=employmentAt(profile,date);
+   if(!data.manager||data.members.find(m=>m.id===id)?.status==='active')return !profile?.priorEmployments?.length||!!period||!!record(id,date);
+   return !!period?.left&&period.left<=day(data.serverNow);
   }
   const matchesRoster=(id,date)=>!rosterFilter||(rosterFilter==='leave'?!!sharedLeave(id,date)||!!ownLeave(id,date):rosterKind(id,date)===rosterFilter);
   function rosterKind(id,date){return data.roster?.days.find(x=>x.userId===id&&x.date===date)?.kind||plan(id,date)?.kind||'unregistered';}
@@ -170,7 +177,8 @@
      const r=await a.request(evidenceQuery);
      if(ticket!==evidenceTicket||!section.isConnected)return;
      const labels={maternity:'출산전후휴가',parental:'육아휴직',partner:'배우자 출산전후휴가',family:'가족돌봄휴가',reduced:'근로시간 단축'};
-     evidenceResult.innerHTML='<p>'+esc(r.from)+' ~ '+esc(r.to)+'</p>'+(!r.items.length?'<p>연결된 법정휴가 기록이 없습니다.</p>':'<p>'+Object.entries(labels).map(([key,label])=>{const days=r.items.filter(x=>x.category===key);return days.length?esc(label)+' '+days.length+'일'+(key==='reduced'?' · '+days.reduce((n,x)=>n+x.minutes,0)+'분':''):'';}).filter(Boolean).join(' / ')+'</p><small>출근으로 보는 기간과 적용 요건을 확인한 후 위의 출근율·개근에 반영하세요.</small>')+((r.absences||[]).length?'<details><summary>확정된 미출근 · '+r.absences.length+'일</summary>'+r.absences.map(x=>'<p>'+esc(x.date+' · '+x.label)+'</p>').join('')+'</details>':'');
+     const periods=r.leavePeriods||[];
+     evidenceResult.innerHTML='<p>'+esc(r.from)+' ~ '+esc(r.to)+'</p>'+(!r.items.length?(periods.length?'':'<p>연결된 휴가·휴직 기록이 없습니다.</p>'):'<p>'+Object.entries(labels).map(([key,label])=>{const days=r.items.filter(x=>x.category===key);return days.length?esc(label)+' '+days.length+'일'+(key==='reduced'?' · '+days.reduce((n,x)=>n+x.minutes,0)+'분':''):'';}).filter(Boolean).join(' / ')+'</p><small>출근으로 보는 기간과 적용 요건을 확인한 후 위의 출근율·개근에 반영하세요.</small>')+(periods.length?'<h5>산정 기간에 포함된 장기 휴직</h5>'+periods.map(p=>'<p>'+esc((periodLeaveTypes[p.category]||p.category)+' · '+p.from+' ~ '+p.to+' · '+(p.countsAsAttendance?'출근으로 보는 기간':'출근율 처리 별도 확인'))+'</p>').join('')+'<small>표시된 기간과 실제 소정근로일을 대조한 뒤 부여 일수를 확인해주세요.</small>':'')+((r.absences||[]).length?'<details><summary>확정된 미출근 · '+r.absences.length+'일</summary>'+r.absences.map(x=>'<p>'+esc(x.date+' · '+x.label)+'</p>').join('')+'</details>':'');
     }catch(error){if(ticket===evidenceTicket&&section.isConnected)evidenceResult.textContent=error.message||'조회하지 못했습니다. 다시 조회해주세요.';}
     finally{if(section.isConnected&&ticket===evidenceTicket)evidenceButton.disabled=false;}
    };
@@ -296,7 +304,7 @@
 
   const settlementLabels={work:'근무일',off:'일반 휴무일',weekly:'주휴일',public:'공휴일',agreed:'약정휴일'};
   function issuePanel(){if(!data.operationsEnabled)return '';const list=(data?.issues||[]).filter(x=>!user||x.userId===user);return '<details class="att-work-inbox" '+(inboxOpen?'open':'')+'><summary>확인할 근태 업무 · '+list.length+'건'+(data.monthClosed?' · 마감됨':'')+'</summary><div class="att-issue-list">'+list.map((x,i)=>'<div><span><b>'+esc(name(x.userId))+'</b> · '+x.date+' · '+esc(x.label)+'</span>'+'<span class="att-issue-actions">'+button('열기','data-issue="'+i+'"')+(data.manager&&x.type==='missing'?button('미출근 사유 확정','data-issue-absence="'+i+'" '+(data.monthClosed?'disabled':'')):'')+(data.manager?button('확인','data-issue-confirm="'+i+'" '+(data.monthClosed?'disabled title="마감된 달입니다."':''),'att-primary'):'')+'</span></div>').join('')+(list.length?'':'<p>조회 월에 확인할 근태 업무가 없습니다.</p>')+'</div></details>';}
-  function bindIssues(){const inbox=root.querySelector('.att-work-inbox');if(inbox)inbox.ontoggle=()=>{if(inbox.isConnected)inboxOpen=inbox.open;};const list=(data?.issues||[]).filter(x=>!user||x.userId===user);root.querySelectorAll('[data-issue-absence]').forEach(b=>b.onclick=()=>confirmIssue(list[Number(b.dataset.issueAbsence)],true));root.querySelectorAll('[data-issue-confirm]').forEach(b=>b.onclick=()=>confirmIssue(list[Number(b.dataset.issueConfirm)]));root.querySelectorAll('[data-issue]').forEach(b=>b.onclick=()=>{const x=list[Number(b.dataset.issue)];if(x.type==='difference'&&data.manager&&!data.monthClosed)return differenceDialog(x.id);if(x.type==='leave')return leaveReview(x.id);if(x.type==='request')return data.manager?requestDialog(x.id):requestView(x.id);if(x.type==='profile')return operationsDialog('profiles');selected=x.date;rosterFilter='';render();root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});});}
+  function bindIssues(){const inbox=root.querySelector('.att-work-inbox');if(inbox)inbox.ontoggle=()=>{if(inbox.isConnected)inboxOpen=inbox.open;};const list=(data?.issues||[]).filter(x=>!user||x.userId===user);root.querySelectorAll('[data-issue-absence]').forEach(b=>b.onclick=()=>confirmIssue(list[Number(b.dataset.issueAbsence)],true));root.querySelectorAll('[data-issue-confirm]').forEach(b=>b.onclick=()=>confirmIssue(list[Number(b.dataset.issueConfirm)]));root.querySelectorAll('[data-issue]').forEach(b=>b.onclick=()=>{const x=list[Number(b.dataset.issue)];if(x.type==='difference'&&data.manager&&!data.monthClosed)return differenceDialog(x.id);if(x.type==='leave')return leaveReview(x.id);if(x.type==='request')return data.manager?requestDialog(x.id):requestView(x.id);if(x.type==='profile')return operationsDialog('profiles');if(x.type==='leave_period_conflict'&&x.recordDate&&!x.recordDate.startsWith(month))return void open(x.recordDate,x.userId);selected=x.recordDate||x.date;rosterFilter='';render();root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});});}
   async function confirmIssue(issue,absence=false){
    if(!issue||loading||busy||dialog||!data?.manager||data.monthClosed)return;
    const k=epoch,targetMonth=month;await load();if(!valid(k)||month!==targetMonth||error)return;
@@ -309,7 +317,10 @@
    if(current.type==='request')return requestDialog(current.id);
    if(current.type==='leave')return leaveReview(current.id);
    if(current.type==='leave_overlap')return reviewLeaveOverlap(current);
-   if(current.type==='leave_period_conflict'){root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});return;}
+   if(current.type==='leave_period_conflict'){
+    if(current.recordDate&&!current.recordDate.startsWith(month))return void open(current.recordDate,current.userId);
+    selected=current.recordDate||current.date;render();root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});return;
+   }
    if(current.type==='profile')return operationsDialog('profiles');
    if(absence&&current.type==='missing')return absenceDialog(current.userId,current.date);
    if(['missing','open','rest'].includes(current.type))return editDialog(current.userId,current.date);
@@ -667,9 +678,9 @@
    function dates(c){if(c.method==='fill'&&c.fillScope==='registered'){if(!registeredMonths)throw Error('등록된 근무표의 월을 확인해주세요.');return registeredMonths.flatMap(m=>Array.from({length:new Date(Number(m.slice(0,4)),Number(m.slice(5)),0).getDate()},(_,i)=>m+'-'+String(i+1).padStart(2,'0')));}if(!dateOK(c.from)||!dateOK(c.to)||c.to<c.from)throw Error('시작·종료 날짜를 확인해주세요.');const count=num(c.to)-num(c.from)+1;if(count>93)throw Error('한 번에 최대 93일까지 선택해주세요.');return Array.from({length:count},(_,i)=>add(c.from,i));}
    function shift(date,p){if(p.kind==='holiday')return {kind:'holiday',startAt:'',endAt:'',breakMinutes:0};const start=p.start??time(p.start_at),end=p.end??time(p.end_at),overnight=p.overnight??(local(p.end_at).slice(0,10)!==p.work_date);return {kind:'work',startAt:utc(date+'T'+start),endAt:utc(add(date,overnight?1:0)+'T'+end),breakMinutes:Number(p.rest??p.break_minutes)};}
    function same(p,b){return p&&p.kind===b.kind&&(p.start_at||'')===b.startAt&&(p.end_at||'')===b.endAt&&Number(p.break_minutes)===b.breakMinutes;}
-   const periodByMonth=new Map([[month,data.staffLeavePeriods||[]]]);
-   const protectedByPeriod=r=>(r.next.kind==='work'||v('method')==='fill')&&(periodByMonth.get(r.date.slice(0,7))||[]).some(p=>p.userId===r.uid&&p.from<=r.date&&r.date<=p.to);
-   const outsideEmployment=(uid,date)=>{const p=data.employmentProfiles?.find(x=>x.userId===uid);return p&&(p.joined&&date<p.joined||p.left&&date>p.left);};
+   const periodByMonth=new Map([[month,data.staffLeaveCheckPeriods||data.staffLeavePeriods||[]]]);
+   const protectedByPeriod=r=>(periodByMonth.get(r.date.slice(0,7))||[]).some(p=>r.next.kind==='work'?periodIntersects(p,r.uid,r.next.startAt,r.next.endAt):v('method')==='fill'&&p.userId===r.uid&&p.from<=r.date&&r.date<=p.to);
+   const outsideEmployment=(uid,date)=>!employmentAt(data.employmentProfiles?.find(x=>x.userId===uid),date);
    const fillProtected=r=>protectedByPeriod(r)||(!r.old&&outsideEmployment(r.uid,r.date))||!!r.old?.leave||v('method')==='fill'&&(basePlans.has(r.key)||records.has(r.key));
    const selectableRows=()=>rows.filter(r=>!r.same&&!finished.has(r.fingerprint)&&!fillProtected(r));
    function selectedRows(){return selectableRows().filter(r=>choices.get(r.fingerprint)===true);}
@@ -709,7 +720,7 @@
      const sourceDays=c.method==='copy'?Array.from({length:Number(c.sourceWeeks)*7},(_,i)=>add(c.sourceFrom,i)):[],months=[...new Set([...all,...sourceDays].map(x=>x.slice(0,7)))];
      const missingMonths=months.filter(m=>!loaded.has(m));
      for(let i=0;i<missingMonths.length;i+=3){const batch=missingMonths.slice(i,i+3),results=await Promise.all(batch.map(m=>readAttendance('/attendance?month='+m)));if(!valid(k)||dialog!==d||n!==ticket)return;
-      for(let j=0;j<batch.length;j++){const m=batch[j],result=results[j];periodByMonth.set(m,result.staffLeavePeriods||[]);for(const [key,p] of basePlans)if(p.work_date.startsWith(m))basePlans.delete(key);for(const p of result.plans)basePlans.set(p.user_id+'|'+p.work_date,p);for(const [key,r] of records)if(r.work_date.startsWith(m))records.delete(key);for(const r of result.items)records.set(r.user_id+'|'+r.work_date,r);loaded.add(m);}}
+      for(let j=0;j<batch.length;j++){const m=batch[j],result=results[j];periodByMonth.set(m,result.staffLeaveCheckPeriods||result.staffLeavePeriods||[]);for(const [key,p] of basePlans)if(p.work_date.startsWith(m))basePlans.delete(key);for(const p of result.plans)basePlans.set(p.user_id+'|'+p.work_date,p);for(const [key,r] of records)if(r.work_date.startsWith(m))records.delete(key);for(const r of result.items)records.set(r.user_id+'|'+r.work_date,r);loaded.add(m);}}
 
      if(!valid(k)||dialog!==d||n!==ticket||sig!==signature())return;
      const monday=c.method==='repeat'&&c.interval==='2'?num(c.anchor)-(new Date(c.anchor+'T00:00:00Z').getUTCDay()+6)%7:0;
@@ -781,7 +792,7 @@
    async function read(){const turn=++ticket,signature=sig(),users=[el('swapA').value,el('swapB').value],dates=[...new Set([el('swapDateA').value,el('swapDateB').value])];source=null;void updateWeekly([]);d.querySelector('[data-swap-preview]').replaceChildren();d.querySelector('[data-swap-state]').textContent='';if(users[0]===users[1]||dates.some(x=>!/^\d{4}-\d{2}-\d{2}$/.test(x))){reading=false;d.querySelector('[data-swap-state]').textContent='서로 다른 직원과 날짜를 선택해주세요.';d.refresh();return;}
     reading=true;d.refresh();d.querySelector('[data-swap-state]').textContent='교환할 근무표를 확인하고 있습니다.';
     try{const results=await Promise.all([...new Set(dates.map(x=>x.slice(0,7)))].map(m=>readAttendance('/attendance?month='+m)));if(!valid(k)||dialog!==d||turn!==ticket||sig()!==signature)return;const plans=results.flatMap(x=>x.plans),items=results.flatMap(x=>x.items),leaves=results.flatMap(x=>x.leaves||[]),requests=results.flatMap(x=>x.requests||[]),rows=[],versions=[];let blocked=false,changed=false;
-     for(const date of dates)for(const uid of users){const p=plans.find(x=>x.user_id===uid&&x.work_date===date),other=plans.find(x=>x.user_id===users.find(x=>x!==uid)&&x.work_date===date),reason=results.some(x=>x.month===date.slice(0,7)&&x.monthClosed)?'마감된 달':other?.kind==='work'&&results.some(x=>x.staffLeavePeriods?.some(p=>p.userId===uid&&p.from<=date&&date<=p.to))?'장기 휴직 기간':items.some(x=>x.user_id===uid&&x.work_date===date)?'출퇴근 기록 있음':leaves.some(x=>x.userId===uid&&x.date===date&&['pending','approved','cancel_pending'].includes(x.status))?'휴가 등록·신청 있음':requests.some(x=>x.user_id===uid&&x.work_date===date&&x.status==='pending')?'정정 승인 대기':!p||!other?'근무표 미등록':![p.kind,other.kind].every(x=>['work','holiday'].includes(x))?'휴가 포함':'';if(reason)blocked=true;rows.push([name(uid)+' · '+date,p?label(p):'미등록',reason||label(other)]);if(p)versions.push({userId:uid,date,revision:p.revision});if(p&&other&&label(p)!==label(other))changed=true;}
+     for(const date of dates)for(const uid of users){const p=plans.find(x=>x.user_id===uid&&x.work_date===date),other=plans.find(x=>x.user_id===users.find(x=>x!==uid)&&x.work_date===date),reason=results.some(x=>x.month===date.slice(0,7)&&x.monthClosed)?'마감된 달':other?.kind==='work'&&results.some(x=>(x.staffLeaveCheckPeriods||x.staffLeavePeriods)?.some(p=>periodIntersects(p,uid,other.start_at,other.end_at)))?'장기 휴직 기간':items.some(x=>x.user_id===uid&&x.work_date===date)?'출퇴근 기록 있음':leaves.some(x=>x.userId===uid&&x.date===date&&['pending','approved','cancel_pending'].includes(x.status))?'휴가 등록·신청 있음':requests.some(x=>x.user_id===uid&&x.work_date===date&&x.status==='pending')?'정정 승인 대기':!p||!other?'근무표 미등록':![p.kind,other.kind].every(x=>['work','holiday'].includes(x))?'휴가 포함':'';if(reason)blocked=true;rows.push([name(uid)+' · '+date,p?label(p):'미등록',reason||label(other)]);if(p)versions.push({userId:uid,date,revision:p.revision});if(p&&other&&label(p)!==label(other))changed=true;}
      d.querySelector('[data-swap-preview]').innerHTML=comparison(rows,'현재 근무표','교환 후');d.querySelector('[data-swap-state]').textContent=blocked?'교환할 수 없는 날짜가 있습니다. 기존 기록은 유지됩니다.':!changed?'같은 근무표여서 변경할 내용이 없습니다.':'교환 후 근무표를 확인하고 아래 버튼을 눌러주세요.';if(!blocked&&changed){source={signature,users,dates,versions};void updateWeekly(dates.flatMap(date=>users.map(userId=>{const p=plans.find(x=>x.user_id!==userId&&users.includes(x.user_id)&&x.work_date===date);return {userId,date,kind:p.kind,startAt:p.start_at,endAt:p.end_at,breakMinutes:p.break_minutes};})));}
     }catch(e){if(dialog===d&&turn===ticket)d.querySelector('[data-swap-state]').textContent=e.message||'불러오지 못했습니다. 같은 창에서 다시 조회해주세요.';}finally{if(dialog===d&&turn===ticket){reading=false;d.refresh();}}
    }
