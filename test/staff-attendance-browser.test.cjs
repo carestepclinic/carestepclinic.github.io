@@ -780,6 +780,27 @@ test('workforce hourly leave deducts actual share and protected leave stays priv
  assert.deepEqual(Array.from(evidence.items,x=>x.category),['parental']);
  await assert.rejects(f.c.staffAttendance(new Request('https://test.invalid/saas/attendance?'+query),f.env,f.vet),e=>e.statusCode===403);
 });
+test('overnight leave preview infers the following day and still blocks conflicting actual work',async t=>{
+ const f=await fixture(t,390),p=f.p;
+ f.setClock('2026-12-11T04:00:00.000Z');
+ const overnight=date=>({...schedule(date),startAt:date+'T11:00:00.000Z',endAt:date+'T23:00:00.000Z',breakMinutes:0});
+ await f.post(overnight('2026-12-08'));await f.post(overnight('2026-12-09'));
+ await f.post({...record('2026-12-10'),inAt:'2026-12-09T18:00:00.000Z',outAt:'2026-12-09T20:00:00.000Z',breakMinutes:0});
+ await refreshDay(p,'2026-12-08');
+ await p.locator('[data-leave-new]').click();await p.locator('[name=employee]').selectOption('staff');
+ await p.locator('[name=leaveKind]').selectOption('am');await p.locator('[name=remainStart]').fill('02:00');
+ await p.getByText('12-09 02:00–12-09 08:00 근무 · 예정 휴게 0분',{exact:true}).waitFor();
+ await p.locator('[data-leave-all]').click();await p.locator('dialog [type=submit]').click();
+ await p.waitForFunction(()=>!document.querySelector('dialog'));
+ assert.equal(scheduleRows(f).find(x=>x.work_date==='2026-12-08').start_at,'2026-12-08T17:00:00.000Z');
+ await refreshDay(p,'2026-12-09');
+ await p.locator('[data-leave-new]').click();await p.locator('[name=employee]').selectOption('staff');
+ await p.locator('[name=leaveKind]').selectOption('hourPm');await p.locator('[name=remainEnd]').fill('02:00');
+ await p.locator('[name=hourlyConfirmed]').check();
+ await p.getByText('실제 근무와 휴가 시간이 겹칩니다',{exact:true}).waitFor();
+ assert.equal(await p.locator('[data-leave-day="2026-12-09"]').isDisabled(),true);
+ assert.equal(await p.locator('dialog [type=submit]').isDisabled(),true);
+});
 test('workforce preview includes a prior-month shift in the same week before saving',async t=>{
  const f=await fixture(t,390),p=f.p;
  await putHours(f,{...hospitalHours(),weeklyAlertHours:12});
