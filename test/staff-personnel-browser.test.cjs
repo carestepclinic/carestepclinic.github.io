@@ -1160,3 +1160,35 @@ for(const width of [390,1440])test('retirement links directly to a worked month 
  assert.equal(state.draft,null);
  assert.equal(state.versions.length,0);
 });
+
+for(const width of [390,1440])test('retirement opens the comparison for a paid delivered month with a later attendance change '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',month='2026-11',date=month+'-20';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await remoteProfile(f,'staff',{joined:'2026-01-01',left:'2026-12-01'});
+ const att=(body)=>f.c.staffAttendance(new Request('https://test.invalid/attendance?month='+month,{
+  method:body?'POST':'GET',...(body?{body:JSON.stringify({requestKey:crypto.randomUUID(),userId:'staff',...body})}:{})
+ }),f.env,f.owner);
+ await att({action:'record.save',date,inAt:date+'T00:00:00.000Z',outAt:date+'T08:00:00.000Z',breakMinutes:0,revision:0,reason:'가상 근무'});
+ const read=()=>f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+ const action=async(action,fields)=>f.post({action,id,month,payrollRevision:(await read()).revision,...fields});
+ await action('payroll.finalize',{sourceToken:(await read()).preparation.token,confirmed:true,reason:'가상 확인',
+  draft:{payDate:date,employer:'가상 병원',earnings:[{name:'기본급',amount:1000000,calculation:'월액'}],deductions:[]}});
+ await action('payroll.publish',{publish:true});
+ await action('payroll.paid',{date});
+ await action('payroll.delivered',{date,method:'portal'});
+ const before=await read(),r=(await att()).items[0];
+ await att({action:'record.void',id:r.id,revision:r.revision,reason:'가상 오등록'});
+ await p.reload();await card(p);await p.locator('[data-tab=hr]').click();await p.locator('[data-staff-person=exit] summary').click();
+ const row=p.locator('[data-exit-prior-payroll]').getByRole('row').filter({hasText:month});
+ await row.getByText('지급 완료 · 교부 완료 · 근태 변경으로 급여 재확인 필요',{exact:true}).waitFor();
+ await row.getByRole('button',{name:month+' 급여 비교 열기',exact:true}).click();
+ const comparison=p.locator('[data-pay-attendance-review]');
+ await comparison.locator('[data-pay-day-change]').first().waitFor();
+ await p.waitForFunction(()=>document.activeElement===document.querySelector('[data-pay-attendance-review] summary'));
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),month);
+ assert.match(await comparison.innerText(),/가상 근무|출퇴근 기록 없음/);
+ const latest=await read();
+ assert.deepEqual(latest.events,before.events);
+ assert.deepEqual(latest.versions,before.versions);
+ assert.equal(latest.publishedVersion,before.publishedVersion);
+});

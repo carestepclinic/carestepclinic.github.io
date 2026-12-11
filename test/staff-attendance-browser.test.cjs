@@ -1125,3 +1125,39 @@ test('employee can open new void and restore alerts on the recorded date',async 
  assert.match(await p.locator('[data-day-details]').innerText(),/출근 09:00/);
  await p.evaluate(()=>notices.destroy());
 });
+
+for(const width of [390,1440])test('prior-month inbox navigates directly to pending request, leave, and missing checkout '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,nov='2026-11',dec='2026-12',openDate=nov+'-27',requestDate=nov+'-29',leaveDate=nov+'-30';
+ const staffPost=b=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({requestKey:crypto.randomUUID(),...b})}),f.env,f.staff);
+ await f.post({...record(openDate),outAt:'',breakMinutes:0});
+ await staffPost({...record(requestDate),action:'request.submit'});
+ await f.post(schedule(leaveDate));
+ await staffPost({action:'leave.submit',type:'annual',part:'full',days:[{date:leaveDate,scheduleRevision:1}],reason:'가상 휴가 승인 대기'});
+ const month=p.locator('[data-month]'),panel=p.locator('[data-prior-issues]');
+ const current=async()=>{
+  if(await month.inputValue()!==dec){await month.fill(dec);await month.dispatchEvent('change');}
+  else await p.locator('[data-refresh]').click();
+  await panel.locator('summary').waitFor();
+  if(!await panel.evaluate(el=>el.open))await panel.locator('summary').click();
+ };
+ await current();
+ await panel.locator('summary').filter({hasText:'지난달 미처리 근태 업무 · 3건'}).waitFor();
+ const openTask=label=>panel.getByRole('button',{name:new RegExp(label+' 열기')}).click();
+ await openTask('정정 요청 검토');
+ const dialog=p.locator('dialog');
+ await dialog.getByRole('heading',{name:'정정 요청 검토',exact:true}).waitFor();
+ assert.match(await dialog.innerText(),new RegExp(requestDate));
+ assert.equal(await month.inputValue(),nov);
+ await dialog.locator('[data-close]').click();
+ await current();
+ await openTask('휴가 승인 대기');
+ await dialog.getByRole('heading',{name:'휴가 상세·처리',exact:true}).waitFor();
+ await dialog.locator('[name=leaveAction] option[value="leave.approve"]').waitFor({state:'attached'});
+ await dialog.locator('[data-close]').click();
+ await current();
+ await openTask('퇴근 기록 확인');
+ await p.locator('[data-day-details] h4').filter({hasText:openDate}).waitFor();
+ assert.equal(await month.inputValue(),nov);
+ assert.match(await p.locator('[data-day-details]').innerText(),/퇴근 기록 확인 필요/);
+ assert.equal(await dialog.count(),0);
+});
