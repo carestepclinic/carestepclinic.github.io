@@ -93,4 +93,20 @@ test('healthcheck refresh loads the current versioned script and stylesheet agai
 });
 test('catalogue preloading does not block patient entry and first search reuses the completed request',async t=>{const {p}=await fixture(t,390);await p.evaluate(()=>{window.catalogueReads=0;const original=saasRequest;saasRequest=(path,opt)=>{if(path.endsWith('/consents/preferences'))return Promise.resolve({doctors:[],templates:[],revision:1,canManage:true});if(path==='/saas/practice/consent-explanations?view=catalog'){catalogueReads++;return new Promise(resolve=>window.finishCatalogue=()=>resolve({items:[]}));}return original(path,opt);};});await goTab(p,'consents');await p.locator('[data-act=new]').waitFor();await p.waitForFunction(()=>document.querySelector('.su')&&!document.querySelector('.su').hasAttribute('aria-busy'));await p.locator('[data-act=new]').click();await p.locator('[name=patientName]').fill('합성 입력 유지');assert.equal(await p.evaluate(()=>catalogueReads),1);await p.evaluate(()=>finishCatalogue());await p.locator('[data-consent-auto-query]').fill('스케일링');await p.locator('[data-act=auto-consent-fill]').click();await p.waitForFunction(()=>!document.querySelector('.su').hasAttribute('aria-busy'));assert.equal(await p.evaluate(()=>catalogueReads),1);assert.equal(await p.locator('[name=patientName]').inputValue(),'합성 입력 유지');});
 
-test('attendance opens through actual clinic navigation for staff without clinical rights',async t=>{const {p,requests}=await fixture(t,390);await p.evaluate(()=>{saasMe={role:'staff',permissions:{mode:'custom',keys:[]},clinic:{id:'local'},user:{id:'staff'}};saasRequest=async()=>({ok:true,items:[],plans:[],requests:[],stats:[],members:[{id:'staff',name:'시험 직원',status:'active'}],userId:'staff',manager:false,open:null});applySaasPermissions();});await p.locator('[data-nav-group="operations"] summary').click().catch(()=>{});await goTab(p,'attendance');await p.locator('.att-calendar').waitFor();assert.equal(requests.filter(x=>x==='/clinic-attendance.js').length,1);assert.equal(await p.locator('[data-plan]').count(),0);assert.equal(await p.evaluate(()=>ClinicNavigation.practiceAllowed('attendance')),true);await p.evaluate(()=>{saasMode='demo';saasMe=null;ClinicNavigation.permissions();});assert.equal(await p.evaluate(()=>ClinicNavigation.practiceAllowed('attendance')),false);});
+test('attendance opens through actual clinic navigation for staff without clinical rights',async t=>{
+ const {p,requests}=await fixture(t,390);
+ await p.evaluate(()=>{
+  saasMe={role:'staff',permissions:{mode:'custom',keys:[]},clinic:{id:'local'},user:{id:'staff'}};
+  saasRequest=async path=>({ok:true,month:new URL(path,location.origin).searchParams.get('month'),serverNow:new Date().toISOString(),items:[],plans:[],requests:[],stats:[],members:[{id:'staff',name:'시험 직원',status:'active'}],userId:'staff',manager:false,open:null});
+  applySaasPermissions();
+ });
+ await p.locator('[data-nav-group="operations"] summary').click().catch(()=>{});
+ await goTab(p,'attendance');
+ await p.locator('.att-calendar').waitFor();
+ await p.waitForFunction(()=>!document.querySelector('[data-clock]').disabled);
+ assert.equal(requests.filter(x=>x==='/clinic-attendance.js').length,1);
+ assert.equal(await p.locator('[data-plan]').count(),0);
+ assert.equal(await p.evaluate(()=>ClinicNavigation.practiceAllowed('attendance')),true);
+ await p.evaluate(()=>{saasMode='demo';saasMe=null;ClinicNavigation.permissions();});
+ assert.equal(await p.evaluate(()=>ClinicNavigation.practiceAllowed('attendance')),false);
+});

@@ -4,6 +4,30 @@ before(async()=>{({fixture:base}=await import(pathToFileURL(path.join(apiRoot,'t
 after(async()=>{await browser?.close();await new Promise(r=>server.close(r));});
 async function fixture(t,width=1440,role='owner',shell=false){const f=base(t),id=String(++serial);f.actor=f[role];sessions.set(id,f);t.after(()=>sessions.delete(id));const p=await browser.newPage({viewport:{width,height:960}});p.setDefaultTimeout(6500);const errors=[];p.on('pageerror',e=>errors.push(e.message));await p.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());await p.goto(url+'/?id='+id+(shell?'&shell=1':''));await p.locator('[data-people]').waitFor();t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});return {...f,p};}
 async function card(p,id='account:staff'){await p.locator('[data-person="'+id+'"]').click();await p.locator('[name=name]').waitFor();}
+for(const width of [390,1440])test('personnel leave period links to the recorded start day and preserves the open card panel '+width,async t=>{
+ const f=await fixture(t,width,'owner',true),p=f.p,id='account:staff',date='2026-10-13';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await remoteProfile(f,'staff',{joined:'2026-01-01'});
+ const period={userId:'staff',from:date,returnOn:'2026-11-01',category:'other',paid:'paid'};
+ await f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({requestKey:crypto.randomUUID(),action:'leave.period.save',revision:1,period,reason:'가상 장기 유급휴직'})}),f.env,f.owner);
+ await p.reload();await card(p);await p.addScriptTag({url:url+'/clinic-attendance.js'});
+ await p.evaluate(()=>{adapter.navigate=(name,opts)=>{if(name==='practice'&&view.prepareTab(opts.practiceTab))void view.open(opts);};});
+ await p.locator('[name=phone]').fill('작성 중 연락처');
+ await p.locator('[data-tab=employment]').click();
+ const section=p.getByText('장기 휴직·복귀 · 1건',{exact:true});
+ await section.click();
+ const link=p.getByRole('button',{name:date+' 휴직 시작일의 근태 보기',exact:true});
+ await link.click();
+ await p.locator('[data-day="'+date+'"][aria-pressed=true]').waitFor();
+ assert.equal(await p.locator('[data-month]').inputValue(),'2026-10');
+ assert.equal(await p.locator('[data-user]').inputValue(),'staff');
+ await p.getByRole('button',{name:'인사카드로 돌아가기',exact:true}).click();
+ await link.waitFor();
+ assert.equal(await section.evaluate(el=>el.parentElement.open),true);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
+ await p.locator('[data-tab=basic]').click();
+ assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중 연락처');
+});
 async function saved(p){await p.locator('[data-save]').click();await p.locator('[data-personnel-status]').filter({hasText:'저장했습니다.'}).waitFor();await p.waitForFunction(()=>!document.querySelector('[data-back]').disabled);}
 async function salary(p){await p.locator('[data-tab=salary]').click();if(!await p.locator('[data-salary-box]').isVisible())await p.getByText('이전 연도별 총액 · 보관자료',{exact:true}).click();}
 const payrollNames=(p,kind)=>p.locator('[data-lines="'+kind+'"] input[data-extra*="Name"]').evaluateAll(es=>es.map(e=>e.value));
