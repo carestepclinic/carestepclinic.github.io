@@ -909,3 +909,30 @@ test('workforce shows finalized attendance differences and acknowledges them wit
  await p.getByText('변경된 근태 확인 완료',{exact:true}).waitFor();
  assert.equal((await f.api('GET',null,f.owner,q)).versions.length,1);
 });
+
+for(const width of [390,1440])test('payroll shows timed-break night minutes before and after with the issued statement intact '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',month='2026-11',date='2026-11-20',q='id='+id+'&payroll=1&month='+month;
+ const stamp=hh=>date+'T'+hh+':00.000Z';
+ const read=()=>f.api('GET',null,f.owner,q);
+ const action=async(action,details)=>f.post({action,id,month,payrollRevision:(await read()).revision,...details});
+ const record=(revision,start,end)=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({action:'record.save',requestKey:crypto.randomUUID(),userId:'staff',date,revision,inAt:stamp('12:00'),outAt:stamp('20:00'),breakMinutes:60,breaks:[{start:stamp(start),end:stamp(end)}],reason:'가상 휴게 시각'})}),f.env,f.owner);
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await record(0,'12:00','13:00');
+ await action('payroll.finalize',{sourceToken:(await read()).preparation.token,confirmed:true,reason:'가상 확인',draft:{employer:'가상 병원',payDate:'2026-11-25',earnings:[{name:'기본급',amount:2000000,calculation:'월액'}],deductions:[]}});
+ await action('payroll.publish',{publish:true});
+ await action('payroll.paid',{date:'2026-11-25'});
+ await action('payroll.delivered',{date:'2026-11-25',method:'portal'});
+ const before=await read();
+ await record(1,'15:00','16:00');
+ await p.reload();await card(p);await p.locator('[data-tab=payroll]').click();await p.locator('[data-extra=month]').fill(month);await p.locator('[data-extra=month]').dispatchEvent('change');
+ const panel=p.locator('[data-pay-attendance-review]');
+ await panel.getByText('야간근무 시간 재확인 필요',{exact:true}).waitFor();
+ assert.match(await panel.locator('[data-pay-night-change]').innerText(),/2026-11-20[\s\S]*420분[\s\S]*360분/);
+ assert.equal(await panel.locator('[data-pay-attendance-ack]').isDisabled(),true);
+ await panel.locator('[data-extra=attendanceReviewReason]').fill('가상 지급 내역 재확인');
+ await panel.locator('[data-pay-attendance-ack]').click();
+ await panel.getByText('변경된 야간근무 시간 확인 완료',{exact:true}).waitFor();
+ const after=await read();
+ assert.deepEqual(after.versions,before.versions);
+ assert.deepEqual(after.events.slice(0,-1),before.events);
+});

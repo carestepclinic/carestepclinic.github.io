@@ -419,14 +419,17 @@
    const fields={minutes:'실제 근로(분)',overtime:'연장(분)',night:'야간(분)',holiday:'휴일(분)',days:'근태 기록 건수',unreviewed:'정산 미확정 건수',closed:'근태 마감',linked:'근태 연결'};
    const label=(key,value)=>value==null?'기록 없음':key==='closed'?(value?'마감':'미마감'):key==='linked'?(value?'연결됨':'미연결'):String(value);
    const rows=Object.entries(fields).filter(([key])=>review.confirmed[key]!==review.current[key]).map(([key,title])=>'<tr><th scope="row">'+title+'</th><td>'+esc(label(key,review.confirmed[key]))+'</td><td>'+esc(label(key,review.current[key]))+'</td></tr>');
+   const nightLabel=minutes=>minutes==null?'휴게 시각 확인 필요':minutes+'분';
+   for(const x of review.nightChanges||[])rows.push('<tr data-pay-night-change><th scope="row">'+esc(x.date)+' · 휴게 반영 야간근무</th><td>'+esc(nightLabel(x.before))+'</td><td>'+esc(nightLabel(x.after))+'</td></tr>');
    for(const x of review.criteriaChanges||[])rows.push('<tr data-pay-criteria="'+esc(x.kind)+'"><th scope="row">'+(x.kind==='pay'?'급여 기준':'근무 기준')+'</th><td>'+criterionDetails(x.kind,x.before)+'</td><td>'+criterionDetails(x.kind,x.after)+'</td></tr>');
    const describeAbsence=x=>x?[absenceKindLabels[x.kind],absencePayLabels[x.payTreatment],remainingWorkLabel(x.remainingWork)].filter(Boolean).join(' · '):'미출근 처리 기록 없음';
    for(const x of review.absenceChanges||[])rows.push('<tr><th scope="row">'+esc(x.date)+' 미출근 처리</th><td>'+esc(describeAbsence(x.before))+'</td><td>'+esc(describeAbsence(x.after))+'</td></tr>');
    const describeLeave=x=>x?[payLeaveName(x),absencePayLabels[x.paid]].filter(Boolean).join(' · '):'해당 휴가 없음';
    for(const x of review.leaveChanges||[])rows.push('<tr><th scope="row">'+esc(x.date)+' 휴가</th><td>'+esc(describeLeave(x.before))+'</td><td>'+esc(describeLeave(x.after))+'</td></tr>');
    const panel=document.createElement('details');panel.className='personnel-panel';panel.dataset.payAttendanceReview='';panel.open=review.required;
-   const criterionChanged=!!review.criteriaChanges?.length;
-   const title=review.required?(criterionChanged?'급여 기준 재확인 필요':'근태 재확인 필요'):(criterionChanged?'변경된 급여 기준 확인 완료':'변경된 근태 확인 완료');
+   const criterionChanged=!!review.criteriaChanges?.length,nightChanged=!!review.nightChanges?.length;
+   const subject=criterionChanged?'급여 기준':nightChanged?'야간근무 시간':'근태';
+   const title=review.required?subject+' 재확인 필요':'변경된 '+subject+' 확인 완료';
    panel.innerHTML='<summary>'+title+'</summary>'+(review.leavePeriodsChanged?'<p>장기 휴직 기간 또는 급여 구분이 변경됐습니다. 급여 준비 자료의 휴직 기간을 확인하세요.</p>':'')+
     (rows.length?'<div class="personnel-table"><table><thead><tr><th>항목</th><th>확정 당시</th><th>현재</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div>':'<p>근태 합계는 같고 출퇴근·휴가 또는 정산 기록이 변경됐습니다.</p>')+
     (review.acknowledged?'<p>'+esc(review.reason)+'</p>':busyDraft?'<p>정정 초안에서 이 달 급여를 다시 확인할 수 있습니다.</p>':
