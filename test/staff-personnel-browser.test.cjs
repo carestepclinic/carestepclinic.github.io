@@ -1033,3 +1033,70 @@ for(const width of [390,1440])test('payroll actual transfers preserve entry on f
  assert.equal(payroll.versions[0].net,1000000);
  assert.deepEqual(Array.from(payroll.events,e=>[e.date,e.amount]),[[month+'-20',600000],[month+'-21',150000]]);
 });
+
+for(const width of [390,1440])test('completed payroll accepts extra bank transactions and leaves an open correction draft intact '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-10',id='account:staff';
+ await card(p);await saved(p);
+ const get=()=>f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+ const action=async(action,fields)=>f.post({action,id,month,payrollRevision:(await get()).revision,...fields});
+ await action('payroll.finalize',{sourceToken:(await get()).preparation.token,confirmed:true,reason:'가상 확인',
+  draft:{payDate:month+'-20',employer:'가상 병원',earnings:[{name:'기본급',amount:1000000,calculation:'월액'}],deductions:[]}});
+ await action('payroll.paid',{date:month+'-20'});
+ await action('payroll.delivered',{date:month+'-20',method:'paper'});
+ await action('payroll.correct',{reason:'가상 금액 조정'});
+ const before=await get();
+ await p.locator('[data-tab=payroll]').click();
+ await p.locator('[data-extra=month]').fill(month);
+ await p.locator('[data-extra=month]').dispatchEvent('change');
+ await p.locator('[data-pay-transfer-panel] summary').click();
+ const draft=p.locator('[data-extra=earnAmount0]'),direction=p.locator('[data-extra=adjustedDirection]');
+ const date=p.locator('[data-extra=adjustedDate]'),amount=p.locator('[data-extra=adjustedAmount]'),reason=p.locator('[data-extra=adjustedReason]');
+ const save=p.locator('[data-pay-transfer]');
+ await draft.fill('1100000');
+ await date.fill(month+'-21');await amount.fill('100000');await reason.fill('가상 추가 이체');
+ assert.equal(await save.isDisabled(),true);
+ await direction.selectOption('payment');
+ await p.evaluate(()=>failPost=true);
+ await save.click();
+ await p.getByText('시험 저장 실패',{exact:true}).waitFor();
+ assert.equal(await amount.inputValue(),'100000');
+ assert.equal(await direction.inputValue(),'payment');
+ assert.equal(await draft.inputValue(),'1100000');
+ await save.click();
+ await p.getByText('남은 차액 · 환급 100,000원',{exact:true}).waitFor();
+ assert.equal(await draft.inputValue(),'1100000');
+ assert.equal(await direction.inputValue(),'refund');
+ assert.equal(await amount.inputValue(),'100000');
+ await date.fill(month+'-22');await reason.fill('가상 환급 입금');
+ await p.locator('[data-pay-adjusted]').click();
+ await p.getByText('남은 차액 0원',{exact:true}).waitFor();
+ assert.equal(await draft.inputValue(),'1100000');
+ const after=await get();
+ assert.deepEqual(after.versions,before.versions);
+ assert.deepEqual(after.events.slice(0,before.events.length),before.events);
+ assert.deepEqual(Array.from(after.events.slice(-2),e=>[e.date,e.amount]),[[month+'-21',100000],[month+'-22',-100000]]);
+});
+
+for(const width of [390,1440])test('retirement opens a previous correction draft even after payment and delivery '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',month='2026-11';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await remoteProfile(f,'staff',{joined:'2026-01-01',left:'2026-12-01'});
+ const get=()=>f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+ const action=async(action,fields)=>f.post({action,id,month,payrollRevision:(await get()).revision,...fields});
+ await action('payroll.finalize',{sourceToken:(await get()).preparation.token,confirmed:true,reason:'가상 확인',
+  draft:{payDate:'2026-12-05',employer:'가상 병원',earnings:[{name:'기본급',amount:1000000,calculation:'월액'}],deductions:[]}});
+ await action('payroll.paid',{date:'2026-12-05'});
+ await action('payroll.delivered',{date:'2026-12-05',method:'paper'});
+ await action('payroll.correct',{reason:'가상 정정'});
+ const before=await get();
+ await p.reload();await card(p);await p.locator('[data-tab=hr]').click();await p.locator('[data-staff-person=exit] summary').click();
+ const row=p.locator('[data-exit-prior-payroll]').getByRole('row').filter({hasText:month});
+ await row.getByText('지급 완료 · 교부 완료 · 정정 초안 있음',{exact:true}).waitFor();
+ await row.getByRole('button',{name:month+' 정정 초안 열기'}).click();
+ await p.getByRole('heading',{name:'월별 급여 초안',exact:true}).waitFor();
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),month);
+ assert.equal(await p.locator('[data-extra=earnAmount0]').inputValue(),'1000000');
+ const after=await get();
+ assert.deepEqual(after.events,before.events);
+ assert.deepEqual(after.versions,before.versions);
+});

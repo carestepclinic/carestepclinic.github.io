@@ -1094,3 +1094,34 @@ for(const width of [390,1440])test('attendance void and restore show audit and p
  assert.match(await dialog.innerText(),/가상 오등록 정정/);
  assert.match(await dialog.innerText(),/가상 원본 확인/);
 });
+
+test('employee can open new void and restore alerts on the recorded date',async t=>{
+ const f=await fixture(t,390,'staff'),p=f.p,entry=record();
+ f.setClock('2026-12-11T04:00:00.000Z');
+ const write=body=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({requestKey:crypto.randomUUID(),...body})}),f.env,f.owner);
+ await write(entry);
+ const r=(await f.api()).items[0];
+ await write({action:'record.void',id:r.id,revision:r.revision,reason:'가상 처리 사유'});
+ const archived=(await f.api()).voided[0];
+ await p.addScriptTag({url:url+'/clinic-attendance-notices.js'});
+ await p.evaluate(()=>{
+  const box=document.createElement('div');box.id='test-attendance-notices';document.body.append(box);
+  window.notices=ClinicAttendanceNotices.mount({identity:()=>identity,request:(q,o)=>adapter.request(q,o),
+   onChange:()=>notices.render(box),navigate:date=>view.open(date)});
+  return notices.refresh();
+ });
+ const voided=p.locator('[data-att-notice]').filter({hasText:'출퇴근 기록이 무효 처리되었습니다'});
+ await voided.waitFor();
+ assert.doesNotMatch(await voided.innerText(),/가상 처리 사유/);
+ await voided.click();
+ await p.locator('[data-voided-attendance]').getByText('사유 · 가상 처리 사유').waitFor();
+ await voided.getByText('확인함 · 출퇴근 기록이 무효 처리되었습니다').waitFor();
+ await write({action:'record.restore',id:archived.id,reason:'가상 복원 사유'});
+ await p.evaluate(()=>notices.refresh());
+ const restored=p.locator('[data-att-notice]').filter({hasText:'출퇴근 기록이 복원되었습니다'});
+ await restored.click();
+ await restored.getByText('확인함 · 출퇴근 기록이 복원되었습니다').waitFor();
+ assert.equal(await p.locator('[data-voided-attendance]').count(),0);
+ assert.match(await p.locator('[data-day-details]').innerText(),/출근 09:00/);
+ await p.evaluate(()=>notices.destroy());
+});

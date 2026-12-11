@@ -22,7 +22,11 @@
   function confirmationStamp(s){const p=s.payroll?.preparation;return JSON.stringify({draft:payContent(s.payDraft),preparation:p?{...p,token:undefined,basis:basisContent(p.basis)}:null});}
   function checkConfirmation(){if(active.confirmed&&active.confirmed!==confirmationStamp(active))active.confirmed=null;}
   function setPerson(person,revision){const relevant=p=>({salaryTerms:p.salaryTerms,salaries:p.salaries,profile:p.profile,name:p.name,userId:p.userId});if(!same(relevant(active.person),relevant(person)))active.payStale=true;active.person=copy(person);active.revision=revision;}
-  function acceptPay(p){const prior=active.payroll;active.payroll=p;active.payStale=false;if(!active.payDraft)adoptPay(p);else if(active.payRevision!==p.revision){if(!payNavigationDirty(active))adoptPay(p);else reconcilePayrollDraft(p);}
+  function acceptPay(p){const prior=active.payroll;active.payroll=p;active.payStale=false;if(!active.payDraft)adoptPay(p);else if(active.payRevision!==p.revision){
+   if(prior?.draft&&active.payRevision===prior.revision&&!active.payConflict&&p.versions.at(-1)?.version===prior.versions.at(-1)?.version&&same(p.draft,prior.draft))active.payRevision=p.revision;
+   else if(!payNavigationDirty(active))adoptPay(p);
+   else reconcilePayrollDraft(p);
+  }
    if(active.payDraft&&!active.payConflict){const from=active.payBasis||active.payDraft.preparation?.basis||prior?.preparation?.basis||p.preparation.basis,to=p.preparation.basis;if(!same(basisContent(from),basisContent(to))||legacyComposition()){if(!active.basisReview||!same(basisContent(active.basisReview.to),basisContent(to)))active.basisReview={from:copy(from),to:copy(to),choices:{}};if(!basisRows().length){active.basisReview=null;active.payBasis=copy(to);}}else{active.basisReview=null;active.payBasis=copy(to);}}
    checkConfirmation();
   }
@@ -483,30 +487,39 @@
     correction.oninput=sync;sync();
     correct.onclick=()=>sendAction('correct',{reason:correction.value.trim()},()=>{active.forms.correctionReason=active.baseline.correctionReason='';});
    }
+   const transferPanel=el.querySelector('[data-pay-transfer-panel]');
+   if(transferPanel)transferPanel.ontoggle=()=>{if(transferPanel.isConnected)editing.transferOpen=transferPanel.open;};
    for(const key of ['paid','delivered','redelivered','adjusted','reconciled']){
-    const date=el.querySelector('[data-extra="'+key+'Date"]'),control=el.querySelector('[data-pay-'+(key==='redelivered'?'redeliver':key)+']');
+    const date=el.querySelector('[data-extra="'+key+'Date"]'),control=el.querySelector('[data-pay-'+(key==='redelivered'?'redeliver':key)+']')||(key==='adjusted'?el.querySelector('[data-pay-transfer]'):null);
     if(!date||!control)continue;
     const reason=el.querySelector('[data-extra="'+({redelivered:'redeliveryReason',adjusted:'adjustedReason',reconciled:'reconciledReason'}[key]||'')+'"]');
     const method=el.querySelector('[data-extra="'+key+'Method"]');
-    const amountField=el.querySelector('[data-extra="'+key+'Amount"]');
-    const sync=()=>{
-     editing[key]=date.value;if(method)editing[key+'Method']=method.value;
-     if(reason)editing[reason.dataset.extra]=reason.value;
-     if(amountField)editing[amountField.dataset.extra]=amountField.value;
-     control.disabled=active.payStale||!date.value||date.value>today()||!!method&&!method.value||!!reason&&!reason.value.trim()||!!amountField&&(amountField.value===''||!amountField.validity.valid);
+    const amountField=el.querySelector('[data-extra="'+key+'Amount"]'),direction=key==='adjusted'?el.querySelector('[data-extra=adjustedDirection]'):null;
+    const update=()=>{
+     control.disabled=active.payStale||active.pending||working||!date.value||date.value>today()||!!method&&!method.value||!!direction&&!direction.value||!!reason&&!reason.value.trim()||!!amountField&&(amountField.value===''||!amountField.validity.valid);
     };
-    date.oninput=sync;if(method)method.onchange=sync;if(reason)reason.oninput=sync;if(amountField)amountField.oninput=sync;sync();
+    date.oninput=()=>{editing[key]=date.value;update();};
+    if(method)method.onchange=()=>{editing[key+'Method']=method.value;update();};
+    if(reason)reason.oninput=()=>{editing[reason.dataset.extra]=reason.value;update();};
+    if(amountField)amountField.oninput=()=>{editing[amountField.dataset.extra]=amountField.value;update();};
+    if(direction)direction.onchange=()=>{
+     editing.adjustedDirection=direction.value;
+     if(editing.adjustedAmount===undefined)amountField.value=suggestedTransferAmount(settlement,direction.value);
+     update();
+    };
+    update();
     control.onclick=()=>{
      if(control.disabled)return;
      const values={date:date.value};if(method)values.method=method.value;
      if(reason)values.reason=reason.value.trim();
      if(amountField)values.amount=Number(amountField.value);
-     if(key==='adjusted'){
-      values.amount*=Math.sign(settlement.remaining);
+     if(direction){
+      values.transferKind=direction.value;
       values.expectedRemaining=settlement.remaining;
      }
      sendAction(key,values,()=>{
       editing[key]='';if(method)editing[key+'Method']='';if(reason)editing[reason.dataset.extra]='';if(amountField)delete editing[amountField.dataset.extra];
+      if(direction){delete editing.adjustedDirection;if(transferPanel)editing.transferOpen=true;}
      });
     };
    }
@@ -523,11 +536,23 @@
    }
    const label=value.reconciled?'확인한 지급액':'첫 지급';
    const original='<span class="personnel-muted">'+(value.state==='paid'?'지급 완료':'기존 지급 기록 있음')+(hasAdjustments?'':' · '+esc(value.originalDate))+'</span><p>'+label+' '+money(value.originalAmount)+' ('+value.originalVersion+'차) · 누적 실제 지급 '+money(value.actual)+'</p>';
-   if(value.state==='paid')return '<div>'+original+'<p>남은 차액 '+money(0)+'</p></div>';
-   const action=value.remaining>0?'추가 지급':'환급';
-   const amount=field('실제 '+(value.remaining>0?'이체액':'환급액')+' (원)','adjustedAmount',editing.adjustedAmount??Math.abs(value.remaining),'number','min="1" max="10000000000" step="1" required');
-   const form=busyDraft?'':amount+field('실제 '+action+'일','adjustedDate',editing.adjusted,'date','max="'+today()+'"')+field(action+' 사유','adjustedReason',editing.adjustedReason,'text','maxlength="500"')+button(action+' 내역 기록','data-pay-adjusted');
-   return '<div>'+original+'<p>남은 차액 · '+action+' '+money(Math.abs(value.remaining))+'</p>'+form+'</div>';
+   const paid=value.state==='paid',action=value.remaining>0?'추가 지급':'환급';
+   const balance=paid?'남은 차액 '+money(0):'남은 차액 · '+action+' '+money(Math.abs(value.remaining));
+   const form=transferForm(value,editing,paid);
+   return '<div>'+original+'<p>'+balance+'</p>'+(paid?
+    '<details data-pay-transfer-panel '+(editing.transferOpen||editing.adjusted||editing.adjustedReason?'open':'')+'><summary>추가 이체·환급 기록</summary>'+form+'</details>':form)+'</div>';
+  }
+  function suggestedTransferAmount(settlement,direction){
+   return (direction==='payment'&&settlement.remaining>0)||(direction==='refund'&&settlement.remaining<0)?Math.abs(settlement.remaining):'';
+  }
+  function transferForm(settlement,editing,paid){
+   const direction=editing.adjustedDirection??(settlement.remaining>0?'payment':settlement.remaining<0?'refund':'');
+   const options=[['','선택'],['payment','추가 이체'],['refund','환급받음']];
+   return '<div class="personnel-grid"><label>거래 구분<select data-extra="adjustedDirection">'+options.map(([key,label])=>'<option value="'+key+'"'+(key===direction?' selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
+    field('실제 거래일','adjustedDate',editing.adjusted,'date','max="'+today()+'"')+
+    field('실제 금액 (원)','adjustedAmount',editing.adjustedAmount??suggestedTransferAmount(settlement,direction),'number','min="1" max="10000000000" step="1" required')+
+    field('거래 사유','adjustedReason',editing.adjustedReason,'text','maxlength="500"')+'</div>'+
+    button('거래 내역 기록',paid?'data-pay-transfer':'data-pay-adjusted');
   }
   function bindPaymentDateCorrection(el,p,sendAction){
    const panel=el.querySelector('[data-payment-history]');

@@ -162,7 +162,7 @@
        exit.pendingPayroll.map(item=>{
         const payment=item.payment==='unpaid'?'미지급':item.payment==='balance'?(item.remaining<0?'환급 차액 ':'추가 지급 차액 ')+won(Math.abs(item.remaining)):item.payment==='review'?'지급 내역 확인 필요':item.payment==='draft'?'명세서 작성 중':'지급 완료';
         return '<tr><th scope="row">'+esc(item.month)+'</th><td>'+esc([payment,item.delivered?'교부 완료':'미교부',item.correctionDraft?'정정 초안 있음':''].filter(Boolean).join(' · '))+'</td><td>'+
-         btn(item.month+(item.version?' 명세서 열기':' 급여 초안 열기'),'exit-payroll:'+item.month)+'</td></tr>';
+         btn(item.month+(item.correctionDraft?' 정정 초안 열기':item.version?' 명세서 열기':' 급여 초안 열기'),'exit-payroll:'+item.month)+'</td></tr>';
        }).join('')+'</tbody></table></div></section>':'')+
       '<p data-exit-account>계정 상태 · '+esc(({active:exit.left<=exit.today?'이용 중 · 중지 필요':'이용 중',unlinked:'인사카드에 연결된 계정 없음',suspended:exit.historical?'당시 이용 중지 확인됨':'이용 중지 확인됨',historical:'이전 퇴직 당시 중지 확인 기록 없음',disabled:'이용 중지 확인됨',inactive:'이용 중지 확인됨'})[exit.accountStatus]||exit.accountStatus)+'</p>'+
       (exit.historical?'<p>당시 확인 완료 · '+esc(tasks.filter(([key])=>prior?.[key]).map(([,label])=>label).join(' · ')||'기록 없음')+'</p>':tasks.map(([key,label])=>'<label><input type="checkbox" data-staff-field="'+key+'" '+(v(key,prior?.[key])?'checked':'')+'> '+label+'</label>').join(' '))+
