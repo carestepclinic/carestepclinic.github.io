@@ -623,7 +623,7 @@
    const d=show(withdraw?'휴게 미사용 요청 철회':'4시간 근무일 휴게 미사용 요청','<p>'+esc(notice)+'</p>',()=>send({action:withdraw?'break.withdraw':'break.request',id:row.id,revision:row.revision}));
    if(d)d.querySelector('[type=submit]').textContent=withdraw?'요청 철회':'직원 본인 요청 저장';
   }
-  async function clockIn(base=null){if(busy)return;busy=true;render();try{const workDate=selfDate;await send(base?{action:'clock.resume',id:base.id,revision:base.revision,workDate}:{action:'clock.in',workDate});await load();}catch(e){error=e.message;}finally{busy=false;render();}}
+  async function clockIn(base=null){if(busy)return;busy=true;render();try{const workDate=selfClock&&(selfClock.choices.length>1||selfDate!==selfClock.today)?selfDate:undefined;await send(base?{action:'clock.resume',id:base.id,revision:base.revision,workDate}:{action:'clock.in',workDate});await load();}catch(e){error=e.message;}finally{busy=false;render();}}
   async function ownRecord(){if(busy||loading)return;const k=epoch;month=selfDate.slice(0,7);selected=selfDate;user=data.userId;await load();if(valid(k))root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});}
   function checkout(r){
    let current=r,ready=false,fetching=false,touched=false,serverTime=data.serverNow,observedAt=performance.now();const k=epoch,segment=activeSegment(r);
