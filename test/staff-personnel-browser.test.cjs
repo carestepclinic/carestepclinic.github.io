@@ -993,9 +993,20 @@ for(const width of [390,1440])test('retirement pending payroll rows open the mat
  assert.match(await prior.getByRole('row').filter({hasText:oct}).innerText(),/지급 완료 · 미교부/);
  assert.equal(await prior.getByRole('row').filter({hasText:september}).count(),0);
  assert.ok(await p.locator('#root').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
- await prior.getByRole('button',{name:nov+' 명세서 열기'}).click();
+ const note=p.locator('[data-staff-person=exit] [data-staff-field=agreementReason]');
+ await note.fill('작성 중인 퇴직 마감 사유');
+ const priorMonth=prior.getByRole('button',{name:nov+' 명세서 열기'});
+ await priorMonth.click();
  await p.getByRole('heading',{name:'확정 명세서 · 1차'}).waitFor();
  assert.equal(await p.locator('[data-extra=month]').inputValue(),nov);
+ await p.getByRole('button',{name:'퇴직 마감으로 돌아가기'}).click();
+ await priorMonth.waitFor();
+ assert.equal(await priorMonth.evaluate(button=>button===document.activeElement),true);
+ assert.equal(await note.inputValue(),'작성 중인 퇴직 마감 사유');
+ assert.equal(await p.evaluate(()=>calls.some(([path])=>path.endsWith('&staffExitLeft=2026-12-01'))),true);
+ await prior.getByRole('button',{name:oct+' 명세서 열기'}).click();
+ await p.getByRole('heading',{name:'확정 명세서 · 1차'}).waitFor();
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),oct);
  assert.deepEqual((await get(dec)).events,paid.events);
 });
 
@@ -1423,4 +1434,34 @@ for(const width of [390,1440])test('personnel back immediately restores the filt
   assert.equal(await amount.inputValue(),'3200000');
   assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),writes);
   assert.equal((await load(editing)).draft,null);
+ });
+
+ test('retirement payroll return restores the same historical employment period',async t=>{
+  const f=await fixture(t,390),p=f.p,id='account:staff',firstExit='2026-09-30',month='2026-08';
+  await f.post({action:'save',id,person:{name:'가상 직원',status:'retired'}});
+  await remoteProfile(f,'staff',{joined:'2026-01-01',left:firstExit});
+  const before=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+  await f.post({action:'payroll.finalize',id,month,payrollRevision:before.revision,sourceToken:before.preparation.token,confirmed:true,reason:'가상 확인',
+   draft:{payDate:'2026-09-05',employer:'가상 병원',earnings:[{name:'기본급',amount:1000000,calculation:'월액'}],deductions:[]}});
+  await p.reload();await p.locator('[data-filter]').selectOption('all');await card(p);
+  await p.locator('[data-tab=employment]').click();
+  const rehire=p.locator('[data-staff-person=rehire]');
+  await rehire.locator('summary').click();
+  await rehire.locator('[data-staff-field=rehireOn]').fill('2026-11-01');
+  await rehire.locator('[data-staff-field=rehireReason]').fill('가상 재입사');
+  await rehire.getByRole('button',{name:'재입사 등록',exact:true}).click();
+  await rehire.getByText('2026-11-01 ~ 재직 중',{exact:true}).waitFor();
+  const current=await f.api('GET',null,f.owner,'id='+id);
+  await remoteProfile(f,'staff',{joined:'2026-11-01',left:'2026-12-01'},current.profileRevision);
+  await p.locator('[data-tab=hr]').click();
+  const exit=p.locator('[data-staff-person=exit]'),period=exit.locator('[data-exit-period]');
+  await exit.locator('summary').click();
+  await period.selectOption(firstExit);
+  const prior=exit.getByRole('button',{name:month+' 명세서 열기'});
+  await prior.click();
+  await p.getByRole('heading',{name:/확정 명세서/}).waitFor();
+  await p.getByRole('button',{name:'퇴직 마감으로 돌아가기'}).click();
+  await prior.waitFor();
+  assert.equal(await period.inputValue(),firstExit);
+  assert.equal(await prior.evaluate(b=>document.activeElement===b),true);
  });

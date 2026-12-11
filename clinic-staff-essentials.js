@@ -162,13 +162,14 @@
    panel.querySelector('[data-staff-action=download]').onclick=()=>{if(rows)download(title+(ledger?'-'+input.value:'-'+day())+'.csv',rows);};
    panel.querySelector('[data-staff-action=print]').onclick=()=>{if(rows){const clinic=a.clinicName();print(title+(ledger?' · '+input.value:''),clinic,ledger?ledgerPrint(ledgerItems,input.value,clinic):table(rows),ledger);}};
   }
-  function person(host,p,kind){
+  function person(host,p,kind,resume=null){
    const key=p.id+'|'+kind,state=forms.get(key)||{open:false,input:{},note:'',changed:false};forms.set(key,state);
+   if(kind==='exit'&&resume){state.open=true;state.exitLeft=resume.left;}
    const panel=document.createElement('details');panel.className='personnel-panel';panel.dataset.staffPerson=kind;panel.open=state.open;
    panel.innerHTML='<summary>'+({contracts:'근로계약서 이력·교부',rehire:'재직 이력·재입사',exit:'퇴직 마감',certificate:'사용증명서 발급',departure:'4대보험 신고·퇴직급여'})[kind]+'</summary><div data-staff-person-body></div>';host.append(panel);
    const body=panel.querySelector('[data-staff-person-body]');
    const v=(name,fallback='')=>state.input[name]??fallback;
-   let exit=null,loadTicket=0;
+   let exit=null,loadTicket=0,returnAction=resume?.action;
    function paint(){
     const records=(a.current()||p).staffRecords||{};
     const note='<p data-staff-person-state role="status">'+esc(state.note)+'</p>'+(receipt.has(key)?btn('저장된 내역 다시 불러오기','refresh'):'');
@@ -250,16 +251,21 @@
     try{const result=await a.request('/personnel?id='+encodeURIComponent(p.id)+'&staffExit=1'+(state.exitLeft?'&staffExitLeft='+encodeURIComponent(state.exitLeft):''));if(!panel.isConnected||seq!==loadTicket)return;exit=result;state.note='';}
     catch(error){if(!panel.isConnected||seq!==loadTicket)return;state.note=error.message||'퇴직 자료를 불러오지 못했습니다.';}
     paint();
+    if(returnAction){
+     const target=[...body.querySelectorAll('[data-staff-action]')].find(b=>b.dataset.staffAction===returnAction);
+     (target||panel.querySelector('summary'))?.focus();
+     returnAction='';
+    }
    }
    async function handle(action){
     if(!panel.isConnected||a.busy())return;
     const values=collect();
     if(['documents','employment','attendance','account'].includes(action)){a.navigate(action,kind==='exit'&&action==='attendance'?exit.payrollMonth:undefined);return;}
-    if(action==='exit-payroll-review'){a.navigate('payroll',exit.payrollMonth,'compare');return;}
-    if(action==='exit-payroll'){a.navigate('payroll',exit.payrollMonth);return;}
+    if(action==='exit-payroll-review'){a.navigate('payroll',exit.payrollMonth,'compare',{left:exit.left,action});return;}
+    if(action==='exit-payroll'){a.navigate('payroll',exit.payrollMonth,undefined,{left:exit.left,action});return;}
     if(action.startsWith('exit-payroll:')){
      const item=exit?.pendingPayroll?.find(x=>x.month===action.slice('exit-payroll:'.length));
-     if(item)a.navigate('payroll',item.month,item.payrollRecheck?'compare':undefined);
+     if(item)a.navigate('payroll',item.month,item.payrollRecheck?'compare':undefined,{left:exit.left,action});
      return;
     }
     if(action==='exit-print'){if(exit?.finalStatement)a.printStatement?.(exit.finalStatement);return;}
