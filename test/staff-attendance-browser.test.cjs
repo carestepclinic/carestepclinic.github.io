@@ -1471,3 +1471,42 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
   assert.equal(keys[0],keys[1]);
   assert.ok((await f.api()).open);
  });
+
+ for(const width of [390,1440])test('own attendance returns to the prior day and filters without writing records '+width,async t=>{
+  const f=await fixture(t,width),p=f.p,oldDay='2026-11-25';
+  await f.post({...record('2026-12-07'),userId:'owner'});
+  f.setClock('2026-12-07T12:00:00.000Z');
+  const month=p.locator('[data-month]'),user=p.locator('[data-user]'),roster=p.locator('[data-roster-filter]');
+  const ready=()=>p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+  await month.fill('2026-11');await month.dispatchEvent('change');await ready();
+  await user.selectOption('staff');await ready();
+  await roster.selectOption('holiday');
+  await p.locator('[data-day="'+oldDay+'"]').click();
+  const own=p.getByRole('button',{name:'내 기록 보기',exact:true});
+  await own.click();await ready();
+  assert.equal(await month.inputValue(),'2026-12');
+  assert.equal(await user.inputValue(),'owner');
+  assert.equal(await roster.inputValue(),'');
+  assert.match(await p.locator('[data-day-details]').innerText(),/실제 휴게 60분/);
+  await own.click();await ready();
+  if(width===390)await p.evaluate(()=>{
+   const prior=adapter.request;let failed=false;
+   adapter.request=(path,o)=>{
+    if(!failed&&path.includes('month=2026-11&userId=staff')){failed=true;throw Error('가상 이전 조회 실패');}
+    return prior(path,o);
+   };
+  });
+  const back=p.getByRole('button',{name:'이전 조회로 돌아가기',exact:true});
+  await back.click();await ready();
+  if(width===390){
+   await p.locator('.att-status').filter({hasText:'가상 이전 조회 실패'}).waitFor();
+   await back.click();await ready();
+  }
+  assert.equal(await month.inputValue(),'2026-11');
+  assert.equal(await user.inputValue(),'staff');
+  assert.equal(await roster.inputValue(),'holiday');
+  assert.match(await p.locator('[data-day-details] h4').innerText(),new RegExp(oldDay));
+  assert.equal(await back.count(),0);
+  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM care_staff_attendance').get().n,1);
+  assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ });

@@ -1502,3 +1502,39 @@ for(const width of [390,1440])test('personnel back immediately restores the filt
   await p.locator('[data-history-status]').filter({hasText:'조회할 권한을 확인해주세요.'}).waitFor();
   assert.equal(await history.locator('details').count(),0);
  });
+
+ for(const width of [390,1440])test('archived documents display restoration access and keep both saved permissions '+width,async t=>{
+  const f=await fixture(t,width),p=f.p,id='account:staff';
+  await card(p);await saved(p);
+  const current='가상 현재 서류.pdf',privateName='가상 관리자 보관.pdf',sharedName='가상 직원 공유 보관.pdf';
+  for(const [name,employeeAccess] of [[current,false],[privateName,false],[sharedName,true]]){
+   await f.post({action:'document.add',id,name,dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 '+name).toString('base64'),employeeAccess});
+  }
+  const read=actor=>f.api('GET',null,actor,'id='+id);
+  const docs=(await read(f.owner)).card.documents;
+  for(const doc of docs.filter(doc=>doc.name!==current)){
+   await f.post({action:'document.update',id,documentId:doc.id,employeeAccess:doc.employeeAccess,archived:true});
+  }
+  await p.reload();await card(p);await p.locator('[data-tab=documents]').click();
+  const active=p.locator('[data-docs]'),archive=p.locator('[data-doc-archive]');
+  assert.equal(await active.locator('article').count(),1);
+  assert.equal(await archive.evaluate(d=>d.open),false);
+  assert.equal((await read(f.staff)).card.documents.length,0);
+  await p.locator('[data-file]').setInputFiles({name:'작성 중 서류.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 draft')});
+  await p.locator('[data-employee-access]').check();
+  await archive.locator('summary').click();
+  const row=name=>archive.locator('article').filter({hasText:name});
+  assert.match(await row(privateName).innerText(),/복원 후 관리자만 조회/);
+  assert.match(await row(sharedName).innerText(),/복원 후 관리자·본인 조회/);
+  assert.equal(await archive.locator('[data-access]').count(),0);
+  await row(privateName).getByRole('button',{name:'복원',exact:true}).click();
+  await active.getByText(privateName,{exact:true}).waitFor();
+  assert.equal(await archive.evaluate(d=>d.open),true);
+  assert.equal((await read(f.staff)).card.documents.length,0);
+  await row(sharedName).getByRole('button',{name:'복원',exact:true}).click();
+  await active.getByText(sharedName,{exact:true}).waitFor();
+  assert.equal(await archive.count(),0);
+  assert.deepEqual(Array.from((await read(f.staff)).card.documents,doc=>doc.name),[sharedName]);
+  assert.equal(await p.locator('[data-file]').evaluate(input=>input.files[0]?.name),'작성 중 서류.pdf');
+  assert.equal(await p.locator('[data-employee-access]').isChecked(),true);
+ });
