@@ -885,6 +885,10 @@ test('payroll compares changed salary and work terms and records confirmation wi
  await term('2026-11-01',2300000);
  await p.reload();await card(p);await p.locator('[data-tab=payroll]').click();await p.locator('[data-extra=month]').fill(month);await p.locator('[data-extra=month]').dispatchEvent('change');
  await p.getByText('급여 기준 재확인 필요',{exact:true}).waitFor();
+ const publish=p.locator('[data-pay-publish]');
+ assert.equal(await publish.isDisabled(),true);
+ await p.getByText(/급여 기준을 위에서 비교/).waitFor();
+ assert.equal((await f.api('GET',null,f.staff,q)).statement,null);
  const panel=p.locator('[data-pay-attendance-review]');
  assert.match(await panel.locator('[data-pay-criteria=pay]').innerText(),/2,000,000원[\s\S]*2,300,000원/);
  assert.match(await panel.locator('[data-pay-criteria=work]').innerText(),/주 20시간[\s\S]*주 40시간/);
@@ -893,6 +897,10 @@ test('payroll compares changed salary and work terms and records confirmation wi
  await p.getByText('변경된 급여 기준 확인 완료',{exact:true}).waitFor();
  const confirmed=await f.api('GET',null,f.owner,q);
  assert.equal(confirmed.versions.length,1);assert.equal(confirmed.versions[0].net,2000000);
+ assert.equal(await publish.isEnabled(),true);
+ await publish.click();
+ await p.getByText(/명세서 공개 중/).waitFor();
+ assert.equal((await f.api('GET',null,f.staff,q)).statement.net,2000000);
 });
 test('workforce shows finalized attendance differences and acknowledges them without remaking the statement',async t=>{
  const f=await fixture(t,390),p=f.p,id='account:staff',month='2026-11',q='id='+id+'&payroll=1&month='+month;
