@@ -32,12 +32,41 @@
   const doc=frame.contentDocument;doc.open();doc.write('<!doctype html><html lang="ko"><meta charset="utf-8"><title>'+esc(title)+'</title><style>body{font:11pt sans-serif;color:#183639}table{border-collapse:collapse;width:100%}td,th{border:1px solid #aabdbd;padding:7px;overflow-wrap:anywhere}thead{display:table-header-group}tr{break-inside:avoid}@page{size:A4;margin:15mm}'+(ledger?ledgerStyle:'')+'</style><body class="'+(ledger?'ledger':'')+'"><h1>'+esc(title)+'</h1><p>'+esc(clinic)+' · '+esc(day())+'</p>'+content+'</body></html>');doc.close();
   const clear=()=>frame.remove();frame.contentWindow.onafterprint=clear;setTimeout(()=>{if(frame.isConnected){frame.contentWindow.print();setTimeout(clear,60000);}},150);
  }
+ function registerIssues(x){
+  const fields=[
+   ['성별',x.sex,'sex','basic'],['생년월일',x.birthDate,'birthDate','basic'],
+   ['주소',x.address,'address','basic'],['이력',x.career,'career','basic'],['업무',x.job,'job','basic'],
+   ['입사일',x.joined,'joined','employment']
+  ];
+  if(x.status==='retired')fields.push(['퇴직일',x.left,'left','employment'],['퇴직 사유',x.endReason,'endReason','employment']);
+  return fields.filter(([,value])=>!value).map(([label,,field,tab])=>({label,field,tab}));
+ }
  function registerRows(items){
   const headers=['성명','성별','생년월일','주소','이력','업무','입사일','최근 계약 체결·갱신일','계약 시작','계약 종료','고용 형태','재직 상태','퇴직일','퇴직 사유','보존 기준일','보존 기한','확인 필요'];
   return [headers,...items.map(x=>{
-   const issues=[['성별',x.sex],['생년월일',x.birthDate],['주소',x.address],['이력',x.career],['업무',x.job],['입사일',x.joined],...(x.status==='retired'?[['퇴직일',x.left],['퇴직 사유',x.endReason]]:[])].filter(([,v])=>!v).map(([name])=>name);
+   const issues=registerIssues(x).map(issue=>issue.label);
    return [x.name,({male:'남',female:'여',unspecified:'미기재'})[x.sex]||'',x.birthDate,x.address,x.career,x.job,x.joined,x.renewed,x.contractStart,x.contractEnd,x.employmentType,statusLabel[x.status]||x.status,x.left,x.endReason,x.left,x.keepThrough,issues.join(' · ')];
   })];
+ }
+ function bindRegisterCorrections(result,items,open){
+  result.querySelectorAll('tbody tr').forEach((row,index)=>{
+   const person=items[index];
+   if(!person?.id)return;
+   const issues=registerIssues(person);
+   if(!issues.length)return;
+   const actions=document.createElement('div');
+   const firstByTab=new Map();
+   for(const issue of issues)if(!firstByTab.has(issue.tab))firstByTab.set(issue.tab,issue);
+   for(const issue of firstByTab.values()){
+    const button=document.createElement('button');
+    button.type='button';
+    button.textContent=firstByTab.size===1?'인사카드에서 보완':issue.tab==='basic'?'기본정보 보완':'재직·계약 보완';
+    button.setAttribute('aria-label',person.name+' · '+button.textContent);
+    button.onclick=()=>open(person.id,issue);
+    actions.append(button);
+   }
+   row.lastElementChild.append(actions);
+  });
  }
  function originalPaymentNote(event){
   return Number.isSafeInteger(event.originalAmount)?'최초 기록 '+event.originalAmount.toLocaleString('ko-KR')+'원 · '+event.amountCorrectionReason:'';
@@ -120,7 +149,9 @@
      const data=await a.request('/personnel?'+(ledger?'wageLedger=1&month='+encodeURIComponent(m):'staffRegister=1'));
      if(!panel.isConnected||seq!==serial)return;
      rows=ledger?ledgerRows(data.items,m):registerRows(data.items);if(ledger)ledgerItems=data.items;
-     result.innerHTML=table(rows);msg.textContent=ledger?'확정본과 실제 처리 기록을 표시합니다. 초안 금액은 장부에 포함하지 않습니다.':'기존 인사정보에서 가져왔습니다. 빈 필수 항목은 해당 인사카드에서 보완할 수 있습니다.';
+     result.innerHTML=table(rows);
+     if(!ledger&&a.openRegisterPerson)bindRegisterCorrections(result,data.items,(id,issue)=>{registerOpen=true;a.openRegisterPerson(id,issue);});
+     msg.textContent=ledger?'확정본과 실제 처리 기록을 표시합니다. 초안 금액은 장부에 포함하지 않습니다.':'기존 인사정보 기준입니다. 확인이 필요한 항목은 인사카드에서 보완할 수 있습니다.';
      setReady(rows.length>1);
     }catch(error){if(panel.isConnected&&seq===serial)msg.textContent=error.message||'조회하지 못했습니다. 다시 조회해주세요.';}
    }

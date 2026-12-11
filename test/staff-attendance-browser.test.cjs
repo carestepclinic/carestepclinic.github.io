@@ -250,7 +250,7 @@ test('schedule conflict explicit retry updates changed values and revision once'
  const f=await fixture(t),p=f.p;await f.post(schedule());await refreshDay(p);await p.locator('[data-plan]').click();await p.locator('[name=employee]').selectOption('staff');await p.locator('[name=rest]').fill('30');await f.post({...schedule(),revision:1,breakMinutes:90});await p.locator('dialog [type=submit]').click();await p.locator('[data-retry-plan]').waitFor();await p.locator('[data-retry-plan]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));const row=f.sqlite.prepare('SELECT * FROM care_staff_schedules').get();assert.equal(row.break_minutes,30);assert.equal(row.revision,3);
 });
 for(const width of [390,1440])test('correction review shows old and new hours, breaks and notes before approval '+width,async t=>{
- const f=await fixture(t,width),p=f.p;await f.post(record());await f.post({...record(),action:'request.submit',revision:1,outAt:'2026-12-07T11:00:00.000Z',breakMinutes:30,note:'정정 후 메모',reason:'누락 시간'});await refreshDay(p);await p.locator('[data-request]').click();const text=await p.locator('.att-compare').innerText();assert.match(text,/19:00/);assert.match(text,/20:00/);assert.match(text,/60/);assert.match(text,/30/);assert.match(text,/시험 메모/);assert.match(text,/정정 후 메모/);assert.ok(await p.locator('.att-dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1));if(process.env.ATT_SHOTS)await p.screenshot({path:path.join(process.env.ATT_SHOTS,'attendance-compare-'+width+'.png')});await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));assert.equal((await f.api()).items[0].note,'정정 후 메모');
+ const f=await fixture(t,width),p=f.p;await f.post(record());await f.post({...record(),action:'request.submit',revision:1,outAt:'2026-12-07T11:00:00.000Z',breakMinutes:30,note:'정정 후 메모',reason:'누락 시간'});await refreshDay(p);await p.locator('[data-request]').click();const text=await p.locator('[data-request-comparison] > .att-compare').innerText();assert.match(text,/19:00/);assert.match(text,/20:00/);assert.match(text,/60/);assert.match(text,/30/);assert.match(text,/시험 메모/);assert.match(text,/정정 후 메모/);assert.ok(await p.locator('.att-dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1));if(process.env.ATT_SHOTS)await p.screenshot({path:path.join(process.env.ATT_SHOTS,'attendance-compare-'+width+'.png')});await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));assert.equal((await f.api()).items[0].note,'정정 후 메모');
 });
 
 
@@ -1297,4 +1297,38 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
   const adjusted=(await f.api()).items[0];
   assert.equal(adjusted.out_at,date+'T11:00:00.000Z');
   assert.equal(adjusted.in_at,original.inAt);
+ });
+
+ for(const width of [390,1440])test('leave preview after a failed read preserves exclusions and requires reselection only for changed plans '+width,async t=>{
+  const f=await fixture(t,width),p=f.p,unchanged='2026-12-10',changed='2026-12-11',excluded='2026-12-12';
+  for(const date of [unchanged,changed,excluded])await f.post(schedule(date));
+  await refreshDay(p,unchanged);
+  await p.locator('[data-leave-new]').click();
+  const d=p.locator('dialog'),check=date=>d.locator('[data-leave-day="'+date+'"]');
+  await d.locator('[name=employee]').selectOption('staff');
+  await d.locator('[name=to]').fill(excluded);
+  await d.locator('[name=to]').dispatchEvent('change');
+  await check(excluded).uncheck();
+  await d.locator('[name=leaveReason]').fill('가상 휴가 사유');
+  await p.evaluate(()=>{
+   const original=adapter.request;
+   let failures=2;
+   adapter.request=(path,o)=>{
+    if(failures&&path.includes('leavePreview=1')){failures--;return Promise.reject(Error('가상 근무표 조회 실패'));}
+    return original(path,o);
+   };
+  });
+  for(let i=0;i<2;i++){
+   await d.locator('[data-leave-refresh]').click();
+   await d.locator('[data-leave-load-error]').filter({hasText:'가상 근무표 조회 실패'}).waitFor();
+   assert.equal(await d.locator('[type=submit]').isDisabled(),true);
+  }
+  await f.post({...schedule(changed),revision:1,breakMinutes:30});
+  await d.locator('[data-leave-refresh]').click();
+  await d.locator('[data-leave-load-error]').filter({hasText:'변경된 날짜는 다시 선택해주세요.'}).waitFor();
+  assert.equal(await check(unchanged).isChecked(),true);
+  assert.equal(await check(changed).isChecked(),false);
+  assert.equal(await check(excluded).isChecked(),false);
+  assert.equal(await d.locator('[name=leaveReason]').inputValue(),'가상 휴가 사유');
+  assert.equal((await f.api()).leaves.length,0);
  });

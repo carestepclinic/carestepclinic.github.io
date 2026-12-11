@@ -1350,3 +1350,36 @@ for(const width of [390,1440])test('personnel back immediately restores the filt
    assert.equal(await editReason.inputValue(),'다른 급여 기준 작성 중');
    assert.equal(await editAmount.inputValue(),'3100000');
   });
+
+ for(const width of [390,1440])test('staff register sends each missing field group to the correct card and returns to the open register '+width,async t=>{
+  const f=await fixture(t,width),p=f.p,id='account:staff',name='명부 가상 직원';
+  await f.post({action:'save',id,person:{name,birthDate:'1995-01-01',address:'가상 주소',job:'가상 업무',career:'가상 경력',phone:'010-0000-0000'}});
+  await p.reload();
+  await p.locator('[data-query]').fill(name);
+  const report=p.locator('[data-staff-export=register]'),row=report.locator('tbody tr').filter({hasText:name});
+  await report.locator('summary').click();
+  await row.getByRole('button',{name:/기본정보 보완/}).click();
+  assert.equal(await p.locator('[data-tab=basic]').getAttribute('aria-pressed'),'true');
+  assert.equal(await p.evaluate(()=>document.activeElement.name),'sex');
+  assert.equal(await p.locator('[name=phone]').inputValue(),'010-0000-0000');
+  await p.locator('[name=sex]').selectOption('female');
+  await saved(p);
+  const back=p.getByRole('button',{name:'근로자 명부로 돌아가기'});
+  await back.click();
+  await row.getByText('여',{exact:true}).waitFor();
+  assert.equal(await report.evaluate(el=>el.open),true);
+  assert.equal(await p.locator('[data-query]').inputValue(),name);
+  assert.equal(await row.getByRole('button',{name:/기본정보 보완/}).count(),0);
+  await row.getByRole('button',{name:/인사카드에서 보완/}).click();
+  assert.equal(await p.locator('[data-tab=employment]').getAttribute('aria-pressed'),'true');
+  assert.equal(await p.evaluate(()=>document.activeElement.dataset.profile),'joined');
+  await p.locator('[data-profile=joined]').fill('2024-03-01');
+  const reason=p.locator('[data-profile-reason]');
+  if(await reason.isVisible())await reason.fill('가상 입사일 보완');
+  await saved(p);
+  await back.click();
+  await row.getByText('2024-03-01',{exact:true}).waitFor();
+  assert.equal(await row.getByRole('button').count(),0);
+  assert.equal(await report.evaluate(el=>el.open),true);
+  assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.phone,'010-0000-0000');
+ });
