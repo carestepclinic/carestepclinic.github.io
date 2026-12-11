@@ -31,7 +31,8 @@
    if(!valid(n)||card?.card.id!==id)return false;
    card.card.staffRecords=clone(latest.card.staffRecords||{});
    if(employment){
-    const fresh=profileValue(latest.card.profile);
+    if(latest.card.profile.joined!==card.card.profile.joined)delete draft.profile.effectiveOn;
+    const fresh=profileValue(latest.card.profile,draft.profile.effectiveOn);
     for(const key of profileFields)if(same(draft.profile[key],baseline.profile[key]))draft.profile[key]=fresh[key];
     baseline.profile=clone(fresh);card.card.profile=clone(latest.card.profile);card.profileRevision=latest.profileRevision;
     for(const key of ['status','endReason']){if(same(draft[key],baseline[key]))draft[key]=latest.card[key]||'';baseline[key]=latest.card[key]||'';card.card[key]=latest.card[key]||'';}
@@ -83,7 +84,7 @@
    root.querySelector('[data-back]').onclick=()=>{const back=()=>{card=draft=baseline=null;message='';void loadList();};if(leave(back))back();};for(const b of root.querySelectorAll('[data-tab]'))b.onclick=()=>{if(busy||loading||extra?.busy())return;tab=b.dataset.tab;message='';render();};root.querySelector('[data-print]').onclick=printCard;
    root.querySelector('[data-card-retry]')?.addEventListener('click',()=>operation(refreshSavedCard));
    const body=root.querySelector('[data-card-body]');if(tab==='basic')body.innerHTML='<div class="personnel-grid">'+input('name','text','required maxlength="80"')+input('phone','tel','maxlength="50"')+input('email','email','maxlength="160"')+input('birthDate','date')+select('sex',[['','미입력'],['male','남'],['female','여'],['unspecified','미기재']])+input('address','text','maxlength="300"')+input('emergencyContact','text','maxlength="200"')+input('job','text','list="personnel-jobs" maxlength="80"')+'<datalist id="personnel-jobs"><option>수의사</option><option>동물보건사</option><option>진료 보조</option><option>접수·상담</option><option>운영·행정</option></datalist>'+input('position','text','maxlength="80"')+select('status',Object.entries(states))+textarea('career')+(manager()?textarea('managerNote'):'')+'</div>'+(manager()?'<details class="personnel-panel"><summary>계정 연결·권한 관리</summary><p>인사카드의 직무·재직 상태는 로그인 권한을 변경하지 않습니다. 퇴직 직원의 이용 중지는 병원 설정에서 별도로 처리하세요.</p><div class="personnel-bar"><button type="button" data-link '+(!card.stored?'disabled':'')+'>계정 연결 변경</button><button type="button" data-account>계정·권한 관리 열기</button></div></details>':'');
-   else if(tab==='employment')body.innerHTML='<fieldset class="personnel-panel"><legend>입사일·근무 기준</legend><p class="personnel-muted">입사일은 현재 재직 기간의 시작일입니다. 재입사는 아래 재직 이력에서 등록할 수 있습니다.</p><div class="personnel-grid">'+[['joined','입사일','date'],['left','퇴사일','date'],['reviewOn','연차 확인일','date'],['weeklyHours','주당 계약시간','number']].map(([k,l,t])=>'<label>'+l+'<input data-profile="'+k+'" type="'+t+'" value="'+esc(draft.profile[k])+'" '+(t==='number'?'min="0" max="168" step="0.5"':'')+' '+(!manager()?'readonly':'')+'></label>').join('')+'<label>구분<select data-profile="kind" '+(!manager()?'disabled':'')+'>'+[['employee','직원'],['owner','원장'],['other','기타']].map(([k,l])=>'<option value="'+k+'" '+(draft.profile.kind===k?'selected':'')+'>'+l+'</option>').join('')+'</select></label><label>주휴일<select data-profile="weeklyHoliday" '+(!manager()?'disabled':'')+'>'+['미지정','일','월','화','수','목','금','토'].map((l,i)=>'<option value="'+(i-1)+'" '+(draft.profile.weeklyHoliday===i-1?'selected':'')+'>'+l+'</option>').join('')+'</select></label><label class="wide">근무 기준 메모<textarea data-profile="note" maxlength="500" '+(!manager()?'readonly':'')+'>'+esc(draft.profile.note)+'</textarea></label></div>'+(manager()?'<label>근무 기준 변경 사유<input data-profile-reason maxlength="500" placeholder="최초 등록은 자동 기록 · 기존 기준 변경 시 입력" value="'+esc(profileReason)+'"></label>':'')+'</fieldset>'+'<details class="personnel-panel" '+([draft.contractStart,draft.contractEnd,draft.probationEnd,draft.endReason].some(Boolean)?'open':'')+'><summary>현재 근로계약 · 선택 입력</summary><p class="personnel-muted">입사일과 별도로 관리합니다. 급여만 바뀌는 경우 급여 기준의 적용일을 입력하세요.</p><div class="personnel-grid">'+input('employmentType','text','placeholder="정규직·계약직·시간제 등" maxlength="80"')+input('contractStart','date')+input('contractEnd','date')+input('probationEnd','date')+textarea('endReason')+'</div></details>';
+   else if(tab==='employment')body.innerHTML='<fieldset class="personnel-panel"><legend>입사일·근무 기준</legend><p class="personnel-muted">입사일은 현재 재직 기간의 시작일입니다. 재입사는 아래 재직 이력에서 등록할 수 있습니다.</p><div class="personnel-grid">'+[['joined','입사일','date'],['left','퇴사일','date'],['reviewOn','연차 확인일','date'],['weeklyHours','주당 계약시간','number']].map(([k,l,t])=>'<label>'+l+'<input data-profile="'+k+'" type="'+t+'" value="'+esc(draft.profile[k])+'" '+(t==='number'?'min="0" max="168" step="0.5"':'')+' '+(!manager()?'readonly':'')+'></label>').join('')+'<label>구분<select data-profile="kind" '+(!manager()?'disabled':'')+'>'+[['employee','직원'],['owner','원장'],['other','기타']].map(([k,l])=>'<option value="'+k+'" '+(draft.profile.kind===k?'selected':'')+'>'+l+'</option>').join('')+'</select></label><label>주휴일<select data-profile="weeklyHoliday" '+(!manager()?'disabled':'')+'>'+['미지정','일','월','화','수','목','금','토'].map((l,i)=>'<option value="'+(i-1)+'" '+(draft.profile.weeklyHoliday===i-1?'selected':'')+'>'+l+'</option>').join('')+'</select></label><label class="wide">근무 기준 메모<textarea data-profile="note" maxlength="500" '+(!manager()?'readonly':'')+'>'+esc(draft.profile.note)+'</textarea></label></div>'+(manager()&&card.card.userId?'<label>근무 기준 적용일<input type="date" data-profile-effective value="'+esc(workDate(draft.profile))+'"></label>':'')+workHistory(card.card.profile)+(manager()?'<label>근무 기준 변경 사유<input data-profile-reason maxlength="500" placeholder="최초 등록은 자동 기록 · 기존 기준 변경 시 입력" value="'+esc(profileReason)+'"></label>':'')+'</fieldset>'+'<details class="personnel-panel" '+([draft.contractStart,draft.contractEnd,draft.probationEnd,draft.endReason].some(Boolean)?'open':'')+'><summary>현재 근로계약 · 선택 입력</summary><p class="personnel-muted">입사일과 별도로 관리합니다. 급여만 바뀌는 경우 급여 기준의 적용일을 입력하세요.</p><div class="personnel-grid">'+input('employmentType','text','placeholder="정규직·계약직·시간제 등" maxlength="80"')+input('contractStart','date')+input('contractEnd','date')+input('probationEnd','date')+textarea('endReason')+'</div></details>';
    else if(tab==='qualifications')body.innerHTML='<p class="personnel-muted">자격·면허 번호는 본인과 관리자만 확인합니다.</p><div data-qualifications></div>'+(manager()?'<button type="button" data-add-qualification>자격 추가</button>':'');
    else if(tab==='documents')documents(body);
    else if(tab==='attendance')summary(body);
@@ -103,6 +104,7 @@
     if(tab==='hr'){essentials?.person(body,p,'departure');essentials?.person(body,p,'exit');essentials?.person(body,p,'certificate');}
    }
    if(tab==='salary'&&manager()){const details=document.createElement('details');details.className='personnel-panel';details.open=salaryOpen;details.ontoggle=()=>{if(details.isConnected)salaryOpen=details.open;};details.innerHTML='<summary>이전 연도별 총액 · 보관자료</summary><fieldset data-salary-box></fieldset>';body.append(details);salaryEditor();}
+   root.querySelector('[data-profile-effective]')?.addEventListener('change',e=>profileDateChange(e.target));
    root.querySelector('[data-card-form]').onsubmit=e=>{e.preventDefault();void save();};root.querySelector('[data-card-form]').oninput=e=>{const el=e.target;if(el.hasAttribute('data-profile-reason'))profileReason=el.value;if(el.name in labels)draft[el.name]=el.value;if(el.dataset.profile)draft.profile[el.dataset.profile]=['weeklyHours','weeklyHoliday'].includes(el.dataset.profile)?Number(el.value):el.value;updateDirty();};root.querySelector('[data-card-form]').onchange=e=>{const el=e.target;if(el.hasAttribute('data-profile-reason'))profileReason=el.value;if(el.name in labels)draft[el.name]=el.value;if(el.dataset.profile)draft.profile[el.dataset.profile]=['weeklyHours','weeklyHoliday'].includes(el.dataset.profile)?Number(el.value):el.value;updateDirty();};
    root.querySelector('[data-link]')?.addEventListener('click',linkDialog);root.querySelector('[data-account]')?.addEventListener('click',openTeam);if(tab==='qualifications'){qualifications();root.querySelector('[data-add-qualification]')?.addEventListener('click',()=>{draft.qualifications.push({name:'',number:'',issued:'',expires:''});qualifications();updateDirty();});}updateDirty();
   }
@@ -187,19 +189,47 @@
    d.querySelector('[data-merge]').onclick=()=>{const keep=changed.filter(k=>!collisions.includes(k));for(const x of d.querySelectorAll('[data-keep]:checked'))keep.push(x.dataset.keep);adoptLatest(latest,keep);message='최신 내용과 비교했습니다. 확인 후 저장해주세요.';d.close();render();};d.showModal();
   }
   function display(x){if(x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).every(k=>/^\d{4}$/.test(k)))return Object.entries(x).map(([y,v])=>y+'년 · 월 '+(typeof v==='number'?v.toLocaleString('ko-KR'):v)+'원 (세전)').join('\n')||'미입력';if(x==null||x==='')return '미입력';if(Array.isArray(x))return x.map(q=>Object.values(q).filter(Boolean).join(' · ')).join('\n');if(typeof x==='object')return Object.entries(x).filter(([k])=>k!=='userId').map(([k,v])=>({joined:'입사일',left:'퇴사일',reviewOn:'연차 확인일',weeklyHours:'주당 계약시간',weeklyHoliday:'주휴일',kind:'구분',note:'메모'}[k]||k)+': '+(k==='weeklyHoliday'?(['일','월','화','수','목','금','토'][v]||'미지정'):k==='kind'?({employee:'직원',owner:'원장',other:'기타'}[v]||v):v)).join('\n');return states[x]||String(x);}
-  const profileFields=Object.keys(profile()),profileValue=p=>Object.fromEntries(profileFields.map(k=>[k,p?.[k]??profile()[k]]));
+  const profileFields=Object.keys(profile()),workFields=['kind','weeklyHours','weeklyHoliday'];
+  const workDate=p=>draft?.profile.effectiveOn||(p?.left&&p.left<today()?p.left:!card?.profileLinked&&draft?.profile.joined||today());
+  function profileValue(p,date=''){
+   const t=date?p?.workTerms?.filter(x=>x.effectiveOn<=date).at(-1):null;
+   return Object.fromEntries(profileFields.map(k=>[k,(t&&workFields.includes(k)?t[k]:p?.[k])??profile()[k]]));
+  }
+  function profileDateChange(field){
+   const date=field.value;
+   if(!date)return;
+   const saved=profileValue(card.card.profile,date);
+   for(const key of workFields){
+    if(same(draft.profile[key],baseline.profile[key]))draft.profile[key]=saved[key];
+    baseline.profile[key]=saved[key];
+    root.querySelector('[data-profile="'+key+'"]').value=draft.profile[key];
+   }
+   draft.profile.effectiveOn=date;
+   updateDirty();
+  }
+  function workHistory(p){
+   if(!p?.workTerms?.length)return '';
+   return '<details><summary>적용일별 근무 기준</summary>'+p.workTerms.map(x=>'<p>'+esc((x.effectiveOn||'기존 기준')+' · 주 '+x.weeklyHours+'시간 · 주휴일 '+(['일','월','화','수','목','금','토'][x.weeklyHoliday]||'미지정'))+'</p>').join('')+'</details>';
+  }
   function profileChanges(){return profileFields.filter(k=>!same(draft.profile[k],baseline.profile[k]));}
-  function adoptProfile(latest,keep){const old=clone(draft.profile),fresh=profileValue(latest.card.profile);card.profileRevision=latest.profileRevision;card.card.profile=clone(fresh);baseline.profile=clone(fresh);draft.profile=clone(fresh);for(const k of keep)draft.profile[k]=old[k];requestCache=null;}
+  function adoptProfile(latest,keep){
+   const old=clone(draft.profile),fresh=profileValue(latest.card.profile,old.effectiveOn);
+   card.profileRevision=latest.profileRevision;card.card.profile=clone(latest.card.profile);
+   baseline.profile=clone(fresh);draft.profile=clone(fresh);
+   if(old.effectiveOn)draft.profile.effectiveOn=old.effectiveOn;
+   for(const k of keep)draft.profile[k]=old[k];
+   requestCache=null;
+  }
   async function saveProfile(){
    if(!manager()||!card.card.userId)return;
    await operation(async n=>{
     tell('근무 기준을 저장하고 있습니다…');let done=false;
     for(let attempt=0;attempt<3;attempt++){
-     try{const result=await post({action:'profile.save',revision:card.profileRevision,profile:{...draft.profile,userId:card.card.userId},reason:profileReason.trim()||'최초 등록'},'/attendance');if(!valid(n))return;card.profileRevision=result.revision??card.profileRevision+1;card.card.profile=clone(draft.profile);baseline.profile=clone(draft.profile);requestCache=null;done=true;break;}
+     try{const result=await post({action:'profile.save',revision:card.profileRevision,profile:{...draft.profile,effectiveOn:profileChanges().some(k=>workFields.includes(k))?workDate(draft.profile):undefined,userId:card.card.userId},reason:profileReason.trim()||'최초 등록'},'/attendance');if(!valid(n))return;card.profileRevision=result.revision??card.profileRevision;card.card.profile={...card.card.profile,...profileValue(draft.profile)};baseline.profile=profileValue(draft.profile);requestCache=null;done=true;break;}
      catch(e){if((e.status||e.statusCode)!==409)throw e;
       const latest=await a.request('/personnel?id='+encodeURIComponent(card.card.id));if(!valid(n))return;
       if(latest.card.userId!==card.card.userId)throw Error('연결된 직원 계정이 변경되었습니다. 작성한 근무 기준은 유지했습니다. 계정 연결을 확인해주세요.');
-      const changed=profileChanges(),fresh=profileValue(latest.card.profile),collisions=changed.filter(k=>!same(fresh[k],baseline.profile[k])&&!same(fresh[k],draft.profile[k]));
+      const changed=profileChanges(),fresh=profileValue(latest.card.profile,draft.profile.effectiveOn),collisions=changed.filter(k=>!same(fresh[k],baseline.profile[k])&&!same(fresh[k],draft.profile[k]));
       if(collisions.length){profileConflict(latest,collisions);return;}adoptProfile(latest,changed);
      }
     }
@@ -210,7 +240,7 @@
    });
   }
   function profileConflict(latest,collisions){
-   const changed=profileChanges(),fresh=profileValue(latest.card.profile),pick=p=>Object.fromEntries(collisions.map(k=>[k,p[k]])),d=document.createElement('dialog');d.className='personnel personnel-dialog';
+   const changed=profileChanges(),fresh=profileValue(latest.card.profile,draft.profile.effectiveOn),pick=p=>Object.fromEntries(collisions.map(k=>[k,p[k]])),d=document.createElement('dialog');d.className='personnel personnel-dialog';
    d.innerHTML='<h2>변경된 근무 기준 비교</h2><p>같은 항목이 서로 다르게 수정되었습니다. 충돌하지 않는 작성 내용은 유지됩니다.</p><div class="personnel-grid"><div>작성한 기준<pre>'+esc(display(pick(draft.profile)))+'</pre></div><div>최신 기준<pre>'+esc(display(pick(fresh)))+'</pre></div></div><button data-cancel>작성 계속</button> <button data-current>충돌 항목은 최신 기준 사용</button> <button data-keep>충돌 항목은 작성한 기준 유지</button>';
    dialogs.add(d);document.body.append(d);d.onclose=()=>{dialogs.delete(d);d.remove();};d.querySelector('[data-cancel]').onclick=()=>d.close();
    for(const key of ['current','keep'])d.querySelector('[data-'+key+']').onclick=()=>{adoptProfile(latest,changed.filter(k=>key==='keep'||!collisions.includes(k)));d.close();message='근무 기준을 비교했습니다. 작성한 기준은 저장 후 반영됩니다.';render();};d.showModal();

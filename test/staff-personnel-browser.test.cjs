@@ -714,6 +714,24 @@ test('rehire keeps other personnel drafts and opens the former retirement review
  assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중인 가상 연락처');
 });
 
+test('personnel stores a dated work basis and shows the prior hours in historical payroll',async t=>{
+ const f=await fixture(t,390),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await remoteProfile(f,'staff',{joined:'2026-01-01',weeklyHours:20,weeklyHoliday:0});
+ await p.reload();await card(p);await p.locator('[data-tab=employment]').click();
+ await p.locator('[data-profile-effective]').fill('2027-01-06');await p.locator('[data-profile-effective]').dispatchEvent('change');
+ await p.locator('[data-profile=weeklyHours]').fill('40');
+ await p.locator('[data-profile=weeklyHoliday]').selectOption('3');
+ await p.locator('[data-profile-reason]').fill('다음 계약 근무시간');
+ await p.locator('[data-save]').click();
+ await p.getByText('변경사항과 근태 근무 기준을 저장했습니다.',{exact:true}).waitFor();
+ await p.getByText('적용일별 근무 기준',{exact:true}).click();
+ await p.getByText(/2027-01-06 · 주 40시간/).waitFor();
+ await p.locator('[data-tab=payroll]').click();
+ await p.locator('[data-extra=month]').fill('2026-11');await p.locator('[data-extra=month]').dispatchEvent('change');
+ await p.locator('[data-pay-work-basis]').getByText(/2026-11-01 ~ 2026-11-30 · 직원 · 주 20시간/).waitFor();
+ assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.profile.weeklyHours,20);
+});
 test('rehire payroll offers an explicit copy of old terms and opens a blank current draft',async t=>{
  const f=await fixture(t,390),p=f.p,id='account:staff';
  await f.post({action:'save',id,person:{name:'가상 직원'}});
