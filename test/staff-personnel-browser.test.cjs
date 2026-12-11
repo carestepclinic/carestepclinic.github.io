@@ -1235,3 +1235,34 @@ for(const [width,kind] of [[390,'absence'],[1440,'longLeave']])test('retirement 
  assert.equal(pay.draft,null);
  assert.equal(pay.versions.length,0);
 });
+
+for(const width of [390,1440])test('monthly payroll query errors stay in that tab and keep salary terms and the in-progress draft '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await changeSalaryBasis(f,[{name:'기본급',amount:2500000,calculation:'월 고정액'}]);
+ const readTerms=async()=>(await f.api('GET',null,f.owner,'id='+id)).card.salaryTerms;
+ const original=await readTerms();
+ await p.reload();await card(p);
+ await openMonthlyDraft(p);
+ const note=p.locator('[data-extra=note]'),status=p.locator('[data-extra-status]');
+ await note.fill('작성 중인 급여 안내');
+ let fail=true;
+ await p.route(/\/personnel\?.*&payroll=1&month=/,route=>fail?route.fulfill({
+  status:500,contentType:'application/json',body:JSON.stringify({error:'D1_ERROR: too many terms in compound SELECT: SQLITE_ERROR'})
+ }):route.continue());
+ await p.locator('[data-pay-month]').click();
+ await status.filter({hasText:'월별 급여 자료를 불러오지 못했습니다.'}).waitFor();
+ assert.doesNotMatch(await status.textContent(),/D1_ERROR|SQLITE_ERROR/);
+ await p.locator('[data-tab=salary]').click();
+ await p.getByText('급여 기준·변경 이력',{exact:true}).waitFor();
+ assert.doesNotMatch(await status.textContent(),/월별 급여 자료를 불러오지 못했습니다/);
+ assert.match(await p.locator('[data-term-list]').innerText(),/기본급/);
+ await p.locator('[data-tab=payroll]').click();
+ await status.filter({hasText:'월별 급여 자료를 불러오지 못했습니다.'}).waitFor();
+ fail=false;
+ await p.locator('[data-pay-month]').click();
+ await status.filter({hasText:'최신 자료를 확인했습니다.'}).waitFor();
+ assert.equal(await note.inputValue(),'작성 중인 급여 안내');
+ assert.deepEqual(await readTerms(),original);
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
+});
