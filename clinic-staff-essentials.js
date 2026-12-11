@@ -163,7 +163,8 @@
       (exit.pendingPayroll?.length?'<section data-exit-prior-payroll><h4>이전 달 급여 확인</h4><div class="personnel-table"><table><thead><tr><th>급여 월</th><th>지급·교부 상태</th><th></th></tr></thead><tbody>'+
        exit.pendingPayroll.map(item=>{
         const unstarted=item.payment==='not_started';
-        const payment=unstarted?(item.paidLeaveOnly?'급여 미작성 · 유급휴가 있음':'급여 미작성 · 근무 기록 있음'):item.payment==='unpaid'?'미지급':item.payment==='balance'?(item.remaining<0?'환급 차액 ':'추가 지급 차액 ')+won(Math.abs(item.remaining)):item.payment==='review'?'지급 내역 확인 필요':item.payment==='draft'?'명세서 작성 중':'지급 완료';
+        const recorded=[item.paidLeaveOnly?'유급휴가':'',item.paidLongLeaveOnly?'장기 유급휴직':'',item.paidAbsenceOnly?'유급 미출근':''].filter(Boolean);
+        const payment=unstarted?'급여 미작성 · '+(recorded.length?recorded.join('·')+' 있음':'근무 기록 있음'):item.payment==='unpaid'?'미지급':item.payment==='balance'?(item.remaining<0?'환급 차액 ':'추가 지급 차액 ')+won(Math.abs(item.remaining)):item.payment==='review'?'지급 내역 확인 필요':item.payment==='draft'?'명세서 작성 중':'지급 완료';
         return '<tr><th scope="row">'+esc(item.month)+'</th><td>'+esc([payment,unstarted?'':item.delivered?'교부 완료':'미교부',item.correctionDraft?'정정 초안 있음':'',item.payrollRecheck?reviewLabel(item.payrollRecheck):''].filter(Boolean).join(' · '))+'</td><td>'+
          btn(item.month+(item.payrollRecheck?' 급여 비교 열기':unstarted?' 급여 열기':item.correctionDraft?' 정정 초안 열기':item.version?' 명세서 열기':' 급여 초안 열기'),'exit-payroll:'+item.month)+'</td></tr>';
        }).join('')+'</tbody></table></div></section>':'')+

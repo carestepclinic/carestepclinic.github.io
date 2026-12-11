@@ -451,9 +451,18 @@
   function priorIssuePanel(){
    const rows=priorIssues();
    if(!data.manager||!rows.length)return '';
-   return '<details class="att-work-inbox" data-prior-issues '+(priorInboxOpen?'open':'')+'><summary>지난달 미처리 근태 업무 · '+rows.length+'건</summary>'+
-    '<div class="att-issue-list">'+rows.map((issue,index)=>'<div><span><b>'+esc(name(issue.userId))+'</b> · '+esc(issue.date)+' · '+esc(issue.label)+'</span>'+
-     button('열기','data-prior-issue="'+index+'" aria-label="'+esc(name(issue.userId)+' '+issue.date+' '+issue.label+' 열기')+'"')+'</div>').join('')+'</div></details>';
+   const groups=new Map();
+   for(const [index,issue] of rows.entries()){
+    const issueMonth=issue.date.slice(0,7);
+    if(!groups.has(issueMonth))groups.set(issueMonth,[]);
+    groups.get(issueMonth).push({issue,index});
+   }
+   const months=[...groups].sort(([a],[b])=>b.localeCompare(a));
+   return '<details class="att-work-inbox" data-prior-issues '+(priorInboxOpen?'open':'')+'><summary>이전 달 미처리 근태 업무 · '+rows.length+'건</summary>'+
+    '<div class="att-prior-issue-groups">'+months.map(([issueMonth,issues])=>'<section data-prior-issue-month="'+esc(issueMonth)+'"><h4>'+esc(issueMonth)+' · '+issues.length+'건</h4>'+
+     '<div class="att-issue-list">'+issues.map(({issue,index})=>'<div><span><b>'+esc(name(issue.userId))+'</b> · '+esc(issue.date)+' · '+esc(issue.label)+'</span>'+
+      button('열기','data-prior-issue="'+index+'" aria-label="'+esc(name(issue.userId)+' '+issue.date+' '+issue.label+' 열기')+'"')+'</div>').join('')+'</div></section>').join('')+
+    '</div></details>';
   }
   function bindPriorIssues(){
    const panel=root.querySelector('[data-prior-issues]');

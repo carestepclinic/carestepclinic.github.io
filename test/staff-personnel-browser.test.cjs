@@ -1211,3 +1211,27 @@ for(const width of [390,1440])test('retirement opens an unstarted payroll month 
  assert.equal(pay.preparation.leaves[0].paid,'paid');
  assert.equal(pay.draft,null);
 });
+
+for(const [width,kind] of [[390,'absence'],[1440,'longLeave']])test('retirement directly opens a month with paid nonworking time '+kind,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',month='2026-10',date=month+'-20';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await remoteProfile(f,'staff',{joined:'2026-01-01',left:'2026-12-01'});
+ const att=(body,query='')=>f.c.staffAttendance(new Request('https://test.invalid/attendance?'+query,{method:body?'POST':'GET',...(body?{body:JSON.stringify({requestKey:crypto.randomUUID(),userId:'staff',...body})}:{})}),f.env,f.owner);
+ if(kind==='absence'){
+  await att({action:'schedule.save',date,kind:'work',startAt:date+'T00:00:00.000Z',endAt:date+'T08:00:00.000Z',breakMinutes:0,revision:0});
+  const ops=await att(null,'settings=operations&month='+month);
+  await att({action:'absence.save',month,date,revision:ops.revision,scheduleRevision:1,kind:'excused',payTreatment:'paid',reason:'가상 유급 미출근'});
+ }else{
+  await att({action:'leave.period.save',revision:1,period:{userId:'staff',from:'2026-10-01',returnOn:'2026-12-01',category:'other',paid:'paid'},reason:'가상 장기 유급휴직'});
+ }
+ await p.reload();await card(p);await p.locator('[data-tab=hr]').click();await p.locator('[data-staff-person=exit] summary').click();
+ const row=p.locator('[data-exit-prior-payroll]').getByRole('row').filter({hasText:month});
+ await row.getByText('급여 미작성 · '+(kind==='absence'?'유급 미출근':'장기 유급휴직')+' 있음',{exact:true}).waitFor();
+ await row.getByRole('button',{name:month+' 급여 열기',exact:true}).click();
+ await p.locator('[data-pay-start]').waitFor();
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),month);
+ const pay=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+ assert.equal(pay.preparation.days,0);
+ assert.equal(pay.draft,null);
+ assert.equal(pay.versions.length,0);
+});

@@ -1126,8 +1126,8 @@ test('employee can open new void and restore alerts on the recorded date',async 
  await p.evaluate(()=>notices.destroy());
 });
 
-for(const width of [390,1440])test('prior-month inbox navigates directly to pending request, leave, and missing checkout '+width,async t=>{
- const f=await fixture(t,width),p=f.p,nov='2026-11',dec='2026-12',openDate=nov+'-27',requestDate=nov+'-29',leaveDate=nov+'-30';
+for(const width of [390,1440])test('prior-month inbox groups open work and navigates directly to pending request, leave, and missing checkout '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,nov='2026-11',dec='2026-12',openDate=nov+'-27',requestDate='2026-10-29',leaveDate=nov+'-30';
  const staffPost=b=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({requestKey:crypto.randomUUID(),...b})}),f.env,f.staff);
  await f.post({...record(openDate),outAt:'',breakMinutes:0});
  await staffPost({...record(requestDate),action:'request.submit'});
@@ -1141,13 +1141,14 @@ for(const width of [390,1440])test('prior-month inbox navigates directly to pend
   if(!await panel.evaluate(el=>el.open))await panel.locator('summary').click();
  };
  await current();
- await panel.locator('summary').filter({hasText:'지난달 미처리 근태 업무 · 3건'}).waitFor();
+ await panel.locator('summary').filter({hasText:'이전 달 미처리 근태 업무 · 3건'}).waitFor();
+ assert.deepEqual(await panel.getByRole('heading').allTextContents(),['2026-11 · 2건','2026-10 · 1건']);
  const openTask=label=>panel.getByRole('button',{name:new RegExp(label+' 열기')}).click();
  await openTask('정정 요청 검토');
  const dialog=p.locator('dialog');
  await dialog.getByRole('heading',{name:'정정 요청 검토',exact:true}).waitFor();
  assert.match(await dialog.innerText(),new RegExp(requestDate));
- assert.equal(await month.inputValue(),nov);
+ assert.equal(await month.inputValue(),'2026-10');
  await dialog.locator('[data-close]').click();
  await current();
  await openTask('휴가 승인 대기');

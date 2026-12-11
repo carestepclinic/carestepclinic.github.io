@@ -66,3 +66,21 @@
 .att-table-wrap{max-width:100%;overflow-x:auto}.att-ops-dialog [data-weekly-body] table{width:100%;min-width:680px;border-collapse:collapse;margin:12px 0;text-align:left}.att-ops-dialog [data-weekly-body] th,.att-ops-dialog [data-weekly-body] td{padding:10px 12px;border-bottom:1px solid #d7e4e1;vertical-align:top;line-height:1.5}.att-ops-dialog [data-weekly-body] thead th{background:#edf5f3;color:#225c58;font-weight:600}.att-ops-dialog [data-weekly-body] tbody th{min-width:210px;font-weight:600}.att-ops-dialog [data-weekly-body] tbody tr:nth-child(even){background:#f8faf9}.att-ops-dialog [data-weekly-body] small{display:block;color:#586e75}
 
 .att-issue-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}.att-issue-list>div>span:first-child{min-width:0;overflow-wrap:anywhere}@media(max-width:600px){.att-issue-list>div{flex-wrap:wrap}.att-issue-actions{margin-left:auto}.att-issue-actions button{min-height:40px}}
+.att-prior-issue-groups {
+  max-height: 320px;
+  overflow: auto;
+  margin-top: 10px;
+}
+.att-prior-issue-groups h4 {
+  margin: 0;
+  padding: 6px 8px;
+  background: #eef5f3;
+  border-radius: 6px;
+}
+.att-prior-issue-groups section + section {
+  margin-top: 12px;
+}
+.att-prior-issue-groups .att-issue-list {
+  max-height: none;
+  overflow: visible;
+}
