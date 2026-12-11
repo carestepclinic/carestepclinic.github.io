@@ -189,6 +189,33 @@ test('month-end schedule preview blocks a shift crossing into next month leave',
  assert.ok(await p.locator('dialog [type=submit]').isDisabled());
 });
 
+test('rehire grant requires the selected previous balance and manager confirmation on mobile',async t=>{
+ const f=await fixture(t,390),p=f.p,vault='settings=allowance&year=2026&userId=staff';
+ await f.post({action:'profile.save',revision:0,reason:'가상 가입',profile:{userId:'staff',kind:'employee',joined:'2026-01-01',left:'2026-09-30',reviewOn:'',weeklyHours:40,weeklyHoliday:0,note:''}});
+ await f.post({action:'allowance.save',revision:0,accounts:[{userId:'staff',year:'2026',from:'2026-01-01',to:'2026-12-31',base:5,carry:0,adjustment:0,reason:'가상 부여'}]});
+ const old=(await f.api('GET',null,vault)).accounts[0];
+ const store=await f.c.attendanceOpsStore(f.env,f.owner);
+ const model=store.body.profiles[0];
+ model.priorEmployments=[{joined:model.joined,left:model.left}];model.joined='2026-11-01';model.left='';model.employmentId='emp_synthetic';
+ f.sqlite.prepare('UPDATE care_calc_presets SET body_cipher=?,revision=revision+1 WHERE id=?').run('enc:'+JSON.stringify(store.body),store.id);
+ await allowanceOpen(p);await p.locator('[data-allowance-new]').click();
+ await p.locator('[name=grantFrom]').fill('2026-11-01');
+ await p.locator('[name=grantTo]').fill('2027-10-31');
+ const staff=p.locator('[data-allowance-row=staff]');
+ await p.locator('[data-allowance-none]').click();await staff.locator('[data-allowance-chosen]').check();
+ await staff.locator('[data-base]').fill('2');await staff.locator('[data-carry]').fill('3');
+ await p.locator('[name=grantReason]').fill('가상 승계 확인');
+ await staff.locator('[data-carry-source]').selectOption(old.id);
+ const submit=p.locator('dialog [type=submit]');
+ assert.ok(await submit.isDisabled());
+ await staff.locator('[data-carry-confirm]').check();assert.ok(await submit.isEnabled());
+ await submit.click();
+ await p.getByText(/승계한 일수 3일/).waitFor();
+ const saved=(await f.api('GET',null,vault)).accounts;
+ assert.equal(saved.find(x=>x.id===old.id).remaining,2);
+ assert.equal(saved.find(x=>x.id!==old.id).carrySourceId,old.id);
+});
+
 async function refreshDay(p,date='2026-12-07'){await p.locator('[data-refresh]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);await p.locator('[data-day="'+date+'"]').click();}
 for(const width of [390,1440])test('named calendar includes scheduled staff beside actual attendance and distinguishes holidays '+width,async t=>{
  const f=await fixture(t,width),p=f.p;await f.post(schedule());await f.post({...schedule(),userId:'vet'});await f.post({...schedule(),userId:'owner',kind:'holiday',startAt:'',endAt:'',breakMinutes:0});await f.post(record());await refreshDay(p);

@@ -2,6 +2,7 @@
  'use strict';
  const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const day=()=>new Date(Date.now()+32400000).toISOString().slice(0,10);
+ const localDateTime=value=>value?new Date(Date.parse(value)+32400000).toISOString().slice(0,16).replace('T',' '):'';
  const btn=(title,key)=>'<button type="button" data-staff-action="'+key+'">'+title+'</button>';
  const field=(title,key,value='',type='text',attrs='')=>'<label>'+title+'<input data-staff-field="'+key+'" type="'+type+'" value="'+esc(value)+'" '+attrs+'></label>';
  const csvCell=value=>typeof value==='number'&&Number.isFinite(value)?String(value):'"'+String(value??'').replace(/^(?:[\t\r\n]|\s*[=+@-])/,"'$&").replace(/"/g,'""')+'"';
@@ -160,6 +161,7 @@
       '<p data-exit-account>계정 상태 · '+esc(({active:exit.left<=exit.today?'이용 중 · 중지 필요':'이용 중',unlinked:'인사카드에 연결된 계정 없음',suspended:exit.historical?'당시 이용 중지 확인됨':'이용 중지 확인됨',historical:'이전 퇴직 당시 중지 확인 기록 없음',disabled:'이용 중지 확인됨',inactive:'이용 중지 확인됨'})[exit.accountStatus]||exit.accountStatus)+'</p>'+
       (exit.historical?'<p>당시 확인 완료 · '+esc(tasks.filter(([key])=>prior?.[key]).map(([,label])=>label).join(' · ')||'기록 없음')+'</p>':tasks.map(([key,label])=>'<label><input type="checkbox" data-staff-field="'+key+'" '+(v(key,prior?.[key])?'checked':'')+'> '+label+'</label>').join(' '))+
       (exit.historical?'':'<div class="personnel-grid">'+field('실제 확인일','checkedOn',v('checkedOn',prior?.checkedOn||day()),'date','max="'+day()+'"')+field('별도로 합의한 청산 기한','agreedDue',v('agreedDue',prior?.agreedDue),'date')+field('합의 사유','agreementReason',v('agreementReason',prior?.agreementReason),'text','maxlength="500"')+'</div>')+
+      (exit.excludedSchedules?.length?'<details data-exit-excluded><summary>퇴사 후 배정 제외 · '+exit.excludedSchedules.length+(exit.moreExcludedSchedules?'+':'')+'건</summary><ul>'+exit.excludedSchedules.map(x=>'<li>'+esc(localDateTime(x.startAt)+' ~ '+localDateTime(x.endAt))+'</li>').join('')+'</ul></details>':'')+
       '<div class="personnel-bar">'+(exit.historical?'':btn('확인 기록 저장','exit'))+btn(exit.finalStatement?'명세서 교부 기록 열기':'퇴직 월 급여 열기','exit-payroll')+(exit.finalStatement&&a.printStatement?btn('최종 명세서 인쇄·PDF','exit-print'):'')+(a.canReadAttendance?.()!==false?btn('근태·연차 열기','attendance'):'')+(exit.historical?'':btn('계정·권한 열기','account'))+btn('퇴직 자료 새로 확인','read-exit')+'</div>';
     }else if(kind==='rehire'){
      const current=a.current()||p,periods=current.employmentPeriods||[],left=current.profile?.left||'';

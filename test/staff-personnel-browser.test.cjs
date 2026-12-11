@@ -714,6 +714,37 @@ test('rehire keeps other personnel drafts and opens the former retirement review
  assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중인 가상 연락처');
 });
 
+test('rehire payroll offers an explicit copy of old terms and opens a blank current draft',async t=>{
+ const f=await fixture(t,390),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await remoteProfile(f,'staff',{joined:'2026-01-01',left:'2026-09-30'});
+ await f.post({action:'salary.term.save',id,term:{effective:'2026-01-01',reason:'가상 이전 급여',lines:[{name:'기본급',amount:2000000,calculation:'이전 계약'}]}});
+ const latest=await f.api('GET',null,f.owner,'id='+id);
+ await f.post({action:'employment.rehire',id,joined:'2026-11-01',previousLeft:'2026-09-30',profileRevision:latest.profileRevision,reason:'가상 재입사'});
+ await p.reload();await card(p);await p.locator('[data-tab=salary]').click();
+ await p.getByRole('button',{name:'재입사 기준으로 복사',exact:true}).click();
+ assert.equal(await p.locator('[data-extra=effective]').inputValue(),'2026-11-01');
+ assert.ok(await p.locator('[data-term-save]').isDisabled());
+ await p.locator('[data-tab=payroll]').click();
+ await p.locator('[data-extra=month]').fill('2026-11');await p.locator('[data-extra=month]').dispatchEvent('change');
+ await p.locator('[data-rehire-pay-notice]').waitFor();
+ assert.equal((await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month=2026-11')).preparation.basis.at,null);
+});
+
+test('retirement close lists excluded work without editing the schedule',async t=>{
+ const f=await fixture(t,390),p=f.p,id='account:staff',date='2026-10-12';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await remoteProfile(f,'staff',{joined:'2026-01-01'});
+ await f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({requestKey:'seed-retirement-staff-work',action:'schedule.save',userId:'staff',date,revision:0,kind:'work',startAt:date+'T00:00:00.000Z',endAt:date+'T09:00:00.000Z',breakMinutes:60})}),f.env,f.owner);
+ const raw=f.sqlite.prepare('SELECT * FROM care_staff_schedules').all();
+ await remoteProfile(f,'staff',{joined:'2026-01-01',left:'2026-09-30'},1);
+ await p.reload();await card(p);await p.locator('[data-tab=hr]').click();
+ const exit=p.locator('[data-staff-person=exit]');await exit.locator('summary').click();
+ await exit.getByText('퇴사 후 배정 제외 · 1건',{exact:true}).click();
+ await exit.getByText('2026-10-12 09:00 ~ 2026-10-12 18:00',{exact:true}).waitFor();
+ assert.deepEqual(f.sqlite.prepare('SELECT * FROM care_staff_schedules').all(),raw);
+});
+
 test('workforce close shows the live account state and opens the retirement month',async t=>{
  const f=await fixture(t,390),p=f.p,id='account:staff';
  await f.post({action:'save',id,person:{name:'가상 직원'}});
