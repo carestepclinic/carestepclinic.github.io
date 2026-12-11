@@ -1416,3 +1416,58 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
   assert.equal(await d.locator('[data-period-rebase]').count(),0);
   assert.equal((await ops()).staffLeavePeriods.length,0);
  });
+
+ for(const [width,failRead,loseResponse] of [[390,false,true],[1440,true,true],[390,true,false]])test('clock recovery confirms the saved punch without sending another punch '+width+' response lost '+loseResponse,async t=>{
+  const f=await fixture(t,width),p=f.p;
+  await refreshDay(p,'2026-12-08');
+  await p.evaluate(({failRead,loseResponse})=>{
+   const original=adapter.request;let lost=false,readFailed=false;
+   adapter.request=async(path,opts={})=>{
+    if(lost&&failRead&&!readFailed&&path.startsWith('/attendance?month=')){
+     readFailed=true;throw Error('가상 출근 상태 조회 실패');
+    }
+    const value=await original(path,opts);
+    if(!lost&&opts.method==='POST'&&JSON.parse(opts.body).action==='clock.in'){lost=true;if(loseResponse)throw Error('가상 출근 응답 끊김');}
+    return value;
+   };
+  },{failRead,loseResponse});
+  await p.locator('[data-clock]').click();
+  const status=p.locator('[data-clock-status]');
+  if(failRead){
+   await status.filter({hasText:loseResponse?'출근 상태를 확인하지 못했습니다.':'출근은 저장됐습니다.'}).waitFor();
+   assert.equal(await p.locator('[data-clock]').isDisabled(),true);
+   await p.getByRole('button',{name:'출근 상태 다시 확인'}).click();
+  }
+  await status.filter({hasText:'출근 기록이 저장된 것을 확인했습니다.'}).waitFor();
+  await p.locator('[data-clock]').filter({hasText:'퇴근 기록'}).waitFor();
+  assert.ok((await f.api()).open);
+  assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
+ });
+ test('clock recovery permits a deliberate retry when no punch was saved and keeps its request key',async t=>{
+  const f=await fixture(t,390),p=f.p;
+  await refreshDay(p,'2026-12-08');
+  await p.evaluate(()=>{
+   const original=adapter.request;
+   window.clockAttemptKeys=[];
+   adapter.request=async(path,opts={})=>{
+    if(opts.method==='POST'){
+     const payload=JSON.parse(opts.body);
+     if(payload.action==='clock.in'){
+      clockAttemptKeys.push(payload.requestKey);
+      if(clockAttemptKeys.length===1)throw Error('가상 POST 전 연결 실패');
+     }
+    }
+    return original(path,opts);
+   };
+  });
+  await p.locator('[data-clock]').click();
+  await p.locator('[data-clock-status]').filter({hasText:'다시 기록할 수 있습니다.'}).waitFor();
+  assert.equal((await f.api()).open,null);
+  assert.equal(await p.evaluate(()=>clockAttemptKeys.length),1);
+  await p.locator('[data-clock]').click();
+  await p.locator('[data-clock]').filter({hasText:'퇴근 기록'}).waitFor();
+  const keys=await p.evaluate(()=>clockAttemptKeys);
+  assert.equal(keys.length,2);
+  assert.equal(keys[0],keys[1]);
+  assert.ok((await f.api()).open);
+ });

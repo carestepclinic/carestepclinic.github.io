@@ -293,7 +293,7 @@ for(const width of [390,1440]){
   const q=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);await f.post({id,action:'payroll.save',month,payrollRevision:q.revision,sourceToken:q.preparation.token,draft:{employer:'시험 병원',earnings:[{name:'기본급',amount:2000000,calculation:'테스트'}],deductions:[],payDate:'',note:'저장한 급여'}});
   await p.locator('[name=phone]').fill('작성 중 연락처');await p.locator('[data-tab=history]').click();const changes=p.locator('[data-history] details').filter({has:p.locator('summary',{hasText:'입퇴사 확인'})}).filter({hasText:'보완 완료'});await changes.locator('summary').click();assert.equal(await changes.locator('tbody tr').count(),1);assert.equal(await changes.locator('tbody th').innerText(),'입사 · 근로계약서 등록');assert.deepEqual(await changes.locator('td pre').allTextContents(),['완료 · 서류 검토','완료 · 보완 완료']);assert.doesNotMatch(await changes.innerText(),/object Object|join\.contract|유지할 확인/);
   const pay=p.locator('[data-history] details').filter({has:p.locator('[data-history-pay="'+month+'"]')});await pay.locator('summary').click();assert.match(await pay.locator('summary').innerText(),/2026년 9월 급여/);assert.equal(await pay.locator('table').count(),0);await pay.locator('button').click();await p.locator('[data-extra=note]').waitFor();assert.equal(await p.locator('[data-extra=month]').inputValue(),month);assert.equal(await p.locator('[data-extra=note]').inputValue(),'저장한 급여');
-  await p.locator('[data-extra=month]').fill('2026-10');await p.locator('[data-pay-start]').click();await p.locator('[data-extra=note]').fill('다른 달 미저장 급여');await p.locator('[data-tab=history]').click();await pay.locator('summary').click();await pay.locator('button').click();assert.equal(await p.locator('[data-extra=month]').inputValue(),'2026-10');assert.equal(await p.locator('[data-extra=note]').inputValue(),'다른 달 미저장 급여');assert.match(await p.locator('[data-extra-status]').innerText(),/현재 월과 작성 내용은 유지/);await p.locator('[data-tab=basic]').click();assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중 연락처');
+  await p.locator('[data-extra=month]').fill('2026-10');await p.locator('[data-pay-start]').click();await p.locator('[data-extra=note]').fill('다른 달 미저장 급여');await p.locator('[data-tab=history]').click();assert.equal(await pay.evaluate(el=>el.open),true);await pay.locator('button').click();assert.equal(await p.locator('[data-extra=month]').inputValue(),'2026-10');assert.equal(await p.locator('[data-extra=note]').inputValue(),'다른 달 미저장 급여');assert.match(await p.locator('[data-extra-status]').innerText(),/현재 월과 작성 내용은 유지/);await p.locator('[data-tab=basic]').click();assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중 연락처');
  });
 }
 
@@ -1464,4 +1464,41 @@ for(const width of [390,1440])test('personnel back immediately restores the filt
   await prior.waitFor();
   assert.equal(await period.inputValue(),firstExit);
   assert.equal(await prior.evaluate(b=>document.activeElement===b),true);
+ });
+
+ for(const width of [390,1440])test('history keeps open rows, loaded pages and scroll across navigation '+width,async t=>{
+  const {p}=await fixture(t,width);await card(p);
+  let olderReads=0;
+  await p.route(url=>url.searchParams.get('history')==='1',route=>{
+   const older=!!new URL(route.request().url()).searchParams.get('cursor');
+   if(older)olderReads++;
+   const items=Array.from({length:24},(_,i)=>({
+    key:(older?'older-':'recent-')+i,action:'save',at:'2026-'+(older?'11':'12')+'-'+String(24-i).padStart(2,'0')+'T01:00:00Z',
+    reason:(older?'가상 이전 사유 ':'가상 최신 사유 ')+i
+   }));
+   return route.fulfill({json:{ok:true,items,next:older?'':'synthetic-older'}});
+  });
+  await p.locator('[data-tab=history]').click();
+  const history=p.locator('[data-history]'),item=history.locator('details').filter({hasText:/가상 최신 사유 0$/});
+  await item.locator('summary').click();
+  assert.equal(await item.evaluate(el=>el.open),true);
+  await p.getByRole('button',{name:'이전 변경 이력 더 불러오기'}).click();
+  const older=history.locator('details').filter({hasText:/가상 이전 사유 0$/});
+  await older.waitFor();
+  assert.equal(await item.evaluate(el=>el.open),true);
+  await older.locator('summary').click();
+  const oldScroll=await p.evaluate(()=>scrollY);
+  assert.ok(oldScroll>0);
+  await p.locator('[data-tab=basic]').evaluate(el=>el.click());
+  await p.locator('[data-tab=history]').evaluate(el=>el.click());
+  await older.waitFor();
+  assert.equal(await older.evaluate(el=>el.open),true);
+  assert.equal(await item.evaluate(el=>el.open),true);
+  assert.ok(Math.abs(await p.evaluate(()=>scrollY)-oldScroll)<5);
+  assert.equal(olderReads,1);
+  await p.route(url=>url.searchParams.get('history')==='1',route=>route.fulfill({status:403,json:{error:'이력 조회 권한 없음'}}),{times:1});
+  await p.locator('[data-tab=basic]').click();
+  await p.locator('[data-tab=history]').click();
+  await p.locator('[data-history-status]').filter({hasText:'조회할 권한을 확인해주세요.'}).waitFor();
+  assert.equal(await history.locator('details').count(),0);
  });
