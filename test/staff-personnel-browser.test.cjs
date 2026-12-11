@@ -534,6 +534,38 @@ test('actual payment amount correction preserves issued wage statement and shows
  assert.match(await p.locator('[data-payment-history]').innerText(),/가상 이체 기록 대조/);
  assert.ok(await p.locator('[data-pay-adjusted]').isVisible());
 });
+test('new payroll statement shows stable employee number in preview and print',async t=>{
+ const f=await fixture(t,390),p=f.p;await prepareRecordedStatement(f,p);
+ const result=await f.api('GET',null,f.owner,recordQuery),number=result.versions[0].employeeNumber;
+ assert.match(number,/^CS-[A-F0-9]{12}$/);
+ await p.getByText('사번 '+number,{exact:false}).waitFor();
+ await p.evaluate(()=>{
+  const create=Document.prototype.createElement;
+  Document.prototype.createElement=function(tag,...args){
+   const element=create.call(this,tag,...args);
+   if(tag==='iframe')queueMicrotask(()=>{element.contentWindow.print=()=>{window.staffSlipPrint=element.contentDocument.body.innerText;};});
+   return element;
+  };
+ });
+ await p.locator('[data-slip-print]').click();
+ await p.waitForFunction(number=>window.staffSlipPrint?.includes('사번 '+number),number);
+});
+
+test('employee list shows a signed contract gap and removes the old expiry after continuous renewal',async t=>{
+ const f=await fixture(t,390),p=f.p,id='account:staff',today=new Date(Date.now()+32400000).toISOString().slice(0,10);
+ const day=(base,n)=>new Date(Date.parse(base+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+ await f.post({action:'save',id,person:{name:'가상 직원',contractStart:day(today,-30),contractEnd:day(today,3)}});
+ const dataUrl='data:application/pdf;base64,'+Buffer.from('%PDF-1.4 synthetic contract').toString('base64');
+ await f.post({action:'document.add',id,dataUrl,name:'가상 계약서.pdf'});
+ const doc=(await f.api('GET',null,f.owner,'id='+id)).card.documents[0];
+ const renew=offset=>f.post({action:'contract.record',id,contract:{signedOn:day(today,-1),start:day(today,offset),end:day(today,365),documentId:doc.id}});
+ await renew(6);
+ await p.reload();await p.locator('[data-deadline=contractEnd]').filter({hasText:'공백 '+day(today,4)}).waitFor();
+ await renew(4);
+ await p.reload();await p.locator('[data-query]').waitFor();
+ assert.equal(await p.locator('[data-deadline=contractEnd]').count(),0);
+});
+
 async function prepareRecordedStatement(f,p){
  await draftForCycle(p,recordMonth);
  await finalizeCycle(p);

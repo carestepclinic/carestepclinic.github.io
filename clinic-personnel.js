@@ -45,7 +45,11 @@
   function upcoming(p){
    const out=[],day=today(),to=new Date(Date.parse(day)+30*86400000).toISOString().slice(0,10);
    const add=(date,label,field,name='')=>{if(date&&date<=to)out.push({date,label,field,name});};
-   for(const [k,l] of [['contractEnd','계약 종료'],['probationEnd','수습 종료'],['reviewOn','연차 확인']])add(p[k],l,k);
+   for(const due of p.contractDeadlines??(p.contractEnd?[{date:p.contractEnd}]:[])){
+    const label=due.upcoming?'계약 시작':due.nextStart?'계약 종료 · 공백 '+due.gapFrom+' ~ '+new Date(Date.parse(due.nextStart+'T00:00:00Z')-86400000).toISOString().slice(0,10):'계약 종료';
+    add(due.date,label,'contractEnd');
+   }
+   for(const [k,l] of [['probationEnd','수습 종료'],['reviewOn','연차 확인']])add(p[k],l,k);
    for(const q of p.qualificationDates||[])add(q.expires,q.name+' 유효기한','expires',q.name);
    for(const change of p.pendingChanges||[])add(change.effective,(changeNames[change.kind]||'인사 변동')+' 반영 대기','hrChange',change.id);
    return out.sort((a,b)=>a.date.localeCompare(b.date)).map(x=>'<button type="button" data-deadline="'+x.field+'" data-employee="'+esc(p.id)+'" data-due="'+esc(x.date)+'" data-qualification-name="'+esc(x.name)+'">'+esc(x.label+' '+x.date+(x.date<day&&x.field!=='hrChange'?' · 날짜 지남':''))+'</button>').join(' ')||'—';
@@ -79,7 +83,14 @@
    else if(tab==='history')history(body);
    else if(['salary','hr','payroll'].includes(tab)){const host=document.createElement('div');body.append(host);extra?.render(host,{person:p,revision:card.revision,manager:manager(),stored:card.stored,kind:tab,requestedMonth,showPayrollRoster,freshPayrollPerson,focusDelivery,attendanceManager:list?.attendanceManager,accountActive:!p.userId||list?.members?.find(x=>x.id===p.userId)?.status==='active',staffEssentials:essentials,clinicName:a.clinicName?.()||''});}
    if(manager()&&card.stored){
-    if(tab==='employment')essentials?.person(body,p,'contracts');
+    if(tab==='employment'){
+     essentials?.person(body,p,'contracts');
+     if(p.userId){
+      const periods=p.leavePeriods||[];
+      body.insertAdjacentHTML('beforeend','<details class="personnel-panel"><summary>장기 휴직·복귀'+(periods.length?' · '+periods.length+'건':'')+'</summary>'+periods.map(x=>'<p>'+esc(x.from+' ~ '+x.to+' · 복귀 '+x.returnOn)+' </p>').join('')+(!periods.length?'<p>등록된 장기 휴직이 없습니다.</p>':'')+(list?.attendanceManager!==false?'<button type="button" data-period-attendance>근태 관리 열기</button>':'')+'</details>');
+      body.querySelector('[data-period-attendance]')?.addEventListener('click',()=>openAttendance(today().slice(0,7)));
+     }
+    }
     if(tab==='hr'){essentials?.person(body,p,'departure');essentials?.person(body,p,'exit');essentials?.person(body,p,'certificate');}
    }
    if(tab==='salary'&&manager()){const details=document.createElement('details');details.className='personnel-panel';details.open=salaryOpen;details.ontoggle=()=>{if(details.isConnected)salaryOpen=details.open;};details.innerHTML='<summary>이전 연도별 총액 · 보관자료</summary><fieldset data-salary-box></fieldset>';body.append(details);salaryEditor();}

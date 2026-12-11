@@ -117,6 +117,55 @@ test('closed attendance rounds display and download their own frozen values on m
  }
 });
 
+test('long leave registration shows existing work for review and protects shift preview on mobile',async t=>{
+ const f=await fixture(t,390),p=f.p,date='2026-12-10';
+ await f.post(schedule(date));await refreshDay(p,date);
+ const saved=f.sqlite.prepare('SELECT * FROM care_staff_schedules').all();
+ await p.locator('[data-long-leave]').click();
+ await p.locator('[name=periodUser]').selectOption('staff');
+ await p.locator('[data-period-new]').click();
+ await p.locator('[name=periodFrom]').fill(date);
+ await p.locator('[name=periodReturn]').fill('2027-03-01');
+ await p.locator('[name=periodReason]').fill('가상 장기 휴직 승인');
+ await p.evaluate(()=>failPost=true);await p.locator('dialog [type=submit]').click();
+ await p.locator('dialog [data-error]').filter({hasText:'시험 연결 실패'}).waitFor();
+ assert.equal(await p.locator('[name=periodReason]').inputValue(),'가상 장기 휴직 승인');
+ await p.locator('dialog [type=submit]').click();
+ await p.waitForFunction(()=>!document.querySelector('dialog')&&!document.querySelector('[data-refresh]').disabled);
+ assert.deepEqual(f.sqlite.prepare('SELECT * FROM care_staff_schedules').all(),saved);
+ await p.locator('.att-work-inbox summary').click();
+ await p.getByText(/장기 휴직 기간의 근무표·출퇴근 확인/).waitFor();
+ await p.locator('[data-plan]').click();
+ await p.locator('[name=employee]').selectOption('staff');
+ await p.locator('[name=from]').fill('2026-12-11');
+ await p.locator('[name=to]').fill('2026-12-11');
+ await p.locator('[data-plan-preview]').getByText('장기 휴직 기간',{exact:true}).waitFor();
+ assert.ok(await p.locator('dialog [type=submit]').isDisabled());
+});
+test('approved leave can change pay and cancel for the selected date inside its existing dialog',async t=>{
+ const f=await fixture(t,390),p=f.p,dates=['2026-12-10','2026-12-11'];
+ for(const d of dates)await f.post(schedule(d));
+ await f.post({action:'leave.submit',userId:'staff',type:'other',category:'parental',paid:'review',part:'full',days:dates.map(date=>({date,scheduleRevision:1}))});
+ await refreshDay(p,dates[0]);
+ const open=async()=>{await p.locator('.att-leave-panel summary').click();await p.locator('[data-leave-group]').click();await p.locator('[name=leaveAction]').selectOption('leave.adjust');};
+ await open();
+ const d=p.locator('dialog');
+ assert.equal(await d.locator('[data-adjust-date]:checked').count(),0);
+ await d.getByRole('checkbox',{name:/2026-12-10/}).check();
+ await d.locator('[name=leaveDisposition]').selectOption('pay');
+ await d.locator('[name=leavePay]').selectOption('paid');
+ await d.locator('[name=decisionReason]').fill('가상 유급 확인');
+ await d.locator('[type=submit]').click();
+ await p.waitForFunction(()=>!document.querySelector('dialog')&&!document.querySelector('[data-refresh]').disabled);
+ const period=await f.api();assert.equal(period.leaves[0].paid,'paid');assert.equal(period.leaves[1].paid,'review');
+ await open();await d.getByRole('checkbox',{name:/2026-12-10/}).check();
+ await d.locator('[name=leaveDisposition]').selectOption('cancel');
+ await d.locator('[name=decisionReason]').fill('가상 휴가일 정정');
+ await d.locator('[type=submit]').click();
+ await p.waitForFunction(()=>!document.querySelector('dialog'));
+ const final=await f.api();assert.equal(final.leaves[0].status,'cancelled');assert.equal(final.leaves[1].status,'approved');
+});
+
 async function refreshDay(p,date='2026-12-07'){await p.locator('[data-refresh]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);await p.locator('[data-day="'+date+'"]').click();}
 for(const width of [390,1440])test('named calendar includes scheduled staff beside actual attendance and distinguishes holidays '+width,async t=>{
  const f=await fixture(t,width),p=f.p;await f.post(schedule());await f.post({...schedule(),userId:'vet'});await f.post({...schedule(),userId:'owner',kind:'holiday',startAt:'',endAt:'',breakMinutes:0});await f.post(record());await refreshDay(p);
