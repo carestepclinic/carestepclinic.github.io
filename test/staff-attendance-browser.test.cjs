@@ -1264,3 +1264,37 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
  }
  assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),writes);
 });
+
+ for(const width of [390,1440]) test('correction review prioritizes changed fields and labels the selected decision '+width,async t=>{
+  const f=await fixture(t,width),p=f.p,date='2026-12-07',original=record(date);
+  await f.post(original);
+  const res=await f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({...original,requestKey:crypto.randomUUID(),action:'request.submit',revision:1,outAt:date+'T11:00:00.000Z',reason:'퇴근 시각 한 항목 정정'})}),f.env,f.staff);
+  assert.ok(res.ok);
+  await refreshDay(p,date);
+  const q=(await f.api()).requests[0];
+  await p.locator('[data-request="'+q.id+'"]').click();
+  const dialog=p.locator('dialog'),compare=dialog.locator('[data-request-comparison]'),expanded=compare.locator('details'),decision=dialog.locator('[name=decision]');
+  await compare.waitFor();
+  assert.equal(await compare.locator('tbody tr:visible').count(),1);
+  assert.match(await compare.locator('tbody tr.att-changed th').textContent(),/퇴근/);
+  assert.equal(await expanded.evaluate(el=>el.open),false);
+  await expanded.locator('summary').click();
+  assert.equal(await compare.locator('tbody tr:visible').count(),5);
+  await decision.selectOption('reject');
+  const reject=dialog.getByRole('button',{name:'반려 확정'});
+  assert.ok(await reject.isDisabled());
+  await dialog.getByLabel('반려 사유').fill('작성한 반려 사유');
+  assert.ok(await reject.isEnabled());
+  await decision.selectOption('approve');
+  const approve=dialog.getByRole('button',{name:'정정 반영'});
+  assert.equal((await f.api()).requests[0].status,'pending');
+  await approve.click();
+  await p.waitForFunction(()=>!document.querySelector('dialog')&&!document.querySelector('[data-refresh]').disabled);
+  const request=await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').map(x=>JSON.parse(x.o.body)).find(x=>x.action==='request.approve'));
+  assert.equal(request.id,q.id);
+  assert.equal(request.recordRevision,1);
+  assert.equal(request.reason,undefined);
+  const adjusted=(await f.api()).items[0];
+  assert.equal(adjusted.out_at,date+'T11:00:00.000Z');
+  assert.equal(adjusted.in_at,original.inAt);
+ });

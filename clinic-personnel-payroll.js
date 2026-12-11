@@ -11,7 +11,7 @@
   let states=new Map(),active=null,body=null,ctx=null,working=false,identity=a.identity(),serial=0;
   const freshForms=()=>({term:{effective:today(),reason:'',lines:defaultEarnings.map(name=>line(name))},change:{effective:today(),kind:'job',value:'',reason:''},checkNotes:{},reason:'',correctionReason:''});
   function state(c){if(!states.has(c.person.id))states.set(c.person.id,{person:copy(c.person),revision:c.revision,forms:freshForms(),baseline:null,month:today().slice(0,7),payroll:null,payDraft:null,payBase:null,payRevision:null,messages:{salary:'',hr:'',payroll:''},pending:false,cache:null});const s=states.get(c.person.id);if(!s.baseline)s.baseline=copy(s.forms);return s;}
-  function dirty(){return [...states.values()].some(s=>!same(s.forms,s.baseline)||payNavigationDirty(s));}
+  function dirty(){return [...states.values()].some(s=>!same(s.forms,s.baseline)||payNavigationDirty(s)||!!s.termWithdrawal?.reason.trim());}
   const basisContent=b=>b?{at:b.at?{effective:b.at.effective,lines:cleanLines(b.at.lines)}:null,legacy:b.legacy??null,changes:(b.changes||[]).map(t=>({effective:t.effective,lines:cleanLines(t.lines)}))}:null;
   const basisLines=b=>b?.at?copy(b.at.lines):b?.legacy!=null?[line('세전 월급 · 구성 확인 필요',b.legacy,'')]:[];
   const payContent=d=>d?{month:d.month,employer:(d.employer||'').trim(),payDate:d.payDate||'',earnings:cleanLines(d.earnings),deductions:cleanLines(d.deductions),estimateActive:estimateMode(d),pendingDeductions:pendingNames(d),note:(d.note||'').trim()}:null;
@@ -143,7 +143,7 @@
   }
   function locked(v){working=v;a.lock?.(v);for(const e of body?.querySelectorAll('input,textarea,select,button')||[])e.disabled=v;}
   async function send(payload){const intent=JSON.stringify({...payload,revision:undefined,payrollRevision:undefined,sourceToken:undefined});if(!active.cache||active.cache.intent!==intent)active.cache={intent,body:JSON.stringify({...payload,requestKey:crypto.randomUUID()})};try{return await a.request('/personnel',{method:'POST',body:active.cache.body});}catch(e){const status=e.status||e.statusCode;if(status>=400&&status<500)active.cache=null;throw e;}}
-  async function reload(fresh=null){if(working)return;const n=serial;locked(true);try{const r=fresh?.card?fresh:await a.refresh();if(!valid(n))return;setPerson(r.card,r.revision);if(ctx.kind==='payroll'){const p=await a.request('/personnel?id='+encodeURIComponent(active.person.id)+'&payroll=1&month='+active.month);if(!valid(n))return;acceptPay(p);}active.pending=false;active.messages[ctx.kind]='최신 자료를 확인했습니다. 작성 중인 내용은 유지됩니다.';}catch(e){if(valid(n)){if(ctx.kind==='payroll')active.payStale=true;active.messages[ctx.kind]=friendlyError(e,ctx.kind==='payroll'?'월별 급여 자료를 불러오지 못했습니다. 급여 자료 새로고침으로 다시 시도해주세요.':'최신 자료를 불러오지 못했습니다. 같은 화면에서 다시 조회해주세요.');}}finally{
+  async function reload(fresh=null,onSuccess){if(working)return;const n=serial;locked(true);try{const r=fresh?.card?fresh:await a.refresh();if(!valid(n))return;setPerson(r.card,r.revision);if(ctx.kind==='payroll'){const p=await a.request('/personnel?id='+encodeURIComponent(active.person.id)+'&payroll=1&month='+active.month);if(!valid(n))return;acceptPay(p);}active.pending=false;active.messages[ctx.kind]='최신 자료를 확인했습니다. 작성 중인 내용은 유지됩니다.';onSuccess?.();}catch(e){if(valid(n)){if(ctx.kind==='payroll')active.payStale=true;active.messages[ctx.kind]=friendlyError(e,ctx.kind==='payroll'?'월별 급여 자료를 불러오지 못했습니다. 급여 자료 새로고침으로 다시 시도해주세요.':'최신 자료를 불러오지 못했습니다. 같은 화면에서 다시 조회해주세요.');}}finally{
    working=false;
    if(valid(n)){
     draw();
@@ -155,7 +155,7 @@
     }
    }
   }}
-  async function mutate(payload,onAck){if(working||ctx.kind==='payroll'&&active.payStale)return;const n=serial;locked(true);try{await send({...payload,id:active.person.id,revision:active.revision});if(!valid(n))return;active.cache=null;if(payload.action.startsWith('salary.term.'))active.payStale=true;onAck?.();active.pending=true;active.messages[ctx.kind]='저장은 완료됐습니다. 최신 자료를 확인하고 있습니다.';const r=await a.refresh();if(!valid(n))return;setPerson(r.card,r.revision);if(ctx.kind==='payroll'){const p=await a.request('/personnel?id='+encodeURIComponent(active.person.id)+'&payroll=1&month='+active.month);if(!valid(n))return;acceptPay(p);}active.pending=false;active.messages[ctx.kind]='저장했습니다.';}catch(e){if(valid(n)){if(ctx.kind==='payroll'&&(e.status||e.statusCode)===409){active.payStale=true;active.confirmed=null;}active.messages[ctx.kind]=(active.pending?'저장은 완료됐습니다. 목록만 다시 불러와주세요. ':'')+friendlyError(e,active.pending?'안내에 따라 최신 자료를 다시 조회해주세요.':'처리하지 못했습니다. 작성 내용은 유지됩니다.');}}finally{working=false;if(valid(n))draw();}}
+  async function mutate(payload,onAck,onFailure){if(working||ctx.kind==='payroll'&&active.payStale)return;const n=serial;locked(true);try{await send({...payload,id:active.person.id,revision:active.revision});if(!valid(n))return;active.cache=null;if(payload.action.startsWith('salary.term.'))active.payStale=true;onAck?.();active.pending=true;active.messages[ctx.kind]='저장은 완료됐습니다. 최신 자료를 확인하고 있습니다.';const r=await a.refresh();if(!valid(n))return;setPerson(r.card,r.revision);if(ctx.kind==='payroll'){const p=await a.request('/personnel?id='+encodeURIComponent(active.person.id)+'&payroll=1&month='+active.month);if(!valid(n))return;acceptPay(p);}active.pending=false;active.messages[ctx.kind]='저장했습니다.';}catch(e){if(valid(n)){if(ctx.kind==='payroll'&&(e.status||e.statusCode)===409){active.payStale=true;active.confirmed=null;}if(!active.pending&&onFailure)onFailure(e);else active.messages[ctx.kind]=(active.pending?'저장은 완료됐습니다. 목록만 다시 불러와주세요. ':'')+friendlyError(e,active.pending?'안내에 따라 최신 자료를 다시 조회해주세요.':'처리하지 못했습니다. 작성 내용은 유지됩니다.');}}finally{working=false;if(valid(n))draw();}}
   function adoptPay(p){active.payConflict=false;active.payDraft=p.draft?copy(p.draft):null;active.payBase=copy(active.payDraft);if(active.payDraft){restorePending(active.payDraft);active.payBase=copy(active.payDraft);}active.payInitial=null;active.payBasis=copy(p.draft?.preparation?.basis||p.preparation?.basis||null);active.basisReview=null;active.payRevision=p.revision;if(!active.payDraft){active.confirmed=null;active.forms.reason='';active.baseline.reason='';}}
   function movePayrollMonth(month){if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||month===active.month)return false;if(payNavigationDirty(active)||active.forms.reason!==active.baseline.reason||active.forms.correctionReason!==active.baseline.correctionReason){tell('작성 중인 급여를 먼저 저장해주세요. 현재 월과 작성 내용은 유지됩니다.');return false;}active.month=month;active.payroll=active.payDraft=active.payBase=active.payInitial=active.payBasis=active.basisReview=active.confirmed=null;active.forms.reason=active.baseline.reason='';active.forms.correctionReason=active.baseline.correctionReason='';active.payStale=false;active.payConflict=false;return true;}
   function render(target,c){if(identity!==a.identity()){reset();identity=a.identity();}body=target;ctx=c;serial++;active=state(c);if(active.revision<=c.revision)setPerson(c.person,c.revision);const blockedMonthChange=c.kind==='payroll'&&c.requestedMonth&&c.requestedMonth!==active.month&&!movePayrollMonth(c.requestedMonth);if(c.showPayrollRoster)active.rosterOpen=true;if(c.focusDelivery&&!blockedMonthChange)active.focusDelivery=c.requestedMonth;if(c.focusPayrollReview&&!blockedMonthChange)active.focusPayrollReview=c.requestedMonth;draw();if(c.kind==='payroll'&&c.stored&&!blockedMonthChange)void reload(c.freshPayrollPerson);}
@@ -187,9 +187,64 @@
    const scope=rehiredOn?(p.profile.employmentId||'rehire:'+rehiredOn):'';
    const applies=t=>(t.employmentScope||'')===scope&&(!rehiredOn||t.effective>=rehiredOn)&&(!p.profile?.left||t.effective<=p.profile.left);
    if(rehiredOn)body.querySelector('[data-term-list]').insertAdjacentHTML('beforebegin','<p class="personnel-muted">재입사일 '+esc(rehiredOn)+' 이후 현재 재직 차수로 저장한 기준을 사용합니다. 이전 기준을 쓰려면 복사한 뒤 적용일과 사유를 확인해 저장하세요.</p>');
-   const current=(p.salaryTerms||[]).filter(t=>!t.withdrawn&&t.effective<=today()&&applies(t)).sort((a,b)=>b.effective.localeCompare(a.effective))[0];const list=body.querySelector('[data-term-list]');list.innerHTML=(p.salaryTerms||[]).slice().sort((a,b)=>b.effective.localeCompare(a.effective)).map(t=>'<article class="personnel-panel"><strong>'+(t.withdrawn?'이전 이력':rehiredOn&&!applies(t)?'이전 기준 · 재확인 필요':t.id===current?.id?'현재 적용':t.effective>today()?'앞으로 적용':'이전 이력')+' · '+esc(t.effective)+'부터 · 월 '+money(t.total)+(t.withdrawn?' · 철회됨':'')+'</strong><p>'+t.lines.map(x=>esc(x.name)+' '+money(x.amount)).join(' / ')+'</p><p>'+esc(t.reason)+'</p>'+(!t.withdrawn?button('이 기준 수정','data-term-edit="'+esc(t.id)+'"')+' '+button(rehiredOn&&!applies(t)?'재입사 기준으로 복사':'새 적용일로 복사','data-term-copy="'+esc(t.id)+'"')+' '+button('기준 철회','data-term-withdraw="'+esc(t.id)+'"'):'')+'</article>').join('')||'<p>저장된 급여 기준이 없습니다. 위에서 항목을 입력하고 ‘새 급여 기준 저장’을 눌러주세요.</p>';
+   const current=(p.salaryTerms||[]).filter(t=>!t.withdrawn&&t.effective<=today()&&applies(t)).sort((a,b)=>b.effective.localeCompare(a.effective))[0];const list=body.querySelector('[data-term-list]');list.innerHTML=(p.salaryTerms||[]).slice().sort((a,b)=>b.effective.localeCompare(a.effective)).map(t=>'<article class="personnel-panel"><strong>'+(t.withdrawn?'이전 이력':rehiredOn&&!applies(t)?'이전 기준 · 재확인 필요':t.id===current?.id?'현재 적용':t.effective>today()?'앞으로 적용':'이전 이력')+' · '+esc(t.effective)+'부터 · 월 '+money(t.total)+(t.withdrawn?' · 철회됨':'')+'</strong><p>'+t.lines.map(x=>esc(x.name)+' '+money(x.amount)).join(' / ')+'</p><p>'+esc(t.reason)+'</p>'+(!t.withdrawn?button('이 기준 수정','data-term-edit="'+esc(t.id)+'"')+' '+button(rehiredOn&&!applies(t)?'재입사 기준으로 복사':'새 적용일로 복사','data-term-copy="'+esc(t.id)+'"')+' '+button('기준 철회','data-term-withdraw="'+esc(t.id)+'" aria-expanded="'+String(active.termWithdrawal?.term.id===t.id)+'"'):(t.withdrawReason?'<p>철회 사유 · '+esc(t.withdrawReason)+'</p>':''))+'</article>').join('')||'<p>저장된 급여 기준이 없습니다. 위에서 항목을 입력하고 ‘새 급여 기준 저장’을 눌러주세요.</p>';
    for(const b of list.querySelectorAll('[data-term-edit],[data-term-copy]'))b.onclick=()=>{if(!same(f,active.baseline.term)){tell('작성한 급여 기준을 먼저 저장해주세요.');return;}const t=p.salaryTerms.find(t=>t.id===(b.dataset.termEdit||b.dataset.termCopy));active.forms.term={...copy(t),original:copy(t),reason:'',...(b.dataset.termCopy?{id:'',original:null,effective:rehiredOn&&!applies(t)?rehiredOn:today()}: {})};active.baseline.term=b.dataset.termCopy?freshForms().term:copy(active.forms.term);draw();};
-   for(const b of list.querySelectorAll('[data-term-withdraw]'))b.onclick=()=>{if(!f.reason.trim()){tell('상단 변경 사유에 철회 사유를 입력해주세요.');return;}void mutate({action:'salary.term.withdraw',termId:b.dataset.termWithdraw,expectedTerm:copy(p.salaryTerms.find(t=>t.id===b.dataset.termWithdraw)),reason:f.reason},()=>{});};
+   for(const b of list.querySelectorAll('[data-term-withdraw]'))b.onclick=()=>{
+    if(working||active.pending)return;
+    if(active.termWithdrawal?.term.id!==b.dataset.termWithdraw){
+     if(active.termWithdrawal?.reason.trim()){
+      list.querySelector('[data-withdraw-status]').textContent='작성 중인 철회 사유를 확정하거나 취소해주세요.';
+      list.querySelector('[data-withdraw-reason]')?.focus();
+      return;
+     }
+     const term=p.salaryTerms.find(t=>t.id===b.dataset.termWithdraw&&!t.withdrawn);
+     if(!term)return;
+     active.termWithdrawal={term:copy(term),reason:'',error:'',needsReload:false};
+     draw();
+    }
+    body.querySelector('[data-withdraw-reason]')?.focus();
+   };
+   if(active.termWithdrawal)renderTermWithdrawal(list,p.salaryTerms||[]);
+  }
+  function renderTermWithdrawal(list,terms){
+   const draft=active.termWithdrawal,id=draft.term.id;
+   const trigger=[...list.querySelectorAll('[data-term-withdraw]')].find(button=>button.dataset.termWithdraw===id);
+   const current=terms.find(term=>term.id===id&&!term.withdrawn);
+   const changed=!!current&&!same(current,draft.term);
+   const panel=document.createElement('div');
+   panel.setAttribute('data-term-withdraw-form','');
+   panel.innerHTML='<label>철회 사유<textarea rows="2" maxlength="500" data-withdraw-reason>'+esc(draft.reason)+'</textarea></label>'+
+    '<p role="status" data-withdraw-status>'+esc(!current?'이미 철회되었거나 해당 급여 기준을 찾을 수 없습니다.':changed?'급여 기준이 변경되었습니다. 위에 표시된 최신 기준을 확인해주세요.':draft.error)+'</p>'+
+    (!current?'':changed?button('최신 기준으로 확인','data-withdraw-use-current'):draft.needsReload?button('최신 기준 조회','data-withdraw-reload'):button('철회 확정','data-withdraw-submit class="primary"'))+
+    ' '+button('취소','data-withdraw-cancel');
+   (trigger?.closest('article')||list).append(panel);
+   const reason=panel.querySelector('[data-withdraw-reason]'),submit=panel.querySelector('[data-withdraw-submit]');
+   const ready=()=>!!draft.reason.trim()&&!working&&!active.pending;
+   if(submit)submit.disabled=!ready();
+   reason.oninput=()=>{draft.reason=reason.value;if(submit)submit.disabled=!ready();};
+   panel.querySelector('[data-withdraw-cancel]').onclick=()=>{
+    active.termWithdrawal=null;draw();
+    [...body.querySelectorAll('[data-term-withdraw]')].find(button=>button.dataset.termWithdraw===id)?.focus();
+   };
+   panel.querySelector('[data-withdraw-reload]')?.addEventListener('click',async()=>{
+    await reload(null,()=>{draft.needsReload=false;draft.error='';});
+    if(active?.termWithdrawal===draft)(body.querySelector('[data-withdraw-use-current]')||body.querySelector('[data-withdraw-reason]'))?.focus();
+   });
+   panel.querySelector('[data-withdraw-use-current]')?.addEventListener('click',()=>{
+    draft.term=copy(current);draft.needsReload=false;draft.error='';draw();
+    body.querySelector('[data-withdraw-reason]')?.focus();
+   });
+   if(submit)submit.onclick=async()=>{
+    if(!ready())return;
+    draft.error='';
+    await mutate({action:'salary.term.withdraw',termId:id,expectedTerm:draft.term,reason:draft.reason.trim()},()=>{
+     active.termWithdrawal=null;
+    },e=>{
+     draft.needsReload=(e.status||e.statusCode)===409;
+     draft.error=friendlyError(e,'철회하지 못했습니다. 작성한 사유는 유지됩니다.');
+    });
+    if(active?.termWithdrawal===draft)body.querySelector('[data-withdraw-reason]')?.focus();
+   };
   }
   function hr(){const f=active.forms.change,p=active.person;body.insertAdjacentHTML('beforeend','<h3>입사·퇴사 확인</h3><p class="personnel-muted">체크는 처리 여부만 기록합니다. 계정 권한·근무표는 연결 화면에서 별도로 변경합니다.</p><div data-checks></div><details class="personnel-panel" data-hr-form open><summary>인사 변동 등록</summary><p>오늘까지의 변동은 현재 직무·재직 상태와 이력을 함께 저장합니다. 미래 변동은 예정 이력으로 저장하며, 적용일 이후 목록에서 반영합니다. 계정 권한과 근무표·퇴사일은 변경하지 않습니다.</p><div class="personnel-grid">'+field('적용일','effective',f.effective,'date')+'<label>변동 항목<select data-extra="kind">'+Object.entries(kinds).map(([k,l])=>'<option value="'+k+'" '+(f.kind===k?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+field('변경 내용','value',f.value,'text','maxlength="300"')+field('사유','reason',f.reason,'text','maxlength="500"')+'</div>'+button('인사 변동 저장','data-hr-save class="primary"')+'</details><div data-changes></div>');
    const box=body.querySelector('[data-checks]');box.innerHTML=Object.entries(tasks).map(([key,[label,tab]])=>{const x=p.hrChecklist?.[key]||{};return '<div class="personnel-panel"><div class="personnel-bar"><label><input type="checkbox" data-check="'+key+'" '+(x.done?'checked':'')+'> '+label+'</label>'+button(relatedLabels[tab],'data-go="'+tab+'"')+'</div>'+field('확인 메모','check-'+key,active.forms.checkNotes[key]??x.note??'','text','maxlength="500"')+button('확인 내용 저장','data-check-save="'+key+'"')+'</div>';}).join('');
