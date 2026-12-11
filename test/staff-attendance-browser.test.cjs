@@ -1134,15 +1134,11 @@ for(const width of [390,1440])test('prior-month inbox groups open work and navig
  await f.post(schedule(leaveDate));
  await staffPost({action:'leave.submit',type:'annual',part:'full',days:[{date:leaveDate,scheduleRevision:1}],reason:'가상 휴가 승인 대기'});
  const month=p.locator('[data-month]'),panel=p.locator('[data-prior-issues]');
- const current=async()=>{
-  if(await month.inputValue()!==dec){await month.fill(dec);await month.dispatchEvent('change');}
-  else await p.locator('[data-refresh]').click();
-  await panel.locator('summary').waitFor();
-  if(!await panel.evaluate(el=>el.open))await panel.locator('summary').click();
- };
- await current();
+ await p.locator('[data-refresh]').click();
  await p.locator('[data-user]').selectOption('staff');
+ await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
  await p.locator('[data-roster-filter]').selectOption('work');
+ await panel.locator('summary').click();
  await panel.locator('summary').filter({hasText:'이전 달 미처리 근태 업무 · 3건'}).waitFor();
  assert.deepEqual(await panel.getByRole('heading').allTextContents(),['2026-11 · 2건','2026-10 · 1건']);
  const openTask=label=>panel.getByRole('button',{name:new RegExp(label+' 열기')}).click();
