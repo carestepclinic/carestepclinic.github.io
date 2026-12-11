@@ -160,9 +160,10 @@
       (exit.finalStatement?'<p><strong>최종 임금명세서 '+exit.finalStatement.version+'차</strong>'+(exit.deliveries?.length?' · '+exit.deliveries.map(x=>esc(x.date+' · '+(deliveryWays[x.method]||'방법 미기록')+(x.reissued?' · 재교부':''))).join(' / '):' · 교부 확인 필요')+'</p>':'')+
       (exit.pendingPayroll?.length?'<section data-exit-prior-payroll><h4>이전 달 급여 확인</h4><div class="personnel-table"><table><thead><tr><th>급여 월</th><th>지급·교부 상태</th><th></th></tr></thead><tbody>'+
        exit.pendingPayroll.map(item=>{
-        const payment=item.payment==='unpaid'?'미지급':item.payment==='balance'?(item.remaining<0?'환급 차액 ':'추가 지급 차액 ')+won(Math.abs(item.remaining)):item.payment==='review'?'지급 내역 확인 필요':item.payment==='draft'?'명세서 작성 중':'지급 완료';
-        return '<tr><th scope="row">'+esc(item.month)+'</th><td>'+esc([payment,item.delivered?'교부 완료':'미교부',item.correctionDraft?'정정 초안 있음':''].filter(Boolean).join(' · '))+'</td><td>'+
-         btn(item.month+(item.correctionDraft?' 정정 초안 열기':item.version?' 명세서 열기':' 급여 초안 열기'),'exit-payroll:'+item.month)+'</td></tr>';
+        const unstarted=item.payment==='not_started';
+        const payment=unstarted?'급여 미작성 · 근무 기록 있음':item.payment==='unpaid'?'미지급':item.payment==='balance'?(item.remaining<0?'환급 차액 ':'추가 지급 차액 ')+won(Math.abs(item.remaining)):item.payment==='review'?'지급 내역 확인 필요':item.payment==='draft'?'명세서 작성 중':'지급 완료';
+        return '<tr><th scope="row">'+esc(item.month)+'</th><td>'+esc([payment,unstarted?'':item.delivered?'교부 완료':'미교부',item.correctionDraft?'정정 초안 있음':''].filter(Boolean).join(' · '))+'</td><td>'+
+         btn(item.month+(unstarted?' 급여 열기':item.correctionDraft?' 정정 초안 열기':item.version?' 명세서 열기':' 급여 초안 열기'),'exit-payroll:'+item.month)+'</td></tr>';
        }).join('')+'</tbody></table></div></section>':'')+
       '<p data-exit-account>계정 상태 · '+esc(({active:exit.left<=exit.today?'이용 중 · 중지 필요':'이용 중',unlinked:'인사카드에 연결된 계정 없음',suspended:exit.historical?'당시 이용 중지 확인됨':'이용 중지 확인됨',historical:'이전 퇴직 당시 중지 확인 기록 없음',disabled:'이용 중지 확인됨',inactive:'이용 중지 확인됨'})[exit.accountStatus]||exit.accountStatus)+'</p>'+
       (exit.historical?'<p>당시 확인 완료 · '+esc(tasks.filter(([key])=>prior?.[key]).map(([,label])=>label).join(' · ')||'기록 없음')+'</p>':tasks.map(([key,label])=>'<label><input type="checkbox" data-staff-field="'+key+'" '+(v(key,prior?.[key])?'checked':'')+'> '+label+'</label>').join(' '))+

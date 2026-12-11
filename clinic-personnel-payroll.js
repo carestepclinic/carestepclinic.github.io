@@ -423,6 +423,22 @@
    const fields={minutes:'실제 근로(분)',overtime:'연장(분)',night:'야간(분)',holiday:'휴일(분)',days:'근태 기록 건수',unreviewed:'정산 미확정 건수',closed:'근태 마감',linked:'근태 연결'};
    const label=(key,value)=>value==null?'기록 없음':key==='closed'?(value?'마감':'미마감'):key==='linked'?(value?'연결됨':'미연결'):String(value);
    const rows=Object.entries(fields).filter(([key])=>review.confirmed[key]!==review.current[key]).map(([key,title])=>'<tr><th scope="row">'+title+'</th><td>'+esc(label(key,review.confirmed[key]))+'</td><td>'+esc(label(key,review.current[key]))+'</td></tr>');
+   const times=(from,through)=>kst(from)+(through?' ~ '+kst(through):' · 퇴근 전');
+   const workLabel=value=>{
+    if(!value)return '출퇴근 기록 없음';
+    const [from,through,rest,accepted,segments]=value;
+    const intervals=segments?.length?segments.map(([start,end,minutes])=>times(start,end)+' · 휴게 '+minutes+'분').join(' / '):times(from,through)+' · 휴게 '+rest+'분';
+    const [,overtime,holiday,night]=accepted||[];
+    return intervals+(accepted?' · 정산 연장 '+overtime+'분, 휴일 '+holiday+'분, 야간 '+night+'분':' · 정산 미확정');
+   };
+   const scheduleLabel=value=>{
+    if(!value)return '근무표 없음';
+    const [kind,start,end,rest]=value;
+    return kind==='work'?times(start,end)+' · 예정 휴게 '+rest+'분':kind==='holiday'?'휴무':kind==='leave'?'휴가':'근무 배정 없음';
+   };
+   for(const [changes,description,format] of [[review.workdayChanges,'출퇴근',workLabel],[review.scheduleChanges,'근무표',scheduleLabel]]){
+    for(const x of changes||[])rows.push('<tr data-pay-day-change><th scope="row">'+esc(x.date)+' · '+description+'</th><td>'+esc(format(x.before))+'</td><td>'+esc(format(x.after))+'</td></tr>');
+   }
    const nightLabel=minutes=>minutes==null?'휴게 시각 확인 필요':minutes+'분';
    for(const x of review.nightChanges||[])rows.push('<tr data-pay-night-change><th scope="row">'+esc(x.date)+' · 휴게 반영 야간근무</th><td>'+esc(nightLabel(x.before))+'</td><td>'+esc(nightLabel(x.after))+'</td></tr>');
    for(const x of review.criteriaChanges||[])rows.push('<tr data-pay-criteria="'+esc(x.kind)+'"><th scope="row">'+(x.kind==='pay'?'급여 기준':'근무 기준')+'</th><td>'+criterionDetails(x.kind,x.before)+'</td><td>'+criterionDetails(x.kind,x.after)+'</td></tr>');
@@ -466,8 +482,8 @@
    const published=p.publishedVersion;
    const publication='<p>직원 공개 상태 · '+(published?published+'차 명세서 공개 중':'공개된 명세서 없음')+'</p>';
    const showLatest=!busyDraft&&active.person.userId&&published!==last.version;
-   const publicationNeedsReview=showLatest&&p.attendanceReview?.required&&!!p.attendanceReview.criteriaChanges?.length;
-   el.insertAdjacentHTML('beforeend','<section class="personnel-panel"><h3>확정 명세서 · '+last.version+'차</h3>'+statementHTML(last)+publication+'<div class="personnel-bar">'+button('명세서 인쇄·PDF','data-slip-print')+(showLatest?button('이 직원 본인에게 공개','data-pay-publish'+(publicationNeedsReview?' disabled aria-describedby="pay-publication-review"':'')):'')+(published?button('본인 공개 중지','data-pay-unpublish'):'')+'</div>'+(publicationNeedsReview?'<p id="pay-publication-review" role="status">변경된 급여 기준을 위에서 비교·재확인한 뒤 공개할 수 있습니다.</p>':'')+(!busyDraft?field('정정 사유','correctionReason',active.forms.correctionReason,'text','maxlength="500"')+button('정정 초안 만들기','data-pay-correct'):'')+'<div class="personnel-bar">'+settlementInfo+record(delivered,'delivered','실제 교부일','명세서 교부 기록','명세서 교부 완료')+'</div>'+again+'<p>이체할 때마다 날짜와 금액을 기록하세요. 본인 공개와 교부 기록은 별도로 처리합니다.</p>'+(p.events.length?'<details data-payment-history '+(showHistory?'open':'')+'><summary>지급·교부 이력</summary>'+p.events.map(event=>paymentEventHTML(event,p)).join('')+'<div data-pay-date-form></div></details>':'')+'</section>'+(p.versions.length>1?'<details class="personnel-panel"><summary>이전 확정 명세서</summary>'+p.versions.slice(0,-1).map(x=>'<div><strong>'+x.version+'차 · '+esc(x.confirmedAt.slice(0,10))+'</strong>'+statementHTML(x)+button('이 버전 인쇄','data-old-slip="'+x.version+'"')+'</div>').join('')+'</details>':''));
+   const publicationNeedsReview=showLatest&&p.attendanceReview?.publicationRequired;
+   el.insertAdjacentHTML('beforeend','<section class="personnel-panel"><h3>확정 명세서 · '+last.version+'차</h3>'+statementHTML(last)+publication+'<div class="personnel-bar">'+button('명세서 인쇄·PDF','data-slip-print')+(showLatest?button('이 직원 본인에게 공개','data-pay-publish'+(publicationNeedsReview?' disabled aria-describedby="pay-publication-review"':'')):'')+(published?button('본인 공개 중지','data-pay-unpublish'):'')+'</div>'+(publicationNeedsReview?'<p id="pay-publication-review" role="status">급여에 영향을 주는 근태·급여 기준 변경을 위에서 비교·재확인한 뒤 공개할 수 있습니다.</p>':'')+(!busyDraft?field('정정 사유','correctionReason',active.forms.correctionReason,'text','maxlength="500"')+button('정정 초안 만들기','data-pay-correct'):'')+'<div class="personnel-bar">'+settlementInfo+record(delivered,'delivered','실제 교부일','명세서 교부 기록','명세서 교부 완료')+'</div>'+again+'<p>이체할 때마다 날짜와 금액을 기록하세요. 본인 공개와 교부 기록은 별도로 처리합니다.</p>'+(p.events.length?'<details data-payment-history '+(showHistory?'open':'')+'><summary>지급·교부 이력</summary>'+p.events.map(event=>paymentEventHTML(event,p)).join('')+'<div data-pay-date-form></div></details>':'')+'</section>'+(p.versions.length>1?'<details class="personnel-panel"><summary>이전 확정 명세서</summary>'+p.versions.slice(0,-1).map(x=>'<div><strong>'+x.version+'차 · '+esc(x.confirmedAt.slice(0,10))+'</strong>'+statementHTML(x)+button('이 버전 인쇄','data-old-slip="'+x.version+'"')+'</div>').join('')+'</details>':''));
    if(focusDelivery){
     active.focusDelivery=null;
     const target=el.querySelector('[data-extra="deliveredDate"],[data-extra="redeliveredDate"],[data-slip-print]');

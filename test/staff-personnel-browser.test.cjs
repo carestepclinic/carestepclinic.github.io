@@ -1100,3 +1100,63 @@ for(const width of [390,1440])test('retirement opens a previous correction draft
  assert.deepEqual(after.events,before.events);
  assert.deepEqual(after.versions,before.versions);
 });
+
+for(const width of [390,1440])test('attendance change blocks publishing a new statement until an administrator compares it '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',month='2026-11',date=month+'-20';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ const attendance=(body)=>f.c.staffAttendance(new Request('https://test.invalid/attendance?month='+month,{
+  method:body?'POST':'GET',...(body?{body:JSON.stringify({requestKey:crypto.randomUUID(),userId:'staff',...body})}:{})
+ }),f.env,f.owner);
+ await attendance({action:'record.save',date,inAt:date+'T00:00:00.000Z',outAt:date+'T09:00:00.000Z',breakMinutes:60,reason:'가상 출퇴근',revision:0});
+ const q='id='+id+'&payroll=1&month='+month;
+ const get=(who=f.owner)=>f.api('GET',null,who,q);
+ const act=async(action,fields)=>f.post({action,id,month,payrollRevision:(await get()).revision,...fields});
+ const finalize=async(amount)=>act('payroll.finalize',{sourceToken:(await get()).preparation.token,confirmed:true,reason:'가상 확인',
+  draft:{payDate:date,employer:'가상 병원',earnings:[{name:'기본급',amount,calculation:'월액'}],deductions:[]}});
+ await finalize(1000000);
+ await act('payroll.publish',{publish:true});
+ await act('payroll.paid',{date});
+ await act('payroll.delivered',{date,method:'portal'});
+ await act('payroll.correct',{reason:'가상 급여 정정'});
+ await finalize(1200000);
+ const before=await get(),r=(await attendance()).items[0];
+ await attendance({action:'record.void',id:r.id,revision:r.revision,reason:'가상 오등록'});
+ await p.reload();await card(p);await p.locator('[data-tab=payroll]').click();
+ await p.locator('[data-extra=month]').fill(month);
+ await p.locator('[data-extra=month]').dispatchEvent('change');
+ const publish=p.locator('[data-pay-publish]');
+ await p.locator('#pay-publication-review').waitFor();
+ assert.equal(await publish.isDisabled(),true);
+ const panel=p.locator('[data-pay-attendance-review]');
+ const changed=panel.locator('[data-pay-day-change]').filter({hasText:'출퇴근'});
+ assert.match(await changed.innerText(),/09:00[\s\S]*출퇴근 기록 없음/);
+ assert.equal((await get(f.staff)).statement.version,1);
+ await panel.locator('[data-extra=attendanceReviewReason]').fill('가상 비교 확인');
+ await panel.locator('[data-pay-attendance-ack]').click();
+ await p.waitForFunction(()=>!document.querySelector('[data-pay-publish]')?.disabled);
+ await publish.click();
+ await p.getByText('직원 공개 상태 · 2차 명세서 공개 중',{exact:true}).waitFor();
+ const after=await get();
+ assert.deepEqual(after.versions,before.versions);
+ assert.deepEqual(after.events.slice(0,before.events.length),before.events);
+});
+
+for(const width of [390,1440])test('retirement links directly to a worked month with no payroll draft '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',month='2026-11',date=month+'-20';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await remoteProfile(f,'staff',{joined:'2026-01-01',left:'2026-12-01'});
+ await f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({
+  requestKey:crypto.randomUUID(),action:'record.save',userId:'staff',date,inAt:date+'T00:00:00.000Z',outAt:date+'T08:00:00.000Z',
+  breakMinutes:0,revision:0,reason:'가상 근무'
+ })}),f.env,f.owner);
+ await p.reload();await card(p);await p.locator('[data-tab=hr]').click();await p.locator('[data-staff-person=exit] summary').click();
+ const row=p.locator('[data-exit-prior-payroll]').getByRole('row').filter({hasText:month});
+ await row.getByText('급여 미작성 · 근무 기록 있음',{exact:true}).waitFor();
+ await row.getByRole('button',{name:month+' 급여 열기',exact:true}).click();
+ await p.locator('[data-pay-start]').waitFor();
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),month);
+ const state=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+ assert.equal(state.preparation.days,1);
+ assert.equal(state.draft,null);
+ assert.equal(state.versions.length,0);
+});
