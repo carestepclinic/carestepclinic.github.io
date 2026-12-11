@@ -441,9 +441,9 @@ test('payroll correction keeps existing payment and presents only the adjustment
  const pay=await f.api('GET',null,f.owner,'id=account:staff&payroll=1&month='+m);
  assert.equal(pay.settlement.remaining,pay.versions[2].net-pay.versions[0].net);
  assert.ok(pay.settlement.remaining>0);
- assert.ok(await p.getByText('정정 차액 · 추가 지급 '+pay.settlement.remaining.toLocaleString('ko-KR')+'원',{exact:true}).isVisible());
+ assert.ok(await p.getByText('남은 차액 · 추가 지급 '+pay.settlement.remaining.toLocaleString('ko-KR')+'원',{exact:true}).isVisible());
  await p.locator('[data-extra=adjustedDate]').fill(m+'-21');await p.locator('[data-extra=adjustedReason]').fill('가상 실제 차액 지급');await p.locator('[data-pay-adjusted]').click();
- await p.getByText('지급 완료 · 2026-10-20',{exact:true}).waitFor();
+ await p.getByText('지급 완료',{exact:true}).waitFor();
  assert.equal(await p.locator('[data-pay-adjusted]').count(),0);
 });
 test('manager opens another employee for the same month and can return to both unsaved drafts',async t=>{
@@ -997,4 +997,39 @@ for(const width of [390,1440])test('retirement pending payroll rows open the mat
  await p.getByRole('heading',{name:'확정 명세서 · 1차'}).waitFor();
  assert.equal(await p.locator('[data-extra=month]').inputValue(),nov);
  assert.deepEqual((await get(dec)).events,paid.events);
+});
+
+for(const width of [390,1440])test('payroll actual transfers preserve entry on failure and show partial balances '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-10',id='account:staff';
+ await card(p);await saved(p);
+ const q='id='+id+'&payroll=1&month='+month;
+ const seed=await f.api('GET',null,f.owner,q);
+ await f.post({action:'payroll.finalize',id,month,payrollRevision:seed.revision,sourceToken:seed.preparation.token,confirmed:true,reason:'가상 확인',
+  draft:{payDate:month+'-20',employer:'가상 병원',earnings:[{name:'기본급',amount:1000000,calculation:'가상 월급'}],deductions:[]}});
+ await p.locator('[data-tab=payroll]').click();
+ await p.locator('[data-extra=month]').fill(month);
+ const paidDate=p.locator('[data-extra=paidDate]'),paidAmount=p.locator('[data-extra=paidAmount]'),paid=p.locator('[data-pay-paid]');
+ await paidDate.fill(month+'-20');
+ await paidAmount.fill('0');
+ assert.equal(await paid.isDisabled(),true);
+ await paidAmount.fill('600000');
+ await p.evaluate(()=>failPost=true);
+ await paid.click();
+ await p.getByText('시험 저장 실패',{exact:true}).waitFor();
+ assert.equal(await paidDate.inputValue(),month+'-20');
+ assert.equal(await paidAmount.inputValue(),'600000');
+ await paid.click();
+ await p.getByText('남은 차액 · 추가 지급 400,000원',{exact:true}).waitFor();
+ const extraDate=p.locator('[data-extra=adjustedDate]'),extraAmount=p.locator('[data-extra=adjustedAmount]'),extraReason=p.locator('[data-extra=adjustedReason]');
+ assert.equal(await extraAmount.inputValue(),'400000');
+ await extraDate.fill(month+'-21');
+ await extraAmount.fill('150000');
+ await extraReason.fill('가상 분할 이체');
+ await p.locator('[data-pay-adjusted]').click();
+ await p.getByText('남은 차액 · 추가 지급 250,000원',{exact:true}).waitFor();
+ assert.equal(await extraAmount.inputValue(),'250000');
+ const payroll=await f.api('GET',null,f.owner,q);
+ assert.equal(payroll.settlement.actual,750000);
+ assert.equal(payroll.versions[0].net,1000000);
+ assert.deepEqual(Array.from(payroll.events,e=>[e.date,e.amount]),[[month+'-20',600000],[month+'-21',150000]]);
 });
