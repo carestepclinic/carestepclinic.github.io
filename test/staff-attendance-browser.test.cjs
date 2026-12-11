@@ -269,8 +269,8 @@ test('checkout plan read failure stays in same dialog and does not default to ze
 test('checkout save conflict preserves entered rest and updates record revision after latest check',async t=>{
  const f=await fixture(t),p=f.p;await f.post({...schedule('2026-12-08'),userId:'owner'});await f.post({action:'clock.in'});f.setClock('2026-12-08T10:00:00.000Z');await refreshDay(p);await p.locator('[data-clock]').click();await p.waitForFunction(()=>document.querySelector('[name=breakMinutes]').value==='60');await p.locator('[name=breakMinutes]').fill('35');await f.post({...record('2026-12-08'),userId:'owner',revision:1,outAt:'',note:'관리자 메모',breakMinutes:0});await p.locator('dialog [type=submit]').click();await p.locator('[data-rest-guide]').filter({hasText:'직접 입력한'}).waitFor();assert.equal(await p.locator('[name=breakMinutes]').inputValue(),'35');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));const row=(await f.api()).items[0];assert.equal(row.break_minutes,35);assert.equal(row.note,'관리자 메모');assert.equal(row.revision,3);
 });
-test('pending correction is read-only with original submitted content and no duplicate form',async t=>{
- const f=await fixture(t,390,'staff'),p=f.p;await p.locator('[data-day="2026-12-07"]').click();await p.locator('[data-edit]').click();await p.locator('[name=reason]').fill('출근 누락 사유');await p.locator('[name=note]').fill('제출할 메모');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));await p.locator('[data-request-view]').waitFor();assert.equal(await p.locator('[data-edit]').count(),0);await p.locator('[data-request-view]').click();assert.match(await p.locator('dialog').innerText(),/제출할 메모/);assert.match(await p.locator('dialog').innerText(),/출근 누락 사유/);assert.equal(await p.locator('dialog [type=submit]').isVisible(),false);assert.equal(await p.locator('[name=decision]').count(),0);assert.equal(f.sqlite.prepare('SELECT count(*) n FROM care_staff_attendance_requests').get().n,1);assert.equal(f.sqlite.prepare('SELECT count(*) n FROM care_staff_attendance').get().n,0);
+test('pending correction preserves the submitted content and allows withdrawal without a duplicate form',async t=>{
+ const f=await fixture(t,390,'staff'),p=f.p;await p.locator('[data-day="2026-12-07"]').click();await p.locator('[data-edit]').click();await p.locator('[name=reason]').fill('출근 누락 사유');await p.locator('[name=note]').fill('제출할 메모');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));await p.locator('[data-request-view]').waitFor();assert.equal(await p.locator('[data-edit]').count(),0);await p.locator('[data-request-view]').click();assert.match(await p.locator('dialog').innerText(),/제출할 메모/);assert.match(await p.locator('dialog').innerText(),/출근 누락 사유/);assert.equal(await p.getByRole('button',{name:'요청 철회',exact:true}).isEnabled(),true);assert.equal(await p.locator('dialog [name=inAt],dialog [name=note],dialog [data-request-start]:visible').count(),0);assert.equal(await p.locator('[name=decision]').count(),0);assert.equal(f.sqlite.prepare('SELECT count(*) n FROM care_staff_attendance_requests').get().n,1);assert.equal(f.sqlite.prepare('SELECT count(*) n FROM care_staff_attendance').get().n,0);
 });
 test('correction submitted in another window preserves current unsaved note and reason',async t=>{
  const f=await fixture(t,390,'staff'),p=f.p;await p.locator('[data-day="2026-12-07"]').click();await p.locator('[data-edit]').click();await p.locator('[name=reason]').fill('현재 작성 사유');await p.locator('[name=note]').fill('현재 메모');await f.post({...record(),action:'request.submit',outAt:'',breakMinutes:0,note:'이미 제출한 메모',reason:'먼저 제출한 사유'});await p.locator('dialog [type=submit]').click();await p.locator('[data-conflict]').filter({hasText:'승인 대기 중인'}).waitFor();assert.equal(await p.locator('[name=note]').inputValue(),'현재 메모');assert.equal(await p.locator('[name=reason]').inputValue(),'현재 작성 사유');assert.match(await p.locator('[data-conflict]').innerText(),/이미 제출한 메모/);assert.equal(await p.locator('dialog [type=submit]').isDisabled(),true);assert.equal(f.sqlite.prepare('SELECT count(*) n FROM care_staff_attendance_requests').get().n,1);
@@ -915,4 +915,61 @@ for(const width of [390,1440])test('overnight conflict comparison protects appro
  assert.match(await restore.innerText(),/2026-12-06[\s\S]*2026-12-07/);
  assert.equal(await save.isDisabled(),true);
  assert.ok(await p.locator('dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+});
+
+test('employee withdraws a stale correction and starts a fresh draft with original history',async t=>{
+ const f=await fixture(t,390,'staff'),p=f.p,date='2026-12-07';
+ const asOwner=body=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({requestKey:crypto.randomUUID(),...body})}),f.env,f.owner);
+ await asOwner(record(date));
+ await refreshDay(p,date);
+ await p.locator('[data-edit="staff"]').click();
+ await p.locator('dialog [name=outAt]').fill(date+'T18:00');
+ await p.locator('dialog [name=reason]').fill('첫 정정 사유');
+ await p.locator('dialog [type=submit]').click();
+ await p.locator('[data-request-view]').waitFor();
+ await asOwner({...record(date),revision:1,outAt:date+'T11:00:00.000Z'});
+ await refreshDay(p,date);
+ await p.locator('[data-request-view]').click();
+ const dialog=p.locator('dialog'),save=dialog.getByRole('button',{name:'요청 철회'});
+ await p.evaluate(()=>failPost=true);await save.click();
+ await dialog.getByText('시험 연결 실패',{exact:true}).waitFor();
+ assert.match(await dialog.innerText(),/첫 정정 사유/);
+ await save.click();
+ await dialog.getByText('요청을 철회했습니다.',{exact:true}).waitFor();
+ assert.match(await dialog.locator('[data-own-request-summary]').innerText(),/최초 제출[\s\S]*철회[\s\S]*첫 정정 사유/);
+ await dialog.getByRole('button',{name:'최신 기록으로 다시 작성'}).click();
+ await dialog.getByRole('heading',{name:'누락·정정 요청'}).waitFor();
+ assert.equal(await dialog.locator('[name=outAt]').inputValue(),date+'T20:00');
+ await dialog.locator('[name=outAt]').fill(date+'T19:30');
+ await dialog.locator('[name=reason]').fill('다시 확인한 사유');
+ await dialog.locator('[type=submit]').click();
+ await p.waitForFunction(()=>!document.querySelector('dialog')&&!document.querySelector('[data-refresh]').disabled);
+ const rows=f.sqlite.prepare('SELECT status,record_revision FROM care_staff_attendance_requests ORDER BY rowid').all();
+ assert.deepEqual(rows.map(r=>[r.status,r.record_revision]),[['withdrawn',1],['pending',2]]);
+ assert.match(await p.locator('[data-day-details]').innerText(),/철회[\s\S]*첫 정정 사유|첫 정정 사유[\s\S]*철회/);
+});
+
+test('attendance flags a previous month confirmed absence after late overnight work',async t=>{
+ const f=await fixture(t,390),p=f.p,date='2026-11-30',next='2026-12-01',month='2026-11';
+ const read=()=>f.api('GET',null,'settings=operations&month='+month);
+ await f.post({...schedule(date),startAt:date+'T14:00:00.000Z',endAt:next+'T03:00:00.000Z',breakMinutes:0});
+ const state=await read();
+ await f.post({action:'absence.save',date,month,userId:'staff',revision:state.revision,scheduleRevision:1,kind:'absent',payTreatment:'unpaid',reason:'처음 결근 확인'});
+ const closing=await read();
+ await f.post({action:'month.close',month,revision:closing.revision,token:closing.token,reason:'가상 월 마감'});
+ await f.post({...record(next),inAt:date+'T23:00:00.000Z',outAt:next+'T01:00:00.000Z',breakMinutes:0});
+ await p.locator('[data-month]').fill(month);
+ await p.locator('[data-month]').dispatchEvent('change');
+ await p.locator('[data-day="'+date+'"]').click();
+ await p.locator('[data-day-details]').getByText('미출근 재확인 필요',{exact:true}).waitFor();
+ await p.locator('.att-work-inbox:not([open]) summary').click();
+ await p.locator('.att-work-inbox [data-issue]').filter({hasText:'열기'}).first().click();
+ const dialog=p.locator('dialog');
+ await dialog.getByRole('heading',{name:'미출근 재확인'}).waitFor();
+ assert.match(await dialog.innerText(),/2026-11-30[\s\S]*2026-12-01/);
+ assert.equal(await dialog.locator('[data-open-absence]').count(),0);
+ await dialog.getByRole('button',{name:next+' 출퇴근 보기'}).click();
+ await p.locator('[data-day-details]').getByText(/2026-12-01 · 근태 상세/).waitFor();
+ assert.match(await p.locator('[data-day-details]').innerText(),/출근 08:00/);
+ assert.equal((await read()).snapshot.absences[0].payTreatment,'unpaid');
 });

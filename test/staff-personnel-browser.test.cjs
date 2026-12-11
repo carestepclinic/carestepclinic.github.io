@@ -936,3 +936,32 @@ for(const width of [390,1440])test('payroll shows timed-break night minutes befo
  assert.deepEqual(after.versions,before.versions);
  assert.deepEqual(after.events.slice(0,-1),before.events);
 });
+
+test('payroll shows late work against finalized absence while keeping settlement and delivery',async t=>{
+ const f=await fixture(t,390),p=f.p,id='account:staff',month='2026-11',date='2026-11-30',next='2026-12-01',q='id='+id+'&payroll=1&month='+month;
+ const attend=(body,path='')=>f.c.staffAttendance(new Request('https://test.invalid/attendance?'+path,{method:body?'POST':'GET',...(body?{body:JSON.stringify({requestKey:crypto.randomUUID(),userId:'staff',...body})}:{})}),f.env,f.owner);
+ const read=()=>f.api('GET',null,f.owner,q);
+ const action=async(action,details)=>f.post({action,id,month,payrollRevision:(await read()).revision,...details});
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await attend({action:'schedule.save',date,kind:'work',startAt:date+'T14:00:00.000Z',endAt:next+'T04:00:00.000Z',breakMinutes:0,revision:0});
+ const state=await attend(null,'settings=operations&month='+month);
+ await attend({action:'absence.save',month,date,revision:state.revision,scheduleRevision:1,kind:'absent',payTreatment:'unpaid',reason:'가상 미출근'});
+ const closing=await attend(null,'settings=operations&month='+month);
+ await attend({action:'month.close',month,revision:closing.revision,token:closing.token,reason:'가상 월 마감'});
+ await action('payroll.finalize',{sourceToken:(await read()).preparation.token,confirmed:true,draft:{employer:'가상 병원',payDate:date,earnings:[{name:'기본급',amount:1500000,calculation:'월액'}],deductions:[]}});
+ await action('payroll.paid',{date});
+ await action('payroll.delivered',{date,method:'paper'});
+ const before=await read();
+ await attend({action:'record.save',date:next,inAt:date+'T23:00:00.000Z',outAt:next+'T01:00:00.000Z',breakMinutes:0,revision:0,reason:'가상 늦은 출퇴근 정정'});
+ await p.reload();await card(p);await p.locator('[data-tab=payroll]').click();await p.locator('[data-extra=month]').fill(month);await p.locator('[data-extra=month]').dispatchEvent('change');
+ const panel=p.locator('[data-pay-attendance-review]');
+ await panel.getByText('근태 재확인 필요',{exact:true}).waitFor();
+ assert.match(await panel.locator('[data-pay-absence-overlap]').innerText(),/2026-11-30[\s\S]*2026-12-01[\s\S]*겹침 120분/);
+ assert.notEqual((await read()).preparation.token,before.preparation.token);
+ await panel.locator('[data-extra=attendanceReviewReason]').fill('가상 지급 내역 확인');
+ await panel.locator('[data-pay-attendance-ack]').click();
+ await panel.getByText('변경된 근태 확인 완료',{exact:true}).waitFor();
+ const after=await read();
+ assert.deepEqual(after.versions,before.versions);
+ assert.deepEqual(after.events.slice(0,-1),before.events);
+});

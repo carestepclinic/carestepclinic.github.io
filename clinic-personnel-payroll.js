@@ -194,7 +194,7 @@
   const payPeriods=p=>(p.leavePeriods||[]).map(x=>({date:x.from+' ~ '+x.to,label:payPeriodName(x)+' · '+absencePayLabels[x.paid]}));
   function payCheckDates(p){
    const section=(title,rows,name)=>rows.length?'<p><strong>'+title+'</strong><br>'+rows.map(x=>esc(x.date+' · '+name(x))).join('<br>')+'</p>':'';
-   const items=section('급여 반영을 확인할 미출근',pendingAbsencePay(p),x=>[x.label,remainingWorkLabel(x.remainingWork)].filter(Boolean).join(' · '))+section('급여 반영을 확인할 승인 휴가',pendingLeavePay(p),payLeaveName)+section('휴가와 실제 근무가 겹친 날짜',p.issues.filter(x=>['leave_overlap','leave_period_conflict'].includes(x.type)),x=>x.label)+section('장기 휴직의 급여 반영 확인',payPeriods(p),x=>x.label);
+   const items=section('급여 반영을 확인할 미출근',pendingAbsencePay(p),x=>[x.label,remainingWorkLabel(x.remainingWork)].filter(Boolean).join(' · '))+section('급여 반영을 확인할 승인 휴가',pendingLeavePay(p),payLeaveName)+section('휴가와 실제 근무가 겹친 날짜',p.issues.filter(x=>['leave_overlap','leave_period_conflict'].includes(x.type)),x=>x.label)+section('미출근과 실제 근무가 겹친 날짜',p.issues.filter(x=>x.type==='absence_overlap'),x=>x.label)+section('장기 휴직의 급여 반영 확인',payPeriods(p),x=>x.label);
    return items?'<div data-pay-pending-absence>'+items+'<p>해당 일자의 급여 처리 결과나 근거를 아래에 남겨주세요.</p></div>':'';
   }
   const workBasisText=x=>x.from+' ~ '+x.to+' · '+({employee:'직원',owner:'원장·사업주',other:'기타'}[x.kind]||'')+' · 주 '+x.weeklyHours+'시간 · 주휴일 '+(['일','월','화','수','목','금','토'][x.weeklyHoliday]||'미지정');
@@ -424,6 +424,8 @@
    for(const x of review.criteriaChanges||[])rows.push('<tr data-pay-criteria="'+esc(x.kind)+'"><th scope="row">'+(x.kind==='pay'?'급여 기준':'근무 기준')+'</th><td>'+criterionDetails(x.kind,x.before)+'</td><td>'+criterionDetails(x.kind,x.after)+'</td></tr>');
    const describeAbsence=x=>x?[absenceKindLabels[x.kind],absencePayLabels[x.payTreatment],remainingWorkLabel(x.remainingWork)].filter(Boolean).join(' · '):'미출근 처리 기록 없음';
    for(const x of review.absenceChanges||[])rows.push('<tr><th scope="row">'+esc(x.date)+' 미출근 처리</th><td>'+esc(describeAbsence(x.before))+'</td><td>'+esc(describeAbsence(x.after))+'</td></tr>');
+   const overlapText=x=>x?x.records.map(r=>r.date+' · '+kst(r.inAt)+(r.outAt?' ~ '+kst(r.outAt):' · 퇴근 전')+' · 겹침 '+r.overlapMinutes+'분').join('\n'):'겹친 출퇴근 기록 없음';
+   for(const x of review.absenceOverlapChanges||[])rows.push('<tr data-pay-absence-overlap><th scope="row">'+esc(x.date)+' · 미출근 재확인</th><td>'+esc(overlapText(x.before)).replaceAll('\n','<br>')+'</td><td>'+esc(overlapText(x.after)).replaceAll('\n','<br>')+'</td></tr>');
    const describeLeave=x=>x?[payLeaveName(x),absencePayLabels[x.paid]].filter(Boolean).join(' · '):'해당 휴가 없음';
    for(const x of review.leaveChanges||[])rows.push('<tr><th scope="row">'+esc(x.date)+' 휴가</th><td>'+esc(describeLeave(x.before))+'</td><td>'+esc(describeLeave(x.after))+'</td></tr>');
    const panel=document.createElement('details');panel.className='personnel-panel';panel.dataset.payAttendanceReview='';panel.open=review.required;
