@@ -873,6 +873,27 @@ test('business wage ledger prints separate A4 staff sections with item amounts a
  assert.ok((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length>=2);
 });
 
+test('payroll compares changed salary and work terms and records confirmation without replacing the statement',async t=>{
+ const f=await fixture(t,390),p=f.p,id='account:staff',month='2026-11',q='id='+id+'&payroll=1&month='+month;
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await remoteProfile(f,'staff',{joined:'2026-01-01',weeklyHours:20,weeklyHoliday:0,effectiveOn:'2026-01-01'});
+ const term=(effective,amount)=>f.post({action:'salary.term.save',id,term:{effective,reason:'가상 월급 기준',lines:[{name:'기본급',amount,calculation:'월액'}]}});
+ await term('2026-01-01',2000000);
+ const before=await f.api('GET',null,f.owner,q);
+ await f.post({action:'payroll.finalize',id,month,payrollRevision:before.revision,sourceToken:before.preparation.token,confirmed:true,reason:'가상 확인',draft:{employer:'가상 병원',payDate:'2026-11-25',earnings:[{name:'기본급',amount:2000000,calculation:'월액'}],deductions:[]}});
+ await remoteProfile(f,'staff',{joined:'2026-01-01',weeklyHours:40,weeklyHoliday:3,effectiveOn:'2026-11-01'},1);
+ await term('2026-11-01',2300000);
+ await p.reload();await card(p);await p.locator('[data-tab=payroll]').click();await p.locator('[data-extra=month]').fill(month);await p.locator('[data-extra=month]').dispatchEvent('change');
+ await p.getByText('급여 기준 재확인 필요',{exact:true}).waitFor();
+ const panel=p.locator('[data-pay-attendance-review]');
+ assert.match(await panel.locator('[data-pay-criteria=pay]').innerText(),/2,000,000원[\s\S]*2,300,000원/);
+ assert.match(await panel.locator('[data-pay-criteria=work]').innerText(),/주 20시간[\s\S]*주 40시간/);
+ await panel.locator('[data-extra=attendanceReviewReason]').fill('지급한 급여 확인 후 기존 유지');
+ await panel.locator('[data-pay-attendance-ack]').click();
+ await p.getByText('변경된 급여 기준 확인 완료',{exact:true}).waitFor();
+ const confirmed=await f.api('GET',null,f.owner,q);
+ assert.equal(confirmed.versions.length,1);assert.equal(confirmed.versions[0].net,2000000);
+});
 test('workforce shows finalized attendance differences and acknowledges them without remaking the statement',async t=>{
  const f=await fixture(t,390),p=f.p,id='account:staff',month='2026-11',q='id='+id+'&payroll=1&month='+month;
  await f.post({action:'save',id,person:{name:'가상 직원'}});

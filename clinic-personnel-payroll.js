@@ -186,20 +186,29 @@
   const absencePayLabels={paid:'유급',unpaid:'무급',review:'급여 정산에서 확인'};
   const absenceKindLabels={absent:'결근',excused:'기타 미근무 승인'};
   const pendingAbsencePay=p=>(p?.absences||[]).filter(x=>x.payTreatment==='review');
+  const kst=x=>new Date(Date.parse(x)+32400000).toISOString().slice(0,16).replace('T',' ');
+  const remainingWorkLabel=x=>x?'남은 근무 '+kst(x.startAt)+' ~ '+kst(x.endAt)+' · '+x.minutes+'분':'';
   const pendingLeavePay=p=>(p?.leaves||[]).filter(x=>x.paid==='review'&&['approved','cancel_pending'].includes(x.status));
   const payLeaveName=x=>({maternity:'출산전후휴가',partner:'배우자 출산전후휴가',parental:'육아휴직',family:'가족돌봄휴가',reduced:'근로시간 단축'}[x.category]||(x.hourly?'시간 연차':{annual:'연차',sick:'병가',other:'기타 휴가'}[x.type]||x.type));
   const payPeriodName=x=>({family:'가족돌봄휴직',other:'기타 휴직'}[x.category]||payLeaveName(x));
   const payPeriods=p=>(p.leavePeriods||[]).map(x=>({date:x.from+' ~ '+x.to,label:payPeriodName(x)+' · '+absencePayLabels[x.paid]}));
   function payCheckDates(p){
    const section=(title,rows,name)=>rows.length?'<p><strong>'+title+'</strong><br>'+rows.map(x=>esc(x.date+' · '+name(x))).join('<br>')+'</p>':'';
-   const items=section('급여 반영을 확인할 미출근',pendingAbsencePay(p),x=>x.label)+section('급여 반영을 확인할 승인 휴가',pendingLeavePay(p),payLeaveName)+section('휴가와 실제 근무가 겹친 날짜',p.issues.filter(x=>['leave_overlap','leave_period_conflict'].includes(x.type)),x=>x.label)+section('장기 휴직의 급여 반영 확인',payPeriods(p),x=>x.label);
+   const items=section('급여 반영을 확인할 미출근',pendingAbsencePay(p),x=>[x.label,remainingWorkLabel(x.remainingWork)].filter(Boolean).join(' · '))+section('급여 반영을 확인할 승인 휴가',pendingLeavePay(p),payLeaveName)+section('휴가와 실제 근무가 겹친 날짜',p.issues.filter(x=>['leave_overlap','leave_period_conflict'].includes(x.type)),x=>x.label)+section('장기 휴직의 급여 반영 확인',payPeriods(p),x=>x.label);
    return items?'<div data-pay-pending-absence>'+items+'<p>해당 일자의 급여 처리 결과나 근거를 아래에 남겨주세요.</p></div>':'';
   }
+  const workBasisText=x=>x.from+' ~ '+x.to+' · '+({employee:'직원',owner:'원장·사업주',other:'기타'}[x.kind]||'')+' · 주 '+x.weeklyHours+'시간 · 주휴일 '+(['일','월','화','수','목','금','토'][x.weeklyHoliday]||'미지정');
   function workBasisDetails(periods){
    if(!periods?.length)return '';
-   return '<div data-pay-work-basis><b>해당 월 근무 기준</b>'+periods.map(x=>'<p>'+esc(x.from+' ~ '+x.to+' · '+({employee:'직원',owner:'원장·사업주',other:'기타'}[x.kind]||'')+' · 주 '+x.weeklyHours+'시간 · 주휴일 '+(['일','월','화','수','목','금','토'][x.weeklyHoliday]||'미지정'))+'</p>').join('')+'</div>';
+   return '<div data-pay-work-basis><b>해당 월 근무 기준</b>'+periods.map(x=>'<p>'+esc(workBasisText(x))+'</p>').join('')+'</div>';
   }
-  function preparation(p){if(!p)return '';const b=p.basis,at=b.at,profile=p.profile;const basisNotice=b.splitEmployment?'이 달에는 두 재직 차수가 있습니다. 기간별 금액과 계산 근거를 확인해 입력하세요.':b.rehiredOn&&!at?'현재 재직 차수의 적용 급여 기준이 없습니다. 급여 기준에서 새로 저장하거나 이전 기준을 복사해 확인하세요.':'';return '<div class="personnel-panel"><h3>급여 준비 자료 · '+esc(p.month)+'</h3>'+(basisNotice?'<p data-rehire-pay-notice>'+esc(basisNotice)+'</p>':'')+(p.employmentOutside?'<p data-pay-outside-employment><strong>재직 기간 밖 · '+(p.employmentOutside==='before'?'입사 전':p.employmentOutside==='gap'?'퇴직과 재입사 사이':'퇴직 후')+'</strong><br>소급 지급이나 차액 정산이 필요한 경우 지급 항목과 근거를 직접 입력해주세요.</p>':'<p>'+(at?esc(at.effective)+' 적용 · 월 '+money(at.total):b.legacy!=null?'이전 연도별 총액 '+money(b.legacy)+' · 기본급·식대 구성 미등록':'급여 기준 미등록')+'</p>')+(at?'<p>적용 구성: '+at.lines.map(x=>esc(x.name)+' '+money(x.amount)).join(' / ')+'</p>':'<p>급여 기준에서 기본급·식대를 저장하면 항목별로 불러올 수 있습니다.</p>')+'<p>'+(p.linked?'근태 '+p.days+'건 · 실제 '+p.minutes+'분 · 확인된 연장 '+p.overtime+'분 / 휴일 '+p.holiday+'분 / 야간 '+p.night+'분':'근태 계정 미연결')+'</p><p>'+(!p.closed?'근태 미마감 · ':'근태 마감 완료 · ')+'정산 미확정 '+p.unreviewed+'건 · 확인할 업무 '+p.issues.length+'건</p>'+workBasisDetails(p.workBasis)+payPeriods(p).map(x=>'<p>'+esc(x.date+' · '+x.label)+'</p>').join('')+(b.changes.length?'<p>월중 급여 변경: '+b.changes.map(t=>esc(t.effective)+' '+money(t.total)).join(' / ')+' · 기간별 금액과 산출 근거를 확인해주세요.</p>':'')+(profile.joined?.startsWith(p.month)||profile.left?.startsWith(p.month)?'<p>월중 입사·퇴사: '+esc(profile.joined||'')+' / '+esc(profile.left||'')+' · 일할 계산 기준을 확인해주세요.</p>':'')+'<details><summary>근태 확인 항목·휴가 보기</summary>'+(p.absences||[]).map(x=>'<p>'+esc([x.date,x.label,absencePayLabels[x.payTreatment]].filter(Boolean).join(' · '))+'</p>').join('')+p.issues.map(x=>'<p>'+esc(x.date+' · '+x.label)+'</p>').join('')+p.leaves.map(x=>'<p>'+esc([x.date,payLeaveName(x),x.minutes?x.minutes+'분':'',(absencePayLabels[x.paid]||''),({approved:'승인',cancel_pending:'취소 대기',pending:'승인 대기',cancelled:'취소',rejected:'반려',withdrawn:'철회'}[x.status]||x.status)].filter(Boolean).join(' · '))+'</p>').join('')+'</details></div>';}
+  function criterionDetails(kind,basis){
+   if(kind==='work')return basis?.length?basis.map(x=>'<p>'+esc(workBasisText(x))+'</p>').join(''):'근무 기준 없음';
+   const terms=[...(basis?.at?[basis.at]:[]),...(basis?.changes||[])];
+   const criterion=x=>'<p>'+esc(x.effective)+' 적용 · 월 '+money(x.total)+'</p><ul>'+x.lines.map(line=>'<li>'+esc(line.name)+' '+money(line.amount)+(line.calculation?' · '+esc(line.calculation):'')+'</li>').join('')+'</ul>';
+   return (basis?.legacy!=null?'<p>연도별 세전 월급 '+money(basis.legacy)+'</p>':'')+(terms.length?terms.map(criterion).join(''):basis?.legacy==null?'급여 기준 없음':'');
+  }
+  function preparation(p){if(!p)return '';const b=p.basis,at=b.at,profile=p.profile;const basisNotice=b.splitEmployment?'이 달에는 두 재직 차수가 있습니다. 기간별 금액과 계산 근거를 확인해 입력하세요.':b.rehiredOn&&!at?'현재 재직 차수의 적용 급여 기준이 없습니다. 급여 기준에서 새로 저장하거나 이전 기준을 복사해 확인하세요.':'';return '<div class="personnel-panel"><h3>급여 준비 자료 · '+esc(p.month)+'</h3>'+(basisNotice?'<p data-rehire-pay-notice>'+esc(basisNotice)+'</p>':'')+(p.employmentOutside?'<p data-pay-outside-employment><strong>재직 기간 밖 · '+(p.employmentOutside==='before'?'입사 전':p.employmentOutside==='gap'?'퇴직과 재입사 사이':'퇴직 후')+'</strong><br>소급 지급이나 차액 정산이 필요한 경우 지급 항목과 근거를 직접 입력해주세요.</p>':'<p>'+(at?esc(at.effective)+' 적용 · 월 '+money(at.total):b.legacy!=null?'이전 연도별 총액 '+money(b.legacy)+' · 기본급·식대 구성 미등록':'급여 기준 미등록')+'</p>')+(at?'<p>적용 구성: '+at.lines.map(x=>esc(x.name)+' '+money(x.amount)).join(' / ')+'</p>':'<p>급여 기준에서 기본급·식대를 저장하면 항목별로 불러올 수 있습니다.</p>')+'<p>'+(p.linked?'근태 '+p.days+'건 · 실제 '+p.minutes+'분 · 확인된 연장 '+p.overtime+'분 / 휴일 '+p.holiday+'분 / 야간 '+p.night+'분':'근태 계정 미연결')+'</p><p>'+(!p.closed?'근태 미마감 · ':'근태 마감 완료 · ')+'정산 미확정 '+p.unreviewed+'건 · 확인할 업무 '+p.issues.length+'건</p>'+workBasisDetails(p.workBasis)+payPeriods(p).map(x=>'<p>'+esc(x.date+' · '+x.label)+'</p>').join('')+(b.changes.length?'<p>월중 급여 변경: '+b.changes.map(t=>esc(t.effective)+' '+money(t.total)).join(' / ')+' · 기간별 금액과 산출 근거를 확인해주세요.</p>':'')+(profile.joined?.startsWith(p.month)||profile.left?.startsWith(p.month)?'<p>월중 입사·퇴사: '+esc(profile.joined||'')+' / '+esc(profile.left||'')+' · 일할 계산 기준을 확인해주세요.</p>':'')+'<details><summary>근태 확인 항목·휴가 보기</summary>'+(p.absences||[]).map(x=>'<p>'+esc([x.date,x.label,remainingWorkLabel(x.remainingWork),absencePayLabels[x.payTreatment]].filter(Boolean).join(' · '))+'</p>').join('')+p.issues.map(x=>'<p>'+esc(x.date+' · '+x.label)+'</p>').join('')+p.leaves.map(x=>'<p>'+esc([x.date,payLeaveName(x),x.minutes?x.minutes+'분':'',(absencePayLabels[x.paid]||''),({approved:'승인',cancel_pending:'취소 대기',pending:'승인 대기',cancelled:'취소',rejected:'반려',withdrawn:'철회'}[x.status]||x.status)].filter(Boolean).join(' · '))+'</p>').join('')+'</details></div>';}
   function basisRows(){const r=active.basisReview,d=active.payDraft;if(!r||!d)return [];const old=basisLines(r.from),latest=basisLines(r.to),keys=[...new Set([...old,...latest].map(x=>itemKey(x.name)))],out=[];
    const legacy=d.earnings.map((x,index)=>({x,index})).filter(({x})=>x.name==='세전 월급 · 구성 확인 필요');
    if(legacy.length&&r.to.at){const collision=legacy.length!==1||latest.some(x=>d.earnings.some(y=>y.name!=='세전 월급 · 구성 확인 필요'&&itemKey(y.name)===itemKey(x.name)));return [{key:'legacy-composition',label:'연도별 총액을 급여 구성으로 전환',ambiguous:collision,index:legacy[0].index,before:copy(legacy[0].x),afterLines:copy(latest)}];}
@@ -341,9 +350,10 @@
   }
   function payrollRosterLabel(person){
    const stage={'none':'미작성',draft:'초안',finalized:'확정'}[person.stage];
-   if(person.stage!=='finalized')return [stage,person.attendanceRecheck?'근태 재확인 필요':''].filter(Boolean).join(' · ');
+   const recheck=person.criteriaRecheck?'급여 기준 재확인 필요':person.attendanceRecheck?'근태 재확인 필요':'';
+   if(person.stage!=='finalized')return [stage,recheck].filter(Boolean).join(' · ');
    const payment={unpaid:'지급 전',paid:'지급 완료',balance:'정산 차액 있음',review:'지급 확인 필요'}[person.payment];
-   return [stage,person.attendanceRecheck?'근태 재확인 필요':'',payment,person.delivered?'교부 완료':'교부 전'].filter(Boolean).join(' · ');
+   return [stage,recheck,payment,person.delivered?'교부 완료':'교부 전'].filter(Boolean).join(' · ');
   }
   function mountPayrollRoster(){
    const panel=document.createElement('details');
@@ -409,12 +419,15 @@
    const fields={minutes:'실제 근로(분)',overtime:'연장(분)',night:'야간(분)',holiday:'휴일(분)',days:'근태 기록 건수',unreviewed:'정산 미확정 건수',closed:'근태 마감',linked:'근태 연결'};
    const label=(key,value)=>value==null?'기록 없음':key==='closed'?(value?'마감':'미마감'):key==='linked'?(value?'연결됨':'미연결'):String(value);
    const rows=Object.entries(fields).filter(([key])=>review.confirmed[key]!==review.current[key]).map(([key,title])=>'<tr><th scope="row">'+title+'</th><td>'+esc(label(key,review.confirmed[key]))+'</td><td>'+esc(label(key,review.current[key]))+'</td></tr>');
-   const describeAbsence=x=>x?[absenceKindLabels[x.kind],absencePayLabels[x.payTreatment]].filter(Boolean).join(' · '):'미출근 처리 기록 없음';
+   for(const x of review.criteriaChanges||[])rows.push('<tr data-pay-criteria="'+esc(x.kind)+'"><th scope="row">'+(x.kind==='pay'?'급여 기준':'근무 기준')+'</th><td>'+criterionDetails(x.kind,x.before)+'</td><td>'+criterionDetails(x.kind,x.after)+'</td></tr>');
+   const describeAbsence=x=>x?[absenceKindLabels[x.kind],absencePayLabels[x.payTreatment],remainingWorkLabel(x.remainingWork)].filter(Boolean).join(' · '):'미출근 처리 기록 없음';
    for(const x of review.absenceChanges||[])rows.push('<tr><th scope="row">'+esc(x.date)+' 미출근 처리</th><td>'+esc(describeAbsence(x.before))+'</td><td>'+esc(describeAbsence(x.after))+'</td></tr>');
    const describeLeave=x=>x?[payLeaveName(x),absencePayLabels[x.paid]].filter(Boolean).join(' · '):'해당 휴가 없음';
    for(const x of review.leaveChanges||[])rows.push('<tr><th scope="row">'+esc(x.date)+' 휴가</th><td>'+esc(describeLeave(x.before))+'</td><td>'+esc(describeLeave(x.after))+'</td></tr>');
    const panel=document.createElement('details');panel.className='personnel-panel';panel.dataset.payAttendanceReview='';panel.open=review.required;
-   panel.innerHTML='<summary>'+(review.required?'근태 재확인 필요':'변경된 근태 확인 완료')+'</summary>'+(review.leavePeriodsChanged?'<p>장기 휴직 기간 또는 급여 구분이 변경됐습니다. 급여 준비 자료의 휴직 기간을 확인하세요.</p>':'')+
+   const criterionChanged=!!review.criteriaChanges?.length;
+   const title=review.required?(criterionChanged?'급여 기준 재확인 필요':'근태 재확인 필요'):(criterionChanged?'변경된 급여 기준 확인 완료':'변경된 근태 확인 완료');
+   panel.innerHTML='<summary>'+title+'</summary>'+(review.leavePeriodsChanged?'<p>장기 휴직 기간 또는 급여 구분이 변경됐습니다. 급여 준비 자료의 휴직 기간을 확인하세요.</p>':'')+
     (rows.length?'<div class="personnel-table"><table><thead><tr><th>항목</th><th>확정 당시</th><th>현재</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div>':'<p>근태 합계는 같고 출퇴근·휴가 또는 정산 기록이 변경됐습니다.</p>')+
     (review.acknowledged?'<p>'+esc(review.reason)+'</p>':busyDraft?'<p>정정 초안에서 이 달 급여를 다시 확인할 수 있습니다.</p>':
     '<p>급여 금액이나 산출 근거에 영향이 있으면 정정 초안을 만드세요. 기존 명세서로 처리할 경우 사유를 남길 수 있습니다.</p>'+field('기존 명세서 유지 사유','attendanceReviewReason',editing.attendanceReviewReason,'text','maxlength="500"')+button('비교 확인·명세서 유지','data-pay-attendance-ack'));

@@ -725,6 +725,19 @@ test('workday flow confirms absence separately from a missing punch',async t=>{
  assert.match(await p.locator('[data-day-details]').innerText(),/결근 · 무급/);
  const data=await f.api();assert.equal(data.items.length,0);assert.equal(data.issues.length,0);
 });
+test('partial annual leave can be kept while the remaining shift is confirmed absent',async t=>{
+ const f=await fixture(t,390),p=f.p,date='2026-12-07';
+ await f.post({...schedule(date),endAt:date+'T08:00:00.000Z',breakMinutes:0});
+ await f.post({action:'leave.submit',userId:'staff',type:'annual',part:'am',days:[{date,scheduleRevision:1,startAt:date+'T04:00:00.000Z',endAt:date+'T08:00:00.000Z',breakMinutes:0}]});
+ await refreshDay(p,date);await p.locator('.att-work-inbox summary').click();await p.locator('[data-issue-absence]').click();
+ assert.match(await p.locator('[data-absence-scope]').innerText(),/휴가 승인 후 남은 근무 13:00–17:00/);
+ await p.locator('dialog [name=kind]').selectOption('absent');await p.locator('[name=payTreatment]').selectOption('unpaid');
+ await p.locator('[name=reason]').fill('남은 근무 미출근 확인');await p.locator('dialog [type=submit]').click();
+ await p.getByText('남은 근무 미출근',{exact:true}).waitFor();
+ const r=await f.api();
+ assert.equal(r.leaves[0].status,'approved');assert.equal(r.leaves[0].days,.5);assert.equal(r.absences[0].remainingWork.minutes,240);
+ assert.ok(!r.issues.some(x=>x.type==='missing'));
+});
 test('workday flow resumes a closed record and preserves each actual interval',async t=>{
  const f=await fixture(t,390,'staff'),p=f.p;const date='2026-12-08';
  f.setClock(date+'T00:00:00.000Z');await f.post({action:'clock.in'});
