@@ -1538,3 +1538,38 @@ for(const width of [390,1440])test('personnel back immediately restores the filt
   assert.equal(await p.locator('[data-file]').evaluate(input=>input.files[0]?.name),'작성 중 서류.pdf');
   assert.equal(await p.locator('[data-employee-access]').isChecked(),true);
  });
+
+ for(const width of [390,1440])test('contract documents return selects the newly uploaded document and preserves the dates '+width,async t=>{
+  const f=await fixture(t,width),p=f.p,id='account:staff',name='가상 같은 이름 계약서.pdf';
+  await card(p);await saved(p);
+  const read=()=>f.api('GET',null,f.owner,'id='+id);
+  await f.post({action:'document.add',id,name,dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 existing contract').toString('base64')});
+  const old=(await read()).card.documents.find(d=>d.name===name);
+  await p.reload();await card(p);await p.locator('[data-tab=employment]').click();
+  const contracts=p.locator('[data-staff-person=contracts]');
+  await contracts.locator('summary').click();
+  const signed=contracts.locator('[data-staff-field=signedOn]'),start=contracts.locator('[data-staff-field=start]');
+  await signed.fill('2026-10-01');await start.fill('2026-10-02');
+  await contracts.locator('[data-staff-field=documentId]').selectOption(old.id);
+  await contracts.getByRole('button',{name:'문서 탭 열기',exact:true}).click();
+  const back=p.getByRole('button',{name:'계약 이력으로 돌아가기',exact:true});
+  await back.waitFor();
+  if(width===390)await p.evaluate(()=>failGet=true);
+  await p.locator('[data-file]').setInputFiles({name,mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 new contract file')});
+  await p.locator('[data-upload]').click();
+  if(width===390){
+   const retry=p.getByRole('button',{name:'문서 목록 다시 불러오기'});
+   await retry.waitFor();assert.equal(await back.isDisabled(),true);await retry.click();
+  }
+  await p.getByText('선택할 계약서 · '+name,{exact:true}).waitFor();
+  const fresh=(await read()).card.documents.find(d=>d.id!==old.id);
+  await back.click();
+  const selected=contracts.locator('[data-staff-field=documentId]');
+  assert.equal(await selected.inputValue(),fresh.id);
+  assert.equal(await signed.inputValue(),'2026-10-01');
+  assert.equal(await start.inputValue(),'2026-10-02');
+  assert.equal((await read()).card.staffRecords.contracts?.length||0,0);
+  await contracts.getByRole('button',{name:'계약 이력 등록',exact:true}).click();
+  await contracts.getByText('2026-10-01 체결 · 2026-10-02 ~ 종료일 미정',{exact:true}).waitFor();
+  assert.equal((await read()).card.staffRecords.contracts[0].documentId,fresh.id);
+ });

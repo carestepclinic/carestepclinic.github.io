@@ -1510,3 +1510,64 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
   assert.equal(f.sqlite.prepare('SELECT count(*) n FROM care_staff_attendance').get().n,1);
   assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
  });
+
+ for(const [width,failStatus] of [[390,false],[1440,true]])test('checkout recovery confirms saved time without writing twice '+width,async t=>{
+  const f=await fixture(t,width),p=f.p,workDate='2026-12-08';
+  await f.post({...schedule(workDate),userId:'owner'});
+  await f.post({action:'clock.in'});
+  f.setClock(workDate+'T10:00:00.000Z');
+  await refreshDay(p,workDate);
+  await p.evaluate(failStatus=>{
+   const original=adapter.request;let lost=false,failed=false;
+   adapter.request=async(path,opts={})=>{
+    if(lost&&failStatus&&!failed&&path.startsWith('/attendance?month=')){failed=true;throw Error('가상 퇴근 조회 실패');}
+    const value=await original(path,opts);
+    if(!lost&&opts.method==='POST'&&JSON.parse(opts.body).action==='clock.out'){lost=true;throw Error('가상 퇴근 응답 끊김');}
+    return value;
+   };
+  },failStatus);
+  await p.getByRole('button',{name:'퇴근 기록',exact:true}).click();
+  const d=p.locator('dialog'),save=d.locator('[type=submit]'),rest=d.locator('[name=breakMinutes]');
+  await rest.fill('25');await save.click();
+  if(failStatus){
+   await d.getByText(/퇴근 저장 여부를 확인하지 못했습니다/).waitFor();
+   assert.equal(await rest.inputValue(),'25');
+   assert.equal(await save.isDisabled(),true);
+   await d.getByRole('button',{name:'퇴근 상태 다시 확인'}).click();
+  }
+  await p.locator('[data-clock-status]').filter({hasText:'퇴근 기록이 저장된 것을 확인했습니다.'}).waitFor();
+  assert.equal(await d.count(),0);
+  await p.getByRole('button',{name:'내 기록 보기',exact:true}).waitFor();
+  const row=(await f.api()).items.find(x=>x.user_id==='owner');
+  assert.equal(row.out_at,workDate+'T10:00:00.000Z');
+  assert.equal(row.break_minutes,25);
+  assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
+ });
+ test('checkout recovery keeps entered rest and the request key when the first write never arrived',async t=>{
+  const f=await fixture(t,390),p=f.p,workDate='2026-12-08';
+  await f.post({...schedule(workDate),userId:'owner'});
+  await f.post({action:'clock.in'});
+  f.setClock(workDate+'T10:00:00.000Z');
+  await refreshDay(p,workDate);
+  await p.evaluate(()=>{
+   const original=adapter.request;window.checkoutKeys=[];
+   adapter.request=(path,opts={})=>{
+    if(opts.method==='POST'&&JSON.parse(opts.body).action==='clock.out'){
+     checkoutKeys.push(JSON.parse(opts.body).requestKey);
+     if(checkoutKeys.length===1)throw Error('가상 퇴근 쓰기 전 연결 실패');
+    }
+    return original(path,opts);
+   };
+  });
+  await p.getByRole('button',{name:'퇴근 기록',exact:true}).click();
+  const dialog=p.locator('dialog'),save=dialog.locator('[type=submit]'),rest=dialog.locator('[name=breakMinutes]');
+  await rest.fill('30');await save.click();
+  await dialog.getByText(/아직 퇴근 기록이 없습니다/).waitFor();
+  assert.ok((await f.api()).open);
+  assert.equal(await rest.inputValue(),'30');
+  await save.click();
+  await p.getByRole('button',{name:'내 기록 보기',exact:true}).waitFor();
+  const keys=await p.evaluate(()=>checkoutKeys);
+  assert.equal(keys.length,2);assert.equal(keys[0],keys[1]);
+  assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
+ });

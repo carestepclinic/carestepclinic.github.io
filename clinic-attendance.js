@@ -955,21 +955,51 @@
    (root.querySelector('[data-day="'+context.selected+'"]')||root.querySelector('[data-month]'))?.focus();
   }
   function checkout(r){
-   let current=r,ready=false,fetching=false,touched=false,serverTime=data.serverNow,observedAt=performance.now();const k=epoch,segment=activeSegment(r);
-   const d=show('퇴근 기록','<p data-clock-context>'+esc(r.work_date)+' 근무표 · '+local(segment?.inAt||r.in_at).replace('T',' ')+' 출근</p>'+input('실제 휴게시간(분)','breakMinutes','','number','min="0" max="2160" required')+'<small data-rest-guide>본인의 근무표를 확인하고 있습니다.</small><div data-clock-retry></div>',d=>send({action:'clock.out',id:current.id,revision:current.revision,breakMinutes:Number(d.querySelector('[name=breakMinutes]').value),breaks:d.breaks?.()}));
-   if(!d)return;const field=d.querySelector('[name=breakMinutes]');field.addEventListener('input',()=>touched=true);d.canSave=()=>ready&&!fetching;d.updateFields=()=>{field.disabled=busy||fetching||!ready;};
+   let current=r,ready=false,fetching=false,touched=false,recovering=false,serverTime=data.serverNow,observedAt=performance.now();const k=epoch,segment=activeSegment(r);
+   const d=show('퇴근 기록','<p data-clock-context>'+esc(r.work_date)+' 근무표 · '+local(segment?.inAt||r.in_at).replace('T',' ')+' 출근</p>'+input('실제 휴게시간(분)','breakMinutes','','number','min="0" max="2160" required')+'<small data-rest-guide>본인의 근무표를 확인하고 있습니다.</small><div data-clock-retry></div>',async d=>{
+    try{
+     await send({action:'clock.out',id:current.id,revision:current.revision,breakMinutes:Number(field.value),breaks:d.breaks?.()});
+    }catch(e){
+     const status=Number(e.status||e.statusCode||0);
+     if(!valid(k)||dialog!==d||status&&status<500&&status!==409)throw e;
+     recovering=true;touched=true;errorText.textContent='퇴근 저장 상태를 확인하고 있습니다.';
+     if(await read()==='saved'){d.afterSave=finishRecovered;return;}
+     throw Error(errorText.textContent||'퇴근 상태를 확인할 수 없습니다.');
+    }
+   });
+   if(!d)return;
+   const field=d.querySelector('[name=breakMinutes]'),errorText=d.querySelector('[data-error]'),retryArea=d.querySelector('[data-clock-retry]');
+   field.addEventListener('input',()=>touched=true);d.canSave=()=>ready&&!fetching&&!recovering;
+   d.updateFields=()=>{field.disabled=busy||fetching||!ready;const again=retryArea.querySelector('button');if(again)again.disabled=busy||fetching;};
+   function finishRecovered(){
+    if(!valid(k)||dialog!==d)return;
+    close(true);clockStatus='퇴근 기록이 저장된 것을 확인했습니다.';render();
+   }
    async function read(){
-    if(fetching)return;fetching=true;ready=false;d.refresh();d.querySelector('[data-clock-retry]').replaceChildren();
+    if(fetching)return;const checking=recovering;fetching=true;ready=false;d.refresh();retryArea.replaceChildren();
     try{
      const latest=await a.request('/attendance?month='+r.work_date.slice(0,7)+'&userId='+encodeURIComponent(r.user_id));if(!valid(k)||dialog!==d)return;
-     if(!latest.open||latest.open.id!==r.id||activeSegment(latest.open)?.id!==segment?.id){d.querySelector('[data-rest-guide]').textContent='출퇴근 상태가 변경되었습니다. 창을 닫으면 최신 기록을 표시합니다.';d.querySelector('[data-clock-context]').textContent=latest.items.find(x=>x.id===r.id)?.out_at?'이미 퇴근 처리된 기록입니다.':'현재 출근 기록을 다시 확인해주세요.';void load();return;}
+     const saved=latest.items.find(x=>x.id===r.id&&x.user_id===r.user_id);
+     const ended=segment?saved?.segments?.some(x=>x.id===segment.id&&x.outAt):
+      !!saved?.out_at||saved?.segments?.some(x=>x.inAt===r.in_at&&x.outAt);
+     if(checking&&ended){retry=null;return 'saved';}
+     if(!latest.open||latest.open.id!==r.id||activeSegment(latest.open)?.id!==segment?.id){d.querySelector('[data-rest-guide]').textContent='출퇴근 상태가 변경되었습니다. 창을 닫으면 최신 기록을 표시합니다.';d.querySelector('[data-clock-context]').textContent=ended?'이미 퇴근 처리된 기록입니다.':'현재 출근 기록을 다시 확인해주세요.';errorText.textContent=checking?'출퇴근 상태가 변경되었습니다. 최신 기록을 확인해주세요.':'';void load();return;}
      current=latest.open;serverTime=latest.serverNow;observedAt=performance.now();const p=latest.plans.find(x=>x.user_id===r.user_id&&x.work_date===r.work_date);
      if(!touched)field.value=segment?(activeSegment(current).breakMinutes||''):current.break_minutes>0?current.break_minutes:(p?.kind==='work'?p.break_minutes:'');
      d.querySelector('[data-clock-context]').textContent=current.work_date+' 근무표 · '+local(activeSegment(current)?.inAt||current.in_at).replace('T',' ')+(segment?' 다시 출근':' 출근');
      d.querySelector('[data-rest-guide]').textContent=touched?'직접 입력한 휴게시간을 유지했습니다. 실제 쉰 시간을 확인해주세요.':segment?'이번 근무 구간에서 쉰 시간만 입력해주세요. 쉬지 않았다면 0분을 입력해주세요.':current.break_minutes>0?'기록에 입력된 휴게시간입니다. 실제 쉰 시간을 확인해주세요.':p?.kind==='work'?'근무표의 휴게시간을 제안합니다. 실제 쉰 시간으로 수정해주세요.':'등록된 휴게시간이 없습니다. 실제 쉰 시간을 입력해주세요. 쉬지 않았다면 0분을 입력해주세요.';
      if(current.breakRequest?.state==='requested')d.querySelector('[data-rest-guide]').textContent+=' · 본인이 남긴 휴게 미사용 요청은 실제 근로가 4시간인 경우에만 적용됩니다.';
-     ready=true;d.conflicted=false;d.querySelector('[data-error]').textContent='';if(!touched)d.resetDirty();
-    }catch(e){if(valid(k)&&dialog===d){d.querySelector('[data-error]').textContent=e.message||'본인의 근무표를 불러오지 못했습니다.';d.querySelector('[data-clock-retry]').innerHTML=button('근무표 다시 확인','data-read-clock');d.querySelector('[data-read-clock]').onclick=()=>void read();}}
+     ready=true;recovering=false;d.conflicted=false;errorText.textContent=checking?'아직 퇴근 기록이 없습니다. 입력한 휴게시간을 유지했습니다.':'';if(!touched)d.resetDirty();
+    }catch(e){
+     if(valid(k)&&dialog===d){
+      errorText.textContent=checking?'퇴근 저장 여부를 확인하지 못했습니다. 입력한 휴게시간을 유지했습니다.':e.message||'본인의 근무표를 불러오지 못했습니다.';
+      retryArea.innerHTML=button(checking?'퇴근 상태 다시 확인':'근무표 다시 확인','data-read-clock');
+      retryArea.querySelector('button').onclick=async()=>{
+       if(busy||fetching)return;
+       if(await read()==='saved'){await load();finishRecovered();}
+      };
+     }
+    }
     finally{fetching=false;if(valid(k)&&dialog===d)d.refresh();}
    }
    d.onConflict=async()=>{d.conflicted=false;await read();};breakEditor(d,segment?.breaks||(!segment?r.breaks:[])||[],()=>({start:activeSegment(current)?.inAt||current.in_at,end:new Date(Date.parse(serverTime)+performance.now()-observedAt).toISOString()}));d.addEventListener('input',()=>touched=true);d.querySelector('[data-break-add]').addEventListener('click',()=>touched=true);void read();

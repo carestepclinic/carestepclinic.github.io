@@ -165,6 +165,10 @@
   function person(host,p,kind,resume=null){
    const key=p.id+'|'+kind,state=forms.get(key)||{open:false,input:{},note:'',changed:false};forms.set(key,state);
    if(kind==='exit'&&resume){state.open=true;state.exitLeft=resume.left;}
+   if(kind==='contracts'&&resume){
+    state.open=true;
+    if(p.documents?.some(d=>d.id===resume.documentId&&!d.archived)){state.input.documentId=resume.documentId;state.changed=true;}
+   }
    const panel=document.createElement('details');panel.className='personnel-panel';panel.dataset.staffPerson=kind;panel.open=state.open;
    panel.innerHTML='<summary>'+({contracts:'근로계약서 이력·교부',rehire:'재직 이력·재입사',exit:'퇴직 마감',certificate:'사용증명서 발급',departure:'4대보험 신고·퇴직급여'})[kind]+'</summary><div data-staff-person-body></div>';host.append(panel);
    const body=panel.querySelector('[data-staff-person-body]');
@@ -260,6 +264,7 @@
    async function handle(action){
     if(!panel.isConnected||a.busy())return;
     const values=collect();
+    if(action==='documents'&&kind==='contracts'&&a.openContractDocuments){a.openContractDocuments();return;}
     if(['documents','employment','attendance','account'].includes(action)){a.navigate(action,kind==='exit'&&action==='attendance'?exit.payrollMonth:undefined);return;}
     if(action==='exit-payroll-review'){a.navigate('payroll',exit.payrollMonth,'compare',{left:exit.left,action});return;}
     if(action==='exit-payroll'){a.navigate('payroll',exit.payrollMonth,undefined,{left:exit.left,action});return;}
@@ -303,6 +308,7 @@
    panel.ontoggle=()=>{state.open=panel.open;if(panel.open&&kind==='exit')void readExit();};
    paint();
    if(panel.open&&kind==='exit')void readExit();
+   if(kind==='contracts'&&resume)body.querySelector('[data-staff-field=documentId]')?.focus();
   }
   function dirty(){return [...forms.values()].some(x=>x.changed);}
   function reset(){forms.clear();receipt.clear();registerOpen=false;ledgerOpen=false;}
