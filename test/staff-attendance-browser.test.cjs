@@ -709,8 +709,11 @@ test('workforce close weekly summary separates decided days and inactive employe
  await p.locator('[name=outAt]').fill('2026-12-07T18:00');await p.locator('[name=reason]').fill('가상 출퇴근 보완');
  await p.locator('dialog [type=submit]').click();
  await p.waitForFunction(()=>!document.querySelector('dialog')&&!document.querySelector('[data-refresh]').disabled);
- assert.equal((await f.api()).items[0].user_id,'staff');
- assert.equal((await f.api()).absences.length,0);
+ const updated=await f.api();
+ assert.equal(updated.items[0].user_id,'staff');
+ assert.equal(updated.absences[0].needsReview,true);
+ assert.equal(updated.issues.find(x=>x.type==='absence_overlap').date,'2026-12-07');
+ await p.locator('[data-day-details]').getByText('미출근 재확인 필요',{exact:true}).waitFor();
  await p.locator('[data-day="2026-12-09"]').click();
  assert.equal(await p.locator('[data-manual]').isEnabled(),false);
 });
