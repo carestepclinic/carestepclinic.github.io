@@ -1383,3 +1383,44 @@ for(const width of [390,1440])test('personnel back immediately restores the filt
   assert.equal(await report.evaluate(el=>el.open),true);
   assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.phone,'010-0000-0000');
  });
+
+ for(const width of [390,1440])test('payroll reference reads another month without changing the active editor or writing data '+width,async t=>{
+  const f=await fixture(t,width),p=f.p,id='account:staff',editing='2026-10',prior='2026-09',finalMonth='2026-11';
+  await card(p);await saved(p);
+  const load=month=>f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+  for(const [month,action,amount,note] of [[prior,'payroll.save',2400000,'저장된 가상 초안'],[finalMonth,'payroll.finalize',2800000,'확정된 가상 명세서']]){
+   const basis=await load(month);
+   await f.post({action,id,month,payrollRevision:basis.revision,sourceToken:basis.preparation.token,confirmed:true,reason:'가상 확인',
+    draft:{employer:'가상 병원',payDate:month+'-25',earnings:[{name:'기본급',amount,calculation:'월 고정액'}],deductions:[],note}});
+  }
+  await p.locator('[data-tab=payroll]').click();
+  const month=p.locator('[data-extra=month]');
+  await month.fill(editing);
+  await p.locator('[data-pay-content]').getByText(/급여 준비 자료 · 2026-10/).waitFor();
+  await p.locator('[data-pay-start]').click();
+  const note=p.locator('[data-extra=note]'),amount=p.locator('[data-extra=earnAmount0]');
+  await note.fill('작성 중인 비고');
+  await amount.fill('3200000');
+  const writes=await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length);
+  await month.fill(prior);
+  const reference=p.locator('[data-pay-reference]'),result=reference.locator('[data-pay-reference-result]');
+  await result.getByText('저장된 초안',{exact:true}).waitFor();
+  assert.match(await result.innerText(),/2,400,000원/);
+  assert.equal(await month.inputValue(),editing);
+  assert.equal(await note.inputValue(),'작성 중인 비고');
+  const rejectReference=route=>route.fulfill({status:503,json:{error:'가상 참조 조회 실패'}});
+  const finalQuery=url=>url.searchParams.get('payroll')==='1'&&url.searchParams.get('month')===finalMonth;
+  await p.route(finalQuery,rejectReference,{times:1});
+  await reference.getByLabel('조회 월').fill(finalMonth);
+  await reference.getByRole('button',{name:'조회',exact:true}).click();
+  await reference.getByRole('status').filter({hasText:'가상 참조 조회 실패'}).waitFor();
+  await reference.getByRole('button',{name:'조회',exact:true}).click();
+  await result.getByText(/확정 명세서/).waitFor();
+  assert.match(await result.innerText(),/2,800,000원/);
+  assert.equal(await result.getByRole('button').count(),0);
+  assert.equal(await month.inputValue(),editing);
+  assert.equal(await note.inputValue(),'작성 중인 비고');
+  assert.equal(await amount.inputValue(),'3200000');
+  assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),writes);
+  assert.equal((await load(editing)).draft,null);
+ });

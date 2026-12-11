@@ -1332,3 +1332,26 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
   assert.equal(await d.locator('[name=leaveReason]').inputValue(),'가상 휴가 사유');
   assert.equal((await f.api()).leaves.length,0);
  });
+
+ for(const width of [390,1440])test('allowance query year alone never prompts to discard, but actual edits do '+width,async t=>{
+  const f=await fixture(t,width),p=f.p;
+  await allowanceOpen(p);
+  const d=p.locator('.att-allowance-dialog'),prompt=p.getByText('작성한 내용을 닫을까요?',{exact:true});
+  await p.evaluate(()=>{
+   const original=adapter.request;
+   adapter.request=(path,o)=>path.includes('settings=allowance&year=2025')?Promise.reject(Error('가상 연차 조회 오류')):original(path,o);
+  });
+  const year=d.locator('[name=allowanceYear]');
+  await year.fill('2025');await year.dispatchEvent('change');
+  await d.locator('[data-allowance-state]').filter({hasText:'가상 연차 조회 오류'}).waitFor();
+  await d.locator('[data-close]').click();
+  await d.waitFor({state:'detached'});
+  assert.equal(await prompt.count(),0);
+  await allowanceOpen(p);
+  await d.locator('[data-allowance-new]').click();
+  await d.locator('[name=grantReason]').fill('작성 중인 가상 사유');
+  await d.locator('[data-close]').click();
+  await prompt.waitFor();
+  assert.equal(await d.locator('[name=grantReason]').inputValue(),'작성 중인 가상 사유');
+  assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ });

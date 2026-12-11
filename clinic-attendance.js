@@ -223,7 +223,7 @@
   }
   function allowanceDialog(){
    const k=epoch;let source=null,reading=false,editing=false,rechecking=false,old=null,year=month.slice(0,4),latest=null,listScroll=0,savedNotice=false;
-   const d=show(data.manager?'연차 부여·잔여 관리':'내 연차·잔여 확인','<div class="att-toolbar"><label>조회 연도<input name="allowanceYear" type="number" min="2000" max="2199" value="'+year+'"></label>'+button('다시 조회','data-allowance-refresh')+'</div><p data-allowance-state role="status"></p><div data-allowance-content></div><div data-allowance-editor hidden></div>',async()=>{await send({action:'allowance.save',revision:source.revision,accounts:drafts()});});
+   const d=show(data.manager?'연차 부여·잔여 관리':'내 연차·잔여 확인','<div class="att-toolbar"><label>조회 연도<input name="allowanceYear" data-dirty-ignore type="number" min="2000" max="2199" value="'+year+'"></label>'+button('다시 조회','data-allowance-refresh')+'</div><p data-allowance-state role="status"></p><div data-allowance-content></div><div data-allowance-editor hidden></div>',async()=>{await send({action:'allowance.save',revision:source.revision,accounts:drafts()});});
    if(!d)return;d.classList.add('att-allowance-dialog');const content=d.querySelector('[data-allowance-content]'),editor=d.querySelector('[data-allowance-editor]'),yearInput=d.querySelector('[name=allowanceYear]'),state=d.querySelector('[data-allowance-state]'),submit=d.querySelector('[type=submit]');
    const memberName=id=>source?.members.find(m=>m.id===id)?.name||'직원',field=n=>editor.querySelector('[name="'+n+'"]'),value=n=>field(n)?.value||'';
    const allowanceRows=()=>[...editor.querySelectorAll('[data-allowance-row]')].filter(r=>r.querySelector('[data-allowance-chosen]').checked);
@@ -836,7 +836,7 @@
 
   function show(title,html,onSubmit){
    if(dialog||busy)return;const d=document.createElement('dialog');dialog=d;d.className='att-dialog';d.style.fontFamily=getComputedStyle(root).fontFamily;d.innerHTML='<form><h3>'+esc(title)+'</h3>'+html+'<div data-conflict></div><p role="status" data-error></p><div class="att-actions"><button type="button" data-close>닫기</button><button class="att-primary" type="submit">저장</button></div></form>';document.body.append(d);d.showModal();const k=epoch;
-   const snapshot=()=>JSON.stringify([...d.querySelectorAll('[name]')].filter(x=>!x.closest('[data-conflict]')).map(x=>[x.name,x.type==='checkbox'?x.checked:x.value]));
+   const snapshot=()=>JSON.stringify([...d.querySelectorAll('[name]:not([data-dirty-ignore])')].filter(x=>!x.closest('[data-conflict]')).map(x=>[x.name,x.type==='checkbox'?x.checked:x.value]));
    let initial=snapshot();d.resetDirty=()=>{initial=snapshot();d.refresh();};
    d.refresh=()=>{d.dataset.dirty=String(snapshot()!==initial);d.querySelector('[type=submit]').disabled=busy||!!d.conflicted||(d.canSave?!d.canSave():false);d.updateFields?.();};
    d.querySelector('[data-close]').onclick=()=>{if(d.dataset.dirty==='true'){void g.ClinicDialog.confirm({message:'작성한 내용을 닫을까요?',confirmLabel:'입력 닫기',valid:()=>valid(k)}).then(ok=>{if(ok)close();});}else close();};d.oncancel=e=>{e.preventDefault();d.querySelector('[data-close]').click();};
