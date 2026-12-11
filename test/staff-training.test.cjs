@@ -261,6 +261,7 @@ browserTest('five-question editor, review and explicit approval publish a manual
  await p.getByRole('button',{name:'내용 수정',exact:true}).click();
  for(const key of ['clinical','nursing','counseling']){
   const section=p.locator('[data-section='+key+']');await section.locator('[data-items]').fill('시험 원본에서 확인한 업무 내용입니다.');
+  await section.getByText('참고 근거',{exact:true}).click();
   await section.locator('input[type=checkbox]').check();
  }
  for(let i=0;i<5;i++){
@@ -346,16 +347,21 @@ browserTest('real CLINIC document loads training module and navigates without a 
  assert.equal(await p.locator('#training').evaluate(e=>e.classList.contains('active-view')),true);
  await p.locator('#r61-patient-context').waitFor({state:'attached'});
  assert.equal(await p.locator('#r61-patient-context').isVisible(),false);
- await p.locator('#clinicSyncStatus').waitFor({state:'attached'});
- assert.equal(await p.locator('#clinicSyncStatus').isVisible(),false);
- await p.evaluate(()=>{document.getElementById('clinicSyncStatus').dataset.state='error';});
- assert.equal(await p.locator('#clinicSyncStatus').isVisible(),true);
- await p.evaluate(()=>{document.getElementById('clinicSyncStatus').dataset.state='idle';saasMe.permissions={mode:'default'};saasMe.role='owner';go('patients');});
+ const sync=p.locator('#clinicSyncStatus');await sync.waitFor({state:'attached'});
+ const syncShown=state=>sync.evaluate((el,value)=>{
+  const prior=el.dataset.state;
+  el.dataset.state=value;
+  const visible=el.getClientRects().length>0;
+  el.dataset.state=prior;
+  return visible;
+ },state);
+ assert.equal(await syncShown('idle'),false);
+ assert.equal(await syncShown('error'),true);
+ await p.evaluate(()=>{saasMe.permissions={mode:'default'};saasMe.role='owner';go('patients');});
  await p.locator('#patients.active-view').waitFor();
  assert.equal(await p.locator('#r61-patient-context').isVisible(),false);
- assert.equal(await p.locator('#clinicSyncStatus').isVisible(),false);
- await p.evaluate(()=>{document.getElementById('clinicSyncStatus').dataset.state='error';});
- await p.locator('#clinicSyncStatus').waitFor({state:'visible'});
+ assert.equal(await syncShown('idle'),false);
+ assert.equal(await syncShown('error'),true);
 });
 browserTest('real HQ navigation loads the education center through the current router',async t=>{
  const context=await browser.newContext();t.after(()=>context.close());await context.route('**/*',r=>r.request().url().startsWith(origin)?r.continue():r.abort());
@@ -460,4 +466,145 @@ browserTest('education opened for one personnel card provides a scoped return an
  assert.equal(await p.evaluate(()=>window.backToStaff),1);
  await p.evaluate(async()=>{app.leave();await app.open();});
  assert.equal(await back.count(),0);
+});
+
+for(const width of [390,1280])browserTest('assigned education stays readable if starting fails and can retry without reopening '+width,async t=>{
+ const f=fixture(t),d=await approved(f,f.hq,'가상 배정 교육');
+ await f.api('/versions/'+d.versionId+'/assign','POST',{userIds:['staff']});
+ const assignment=f.sqlite.prepare('SELECT id FROM staff_training_assignments').get().id;
+ const p=await pageFor(t,f,'staff',width);
+ let fail=true;
+ await p.route('**/api/assignments/*/open?*',route=>fail?route.fulfill({
+  status:503,contentType:'application/json',body:JSON.stringify({error:'가상 연결 실패'})
+ }):route.continue());
+ await p.getByRole('button',{name:/^내 교육/}).click();
+ await p.getByRole('button',{name:'학습 시작',exact:true}).click();
+ const dialog=p.getByRole('dialog'),retry=dialog.getByRole('button',{name:'학습 시작 기록 다시 시도',exact:true});
+ await retry.waitFor();
+ assert.match(await dialog.locator('.st-reading').innerText(),/시험 원본의 확인 내용/);
+ assert.equal(await dialog.getByRole('button',{name:'답안 제출',exact:true}).isDisabled(),true);
+ assert.equal(f.sqlite.prepare('SELECT opened_at FROM staff_training_assignments').get().opened_at,'');
+ const marked=dialog.locator('[name="answer0"][value="0"]');
+ await marked.check();
+ fail=false;
+ await retry.click();
+ await dialog.locator('[data-learning-start]').waitFor({state:'hidden'});
+ assert.equal(await marked.isChecked(),true);
+ assert.equal(await dialog.getByRole('button',{name:'답안 제출',exact:true}).isEnabled(),true);
+ const opened=f.sqlite.prepare('SELECT opened_at FROM staff_training_assignments').get().opened_at;
+ assert.ok(opened);
+ await dialog.getByRole('button',{name:'닫기',exact:true}).click();
+ fail=true;
+ await p.locator('.st-card [data-st=learn]').click();
+ await dialog.locator('.st-reading').waitFor();
+ assert.equal(await dialog.getByRole('button',{name:'답안 제출',exact:true}).isEnabled(),true);
+ assert.equal(await p.evaluate(id=>writes.filter(path=>path==='/assignments/'+id+'/open').length,assignment),2);
+ assert.equal(f.sqlite.prepare('SELECT opened_at FROM staff_training_assignments').get().opened_at,opened);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM staff_training_attempts').get().n,0);
+});
+
+for(const width of [390,1280])browserTest('report opens the exact version read-only and restores filters, page and focus '+width,async t=>{
+ const f=fixture(t),title='가상 이수 현황 교육';
+ for(let index=0;index<21;index++){
+  const d=await approved(f,f.hq,title+' '+index);
+  await f.api('/versions/'+d.versionId+'/assign','POST',{userIds:['owner']});
+ }
+ const initial=f.sqlite.prepare('SELECT id,opened_at,completed_at,score FROM staff_training_assignments ORDER BY id').all();
+ const p=await pageFor(t,f,'owner',width);
+ await p.getByRole('button',{name:'교육 배정·이수',exact:true}).click();
+ await p.getByRole('button',{name:'이수 현황',exact:true}).click();
+ const report=p.locator('[data-report]');
+ const search=report.getByLabel('직원·교육 검색'),member=report.locator('[data-report-member]');
+ const state=report.locator('[data-report-state]'),due=report.locator('[data-report-due]');
+ await search.fill(title);await member.selectOption('owner');await state.selectOption('new');await due.selectOption('none');
+ await report.getByRole('button',{name:'다음',exact:true}).click();
+ const row=report.locator('tbody tr'),open=row.getByRole('button',{name:/1판 자료 보기$/});
+ const version=await open.getAttribute('data-id');
+ await open.click();
+ const dialog=p.getByRole('dialog');
+ await dialog.locator('.st-reading').waitFor();
+ assert.equal(await dialog.getByRole('button',{name:'학습 확인으로 이동',exact:true}).count(),0);
+ assert.equal(await dialog.getByRole('button',{name:'내 교육으로 시작',exact:true}).count(),0);
+ assert.equal(await dialog.getByRole('button',{name:'PDF 다운로드',exact:true}).count(),1);
+ const exact=(await f.doc(version,f.owner)).document;
+ assert.equal(await dialog.getByRole('heading',{level:2}).innerText(),exact.title);
+ await dialog.getByRole('button',{name:'닫기',exact:true}).click();
+ assert.equal(await search.inputValue(),title);
+ assert.equal(await member.inputValue(),'owner');
+ assert.equal(await state.inputValue(),'new');
+ assert.equal(await due.inputValue(),'none');
+ assert.match(await report.locator('[data-report-page]').innerText(),/2 \/ 2쪽/);
+ assert.equal(await open.evaluate(el=>document.activeElement===el),true);
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
+ assert.deepEqual(f.sqlite.prepare('SELECT id,opened_at,completed_at,score FROM staff_training_assignments ORDER BY id').all(),initial);
+});
+
+browserTest('SOP editing one item preserves other multiline items even in the same section',async t=>{
+ const f=fixture(t),d=await localSop(f,'가상 업무지침 편집'),before=(await f.doc(d.versionId)).document;
+ const original='그대로 둘 첫 줄\n그대로 둘 다음 줄';
+ before.body.sections[0].items=[{text:original,sourceIds:[]},{text:'고칠 항목',sourceIds:[]}];
+ await f.api('/versions/'+d.versionId,'PUT',{revision:before.revision,body:before.body},f.owner);
+ const p=await pageFor(t,f,'owner',390);
+ await p.getByRole('button',{name:'병원 SOP',exact:true}).click();
+ await p.getByRole('button',{name:'수정본 이어쓰기',exact:true}).click();
+ const section=p.locator('[data-editor] [data-section]').first();
+ await section.locator('[data-items]').nth(1).fill('바꿀 항목만 수정');
+ await section.getByRole('button',{name:'항목 추가',exact:true}).click();
+ await section.locator('[data-items]').last().fill('추가한 항목\n그 항목의 두 번째 줄');
+ assert.ok(await p.getByRole('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ await p.getByRole('button',{name:'초안 저장',exact:true}).click();
+ await p.locator('.st-reading').waitFor();
+ const after=(await f.doc(d.versionId)).document;
+ assert.deepEqual(Array.from(after.body.sections[0].items,x=>x.text),[original,'바꿀 항목만 수정','추가한 항목\n그 항목의 두 번째 줄']);
+ assert.deepEqual(after.body.sections.slice(1),before.body.sections.slice(1));
+});
+
+browserTest('draft editing distinguishes identical sentences with separate sources and preserves untouched references',async t=>{
+ const f=fixture(t),body=f.body();
+ body.sections[0].items=[{text:'같은 문장',sourceIds:['guardian']},{text:'같은 문장',sourceIds:['ref1']},{text:'고칠 항목',sourceIds:['ref1','guardian']}];
+ const d=await f.create(f.hq,{body,references:[{title:'가상 참고자료',excerpt:'Synthetic reference for the education workflow browser test.',url:'https://example.org/training',rightsConfirmed:true}]});
+ const before=(await f.doc(d.versionId,f.hq)).document;
+ const p=await pageFor(t,f,'hq');
+ await p.getByRole('button',{name:'초안 검토',exact:true}).click();
+ await p.getByRole('dialog').getByRole('button',{name:'내용 수정',exact:true}).click();
+ const section=p.locator('[data-editor] [data-section]').first();
+ await section.locator('[data-items]').nth(2).fill('수정한 항목');
+ await section.getByRole('button',{name:'항목 추가',exact:true}).click();
+ const newRow=section.locator('[data-editor-item]').last();
+ await newRow.getByRole('button',{name:'항목 삭제',exact:true}).click();
+ await p.getByRole('button',{name:'초안 저장',exact:true}).click();
+ await p.locator('.st-reading').waitFor();
+ const after=(await f.doc(d.versionId,f.hq)).document;
+ assert.deepEqual(after.body.sections[0].items.slice(0,2),before.body.sections[0].items.slice(0,2));
+ assert.equal(after.body.sections[0].items[2].text,'수정한 항목');
+ assert.deepEqual(after.body.sections[0].items[2].sourceIds,before.body.sections[0].items[2].sourceIds);
+ assert.deepEqual(after.body.quiz,before.body.quiz);
+ assert.deepEqual(after.sources,before.sources);
+});
+
+browserTest('archived local SOP on the report opens only with existing document permission',async t=>{
+ const f=fixture(t),d=await localSop(f,'공개 중단된 가상 업무지침');
+ await f.publish(d.versionId);
+ const id=await f.enroll(d.versionId);
+ await f.attempt(id,[]);
+ const doc=(await f.doc(d.versionId)).document;
+ await f.api('/versions/'+d.versionId+'/withdraw','POST',{revision:doc.revision});
+ f.reportManager={...f.vet,role:'staff',permissions:{mode:'custom',keys:['training.read','training.manage']}};
+ for(const [role,allowed] of [['owner',true],['reportManager',false]]){
+  const p=await pageFor(t,f,role,390);
+  await p.getByRole('button',{name:'교육 배정·이수',exact:true}).click();
+  await p.getByRole('button',{name:'이수 현황',exact:true}).click();
+  const row=p.getByRole('row').filter({hasText:doc.title}),open=row.getByRole('button',{name:/1판 자료 보기$/});
+  assert.match(await row.innerText(),/이수 완료 · 100점/);
+  assert.equal(await open.count(),allowed?1:0);
+  if(allowed){
+   await open.click();
+   const dialog=p.getByRole('dialog');
+   await dialog.locator('.st-reading').waitFor();
+   assert.equal(await dialog.getByText('공개 중단',{exact:true}).count(),1);
+   assert.equal(await dialog.getByRole('button',{name:'다시 공개',exact:true}).count(),0);
+  }
+  assert.deepEqual(await p.evaluate(()=>writes),[]);
+ }
+ assert.equal(f.sqlite.prepare('SELECT score FROM staff_training_assignments WHERE id=?').get(id).score,100);
 });

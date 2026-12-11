@@ -37,7 +37,7 @@
  function mount(root,adapter){
   if(!root)throw Error('Training root missing');
   root.classList.add('staff-training');
-  let listPending=null,loadedAt=0,listWindowKey='',listLimit=24,hqStatus='all';const hqWindow={};
+  let listPending=null,loadedAt=0,listWindowKey='',listLimit=24,hqStatus='all';const hqWindow={},learningStarts=new Map();
   let personnelTarget=null,personnelBack=null,reportMemberLabel='';let area='education',areaTabs={education:'library',sop:'sop'},resumeScroll=null;
   let data=null,tab=adapter.common?'manage':'library',query='',category='',courseType='',sequence=0,identity='',busy=false,dialog=null,dirty=false,activeDoc=null,activeAssignment=null,activeSupplement=null,requestKey='',message='',sort='number',view='',tabState={},returnFocus=null,manageView='assign',mineFilter='all',mineQuery='',reportQuery='',reportMember='',reportState='all',reportDue='all',reportPage=0;
   const ready=()=>!adapter.isReady||adapter.isReady();
@@ -141,16 +141,24 @@
    host.innerHTML='<div class="st-summary" data-report-counts></div><div class="st-report-filters"><label>직원·교육 검색<input type="search" data-report-query value="'+esc(reportQuery)+'"></label><label>직원<select data-report-member><option value="">전체 직원</option>'+members.map(([id,name])=>'<option value="'+esc(id)+'" '+(reportMember===id?'selected':'')+'>'+esc(name)+'</option>').join('')+'</select></label><label>학습 상태<select data-report-state>'+[['all','전체'],['new','학습 전'],['learning','학습 중'],['done','이수 완료'],['unavailable','자료 이용 불가']].map(([id,label])=>'<option value="'+id+'" '+(reportState===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label><label>교육 기한<select data-report-due>'+[['all','전체 기한'],['overdue','기한 초과'],['upcoming','7일 이내'],['none','기한 없음']].map(([id,label])=>'<option value="'+id+'" '+(reportDue===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label></div><div data-report-rows></div>';
    host.querySelector('[data-report-query]').oninput=e=>{reportQuery=e.target.value;reportPage=0;renderReportRows();};for(const [key,set] of [['member',v=>{reportMember=v;reportMemberLabel=members.find(([id])=>id===v)?.[1]||'';}],['state',v=>reportState=v],['due',v=>reportDue=v]])host.querySelector('[data-report-'+key+']').onchange=e=>{set(e.target.value);reportPage=0;renderReportRows();};renderReportRows();
   }
+  function canReadReportVersion(assignment){
+   if(assignment.status==='published')return true;
+   const can=actor().capabilities;
+   return assignment.status==='withdrawn'&&(can.edit||can.review)&&
+    data.courses.some(course=>course.id===assignment.version_id&&course.owned&&!course.deleted_at);
+  }
   function renderReportRows(){
    const host=root.querySelector('[data-report-rows]');if(!host)return;const today=localToday(),soon=new Date(Date.parse(today)+7*86400000).toISOString().slice(0,10),query=reportQuery.trim().toLowerCase();
    const assigned=data.assignments.filter(a=>!reportMember||a.user_id===reportMember);root.querySelector('[data-report-counts]').textContent='미완료 '+assigned.filter(a=>!a.completed_at&&a.status==='published').length+'건 · 기한 초과 '+assigned.filter(a=>learningState(a)==='overdue').length+'건 · 이수 완료 '+assigned.filter(a=>a.completed_at).length+'건';
    const rows=assigned.filter(a=>(!query||[a.display_name,a.title].join(' ').toLowerCase().includes(query))&&(reportState==='all'||(reportState==='new'?!a.completed_at&&a.status==='published'&&!a.opened_at:reportState==='learning'?!a.completed_at&&a.status==='published'&&a.opened_at:learningState(a)===reportState))&&(reportDue==='all'||reportDue==='none'&&!a.due_date||reportDue==='overdue'&&learningState(a)==='overdue'||reportDue==='upcoming'&&!a.completed_at&&a.status==='published'&&a.due_date>=today&&a.due_date<=soon));
    const pages=Math.max(1,Math.ceil(rows.length/20));reportPage=Math.min(reportPage,pages-1);const shown=rows.slice(reportPage*20,reportPage*20+20);
-   host.innerHTML='<p class="st-count" role="status">'+rows.length+'건 · '+(reportPage+1)+' / '+pages+'쪽</p>'+(rows.length?'<div class="st-table-wrap" tabindex="0" aria-label="직원별 교육 현황"><table><thead><tr><th>직원</th><th>교육자료</th><th>기한</th><th>학습 상태</th></tr></thead><tbody>'+shown.map(a=>'<tr><td data-label="직원">'+esc(a.display_name)+'</td><td data-label="교육자료">'+esc(a.title)+' <small>'+a.version+'판</small></td><td data-label="기한">'+shortDate(a.due_date)+'</td><td data-label="학습 상태">'+({done:'이수 완료',overdue:'기한 초과',learning:'학습 중',new:'학습 전',unavailable:'자료 이용 불가'})[learningState(a)]+(a.completed_at&&a.score!=null?' · '+a.score+'점':'')+'</td></tr>').join('')+'</tbody></table></div>':'<p class="st-empty">조건에 맞는 교육 기록이 없습니다.</p>')+'<div class="st-actions">'+btn('이전','report-page','data-step="-1" '+(reportPage===0?'disabled':''))+btn('다음','report-page','data-step="1" '+(reportPage===pages-1?'disabled':''))+'</div>';
+   host.innerHTML='<p class="st-count" role="status" data-report-page>'+rows.length+'건 · '+(reportPage+1)+' / '+pages+'쪽</p>'+(rows.length?'<div class="st-table-wrap" tabindex="0" aria-label="직원별 교육 현황"><table><thead><tr><th>직원</th><th>교육자료</th><th>기한</th><th>학습 상태</th></tr></thead><tbody>'+shown.map(a=>'<tr><td data-label="직원">'+esc(a.display_name)+'</td><td data-label="교육자료">'+esc(a.title)+' <small>'+a.version+'판</small>'+
+    (canReadReportVersion(a)?'<div>'+btn('자료 보기','report-document','data-id="'+esc(a.version_id)+'" aria-label="'+esc(a.title+' '+a.version+'판 자료 보기')+'"')+'</div>':'')+
+    '</td><td data-label="기한">'+shortDate(a.due_date)+'</td><td data-label="학습 상태">'+({done:'이수 완료',overdue:'기한 초과',learning:'학습 중',new:'학습 전',unavailable:'자료 이용 불가'})[learningState(a)]+(a.completed_at&&a.score!=null?' · '+a.score+'점':'')+'</td></tr>').join('')+'</tbody></table></div>':'<p class="st-empty">조건에 맞는 교육 기록이 없습니다.</p>')+'<div class="st-actions">'+btn('이전','report-page','data-step="-1" '+(reportPage===0?'disabled':''))+btn('다음','report-page','data-step="1" '+(reportPage===pages-1?'disabled':''))+'</div>';
   }
   async function load({reuse=false,trainingPerson=null,returnToPersonnel=null}={}){
    const current=adapter.identity?.()||'';
-   if(current!==identity){personnelTarget=personnelBack=null;reportMemberLabel='';hqStatus='all';hqWindow.signature='';loadedAt=0;listPending=null;mineFilter='all';mineQuery='';reportQuery='';reportMember='';reportState='all';reportDue='all';reportPage=0;manageView='assign';identity=current;tabState={};areaTabs={education:'library',sop:'sop'};resumeScroll=null;sort='number';view='';data=null;query='';category='';courseType='';if(dialog){dirty=false;closeDialog();}}
+   if(current!==identity){learningStarts.clear();personnelTarget=personnelBack=null;reportMemberLabel='';hqStatus='all';hqWindow.signature='';loadedAt=0;listPending=null;mineFilter='all';mineQuery='';reportQuery='';reportMember='';reportState='all';reportDue='all';reportPage=0;manageView='assign';identity=current;tabState={};areaTabs={education:'library',sop:'sop'};resumeScroll=null;sort='number';view='';data=null;query='';category='';courseType='';if(dialog){dirty=false;closeDialog();}}
    if(!ready()){data=null;shell();notice('병원 직원 계정으로 로그인하면 교육센터를 사용할 수 있습니다.');return;}
    if(trainingPerson?.id&&!adapter.common&&!dialog){
     personnelTarget={id:trainingPerson.id,name:trainingPerson.name};
@@ -192,17 +200,54 @@
   function sourceView(sources){
    return `<details class="st-sources"><summary>원본·참고 근거 ${sources.length}개</summary>${sources.map(s=>`<article><b>${esc(s.title)}</b><p>${s.contentId?(s.kind==='builtin'?'기본 자료 · 원본 기준 '+esc(s.version):'공통 보호자 안내자료 · '+esc(s.version)+'판'):s.kind==='web_search_summary'?'AI 검색 요약 · 원문 확인 필요 · 검색일 '+shortDate(s.retrievedAt):'검토용 참고자료'} · ${sourceLabel(s.id)}</p>${s.url&&/^https?:\/\//.test(s.url)?`<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">근거 원문 열기</a>`:''}<p>${esc(s.excerpt||s.content?.description||'')}</p>${s.content?.sections?`<ul>${s.content.sections.flatMap(x=>x.items.map(i=>`<li>${esc(i)}</li>`)).join('')}</ul>`:''}</article>`).join('')}</details>`;
   }
-  async function openDocument(id,assignmentId='',edit=false,reopen=false){
-   const current=identity,seq=++sequence;notice('교육자료를 여는 중입니다.');
+  async function recordLearningStart(id,readingDialog){
+   const panel=readingDialog.querySelector('[data-learning-start]');
+   if(!panel||panel.hidden||!id)return;
+   const current=identity,status=panel.querySelector('[role=status]'),retry=panel.querySelector('button');
+   const valid=()=>identity===current&&current===(adapter.identity?.()||'');
+   const stillOpen=()=>valid()&&dialog===readingDialog&&activeAssignment===id;
+   retry.hidden=true;
+   status.textContent='학습 시작을 기록하는 중입니다.';
+   let pending=learningStarts.get(id);
+   if(!pending){
+    pending=Promise.resolve().then(()=>request('/assignments/'+encodeURIComponent(id)+'/open',{}));
+    learningStarts.set(id,pending);
+   }
+   try{
+    await pending;
+    if(!valid())return;
+    const own=data?.assignments.find(a=>a.id===id&&a.user_id===actor().userId);
+    if(own&&!own.opened_at)own.opened_at=new Date().toISOString();
+    if(stillOpen()){
+     readingDialog.querySelector('[data-st=attempt]').disabled=false;
+     panel.hidden=true;
+    }
+   }catch{
+    if(stillOpen()){
+     status.textContent='학습 시작을 기록하지 못했습니다. 본문은 계속 읽을 수 있습니다. 제출하려면 다시 시도해주세요.';
+     retry.hidden=false;
+    }
+   }finally{
+    if(learningStarts.get(id)===pending)learningStarts.delete(id);
+   }
+  }
+  async function openDocument(id,assignmentId='',edit=false,reopen=false,{report=false}={}){
+   const owner=identity,seq=++sequence;
+   const current=()=>seq===sequence&&owner===(adapter.identity?.()||'');
+   notice('교육자료를 여는 중입니다.');
    try{
     const result=await adapter.request('/versions/'+encodeURIComponent(id),{method:'GET'});
-    if(seq!==sequence||current!==(adapter.identity?.()||''))return;
+    if(!current())return;
     const d=result.document,names=labels(d);
-    const canEdit=!d.generating&&d.editable&&(adapter.common||d.kind==='sop')&&actor().capabilities.edit,canReview=!d.generating&&d.editable&&(adapter.common||d.kind==='sop')&&actor().capabilities.review,canLearn=!adapter.common&&d.status==='published';
-    const mine=data.assignments.find(a=>a.version_id===id&&a.user_id===actor().userId);
-    const aid=assignmentId||mine?.id||'';
-   if(aid&&canLearn&&!mine?.completed_at)await request('/assignments/'+encodeURIComponent(aid)+'/open',{});
-    if(seq!==sequence||current!==(adapter.identity?.()||''))return;
+    if(report&&d.status!=='published'&&!(d.status==='withdrawn'&&d.editable)){
+     notice('이 자료를 열 수 없습니다. 최신 이수 현황을 확인해주세요.',true);return;
+    }
+    const canEdit=!report&&!d.generating&&d.editable&&(adapter.common||d.kind==='sop')&&actor().capabilities.edit;
+    const canReview=!report&&!d.generating&&d.editable&&(adapter.common||d.kind==='sop')&&actor().capabilities.review;
+    const canLearn=!report&&!adapter.common&&d.status==='published';
+    const mine=canLearn?data.assignments.find(a=>a.version_id===id&&a.user_id===actor().userId):null;
+    const aid=canLearn?assignmentId||mine?.id||'':'';
+    const needsStart=!!aid&&!mine?.opened_at&&!mine?.completed_at;
     const body=`<div class="st-doc-meta"><span class="st-tag">${esc(typeLabel(d))} · ${d.common?'공통':'우리 병원'} · ${d.version}판</span><span class="st-tag">${status(d.status)}</span>${d.reviewedAt?`<span>승인 ${shortDate(d.reviewedAt)}</span>`:''}</div>
      <div class="st-reading-actions">${btn('PDF 다운로드','download')}${canLearn&&!aid?btn('내 교육으로 시작','enroll','',true):''}${aid&&canLearn?btn('학습 확인으로 이동','section','data-section="stAssessment"'):''}</div>
      <nav class="st-doc-toc" aria-label="교육자료 목차">${d.body.sections.map((section,i)=>!adapter.common&&d.status==='published'&&!section.items.length?'':btn(names[i],'section','data-section="stSection'+i+'"')).join('')}</nav>
@@ -211,14 +256,15 @@
      ${(d.body.gapReviews||[]).some(r=>r.disposition==='guidance')?`<aside class="st-info"><b>적용 전 확인사항</b><ul>${[...new Set(d.body.gapReviews.filter(r=>r.disposition==='guidance').map(r=>r.note))].map(note=>`<li>${esc(note)}</li>`).join('')}</ul></aside>`:''}
      ${adapter.common&&d.editable&&(d.body.gapReviews||[]).length?`<details class="st-sources"><summary>검토 항목 처리 이력 · ${d.body.gapReviews.length}개</summary>${d.body.gapReviews.map(r=>`<p><b>${r.disposition==='resolved'?'보완 완료':'적용 전 확인'} · ${esc(r.reviewerName)} · ${shortDate(r.at)}</b><br>${esc(r.text)}<br>${esc(r.note)}</p>`).join('')}</details>`:''}
      ${d.body.sections.some(s=>s.items.some(x=>x.sourceIds?.length))?`<div class="st-reading-tools"><span>참고 근거는 본문 아래에서 확인할 수 있습니다.</span>${btn('문장별 근거 보기','toggle-citations','aria-expanded="false" aria-controls="stDocumentReading"')}</div>`:''}<div class="st-reading" id="stDocumentReading">${d.body.sections.map((s,i)=>!adapter.common&&d.status==='published'&&!s.items.length?'':`<section id="stSection${i}" tabindex="-1"><h3>${names[i]}</h3>${s.items.length?`<ul${['nursing','checklist'].includes(s.key)?' class="st-checklist"':''}>${s.items.map(x=>`<li>${esc(x.text)}${x.sourceIds?.length?` <small class="st-citation" data-item-sources hidden>근거: ${supplementLinks(x.sourceIds,d.sources)}</small>`:''}</li>`).join('')}</ul>`:'<p class="st-muted">등록된 내용이 없습니다. 검토 시 보완 여부를 확인해주세요.</p>'}</section>`).join('')}</div>${sourceView(d.sources)}
-     <div class="st-actions">${canEdit&&['draft','review'].includes(d.status)?btn('내용 수정','edit'):''}${canEdit&&d.status==='draft'?btn('검토 요청','review','',true):''}${canReview&&d.status==='review'?btn('검토 후 승인','approve','',true):''}${canReview&&d.status==='withdrawn'?btn('다시 공개','approve','',true):''}${canEdit&&['published','withdrawn'].includes(d.status)?btn('수정본 만들기','revision-dialog'):''}${canReview&&d.status==='published'?btn('공개 중단','withdraw'):''}${canDelete(data.courses.find(c=>c.id===d.id))?btn('버전 삭제','delete-version',`data-id="${esc(d.id)}" data-danger`):''}</div>
+     <div class="st-actions">${canEdit&&['draft','review'].includes(d.status)?btn('내용 수정','edit'):''}${canEdit&&d.status==='draft'?btn('검토 요청','review','',true):''}${canReview&&d.status==='review'?btn('검토 후 승인','approve','',true):''}${canReview&&d.status==='withdrawn'?btn('다시 공개','approve','',true):''}${canEdit&&['published','withdrawn'].includes(d.status)?btn('수정본 만들기','revision-dialog'):''}${canReview&&d.status==='published'?btn('공개 중단','withdraw'):''}${!report&&canDelete(data.courses.find(c=>c.id===d.id))?btn('버전 삭제','delete-version',`data-id="${esc(d.id)}" data-danger`):''}</div>
      ${!adapter.common&&d.common?'<p class="st-info">공통 교육자료의 수정·삭제는 HQ에서 관리합니다.</p>':''}
-     ${aid&&canLearn?`<section class="st-assessment" id="stAssessment" tabindex="-1"><h3>${mine?.completed_at?'이수한 교육':'학습 확인'}</h3>${mine?.completed_at?`<p>${shortDate(mine.completed_at)} · ${mine.score}점으로 이수했습니다.</p>`:`<p>${d.body.quiz.length?'5문항 중 4문항 이상 정답이면 이수됩니다.':'자료 내용을 확인한 후 이수를 기록합니다.'}</p><form data-quiz>${d.body.quiz.map((q,i)=>`<fieldset><legend>${i+1}. ${esc(q.question)}</legend>${q.options.map((o,j)=>`<label class="st-choice"><input type="radio" name="answer${i}" value="${j}" required> ${esc(o)}</label>`).join('')}</fieldset>`).join('')}<label class="st-choice"><input type="checkbox" name="confirmRead" required> 교육자료를 읽고 내용을 확인했습니다.</label>${btn(d.body.quiz.length?'답안 제출':'이수 기록','attempt','',true)}</form><div data-feedback></div>`}</section>`:''}
+     ${aid&&canLearn?`<section class="st-assessment" id="stAssessment" tabindex="-1"><h3>${mine?.completed_at?'이수한 교육':'학습 확인'}</h3>${mine?.completed_at?`<p>${shortDate(mine.completed_at)} · ${mine.score}점으로 이수했습니다.</p>`:`<p>${d.body.quiz.length?'5문항 중 4문항 이상 정답이면 이수됩니다.':'자료 내용을 확인한 후 이수를 기록합니다.'}</p>${needsStart?'<div class="st-info" data-learning-start><p role="status"></p>'+btn('학습 시작 기록 다시 시도','retry-learning-start','hidden')+'</div>':''}<form data-quiz>${d.body.quiz.map((q,i)=>`<fieldset><legend>${i+1}. ${esc(q.question)}</legend>${q.options.map((o,j)=>`<label class="st-choice"><input type="radio" name="answer${i}" value="${j}" required> ${esc(o)}</label>`).join('')}</fieldset>`).join('')}<label class="st-choice"><input type="checkbox" name="confirmRead" required> 교육자료를 읽고 내용을 확인했습니다.</label>${btn(d.body.quiz.length?'답안 제출':'이수 기록','attempt',needsStart?'disabled':'',true)}</form><div data-feedback></div>`}</section>`:''}
      ${adapter.common&&canEdit&&d.kind==='education'?`<section class="st-supplement-entry"><h3>교육 내용 보완</h3><p>부족한 항목을 선택하면 근거를 찾아 별도 보완안을 만듭니다. 검토한 내용만 기존 초안에 추가할 수 있습니다.</p>${d.supplementEnabled&&['draft','review'].includes(d.status)?(d.body.gaps.length?'':btn('부족한 내용 AI 보완','supplement-create','',true)):`<p class="st-muted">${d.supplementEnabled?'새 버전을 작성한 뒤 보완할 수 있습니다.':'AI 보완 저장 공간 적용이 필요합니다.'}</p>`}${d.supplements?.length?`<details open class="st-sources"><summary>보완 이력 ${d.supplements.length}개</summary>${d.supplements.map(s=>`<div class="st-actions st-supplement-history"><span>${shortDate(s.created_at)} · ${supplementStatus(s.status)}${s.base_revision!==d.revision&&s.status==='ready'?' · 이전 본문 기준':''}</span>${btn('보완안 열기','supplement-open',`data-id="${esc(s.id)}"`)}</div>`).join('')}</details>`:''}</section>`:''}
-     ${d.editable&&d.body.quiz.length?`<details class="st-sources"><summary>검토자용 평가문항·정답</summary>${d.body.quiz.map((q,i)=>`<p><b>${i+1}. ${esc(q.question)}</b><br>${q.options.map((o,j)=>`${j+1}. ${esc(o)}`).join(' / ')}<br>정답: ${esc(q.options[q.answer])}<br>${esc(q.explanation)} · 근거 ${q.sourceIds.map(sourceLabel).join(', ')}</p>`).join('')}</details>`:''}
+     ${!report&&d.editable&&d.body.quiz.length?`<details class="st-sources"><summary>검토자용 평가문항·정답</summary>${d.body.quiz.map((q,i)=>`<p><b>${i+1}. ${esc(q.question)}</b><br>${q.options.map((o,j)=>`${j+1}. ${esc(o)}`).join(' / ')}<br>정답: ${esc(q.options[q.answer])}<br>${esc(q.explanation)} · 근거 ${q.sourceIds.map(sourceLabel).join(', ')}</p>`).join('')}</details>`:''}
      ${adapter.common&&d.audit?.length?`<details class="st-sources"><summary>작성·검토 이력</summary>${d.audit.map(x=>`<p>${esc(x.at.replace('T',' ').slice(0,16))} · ${esc(({create:'초안 생성',practice_generate:'실무 교육 초안 생성',edit:'내용 수정',review:'검토 요청',publish:'승인·공개',republish:'검토·재공개',revise:'수정본 작성',delete:'자료 전체 삭제',restore:'자료 전체 복원',version_delete:'버전 삭제',version_restore:'버전 복원',withdraw:'공개 중단',assign:'교육 배정',enroll:'학습 시작',supplement_generate:'AI 보완안 생성',supplement_apply:'보완안 선택 반영',gap_review:'검토 항목 처리'})[x.action]||x.action)} · ${esc(x.detail?.reviewerName||x.actor)}</p>`).join('')}</details>`:''}`;
     if(!showDialog(d.title,body,true))return;activeDoc=d;activeAssignment=aid;requestKey=global.crypto.randomUUID().replaceAll('-','');notice('');if(edit&&canEdit){if(['draft','review'].includes(d.status))editDocument();else revisionDialog();}if(reopen&&canReview&&d.status==='withdrawn')approvalDialog();
-   }catch(e){notice(e.message||'자료를 열지 못했습니다.',true);}
+    if(needsStart)void recordLearningStart(aid,dialog);
+   }catch(e){if(current())notice(e.message||'자료를 열지 못했습니다.',true);}
   }
   function canDelete(c){return !!c?.owned&&((c.course_deleted_at?c.history_published:c.version_review_required??['published','withdrawn'].includes(c.status))?actor().capabilities.review:actor().capabilities.edit);}
   function revisionDialog(){
@@ -283,23 +329,73 @@
    const d=activeDoc,current=identity,seq=++sequence;notice('보완안을 불러오고 있습니다.');
    try{const r=await adapter.request('/supplements/'+encodeURIComponent(id),{method:'GET'});if(seq!==sequence||current!==(adapter.identity?.()||''))return;supplementResult(d,r.supplement);notice('');}catch(e){notice(e.message,true);}
   }
-  function refsInputs(selected,sources){return `<div class="st-reference-checks">${sources.map(s=>`<label class="st-choice"><input type="checkbox" value="${esc(s.id)}" ${selected.includes(s.id)?'checked':''}>${esc(s.title)} <small>(${sourceLabel(s.id)})</small></label>`).join('')||'<span class="st-muted">병원 SOP · 내부 기준을 검토해주세요.</span>'}</div>`;}
+  function refsInputs(selected,sources){
+   const ordered=[...selected.map(id=>sources.find(s=>s.id===id)).filter(Boolean),...sources.filter(s=>!selected.includes(s.id))];
+   return `<div class="st-reference-checks">${ordered.map(s=>`<label class="st-choice"><input type="checkbox" value="${esc(s.id)}" ${selected.includes(s.id)?'checked':''}>${esc(s.title)} <small>(${sourceLabel(s.id)})</small></label>`).join('')||'<span class="st-muted">병원 SOP · 내부 기준을 검토해주세요.</span>'}</div>`;}
+  function editorItem(item,sources,index){
+   const refs=sources.length?'<details><summary>참고 근거 <span data-editor-source-count>'+(item.sourceIds.length?item.sourceIds.length+'개':'')+'</span></summary>'+refsInputs(item.sourceIds,sources)+'</details>':'';
+   return `<div class="st-editor-item" data-editor-item${index==null?'':' data-original-item="'+index+'"'}><label>항목 내용<textarea rows="${item.text.includes('\n')?4:2}" maxlength="2000" data-items>${esc(item.text)}</textarea></label>
+    <div class="st-actions">${refs}<button type="button" class="st-button" data-remove-item>항목 삭제</button></div></div>`;
+  }
   function editDocument(){
-   const d=activeDoc;if(!d)return;const names=labels(d);
-   const body=`<p>한 줄에 한 항목을 입력하고 해당 영역에 사용한 근거를 선택하세요. 저장하면 다시 ‘작성 중’ 상태가 됩니다.</p><form data-editor>${d.body.sections.map((s,i)=>`<section data-section="${s.key}"><label>${names[i]}<textarea rows="6" data-items>${esc(s.items.map(x=>x.text).join('\n'))}</textarea></label><b class="st-label">사용한 근거</b>${refsInputs([...new Set(s.items.flatMap(x=>x.sourceIds))],d.sources)}</section>`).join('')}
+   const d=activeDoc;if(!d)return;const names=labels(d),empty={text:'',sourceIds:[]};
+   const body=`<p>필요한 항목과 참고 근거를 수정하세요. 저장하면 ‘작성 중’ 상태가 됩니다.</p><form data-editor>${d.body.sections.map((s,i)=>`<section data-section="${s.key}"><h3>${names[i]}</h3>
+    <div data-editor-items>${s.items.length?s.items.map((item,index)=>editorItem(item,d.sources,index)).join(''):editorItem(empty,d.sources)}</div>
+    <button type="button" class="st-button" data-add-item ${s.items.length>=20?'disabled':''}>항목 추가</button></section>`).join('')}
     <h3>평가문항 ${d.kind==='sop'?'(선택)':'5개'}</h3>${(d.kind==='sop'?d.body.quiz:Array.from({length:5},(_,i)=>d.body.quiz[i]||{question:'',options:['','','',''],answer:0,explanation:'',sourceIds:[]})).map((q,i)=>`<fieldset data-question><legend>문항 ${i+1}</legend><label>질문<input data-question-text value="${esc(q.question)}" required></label><div class="st-options">${q.options.map((o,j)=>`<label>선택지 ${j+1}<input data-option value="${esc(o)}" required></label>`).join('')}</div><label>정답<select data-answer>${[0,1,2,3].map(j=>`<option value="${j}" ${j===q.answer?'selected':''}>선택지 ${j+1}</option>`).join('')}</select></label><label>해설<textarea rows="2" data-explanation required>${esc(q.explanation)}</textarea></label>${refsInputs(q.sourceIds,d.sources)}</fieldset>`).join('')}
     <label>추가 검토 필요 항목<textarea rows="3" data-gaps placeholder="보완이 끝난 항목은 삭제하세요. 남아 있으면 승인할 수 없습니다.">${esc(d.body.gaps.join('\n'))}</textarea></label><div class="st-actions">${btn('초안 저장','save','',true)}</div></form>`;
    if(showDialog('교육자료 수정',body,true)){
-    activeDoc=d;const editor=dialog,baseline=JSON.stringify(editorBody());
-    editor.syncEditorState=()=>{if(dialog!==editor)return;dirty=JSON.stringify(editorBody())!==baseline;editor.querySelector('[data-st=save]').disabled=busy||!dirty;};
+    activeDoc=d;const editor=dialog,form=editor.querySelector('[data-editor]'),baseline=JSON.stringify(editorBody());
+    editor.syncEditorState=()=>{
+     if(dialog!==editor)return;
+     dirty=JSON.stringify(editorBody())!==baseline;
+     form.querySelector('[data-st=save]').disabled=busy||!dirty;
+    };
+    form.addEventListener('change',event=>{
+     if(!event.target.matches('[data-editor-item] .st-reference-checks input'))return;
+     const row=event.target.closest('[data-editor-item]'),count=row.querySelectorAll('.st-reference-checks input:checked').length;
+     row.querySelector('[data-editor-source-count]').textContent=count?count+'개':'';
+    });
+    form.addEventListener('click',event=>{
+     const action=event.target.closest('[data-add-item],[data-remove-item]');
+     if(!action||busy)return;
+     const section=action.closest('[data-section]'),items=section.querySelector('[data-editor-items]'),add=section.querySelector('[data-add-item]');
+     if(action.hasAttribute('data-add-item')){
+      if(items.children.length>=20)return;
+      items.insertAdjacentHTML('beforeend',editorItem(empty,d.sources));
+      items.lastElementChild.querySelector('textarea').focus();
+     }else{
+      const row=action.closest('[data-editor-item]');
+      const next=row.nextElementSibling||row.previousElementSibling;
+      row.remove();
+      (next?.querySelector('textarea')||add).focus();
+     }
+     add.disabled=items.children.length>=20;
+     editor.syncEditorState();
+    });
     editor.syncEditorState();
    }
   }
   function editorBody(){
-   const form=dialog.querySelector('[data-editor]'),selected=node=>[...node.querySelectorAll('.st-reference-checks input:checked')].map(x=>x.value);
-   return {...(activeDoc.body.format==='practice'?{format:'practice',config:activeDoc.body.config}:{}),sections:[...form.querySelectorAll('[data-section]')].map(s=>({key:s.dataset.section,items:s.querySelector('[data-items]').value.split('\n').map(x=>x.trim()).filter(Boolean).map(text=>({text,sourceIds:selected(s)}))})),
-    quiz:[...form.querySelectorAll('[data-question]')].map(q=>({question:q.querySelector('[data-question-text]').value,options:[...q.querySelectorAll('[data-option]')].map(x=>x.value),answer:Number(q.querySelector('[data-answer]').value),explanation:q.querySelector('[data-explanation]').value,sourceIds:selected(q)})),
-    gaps:form.querySelector('[data-gaps]').value.split('\n').map(x=>x.trim()).filter(Boolean)};
+   const form=dialog.querySelector('[data-editor]'),original=activeDoc.body,selected=node=>[...node.querySelectorAll('.st-reference-checks input:checked')].map(x=>x.value);
+   const normalized=value=>value.replace(/\r\n?/g,'\n');
+   const sections=[...form.querySelectorAll('[data-section]')].map(section=>{
+    const key=section.dataset.section,prior=original.sections.find(s=>s.key===key);
+    const items=[...section.querySelectorAll('[data-editor-item]')].map(row=>{
+     const item=prior?.items[row.dataset.originalItem],value=row.querySelector('[data-items]').value;
+     return {text:item&&normalized(item.text)===value?item.text:value.trim(),sourceIds:selected(row)};
+    }).filter(item=>item.text);
+    return {key,items};
+   });
+   const quiz=[...form.querySelectorAll('[data-question]')].map(q=>({
+    question:q.querySelector('[data-question-text]').value,options:[...q.querySelectorAll('[data-option]')].map(x=>x.value),
+    answer:Number(q.querySelector('[data-answer]').value),explanation:q.querySelector('[data-explanation]').value,sourceIds:selected(q)
+   }));
+   const blankQuestion=q=>!q.question.trim()&&!q.explanation.trim()&&!q.sourceIds.length&&!q.answer&&q.options.every(value=>!value.trim());
+   while(quiz.length>original.quiz.length&&blankQuestion(quiz.at(-1)))quiz.pop();
+   const gapText=form.querySelector('[data-gaps]').value;
+   return {...(original.format==='practice'?{format:'practice',config:original.config}:{}),sections,quiz,
+    gaps:gapText===normalized(original.gaps.join('\n'))?original.gaps:gapText.split('\n').map(x=>x.trim()).filter(Boolean)};
   }
   async function createDialog(){
    if(!adapter.common){
@@ -382,6 +478,12 @@
     const action=form.dataset.action,targetId=form.dataset.id,scope=form.dataset.scope,revisionToken=form.dataset.token;
     await completeMutation(()=>request('/'+scope+'/'+encodeURIComponent(targetId)+'/'+action,{revisionToken,confirm:form.elements.confirm.checked}),()=>notice(action==='delete'?'선택한 버전을 삭제했습니다. 다른 버전과 기존 이수 기록은 유지됩니다.':'자료를 복원했습니다. 공개 상태를 확인해주세요.'));return;
    }
+   if(a==='report-document'){
+    if(!adapter.common&&actor().capabilities.manage&&tab==='manage'&&manageView==='report'&&
+     data.assignments.some(row=>row.version_id===id&&canReadReportVersion(row)))await openDocument(id,'',false,false,{report:true});
+    return;
+   }
+   if(a==='retry-learning-start'){await recordLearningStart(activeAssignment,dialog);return;}
    if(a==='document'||a==='learn'){await openDocument(id,b.dataset.assignment||'');return;}
    if(a==='supplement-create'){supplementCreate();return;}
    if(a==='supplement-reuse'){supplementCreate(activeSupplement);return;}
@@ -449,6 +551,7 @@
     const d=activeDoc;await completeMutation(()=>request('/versions/'+d.id+'/enroll',{}),r=>openDocument(d.id,r.assignmentId));return;
    }
    if(a==='attempt'){
+    if(dialog.querySelector('[data-learning-start]:not([hidden])'))return;
     const f=dialog.querySelector('[data-quiz]');if(!f.reportValidity())return;
     const answers=activeDoc.body.quiz.map((_,i)=>Number(f.elements['answer'+i].value)),aid=activeAssignment;
     await mutate(async current=>{
@@ -465,6 +568,7 @@
   root.addEventListener('change',e=>{if(e.target.matches('[data-hq-status]')){hqStatus=e.target.value;renderList();}if(e.target.matches('[data-mine-filter]')){mineFilter=e.target.value;renderList();}if(e.target.matches('[data-category]')){category=e.target.value;renderList();}if(e.target.matches('[data-course-type]')){courseType=e.target.value;syncFilters();renderList();}if(e.target.matches('[data-sort]')){sort=e.target.value;renderList();}if(e.target.matches('[data-layout]')){view=e.target.value;renderList();}});
   global.addEventListener('beforeunload',e=>{if(dirty||busy){e.preventDefault();e.returnValue='';}});
   function clear(){
+   learningStarts.clear();
    if(adapter.common)global.TrainingAutomation?.close();
    personnelTarget=personnelBack=null;reportMemberLabel='';++sequence;loadedAt=0;listPending=null;tabState={};areaTabs={education:'library',sop:'sop'};resumeScroll=null;mineFilter='all';mineQuery='';reportQuery='';reportMember='';reportState='all';reportDue='all';reportPage=0;manageView='assign';sort='number';view='';data=null;identity='';dirty=false;activeDoc=null;activeAssignment=null;activeSupplement=null;query='';category='';courseType='';message='';
    if(dialog){dialog.close();dialog.remove();dialog=null;}shell();

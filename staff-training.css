@@ -66,3 +66,26 @@ body:has(#training.active-view) .st-heading h1,body:has(#training.active-view) .
  .staff-training .st-sop-card .st-button,.staff-training .st-sop-card>.st-card-manage>summary{min-height:44px}
  .staff-training .st-toolbar [data-category],.staff-training .st-toolbar [data-course-type]{min-width:0;width:100%}
 }
+
+.st-editor-item {
+  border: 1px solid var(--st-line);
+  border-radius: 10px;
+  padding: 10px;
+  margin-bottom: 8px;
+}
+.st-editor-item textarea {
+  width: 100%;
+  resize: vertical;
+}
+.st-editor-item .st-actions {
+  margin-top: 6px;
+  align-items: flex-start;
+}
+.st-editor-item details {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.st-editor-item summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
