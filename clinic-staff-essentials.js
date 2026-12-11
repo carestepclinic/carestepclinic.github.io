@@ -38,6 +38,9 @@
    return [x.name,({male:'남',female:'여',unspecified:'미기재'})[x.sex]||'',x.birthDate,x.address,x.career,x.job,x.joined,x.renewed,x.contractStart,x.contractEnd,x.employmentType,statusLabel[x.status]||x.status,x.left,x.endReason,x.left,x.keepThrough,issues.join(' · ')];
   })];
  }
+ function originalPaymentNote(event){
+  return Number.isSafeInteger(event.originalAmount)?'최초 기록 '+event.originalAmount.toLocaleString('ko-KR')+'원 · '+event.amountCorrectionReason:'';
+ }
  function ledgerRows(items,month){
   const headers=['급여 월','성명','생년월일','입사일','업무','상태','명세서 차수','명세서 지급일','실제 지급·환급일','실제 지급·환급 금액','근로일수','근로시간(분)','연장(분)','야간(분)','휴일(분)','미확정 근태','구분','항목','금액','계산방법','명세서 실지급액','직원 식별번호','계산 근거 상태','가족수당 산정 근거','보존 기준일','보존 기한'];
   const rows=[headers];
@@ -60,7 +63,7 @@
     const kind=reconciled?'누적 지급액 확인':e.type==='payroll.adjusted'?(e.amount<0?'실제 환급':'실제 추가 지급'):'실제 지급';
     const version=x.versions.find(row=>row.version===e.version),amount=e.amount??(e.type==='payroll.paid'?version?.net:'');
     const accounted=reconciled||needsReview;
-    rows.push([...prefix,label,e.version,version?.payDate||'',e.date,accounted?'':amount,'','','','','','',kind+(needsReview?' · 이체 내역 확인 필요':''),'','',accounted&&typeof amount==='number'?'이력상 '+amount.toLocaleString('ko-KR')+'원':'']);
+    rows.push([...prefix,label,e.version,version?.payDate||'',e.date,accounted?'':amount,'','','','','','',kind+(needsReview?' · 이체 내역 확인 필요':''),'','',[accounted&&typeof amount==='number'?'이력상 '+amount.toLocaleString('ko-KR')+'원':'',originalPaymentNote(e)].filter(Boolean).join(' · ')]);
    }
   }
   return rows;
@@ -82,7 +85,7 @@
     const reconciled=e.type==='payroll.reconciled',needsReview=x.payment==='review';
     const kind=reconciled?'누적 지급액 확인':e.type==='payroll.adjusted'?(e.amount<0?'실제 환급':'실제 추가 지급'):'실제 지급';
     const amount=e.amount??(e.type==='payroll.paid'?x.versions.find(row=>row.version===e.version)?.net:null);
-    return [e.date,kind+' · '+e.version+'차',needsReview||reconciled?'이력상 '+won(amount)+(needsReview?' · 확인 필요':''):won(amount)];
+    return [e.date,kind+' · '+e.version+'차',[needsReview||reconciled?'이력상 '+won(amount)+(needsReview?' · 확인 필요':''):won(amount),originalPaymentNote(e)].filter(Boolean).join(' · ')];
    });
    return intro+line('확정 명세서',v.version+'차 · 명세서 지급일 '+(v.payDate||'미기재')+' · '+(v.minutes===null?'근태 계정 미연결':v.attendanceClosed?'근태 마감':'근태 미마감'))+line('근태',time)+
     section('지급 항목',values(v.earnings,'지급 합계'),'ledger-values',true)+section('공제 항목',values(v.deductions,'공제 합계'),'ledger-values',true)+

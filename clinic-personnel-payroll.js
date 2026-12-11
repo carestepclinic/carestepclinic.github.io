@@ -186,7 +186,7 @@
   const payLeaveName=x=>({maternity:'출산전후휴가',partner:'배우자 출산전후휴가',parental:'육아휴직',family:'가족돌봄휴가',reduced:'근로시간 단축'}[x.category]||(x.hourly?'시간 연차':{annual:'연차',sick:'병가',other:'기타 휴가'}[x.type]||x.type));
   function payCheckDates(p){
    const section=(title,rows,name)=>rows.length?'<p><strong>'+title+'</strong><br>'+rows.map(x=>esc(x.date+' · '+name(x))).join('<br>')+'</p>':'';
-   const items=section('급여 반영을 확인할 미출근',pendingAbsencePay(p),x=>x.label)+section('급여 반영을 확인할 승인 휴가',pendingLeavePay(p),payLeaveName);
+   const items=section('급여 반영을 확인할 미출근',pendingAbsencePay(p),x=>x.label)+section('급여 반영을 확인할 승인 휴가',pendingLeavePay(p),payLeaveName)+section('휴가와 실제 근무가 겹친 날짜',p.issues.filter(x=>x.type==='leave_overlap'),x=>x.label);
    return items?'<div data-pay-pending-absence>'+items+'<p>해당 일자의 급여 처리 결과나 근거를 아래에 남겨주세요.</p></div>':'';
   }
   function preparation(p){if(!p)return '';const b=p.basis,at=b.at,profile=p.profile;return '<div class="personnel-panel"><h3>급여 준비 자료 · '+esc(p.month)+'</h3>'+(p.employmentOutside?'<p data-pay-outside-employment><strong>재직 기간 밖 · '+(p.employmentOutside==='before'?'입사 전':'퇴직 후')+'</strong><br>소급 지급이나 차액 정산이 필요한 경우 지급 항목과 근거를 직접 입력해주세요.</p>':'<p>'+(at?esc(at.effective)+' 적용 · 월 '+money(at.total):b.legacy!=null?'이전 연도별 총액 '+money(b.legacy)+' · 기본급·식대 구성 미등록':'급여 기준 미등록')+'</p>')+(at?'<p>적용 구성: '+at.lines.map(x=>esc(x.name)+' '+money(x.amount)).join(' / ')+'</p>':'<p>급여 기준에서 기본급·식대를 저장하면 항목별로 불러올 수 있습니다.</p>')+'<p>'+(p.linked?'근태 '+p.days+'건 · 실제 '+p.minutes+'분 · 확인된 연장 '+p.overtime+'분 / 휴일 '+p.holiday+'분 / 야간 '+p.night+'분':'근태 계정 미연결')+'</p><p>'+(!p.closed?'근태 미마감 · ':'근태 마감 완료 · ')+'정산 미확정 '+p.unreviewed+'건 · 확인할 업무 '+p.issues.length+'건</p>'+(b.changes.length?'<p>월중 급여 변경: '+b.changes.map(t=>esc(t.effective)+' '+money(t.total)).join(' / ')+' · 기간별 금액과 산출 근거를 확인해주세요.</p>':'')+(profile.joined?.startsWith(p.month)||profile.left?.startsWith(p.month)?'<p>월중 입사·퇴사: '+esc(profile.joined||'')+' / '+esc(profile.left||'')+' · 일할 계산 기준을 확인해주세요.</p>':'')+'<details><summary>근태 확인 항목·휴가 보기</summary>'+(p.absences||[]).map(x=>'<p>'+esc([x.date,x.label,absencePayLabels[x.payTreatment]].filter(Boolean).join(' · '))+'</p>').join('')+p.issues.map(x=>'<p>'+esc(x.date+' · '+x.label)+'</p>').join('')+p.leaves.map(x=>'<p>'+esc([x.date,payLeaveName(x),x.minutes?x.minutes+'분':'',(absencePayLabels[x.paid]||''),({approved:'승인',cancel_pending:'취소 대기',pending:'승인 대기',cancelled:'취소',rejected:'반려',withdrawn:'철회'}[x.status]||x.status)].filter(Boolean).join(' · '))+'</p>').join('')+'</details></div>';}
@@ -432,7 +432,7 @@
    const published=p.publishedVersion;
    const publication='<p>직원 공개 상태 · '+(published?published+'차 명세서 공개 중':'공개된 명세서 없음')+'</p>';
    const showLatest=!busyDraft&&active.person.userId&&published!==last.version;
-   el.insertAdjacentHTML('beforeend','<section class="personnel-panel"><h3>확정 명세서 · '+last.version+'차</h3>'+statementHTML(last)+publication+'<div class="personnel-bar">'+button('명세서 인쇄·PDF','data-slip-print')+(showLatest?button('이 직원 본인에게 공개','data-pay-publish'):'')+(published?button('본인 공개 중지','data-pay-unpublish'):'')+'</div>'+(!busyDraft?field('정정 사유','correctionReason',active.forms.correctionReason,'text','maxlength="500"')+button('정정 초안 만들기','data-pay-correct'):'')+'<div class="personnel-bar">'+settlementInfo+record(delivered,'delivered','실제 교부일','명세서 교부 기록','명세서 교부 완료')+'</div>'+again+'<p>지급 완료는 이체 내역을 기록합니다. 본인 공개와 교부 기록은 별도로 처리합니다.</p>'+(p.events.length?'<details data-payment-history '+(showHistory?'open':'')+'><summary>지급·교부 이력</summary>'+p.events.map(event=>paymentEventHTML(event,p.versions)).join('')+'<div data-pay-date-form></div></details>':'')+'</section>'+(p.versions.length>1?'<details class="personnel-panel"><summary>이전 확정 명세서</summary>'+p.versions.slice(0,-1).map(x=>'<div><strong>'+x.version+'차 · '+esc(x.confirmedAt.slice(0,10))+'</strong>'+statementHTML(x)+button('이 버전 인쇄','data-old-slip="'+x.version+'"')+'</div>').join('')+'</details>':''));
+   el.insertAdjacentHTML('beforeend','<section class="personnel-panel"><h3>확정 명세서 · '+last.version+'차</h3>'+statementHTML(last)+publication+'<div class="personnel-bar">'+button('명세서 인쇄·PDF','data-slip-print')+(showLatest?button('이 직원 본인에게 공개','data-pay-publish'):'')+(published?button('본인 공개 중지','data-pay-unpublish'):'')+'</div>'+(!busyDraft?field('정정 사유','correctionReason',active.forms.correctionReason,'text','maxlength="500"')+button('정정 초안 만들기','data-pay-correct'):'')+'<div class="personnel-bar">'+settlementInfo+record(delivered,'delivered','실제 교부일','명세서 교부 기록','명세서 교부 완료')+'</div>'+again+'<p>지급 완료는 이체 내역을 기록합니다. 본인 공개와 교부 기록은 별도로 처리합니다.</p>'+(p.events.length?'<details data-payment-history '+(showHistory?'open':'')+'><summary>지급·교부 이력</summary>'+p.events.map(event=>paymentEventHTML(event,p)).join('')+'<div data-pay-date-form></div></details>':'')+'</section>'+(p.versions.length>1?'<details class="personnel-panel"><summary>이전 확정 명세서</summary>'+p.versions.slice(0,-1).map(x=>'<div><strong>'+x.version+'차 · '+esc(x.confirmedAt.slice(0,10))+'</strong>'+statementHTML(x)+button('이 버전 인쇄','data-old-slip="'+x.version+'"')+'</div>').join('')+'</details>':''));
    if(focusDelivery){
     active.focusDelivery=null;
     const target=el.querySelector('[data-extra="deliveredDate"],[data-extra="redeliveredDate"],[data-slip-print]');
@@ -502,28 +502,40 @@
     const event=p.events.find(row=>row.eventIndex===f.index);
     if(!event)return;
     host.className='personnel-panel';
-    const changed=event.date!==f.previous;
-    host.innerHTML='<h4>'+esc(paymentEventLabel(event))+' 날짜 정정</h4><p>현재 기록일 '+esc(event.date)+'</p>'+
-     (changed?'<p role="status">다른 관리자가 날짜를 정정했습니다. 최신 날짜를 확인한 뒤 작성 내용을 이어가세요.</p>'+button('최신 날짜 확인','data-date-latest'):'')+
-     field('정정 날짜','eventCorrectionDate',f.date,'date','max="'+today()+'"')+
+    const amount=f.kind==='amount',key=amount?'amount':'date',label=amount?'금액':'날짜';
+    const current=amount?paymentEventAmount(event,p.versions):event.date;
+    const changed=current!==f.previous;
+    const minimum=event.type==='payroll.adjusted'?-10000000000:0;
+    host.innerHTML='<h4>'+esc(paymentEventLabel(event))+' '+label+' 정정</h4><p>'+(amount?'현재 기록 금액 '+money(current):'현재 기록일 '+esc(current))+'</p>'+
+     (changed?'<p role="status">기록이 변경되었습니다. 최신 이력을 확인해주세요.</p>'+button('최신 '+label+' 확인','data-date-latest'):'')+
+     (amount?field('정정 금액 (원)','eventCorrectionAmount',f.amount,'number','min="'+minimum+'" max="10000000000" step="1" required'):field('정정 날짜','eventCorrectionDate',f.date,'date','max="'+today()+'"'))+
      field('정정 사유','eventCorrectionReason',f.reason,'text','maxlength="500"')+
-     button('날짜 정정 저장','data-date-save')+' '+button('닫기','data-date-close');
-    const date=host.querySelector('[data-extra=eventCorrectionDate]'),reason=host.querySelector('[data-extra=eventCorrectionReason]'),save=host.querySelector('[data-date-save]');
-    const sync=()=>{f.date=date.value;f.reason=reason.value;save.disabled=active.payStale||changed||!f.date||f.date===event.date||f.date>today()||!f.reason.trim();};
-    date.oninput=reason.oninput=sync;sync();
-    host.querySelector('[data-date-latest]')?.addEventListener('click',()=>{f.previous=event.date;show(true);});
+     button(label+' 정정 저장',amount?'data-amount-save':'data-date-save')+' '+button('닫기','data-date-close');
+    const input=host.querySelector(amount?'[data-extra=eventCorrectionAmount]':'[data-extra=eventCorrectionDate]'),reason=host.querySelector('[data-extra=eventCorrectionReason]'),save=host.querySelector(amount?'[data-amount-save]':'[data-date-save]');
+    const sync=()=>{
+     f[key]=input.value;f.reason=reason.value;
+     const invalid=amount?!input.validity.valid||!Number.isSafeInteger(Number(f.amount))||Number(f.amount)===current:f.date===current||f.date>today();
+     save.disabled=working||active.payStale||changed||!f[key]||invalid||!f.reason.trim()||(amount&&!canCorrectPaymentAmount(event,p));
+    };
+    input.oninput=reason.oninput=sync;sync();
+    host.querySelector('[data-date-latest]')?.addEventListener('click',()=>{f.previous=current;show(true);});
     host.querySelector('[data-date-close]').onclick=()=>{delete forms[month];host.className='';show(false);};
     save.onclick=()=>{
-     if(save.disabled)return;
-     sendAction('date_corrected',{eventIndex:f.index,previousDate:f.previous,date:f.date,reason:f.reason.trim()},()=>{delete forms[month];opened[month]=true;});
+     sync();if(save.disabled)return;
+     const correction=amount?{previousAmount:f.previous,amount:Number(f.amount)}:{previousDate:f.previous,date:f.date};
+     sendAction(amount?'amount_corrected':'date_corrected',{eventIndex:f.index,...correction,reason:f.reason.trim()},()=>{delete forms[month];opened[month]=true;});
     };
-    if(focus){date.focus();host.scrollIntoView({block:'nearest'});}
+    if(focus){input.focus();host.scrollIntoView({block:'nearest'});}
    };
-   for(const edit of panel.querySelectorAll('[data-pay-date-edit]')){
+   for(const edit of panel.querySelectorAll('[data-pay-date-edit],[data-pay-amount-edit]')){
     edit.onclick=()=>{
-     const index=Number(edit.dataset.payDateEdit),event=p.events.find(row=>row.eventIndex===index);
+     const amount=edit.hasAttribute('data-pay-amount-edit'),key=amount?'amount':'date';
+     const index=Number(amount?edit.dataset.payAmountEdit:edit.dataset.payDateEdit),event=p.events.find(row=>row.eventIndex===index);
      if(!event)return;
-     if(forms[month]?.index!==index)forms[month]={index,previous:event.date,date:event.date,reason:''};
+     if(forms[month]?.index!==index||forms[month]?.kind!==key){
+      const previous=amount?paymentEventAmount(event,p.versions):event.date;
+      forms[month]={kind:key,index,previous,[key]:String(previous),reason:''};
+     }
      show(true);
     };
    }
@@ -532,13 +544,23 @@
   function paymentEventLabel(event){
    return {'payroll.paid':'지급 완료','payroll.delivered':'명세서 교부','payroll.redelivered':'명세서 재교부','payroll.adjusted':event.amount<0?'환급':'추가 지급','payroll.reconciled':'누적 지급액 확인'}[event.type]||'처리 기록';
   }
-  function paymentEventHTML(event,versions){
+  function paymentEventAmount(event,versions){
+   return event.amount??(event.type==='payroll.paid'?versions.find(v=>v.version===event.version)?.net:undefined);
+  }
+  function canCorrectPaymentAmount(event,p){
+   if(!['payroll.paid','payroll.adjusted','payroll.reconciled'].includes(event.type)||!Number.isSafeInteger(event.eventIndex)||p.settlement?.state==='review'||!Number.isSafeInteger(paymentEventAmount(event,p.versions)))return false;
+   const baseline=p.events.findLast(e=>e.type==='payroll.reconciled');
+   return !baseline||event.eventIndex>=baseline.eventIndex;
+  }
+  function paymentEventHTML(event,p){
    if(event.type==='payroll.attendance_review')return '<p>'+esc(event.at?.slice(0,10))+' · 근태 재확인 · '+event.version+'차 · '+esc(event.note)+'</p>';
    if(event.type==='payroll.date_corrected')return '<p>날짜 정정 · '+esc(event.previousDate)+' → '+esc(event.date)+' · '+event.version+'차 · '+esc(event.note)+'</p>';
-   const amount=event.amount??(event.type==='payroll.paid'?versions.find(v=>v.version===event.version)?.net:undefined);
+   if(event.type==='payroll.amount_corrected')return '<p>'+esc(event.at?.slice(0,10))+' · 실제 금액 정정 · '+money(event.previousAmount)+' → '+money(event.amount)+' · '+event.version+'차 · '+esc(event.note)+'</p>';
+   const amount=paymentEventAmount(event,p.versions);
    const text=esc(event.date)+' · '+paymentEventLabel(event)+(event.method?' · '+esc(deliveryLabels[event.method]||'방법 미기록'):'')+(amount===undefined?'':' '+money(Math.abs(amount)))+' · '+event.version+'차'+(event.note?' · '+esc(event.note):'')+(event.originalDate?' · 최초 기록 '+esc(event.originalDate):'');
-   const edit=Number.isSafeInteger(event.eventIndex)?button('날짜 정정','data-pay-date-edit="'+event.eventIndex+'" aria-label="'+esc(paymentEventLabel(event)+' '+event.date+' 날짜 정정')+'"'):'';
-   return '<div class="personnel-bar"><p>'+text+'</p>'+edit+'</div>';
+   const edit=Number.isSafeInteger(event.eventIndex)&&event.type!=='payroll.reconciled'?button('날짜 정정','data-pay-date-edit="'+event.eventIndex+'" aria-label="'+esc(paymentEventLabel(event)+' '+event.date+' 날짜 정정')+'"'):'';
+   const correction=canCorrectPaymentAmount(event,p)?button('금액 정정','data-pay-amount-edit="'+event.eventIndex+'" aria-label="'+esc(paymentEventLabel(event)+' '+event.date+' 금액 정정')+'"'):'';
+   return '<div class="personnel-bar"><p>'+text+'</p>'+edit+correction+'</div>';
   }
   function statementHTML(d){const rows=(values)=>values.map(x=>'<tr><th>'+esc(x.name)+'</th><td>'+money(x.amount)+'</td><td>'+esc(x.calculation)+'</td></tr>').join('');return '<div class="personnel-statement"><p>'+esc(d.employer)+' · '+esc(d.employeeName)+' · '+esc(d.month)+'</p><p>지급일 '+esc(d.payDate)+'</p><table><thead><tr><th>지급 항목</th><th>금액</th><th>계산방법</th></tr></thead><tbody>'+rows(d.earnings)+'</tbody></table><table><thead><tr><th>공제 항목</th><th>금액</th><th>계산방법</th></tr></thead><tbody>'+rows(d.deductions)+'</tbody></table><p>지급 총액 '+money(d.gross)+' · 공제 총액 '+money(d.deducted)+' · 실지급액 '+money(d.net)+'</p>'+((d.preparation)?'<p>확인된 연장 '+d.preparation.overtime+'분 · 휴일 '+d.preparation.holiday+'분 · 야간 '+d.preparation.night+'분</p>':'')+'<p>'+esc(d.note)+'</p>'+(d.correctionReason?'<p>정정 사유 '+esc(d.correctionReason)+'</p>':'')+'</div>';}
   function print(d){const frame=document.createElement('iframe');frame.title='임금명세서 인쇄';frame.style.cssText='position:fixed;width:1px;height:1px;left:-10000px';document.body.append(frame);frame.contentDocument.open();frame.contentDocument.write('<!doctype html><html lang="ko"><meta charset="utf-8"><title>임금명세서</title><style>body{font:12pt sans-serif;color:#173e45}table{width:100%;border-collapse:collapse;table-layout:fixed}td,th{border:1px solid #b9cecb;padding:8px;overflow-wrap:anywhere;white-space:pre-wrap}p{white-space:pre-wrap}tr{break-inside:avoid}thead{display:table-header-group}@page{size:A4;margin:18mm}</style><h1>임금명세서</h1>'+statementHTML(d)+'</html>');frame.contentDocument.close();frame.contentWindow.onafterprint=()=>frame.remove();setTimeout(()=>{if(frame.isConnected){frame.contentWindow.print();setTimeout(()=>frame.remove(),60000);}},150);}

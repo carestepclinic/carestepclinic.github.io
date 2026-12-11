@@ -510,6 +510,30 @@ async function payrollRecordWrite(f,action,data={}){
  const model=await f.api('GET',null,f.owner,recordQuery);
  return f.post({action,id:recordEmployee,month:recordMonth,payrollRevision:model.revision,sourceToken:model.preparation.token,...data});
 }
+test('actual payment amount correction preserves issued wage statement and shows remaining balance',async t=>{
+ const f=await fixture(t,390),p=f.p;await prepareRecordedStatement(f,p);
+ await p.locator('[data-extra=paidDate]').fill('2026-10-20');await p.locator('[data-pay-paid]').click();
+ await p.getByText('지급 완료 · 2026-10-20',{exact:true}).waitFor();
+ const before=await f.api('GET',null,f.owner,recordQuery);
+ await p.getByText('지급·교부 이력',{exact:true}).click();
+ await p.locator('[data-pay-amount-edit="0"]').click();
+ await p.locator('[data-extra=eventCorrectionAmount]').fill('2000000');
+ assert.ok(await p.locator('[data-amount-save]').isDisabled());
+ await p.locator('[data-extra=eventCorrectionReason]').fill('가상 이체 기록 대조');
+ await p.evaluate(()=>failPost=true);
+ await p.locator('[data-amount-save]').click();
+ await p.locator('[data-extra-status]').filter({hasText:'시험 저장 실패'}).waitFor();
+ assert.equal(await p.locator('[data-extra=eventCorrectionAmount]').inputValue(),'2000000');
+ await p.locator('[data-amount-save]').click();
+ const original=before.settlement.actual;
+ const expected=original.toLocaleString('ko-KR')+'원 → 2,000,000원';
+ await p.locator('[data-payment-history] p').filter({hasText:expected}).waitFor();
+ const state=await f.api('GET',null,f.owner,recordQuery);
+ assert.equal(state.settlement.remaining,before.versions.at(-1).net-2000000);
+ assert.deepEqual(state.versions,before.versions);
+ assert.match(await p.locator('[data-payment-history]').innerText(),/가상 이체 기록 대조/);
+ assert.ok(await p.locator('[data-pay-adjusted]').isVisible());
+});
 async function prepareRecordedStatement(f,p){
  await draftForCycle(p,recordMonth);
  await finalizeCycle(p);

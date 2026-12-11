@@ -81,6 +81,42 @@ test('scope change discards modal and stale request cannot show previous account
 test('partially saved schedule retry tracks employee and preserves completed dates',async t=>{const f=await fixture(t),p=f.p;await p.locator('[data-plan]').click();await p.locator('[name=employee]').selectOption('staff');await p.locator('[name=from]').fill('2026-12-07');await p.locator('[name=to]').fill('2026-12-08');await p.evaluate(()=>{const original=adapter.request;let n=0;adapter.request=async(path,o={})=>{if(o.method==='POST'&&++n===2)throw Error('일부 저장 실패');return original(path,o);};});await p.locator('dialog [type=submit]').click();await p.locator('[data-error]').filter({hasText:'일부 저장 실패'}).waitFor();assert.equal(f.sqlite.prepare('SELECT count(*) n FROM care_staff_schedules').get().n,1);await p.locator('[name=employee]').selectOption('vet');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));assert.equal(f.sqlite.prepare("SELECT count(*) n FROM care_staff_schedules WHERE user_id='vet'").get().n,2);});
 test('history shows before and after in readable labels without internal identifiers',async t=>{const f=await fixture(t),p=f.p;await f.post(record());await f.post({...record(),revision:1,outAt:'2026-12-07T11:00:00.000Z',reason:'퇴근 정정'});await p.locator('[data-refresh]').click();await p.locator('[data-day="2026-12-07"]').click();await p.locator('[data-history]').click();await p.locator('[data-history-body]').filter({hasText:'변경 전'}).waitFor();const text=await p.locator('[data-history-body]').innerText();assert.match(text,/2026-12-07 19:00/);assert.match(text,/2026-12-07 20:00/);assert.doesNotMatch(text,/note_cipher|enc:|operation_id/);});
 
+test('closed attendance rounds display and download their own frozen values on mobile',async t=>{
+ const f=await fixture(t,390),p=f.p,month='2026-11',date=month+'-20';
+ const read=()=>f.api('GET',null,'month='+month+'&settings=operations');
+ const closeMonth=async()=>{const o=await read();await f.post({action:'month.close',month,revision:o.revision,token:o.token,reason:'가상 마감',ackIssues:true});};
+ await f.post(schedule(date));
+ await f.post({action:'leave.submit',userId:'staff',type:'annual',part:'am',days:[{date,scheduleRevision:1,startAt:date+'T04:00:00.000Z',endAt:date+'T09:00:00.000Z',breakMinutes:0}]});
+ await f.post({...record(date),inAt:date+'T02:00:00.000Z',outAt:date+'T09:00:00.000Z',breakMinutes:0});
+ await p.locator('[data-month]').fill(month);await p.locator('[data-month]').dispatchEvent('change');await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ await p.locator('.att-work-inbox summary').click();
+ const issue=p.locator('.att-issue-list > div').filter({hasText:'휴가와 실제 근무 겹침 · 120분'});
+ await issue.getByRole('button',{name:'확인',exact:true}).click();
+ await p.getByRole('heading',{name:'휴가와 실제 근무 확인',exact:true}).waitFor();
+ assert.equal(await p.locator('dialog [type=submit]').isVisible(),false);
+ await p.locator('[data-overlap-day]').click();
+ await closeMonth();const closed=await read();
+ await f.post({action:'month.reopen',month,revision:closed.revision,reason:'가상 마감 해제'});
+ await f.post({...record(date),inAt:date+'T04:00:00.000Z',outAt:date+'T09:00:00.000Z',breakMinutes:0,revision:1});
+ await closeMonth();
+ await p.locator('[data-refresh]').click();
+ await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ await p.locator('[data-operations]').click();
+ await p.getByText('월 마감본 · 2차',{exact:true}).click();
+ const cases=[{i:0,hours:7,mins:420},{i:1,hours:5,mins:300}];
+ for(const {i,hours,mins} of cases){
+  const button=p.locator('[data-ops-archive="'+i+'"]'),archive=button.locator('xpath=..');
+  await archive.locator('summary').click();
+  await archive.getByRole('cell',{name:hours+'시간 0분',exact:true}).waitFor();
+  const received=p.waitForEvent('download');await button.click();const download=await received;
+  assert.equal(download.suggestedFilename(),'근태-마감 '+(i+1)+'차-'+month+'.csv');
+  const chunks=[];for await(const part of await download.createReadStream())chunks.push(part);
+  const csv=Buffer.concat(chunks).toString('utf8');
+  assert.ok(csv.includes(',"'+mins+'",'));
+  assert.equal(csv.includes('휴가와 실제 근무 겹침 · 120분'),i===0);
+ }
+});
+
 async function refreshDay(p,date='2026-12-07'){await p.locator('[data-refresh]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);await p.locator('[data-day="'+date+'"]').click();}
 for(const width of [390,1440])test('named calendar includes scheduled staff beside actual attendance and distinguishes holidays '+width,async t=>{
  const f=await fixture(t,width),p=f.p;await f.post(schedule());await f.post({...schedule(),userId:'vet'});await f.post({...schedule(),userId:'owner',kind:'holiday',startAt:'',endAt:'',breakMinutes:0});await f.post(record());await refreshDay(p);
