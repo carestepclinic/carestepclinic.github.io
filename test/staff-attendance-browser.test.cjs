@@ -1033,3 +1033,35 @@ test('legacy settlement asks for the verified historical days and keeps the prev
  const a=(await f.api('GET',null,'settings=allowance&year=2026&userId=staff')).accounts[0];
  assert.equal(a.disposition.date,'2026-12-05');assert.equal(a.disposition.days,4.5);assert.equal(a.disposition.daysSource,'verified');
 });
+
+for(const width of [390,1440])test('workday reassignment compares both dates and preserves times and a closed snapshot '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,source='2026-12-01',target='2026-11-30',nov='2026-11';
+ const inAt=target+'T16:00:00.000Z',outAt=target+'T21:00:00.000Z';
+ const operations=()=>f.api('GET',null,'settings=operations&month='+nov);
+ await f.post({...record(source),inAt,outAt,breakMinutes:0});
+ await f.post({...schedule(target),startAt:target+'T12:00:00.000Z',endAt:outAt,breakMinutes:0});
+ const closing=await operations();
+ await f.post({action:'month.close',month:nov,revision:closing.revision,token:closing.token,ackIssues:true,reason:'가상 마감'});
+ const snapshot=(await operations()).snapshot;
+ await refreshDay(p,source);
+ await p.locator('[data-reassign]').click();
+ const dialog=p.locator('dialog'),save=dialog.getByRole('button',{name:'근무일 정정 저장'});
+ await dialog.locator('[data-reassign-comparison]').getByText(/마감된 달의 마감을 먼저 해제/).waitFor();
+ await dialog.locator('[name=reassignReason]').fill('야간 근무일 확인 후 정정');
+ assert.equal(await save.isDisabled(),true);
+ assert.match(await dialog.locator('[data-reassign-summary]').innerText(),/출근 2026-12-01 01:00.*퇴근 2026-12-01 06:00/);
+ assert.match(await dialog.locator('[data-reassign-comparison]').innerText(),/2026-12-01[\s\S]*2026-11-30/);
+ await f.post({action:'month.reopen',month:nov,revision:(await operations()).revision,reason:'가상 마감 재개'});
+ await dialog.locator('[data-reassign-retry]').click();
+ await p.waitForFunction(()=>!document.querySelector('dialog [type=submit]').disabled);
+ assert.equal(await dialog.locator('[name=reassignReason]').inputValue(),'야간 근무일 확인 후 정정');
+ assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ await save.click();
+ await p.locator('[data-day-details]').getByText(/2026-11-30 · 근태 상세/).waitFor();
+ const row=(await f.api('GET',null,'month='+nov)).items[0];
+ assert.equal(row.work_date,target);assert.equal(row.in_at,inAt);assert.equal(row.out_at,outAt);
+ assert.deepEqual((await operations()).snapshot,snapshot);
+ await p.locator('[data-history]').click();
+ await dialog.getByText('근무일 정정',{exact:true}).waitFor();
+ assert.match(await dialog.innerText(),/연결 근무일 2026-12-01[\s\S]*연결 근무일 2026-11-30/);
+});

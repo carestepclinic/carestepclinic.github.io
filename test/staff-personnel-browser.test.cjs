@@ -973,3 +973,28 @@ test('payroll shows late work against finalized absence while keeping settlement
  assert.deepEqual(after.versions,before.versions);
  assert.deepEqual(after.events.slice(0,-1),before.events);
 });
+
+for(const width of [390,1440])test('retirement pending payroll rows open the matching prior month statement '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',nov='2026-11',oct='2026-10',dec='2026-12',september='2026-09';
+ const get=month=>f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+ const action=async(month,action,details)=>f.post({action,id,month,payrollRevision:(await get(month)).revision,...details});
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await remoteProfile(f,'staff',{joined:'2026-01-01',left:'2026-12-01'});
+ for(const month of [september,oct,nov,dec]){
+  await action(month,'payroll.finalize',{sourceToken:(await get(month)).preparation.token,confirmed:true,reason:'가상 급여 확인',draft:{employer:'가상 병원',payDate:'2026-12-05',earnings:[{name:'기본급',amount:1500000,calculation:'월액'}],deductions:[]}});
+ }
+ for(const month of [september,oct,dec])await action(month,'payroll.paid',{date:'2026-12-05'});
+ for(const month of [september,dec])await action(month,'payroll.delivered',{date:'2026-12-05',method:'paper'});
+ const paid=await get(dec);
+ await p.reload();await card(p);await p.locator('[data-tab=hr]').click();await p.locator('[data-staff-person=exit] summary').click();
+ const prior=p.locator('[data-exit-prior-payroll]');
+ await prior.getByRole('heading',{name:'이전 달 급여 확인'}).waitFor();
+ assert.match(await prior.getByRole('row').filter({hasText:nov}).innerText(),/미지급 · 미교부/);
+ assert.match(await prior.getByRole('row').filter({hasText:oct}).innerText(),/지급 완료 · 미교부/);
+ assert.equal(await prior.getByRole('row').filter({hasText:september}).count(),0);
+ assert.ok(await p.locator('#root').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ await prior.getByRole('button',{name:nov+' 명세서 열기'}).click();
+ await p.getByRole('heading',{name:'확정 명세서 · 1차'}).waitFor();
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),nov);
+ assert.deepEqual((await get(dec)).events,paid.events);
+});
