@@ -166,6 +166,42 @@ test('personnel returning during refresh shares pending read and shows its lates
  await p.locator('[data-summary-refresh]').click();await p.waitForFunction(()=>!!window.releasePersonnelRead);const count=await p.evaluate(()=>calls.length);await p.locator('[data-tab=basic]').click();await p.locator('[data-tab=attendance]').click();assert.equal(await p.evaluate(()=>calls.length),count);assert.equal(await p.locator('[data-summary-refresh]').isEnabled(),false);await p.evaluate(()=>window.releasePersonnelRead());await p.locator('[data-summary]').filter({hasText:'출퇴근 기록 1건'}).waitFor();assert.equal(await p.locator('[data-summary-refresh]').isEnabled(),true);
 });
 
+for(const [width,failed] of [[390,'attendance'],[1440,'allowance']])test('personnel summary refresh keeps the successful result and retries only '+failed,async t=>{
+ const {p}=await fixture(t,width);
+ await card(p);
+ await p.evaluate(failed=>{
+  const request=adapter.request;
+  window.summaryScenario={failed,updated:false,reject:null,calls:[]};
+  adapter.request=(path,options)=>{
+   const state=window.summaryScenario;
+   const section=path.startsWith('/attendance?month=')?'attendance':path.startsWith('/attendance?settings=allowance')?'allowance':null;
+   if(!section)return request(path,options);
+   state.calls.push(section);
+   if(state.updated&&state.failed===section)return new Promise((_,reject)=>{state.reject=reject;});
+   const count=state.updated?2:1;
+   return Promise.resolve(section==='attendance'?{items:Array(count).fill({}),plans:[]}:{accounts:[{from:'2026-01-01',to:'2026-12-31',total:10,used:10-count,remaining:count,pending:0}]});
+  };
+ },failed);
+ const attendance=p.locator('[data-summary-attendance]'),allowance=p.locator('[data-summary-allowance]');
+ const refresh=p.locator('[data-summary-refresh]');
+ await p.locator('[data-tab=attendance]').click();
+ await attendance.getByText(/출퇴근 기록 1건/).waitFor();
+ await allowance.getByRole('cell',{name:'1일',exact:true}).waitFor();
+ await p.evaluate(()=>{window.summaryScenario.updated=true;});
+ await refresh.click();
+ const [healthy,unavailable,newValue]=failed==='attendance'?[allowance,attendance,/2일/]:[attendance,allowance,/출퇴근 기록 2건/];
+ await healthy.getByText(newValue).waitFor();
+ assert.equal(await refresh.isDisabled(),true);
+ await p.evaluate(()=>window.summaryScenario.reject(new Error('가상 조회 실패')));
+ await unavailable.getByText(/이전 조회 결과입니다/).waitFor();
+ assert.equal(await healthy.getByText(/이전 조회 결과입니다/).count(),0);
+ await p.evaluate(()=>{window.summaryScenario.failed=null;});
+ await unavailable.getByRole('button',{name:/다시 불러오기/}).click();
+ await unavailable.getByRole('button',{name:/다시 불러오기/}).waitFor({state:'detached'});
+ await (failed==='attendance'?attendance.getByText(/출퇴근 기록 2건/):allowance.getByRole('cell',{name:'2일',exact:true})).waitFor();
+ assert.deepEqual(await p.evaluate(()=>window.summaryScenario.calls),['attendance','allowance','attendance','allowance',failed]);
+});
+
 for(const width of [390,1440]){
  test('personnel unrelated employee revision saves without comparison '+width,async t=>{
   const f=await fixture(t,width),p=f.p;await card(p);await saved(p);await p.locator('[name=phone]').fill('MY-PHONE');await p.locator('[data-tab=employment]').click();await p.locator('[data-profile=weeklyHours]').fill('35');await p.locator('[data-profile-reason]').fill('KEEP-REASON');

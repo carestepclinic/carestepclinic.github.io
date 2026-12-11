@@ -420,21 +420,60 @@
     list.revision=fresh.revision;documentRefresh.delete(id);message=done;render();
    }catch(e){if(!valid(n)||card.card.id!==id)return;message=done+' 문서 목록 조회에 실패했습니다.';render();}
   }
-  function summary(body){if(!card.card.userId){showUnlinked(body,'근태·연차 기록');return;}const month=summaryMonths.get(card.card.userId)||today().slice(0,7);body.innerHTML='<label>조회 월<input type="month" data-month value="'+month+'"></label><button type="button" data-summary-refresh>조회</button><div data-summary></div><button type="button" data-attendance>이 직원 근태 열기</button>';body.querySelector('[data-month]').onchange=e=>{if(/^\d{4}-\d{2}$/.test(e.target.value)){summaryMonths.set(card.card.userId,e.target.value);void readSummary();}};body.querySelector('[data-summary-refresh]').onclick=()=>void readSummary(true);body.querySelector('[data-attendance]').onclick=()=>openAttendance(body.querySelector('[data-month]').value);void readSummary();}
-  async function readSummary(force=false){
-   const el=root.querySelector('[data-summary]'),month=root.querySelector('[data-month]')?.value;if(!el||!/^\d{4}-\d{2}$/.test(month))return;
-   const id=card.card.id,userId=card.card.userId,n=generation,uid=encodeURIComponent(userId),key=userId+'|'+month,ticket=el.readTicket=(el.readTicket||0)+1;summaryMonths.set(userId,month);
-   let entry=summaryCache.get(key);if(!entry){entry={html:'',at:0,pending:null};summaryCache.set(key,entry);}
-   const current=()=>valid(n)&&el.isConnected&&card.card.id===id&&card.card.userId===userId&&el.readTicket===ticket;
-   if(!force&&!entry.pending&&entry.html&&Date.now()-entry.at<30000){el.innerHTML=entry.html;const b=root.querySelector('[data-summary-refresh]');if(b)b.disabled=false;return;}
-   el.innerHTML=entry.html?entry.html+'<p role="status">최신 내용을 확인하고 있습니다…</p>':'<p role="status">근태·연차를 불러오는 중입니다…</p>';
-   if(!entry.pending){entry.pending=Promise.allSettled([a.request('/attendance?month='+month+'&userId='+uid),a.request('/attendance?settings=allowance&year='+month.slice(0,4)+'&userId='+uid)]).then(results=>{
-    let html='';if(results[0].status==='fulfilled'){const r=results[0].value,t=r.stats?.find(x=>x.userId===userId);html+='<h3>'+esc(month)+' 근태</h3><p>출퇴근 기록 '+(r.items||[]).length+'건 · 근무표 '+(r.plans||[]).length+'건'+(t?' · 실제 근무 '+Math.floor((t.minutes||0)/60)+'시간 '+((t.minutes||0)%60)+'분':'')+'</p>';}else html+='<p>근태 조회 실패: '+esc(results[0].reason.message)+'</p>';if(results[1].status==='fulfilled'){const rows=results[1].value.accounts||[];html+='<h3>연차 부여·사용</h3>'+(rows.length?'<table><thead><tr><th>사용 기간</th><th>부여</th><th>사용</th><th>잔여</th><th>승인 대기</th></tr></thead><tbody>'+rows.map(x=>'<tr><td>'+esc(x.from+' ~ '+x.to)+'</td><td>'+x.total+'일</td><td>'+x.used+'일</td><td>'+x.remaining+'일</td><td>'+x.pending+'일</td></tr>').join('')+'</tbody></table>':'<p>등록된 연차 부여 내역이 없습니다.</p>');}else html+='<p>연차 조회 실패: '+esc(results[1].reason.message)+'</p>';
-    if(valid(n)&&summaryCache.get(key)===entry){if(results.every(r=>r.status==='fulfilled')){entry.html=html;entry.at=Date.now();}else{entry.at=0;if(entry.html)html=entry.html+'<p role="status">최신 조회에 실패했습니다. 이전 조회 결과입니다. 조회 버튼으로 다시 확인해주세요.</p>';}}
-    return html;
-   }).finally(()=>{entry.pending=null;});}
-   const b=root.querySelector('[data-summary-refresh]');if(b)b.disabled=true;
-   const html=await entry.pending;if(current()){el.innerHTML=html;if(b?.isConnected)b.disabled=false;}
+  function summary(body){
+   const {id,userId}=card.card,n=generation;
+   if(!userId){showUnlinked(body,'근태·연차 기록');return;}
+   const initialMonth=summaryMonths.get(userId)||today().slice(0,7),uid=encodeURIComponent(userId);
+   body.innerHTML='<label>조회 월<input type="month" data-month value="'+initialMonth+'"></label><button type="button" data-summary-refresh>조회</button><div data-summary><section aria-label="근태" data-summary-attendance></section><section aria-label="연차" data-summary-allowance></section></div><button type="button" data-attendance>이 직원 근태 열기</button>';
+   const monthInput=body.querySelector('[data-month]'),refresh=body.querySelector('[data-summary-refresh]');
+   const sections=[
+    {name:'근태',el:body.querySelector('[data-summary-attendance]'),path:month=>'/attendance?month='+month+'&userId='+uid,render(r,month){
+     const total=r.stats?.find(x=>x.userId===userId),minutes=total?.minutes||0;
+     return '<h3>'+esc(month)+' 근태</h3><p>출퇴근 기록 '+(r.items||[]).length+'건 · 근무표 '+(r.plans||[]).length+'건'+(total?' · 실제 근무 '+Math.floor(minutes/60)+'시간 '+(minutes%60)+'분':'')+'</p>';
+    }},
+    {name:'연차',el:body.querySelector('[data-summary-allowance]'),path:month=>'/attendance?settings=allowance&year='+month.slice(0,4)+'&userId='+uid,render(r){
+     const rows=r.accounts||[];
+     return '<h3>연차 부여·사용</h3>'+(rows.length?'<table><thead><tr><th>사용 기간</th><th>부여</th><th>사용</th><th>잔여</th><th>승인 대기</th></tr></thead><tbody>'+rows.map(x=>'<tr><td>'+esc(x.from+' ~ '+x.to)+'</td><td>'+x.total+'일</td><td>'+x.used+'일</td><td>'+x.remaining+'일</td><td>'+x.pending+'일</td></tr>').join('')+'</tbody></table>':'<p>등록된 연차 부여 내역이 없습니다.</p>');
+    }}
+   ];
+   monthInput.onchange=()=>readSummary();
+   refresh.onclick=()=>readSummary(true);
+   body.querySelector('[data-attendance]').onclick=()=>openAttendance(monthInput.value);
+   readSummary();
+   function readSummary(force=false,only){
+    const month=monthInput.value;
+    if(!/^\d{4}-\d{2}$/.test(month))return;
+    const key=userId+'|'+month;
+    summaryMonths.set(userId,month);
+    let entries=summaryCache.get(key);
+    if(!entries){entries=sections.map(()=>({html:'',at:0,pending:null,failed:false}));summaryCache.set(key,entries);}
+    const current=()=>valid(n)&&monthInput.isConnected&&monthInput.value===month&&card?.card.id===id&&card.card.userId===userId&&summaryCache.get(key)===entries;
+    const updateRefresh=()=>{refresh.disabled=entries.some(entry=>entry.pending);};
+    const retryFailed=force&&entries.some(entry=>entry.failed);
+    sections.forEach((section,index)=>{
+     if(only&&section!==only)return;
+     const entry=entries[index];
+     const shouldRead=force?(!retryFailed||entry.failed):!entry.failed&&(!entry.html||Date.now()-entry.at>=30000);
+     if(!entry.pending&&shouldRead){
+      entry.pending=Promise.resolve().then(()=>a.request(section.path(month))).then(result=>{
+       entry.html=section.render(result,month);
+       entry.at=Date.now();
+       entry.failed=false;
+      }).catch(()=>{entry.failed=true;}).finally(()=>{entry.pending=null;});
+     }
+     const paint=()=>{
+      let html=entry.html;
+      if(entry.pending)html+='<p role="status">'+section.name+' 최신 내용을 불러오는 중입니다…</p>';
+      else if(entry.failed)html+='<p role="status">'+section.name+' 조회에 실패했습니다.'+(entry.html?' 이전 조회 결과입니다.':'')+'</p><button type="button" data-summary-retry>'+section.name+' 다시 불러오기</button>';
+      section.el.innerHTML=html;
+      const retry=section.el.querySelector('[data-summary-retry]');
+      if(retry)retry.onclick=()=>readSummary(true,section);
+     };
+     paint();
+     if(entry.pending)void entry.pending.then(()=>{if(current()){paint();updateRefresh();}});
+    });
+    updateRefresh();
+   }
   }
   function training(body){const {id,userId,name}=card.card,n=generation;if(!id||!userId){showUnlinked(body,'교육 이수 현황');return;}const key=JSON.stringify([id,userId]),entry=trainingCache.get(key)||{at:0,items:null,pending:null};trainingCache.set(key,entry);
    const canReport=a.can?.('training.manage'),own=list.selfId===userId&&a.can?.('training.read');body.innerHTML='<div data-training role="status"></div><div class="personnel-bar"><button type="button" data-training-retry>새로고침</button>'+(canReport||own?'<button type="button" data-training-open>'+(canReport?'이 직원 교육 현황 열기':'내 교육 열기')+'</button>':'')+'</div>';body.querySelector('[data-training-open]')?.addEventListener('click',()=>{trainingCache.delete(key);related('training',{trainingSection:'education',trainingPerson:{id:userId,name}});});const el=body.querySelector('[data-training]'),retry=body.querySelector('[data-training-retry]');retry.onclick=()=>read(true);

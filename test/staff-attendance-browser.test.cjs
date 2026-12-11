@@ -579,7 +579,47 @@ test('usability notice refresh preserves open history focus scroll and new unrea
 test('usability checkout validates breaks against server time and preserves actual rest',async t=>{const f=await fixture(t),p=f.p;f.setClock('2026-12-08T00:00:00.000Z');await f.post({action:'clock.in'});f.setClock('2026-12-08T10:00:00.000Z');await refreshDay(p,'2026-12-08');await p.locator('[data-clock]').click();await p.waitForFunction(()=>!document.querySelector('[name=breakMinutes]').disabled);await p.locator('.att-break-editor summary').click();await p.locator('[data-break-add]').click();await p.locator('[data-break-start]').fill('2026-12-08T18:00');await p.locator('[data-break-end]').fill('2026-12-08T20:00');assert.equal(await p.locator('dialog [type=submit]').isEnabled(),false);assert.match(await p.locator('[data-break-error]').innerText(),/근무시간/);await p.locator('[data-break-end]').fill('2026-12-08T19:00');assert.equal(await p.locator('dialog [type=submit]').isEnabled(),true);assert.equal(await p.locator('[name=breakMinutes]').inputValue(),'60');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));const r=(await f.api()).items[0];assert.equal(r.break_minutes,60);assert.equal(r.breaks.length,1);assert.equal(r.reviewed_revision,0);});
 for(const width of [390,1440])test('swapflow preserves custom annual period but updates untouched defaults '+width,async t=>{const f=await fixture(t,width),p=f.p;await allowanceOpen(p);await p.locator('[data-allowance-new]').click();await p.locator('[name=grantFrom]').fill('2027-04-01');await p.locator('[name=grantTo]').fill('2028-03-31');await p.locator('[name=grantYear]').fill('2027');await p.locator('[name=grantYear]').dispatchEvent('change');assert.equal(await p.locator('[name=grantFrom]').inputValue(),'2027-04-01');assert.equal(await p.locator('[name=grantTo]').inputValue(),'2028-03-31');await p.locator('[name=grantFrom]').fill('2027-01-01');await p.locator('[name=grantYear]').fill('2028');await p.locator('[name=grantYear]').dispatchEvent('change');assert.equal(await p.locator('[name=grantFrom]').inputValue(),'2028-01-01');assert.equal(await p.locator('[name=grantTo]').inputValue(),'2028-03-31');});
 for(const width of [390,1440])test('swapflow operations returns to list without confirmation when clean and stays open after save '+width,async t=>{const f=await fixture(t,width),p=f.p;await p.locator('[data-operations]').click();await p.locator('dialog summary').filter({hasText:'직원 재직·근무 기준'}).click();await p.locator('[data-ops-profile="staff"]').click();await p.locator('[data-ops-back]').click();assert.equal(await p.locator('[data-ops-summary]').isVisible(),true);await p.locator('[data-ops-profile="staff"]').click();await p.locator('[name=weeklyHours]').fill('40');await p.locator('[name=opsReason]').fill('확인');await p.locator('dialog [type=submit]').click();await p.locator('[data-ops-profile="vet"]').waitFor();assert.equal(await p.locator('dialog').count(),1);assert.match(await p.locator('[data-ops-summary]').innerText(),/주 40시간/);await p.locator('[data-ops-profile="vet"]').click();assert.equal(await p.locator('[name=weeklyHours]').inputValue(),'0');});
-async function prepareSwap(f,p){for(const date of ['2026-12-10','2026-12-12'])for(const userId of ['staff','vet'])await f.post({...schedule(date),userId,kind:(date==='2026-12-10'?userId==='staff':userId==='vet')?'work':'holiday'});await refreshDay(p,'2026-12-10');await p.locator('[data-swap]').click();await p.locator('[name=swapA]').selectOption('staff');await p.locator('[name=swapB]').selectOption('vet');await p.locator('[name=swapDateB]').fill('2026-12-12');await p.locator('[name=swapDateB]').dispatchEvent('change');await p.waitForFunction(()=>!document.querySelector('dialog [type=submit]').disabled);}
+async function prepareSwap(f,p,twoDates=true){
+ for(const date of ['2026-12-10','2026-12-12'])for(const userId of ['staff','vet'])await f.post({...schedule(date),userId,kind:(date==='2026-12-10'?userId==='staff':userId==='vet')?'work':'holiday'});
+ await refreshDay(p,'2026-12-10');await p.locator('[data-swap]').click();
+ await p.locator('[name=swapA]').selectOption('staff');await p.locator('[name=swapB]').selectOption('vet');
+ if(twoDates){
+  await p.locator('[name=swapExtra]').check();
+  await p.locator('[name=swapDateB]').fill('2026-12-12');
+  await p.locator('[name=swapDateB]').dispatchEvent('change');
+ }
+ await p.waitForFunction(()=>!document.querySelector('dialog [type=submit]').disabled);
+}
+for(const width of [390,1440])test('swapflow starts with one date and saves only that date unless a second is selected '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,first='2026-12-10',other='2026-12-12';
+ await prepareSwap(f,p,false);
+ const secondDate=p.locator('[name=swapDateB]'),extra=p.getByRole('checkbox',{name:'다른 날짜도 교환'});
+ const preview=p.locator('[data-swap-preview]'),submit=p.getByRole('button',{name:'근무표 교환',exact:true});
+ assert.equal(await secondDate.isVisible(),false);
+ assert.equal(await secondDate.isDisabled(),true);
+ assert.equal(await preview.locator('tbody tr').count(),2);
+ await p.locator('[name=swapDateA]').fill(other);
+ await preview.getByText(new RegExp(other)).first().waitFor();
+ assert.equal(await preview.locator('tbody tr').count(),2);
+ assert.equal(await preview.getByText(new RegExp(first)).count(),0);
+ await extra.check();
+ assert.equal(await secondDate.isVisible(),true);
+ assert.equal(await submit.isDisabled(),true);
+ await secondDate.fill(other);
+ await p.getByText('두 번째 교환 날짜는 첫 날짜와 다르게 선택해주세요.').waitFor();
+ assert.equal(await submit.isDisabled(),true);
+ await secondDate.fill(first);
+ await preview.getByText(new RegExp(first)).first().waitFor();
+ assert.equal(await preview.locator('tbody tr').count(),4);
+ await extra.uncheck();
+ await preview.getByText(new RegExp(other)).first().waitFor();
+ assert.equal(await preview.locator('tbody tr').count(),2);
+ assert.equal(await secondDate.isDisabled(),true);
+ assert.equal((await f.api()).plans.filter(x=>x.revision===2).length,0);
+ await submit.click();
+ await p.locator('dialog').waitFor({state:'detached'});
+ assert.deepEqual((await f.api()).plans.filter(x=>x.revision===2).map(x=>x.work_date),[other,other]);
+});
 for(const width of [390,1440])test('swapflow exchanges four cells once and preserves notes through failure '+width,async t=>{const f=await fixture(t,width),p=f.p;await f.post(record());const before=JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all());await prepareSwap(f,p);await p.locator('[name=swapReason]').fill('직원 간 교환');assert.equal(await p.locator('[data-swap-preview] tbody tr').count(),4);assert.ok(await p.locator('dialog').evaluate(x=>x.scrollWidth<=x.clientWidth+1));await p.evaluate(()=>failPost=true);await p.locator('dialog [type=submit]').click();await p.locator('[data-error]').filter({hasText:'시험 연결 실패'}).waitFor();assert.equal(await p.locator('[name=swapReason]').inputValue(),'직원 간 교환');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));const r=await f.api();assert.equal(r.plans.filter(x=>x.revision===2).length,4);assert.equal(r.plans.find(x=>x.user_id==='staff'&&x.work_date==='2026-12-10').kind,'holiday');assert.equal(JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all()),before);});
 test('swapflow conflict refresh preserves selections and blocks newly recorded dates',async t=>{const f=await fixture(t),p=f.p;await prepareSwap(f,p);await p.locator('[name=swapReason]').fill('유지 메모');f.setClock('2026-12-10T12:00:00.000Z');await f.post(record('2026-12-10'));await p.locator('dialog [type=submit]').click();await p.locator('[data-swap-state]').filter({hasText:'교환할 수 없는'}).waitFor();assert.equal(await p.locator('[name=swapReason]').inputValue(),'유지 메모');assert.equal(await p.locator('[name=swapA]').inputValue(),'staff');assert.equal(await p.locator('dialog [type=submit]').isEnabled(),false);assert.ok((await f.api()).plans.every(x=>x.revision===1));});
 test('swapflow employees have no exchange control',async t=>{const f=await fixture(t,390,'staff');assert.equal(await f.p.locator('[data-swap]').count(),0);});
