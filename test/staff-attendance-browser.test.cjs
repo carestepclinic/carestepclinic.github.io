@@ -780,6 +780,47 @@ test('workforce hourly leave deducts actual share and protected leave stays priv
  assert.deepEqual(Array.from(evidence.items,x=>x.category),['parental']);
  await assert.rejects(f.c.staffAttendance(new Request('https://test.invalid/saas/attendance?'+query),f.env,f.vet),e=>e.statusCode===403);
 });
+test('self clock links an after-midnight start to the earlier adjusted work shift',async t=>{
+ const f=await fixture(t,390,'staff'),p=f.p,date='2026-12-08',start=date+'T17:00:00.000Z',end=date+'T23:00:00.000Z';
+ const seed=b=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({requestKey:crypto.randomUUID(),...b})}),f.env,f.owner);
+ await seed({...schedule(date),startAt:date+'T11:00:00.000Z',endAt:end,breakMinutes:0});
+ await seed({action:'leave.submit',userId:'staff',type:'annual',part:'am',days:[{date,scheduleRevision:1,startAt:start,endAt:end,breakMinutes:0}]});
+ f.setClock(start);await refreshDay(p,date);
+ await p.getByText(date+' 근무표에 연결 · 실제 출근 시각 기록',{exact:true}).waitFor();
+ await p.locator('[data-clock]').click();
+ await p.getByText('2026-12-08 근무표 · 2026-12-09 02:00 출근 · 퇴근 전',{exact:true}).waitFor();
+ f.setClock(end);await p.locator('[data-clock]').click();
+ await p.locator('[name=breakMinutes]').fill('0');await p.locator('dialog [type=submit]').click();
+ await p.waitForFunction(()=>!document.querySelector('dialog'));
+ const row=f.sqlite.prepare('SELECT * FROM care_staff_attendance').get();
+ assert.equal(row.work_date,date);assert.equal(row.original_in,start);assert.equal(row.original_out,end);
+});
+
+test('managers compare stored schedule overlaps and save only a nonoverlapping correction',async t=>{
+ const f=await fixture(t,390),p=f.p,d='2026-12-08',next='2026-12-09';
+ await f.post({...schedule(d),startAt:d+'T11:00:00.000Z',endAt:d+'T23:00:00.000Z',breakMinutes:0});
+ await f.post({...schedule(next),startAt:d+'T23:00:00.000Z',endAt:next+'T07:00:00.000Z',breakMinutes:0});
+ f.sqlite.prepare('UPDATE care_staff_schedules SET start_at=? WHERE user_id=? AND work_date=?').run(d+'T22:00:00.000Z','staff',next);
+ await refreshDay(p,next);
+ await p.locator('.att-work-inbox summary').click();
+ await p.getByRole('button',{name:'근무표 비교',exact:true}).click();
+ await p.getByText(/2026-12-08 · 20:00–12-09 08:00/).waitFor();
+ await p.getByRole('button',{name:next+' 수정',exact:true}).click();
+ await p.locator('[name=start]').fill('07:30');
+ await p.locator('[data-shift-overlaps]').waitFor();
+ assert.equal(await p.locator('dialog [type=submit]').isDisabled(),true);
+ await p.locator('[name=start]').fill('08:00');await p.locator('dialog [type=submit]').click();
+ await p.waitForFunction(()=>!document.querySelector('dialog'));
+ assert.equal(scheduleRows(f).find(x=>x.work_date===next).start_at,d+'T23:00:00.000Z');
+ assert.equal((await f.api()).issues.some(x=>x.type==='schedule_overlap'),false);
+ await p.locator('[data-plan]').click();await planReady(p);
+ await p.locator('[name=start]').fill('07:00');
+ await p.locator('[name=replace]').check();
+ await p.locator('[data-shift-overlaps]').waitFor();
+ assert.equal(await p.locator('dialog [type=submit]').isDisabled(),true);
+ assert.equal(scheduleRows(f).find(x=>x.work_date===next).start_at,d+'T23:00:00.000Z');
+});
+
 test('overnight leave preview infers the following day and still blocks conflicting actual work',async t=>{
  const f=await fixture(t,390),p=f.p;
  f.setClock('2026-12-11T04:00:00.000Z');
