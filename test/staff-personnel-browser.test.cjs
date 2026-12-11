@@ -651,6 +651,36 @@ test('workforce close shows the live account state and opens the retirement mont
  assert.equal(await p.locator('[data-month]').inputValue(),'2026-11');
 });
 
+test('pending approved leave asks for a reason inside the existing payroll confirmation',async t=>{
+ const f=await fixture(t,390),p=f.p,id='account:staff',month='2026-11',date='2026-11-20';
+ const attend=(action,query='')=>f.c.staffAttendance(new Request('https://test.invalid/attendance?'+query,{method:action?'POST':'GET',...(action?{body:JSON.stringify({requestKey:crypto.randomUUID(),...action})}:{})}),f.env,f.owner);
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await attend({action:'schedule.save',userId:'staff',date,kind:'work',startAt:date+'T00:00:00.000Z',endAt:date+'T09:00:00.000Z',breakMinutes:60,revision:0});
+ await attend({action:'leave.submit',userId:'staff',type:'other',category:'parental',paid:'review',part:'full',days:[{date,scheduleRevision:1}]});
+ const ops=await attend(null,'settings=operations&month='+month);
+ await attend({action:'month.close',month,revision:ops.revision,token:ops.token,reason:'가상 마감'});
+ const get=()=>f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month),before=await get();
+ await f.post({action:'payroll.save',id,month,payrollRevision:before.revision,sourceToken:before.preparation.token,draft:{employer:'가상 병원',payDate:'2026-11-25',earnings:[{name:'기본급',amount:1200000,calculation:'가상 계산 근거'}],deductions:[]}});
+ await p.reload();await card(p);await p.locator('[data-tab=payroll]').click();await p.locator('[data-extra=month]').fill(month);await p.locator('[data-extra=month]').dispatchEvent('change');
+ await p.getByText('급여 반영을 확인할 승인 휴가',{exact:true}).waitFor();
+ assert.match(await p.locator('[data-pay-pending-absence]').innerText(),/2026-11-20 · 육아휴직/);
+ await p.locator('[data-pay-confirm]').check();
+ assert.equal(await p.locator('[data-pay-finalize]').isDisabled(),true);
+ await p.locator('[data-extra=confirmReason]').fill('가상 휴가 정산 근거');
+ await p.locator('[data-pay-finalize]').click();await p.locator('[data-slip-print]').waitFor();
+ assert.equal((await get()).versions[0].confirmationReason,'가상 휴가 정산 근거');
+});
+test('payroll outside employment opens a blank exception draft with a reason',async t=>{
+ const f=await fixture(t,390),p=f.p,id='account:staff',month='2026-11';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await remoteProfile(f,'staff',{joined:'2026-01-01',left:'2026-10-31'});
+ await f.post({action:'salary.term.save',id,term:{effective:'2026-01-01',reason:'가상 기준',lines:[{name:'기본급',amount:1200000,calculation:'고정'}]}});
+ await p.reload();await card(p);await p.locator('[data-tab=payroll]').click();await p.locator('[data-extra=month]').fill(month);await p.locator('[data-extra=month]').dispatchEvent('change');
+ await p.locator('[data-pay-outside-employment]').filter({hasText:'퇴직 후'}).waitFor();await p.getByRole('button',{name:'예외 지급 초안 작성'}).click();
+ assert.equal(await p.locator('[data-extra=earnAmount0]').inputValue(),'');
+ assert.ok(await p.getByLabel('재직 기간 밖 지급 근거').isVisible());
+});
+
 test('workforce close payroll shows pending dates, comparison and prepared CSV',async t=>{
  const f=await fixture(t,390),p=f.p,id='account:staff',month='2026-11',date='2026-11-20',q='id='+id+'&payroll=1&month='+month;
  const attend=(action,query='')=>f.c.staffAttendance(new Request('https://test.invalid/attendance?'+query,{method:action?'POST':'GET',...(action?{body:JSON.stringify({requestKey:crypto.randomUUID(),...action})}:{})}),f.env,f.owner);

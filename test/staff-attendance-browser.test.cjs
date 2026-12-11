@@ -522,6 +522,27 @@ test('inbox missing schedule routes to schedule input without approving record',
  const f=await fixture(t),p=f.p;await f.post(record());await refreshDay(p);await p.locator('.att-work-inbox summary').click();await p.locator('.att-issue-list>div').filter({hasText:'근무시간 확인'}).getByRole('button',{name:'확인',exact:true}).click();await p.locator('dialog [name=start]').waitFor();assert.equal(await p.locator('[name=employee]').inputValue(),'staff');assert.equal((await f.api()).items[0].calculation.confirmed,false);
 });
 
+test('partial leave after punches shows conflicts and keeps completed work on mobile',async t=>{
+ const f=await fixture(t,390),p=f.p;await f.post(schedule());
+ await f.post({...record(),outAt:'2026-12-07T04:00:00.000Z',breakMinutes:0});
+ const original=f.sqlite.prepare('SELECT * FROM care_staff_attendance').all();
+ await refreshDay(p);
+ await p.locator('[data-leave-new]').click();await p.locator('[name=employee]').selectOption('staff');
+ await p.locator('[name=leaveKind]').selectOption('pm');
+ await p.locator('[name=remainEnd]').fill('12:30');
+ const day=p.locator('[data-leave-day="2026-12-07"]'),row=day.locator('..');
+ await row.getByText('실제 근무와 휴가 시간이 겹칩니다',{exact:true}).waitFor();
+ assert.equal(await day.isDisabled(),true);
+ await p.locator('[name=remainEnd]').fill('13:00');
+ await row.getByText('저장된 출퇴근 기록 유지',{exact:true}).waitFor();await day.check();
+ await p.locator('dialog [type=submit]').click();
+ await p.waitForFunction(()=>!document.querySelector('dialog')&&!document.querySelector('[data-refresh]').disabled);
+ const stored=await f.api();
+ assert.equal(stored.leaves[0].status,'approved');
+ assert.equal(stored.leaves[0].days,.5);
+ assert.deepEqual(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all(),original);
+});
+
 test('workforce close weekly summary separates decided days and inactive employee can be corrected historically',async t=>{
  const f=await fixture(t,390),p=f.p;await f.post(schedule());
  await f.post({action:'profile.save',revision:0,reason:'가상 퇴직일 기록',profile:{userId:'staff',kind:'employee',joined:'2026-01-01',left:'2026-12-08',weeklyHours:40,weeklyHoliday:0}});
