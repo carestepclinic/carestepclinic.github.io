@@ -22,13 +22,13 @@ for(const width of [390,1280])browserTest('withdrawn SOP can be republished expl
  assert.equal(await p.getByRole('button',{name:'다시 공개',exact:true,includeHidden:true}).count(),1);await versionAction(p,'다시 공개');await p.getByRole('heading',{name:'기존 버전 다시 공개',exact:true}).waitFor();
  assert.match(await p.getByRole('dialog').innerText(),/새 수정본은 만들지 않으며/);assert.ok(await p.locator('dialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
  await p.getByRole('button',{name:'확인 후 다시 공개',exact:true}).click();assert.deepEqual(await p.evaluate(()=>writes),[]);await p.getByRole('button',{name:'닫기',exact:true}).click();assert.equal((await f.doc(d.versionId)).document.status,'withdrawn');
- await p.getByRole('button',{name:'자료·검토 열기',exact:true}).click();await p.getByRole('dialog').getByRole('button',{name:'다시 공개',exact:true}).click();
+ await p.getByRole('button',{name:'업무지침 열기',exact:true}).click();await p.getByRole('dialog').getByRole('button',{name:'다시 공개',exact:true}).click();
  for(const key of ['clinical','evidence','privacy','rights'])await p.locator('[data-approve] [name='+key+']').check();
  mkdirSync(resolve(root,'../outputs'),{recursive:true});await p.screenshot({path:resolve(root,`../outputs/training-republish-${width}.png`),fullPage:true});
  await p.getByRole('button',{name:'확인 후 다시 공개',exact:true}).click();await p.getByRole('button',{name:'공개 중단',exact:true}).waitFor();
  assert.equal((await f.doc(d.versionId)).document.current,true);assert.equal((await f.doc(d.versionId)).document.version,1);assert.deepEqual((await f.doc(d.versionId)).document.body,body);assert.deepEqual(f.sqlite.prepare('SELECT * FROM staff_training_attempts').all(),history);
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM staff_training_versions').get().n,1);assert.equal((await p.evaluate(()=>writes.filter(x=>x.endsWith('/republish')))).length,1);
- await p.getByRole('button',{name:'닫기',exact:true}).click();assert.match(await p.locator('.st-card').innerText(),/승인됨 · 1판/);await p.reload();await p.getByRole('button',{name:'병원 SOP',exact:true}).click();assert.equal(await p.getByRole('button',{name:'다시 공개',exact:true,includeHidden:true}).count(),0);
+ await p.getByRole('button',{name:'닫기',exact:true}).click();assert.match(await p.locator('.st-card').innerText(),/공개 중 · 1판/);await p.reload();await p.getByRole('button',{name:'병원 SOP',exact:true}).click();assert.equal(await p.getByRole('button',{name:'다시 공개',exact:true,includeHidden:true}).count(),0);
 });
 browserTest('republish is hidden from learners and edit-only staff, and HQ requires reviewer name',async t=>{
  const f=fixture(t),d=await localSop(f);await f.publish(d.versionId);await stopPublication(f,d.versionId);f.editor={...f.staff,permissions:{mode:'custom',keys:['training.read','training.edit']}};
@@ -46,8 +46,8 @@ browserTest('SOP version delete keeps its published sibling visible and version 
  const p=await pageFor(t,f);await p.getByRole('button',{name:'병원 SOP',exact:true}).click();
  await versionAction(p,'버전 삭제',v2.versionId);assert.match(await p.getByRole('dialog').innerText(),/v2만 삭제/);assert.match(await p.getByRole('dialog').innerText(),/다른 버전 1개/);
  await p.locator('[name=confirm]').check();await p.getByRole('button',{name:'삭제 확정',exact:true}).click();await p.getByRole('dialog').waitFor({state:'hidden'});
- assert.equal(await p.locator('.st-card').count(),1);assert.match(await p.locator('.st-card').innerText(),/승인됨 · 1판/);assert.equal((await f.doc(d.versionId)).document.current,true);
- await p.getByRole('button',{name:'삭제한 자료',exact:true}).click();assert.match(await p.locator('.st-card').innerText(),/v2 버전/);await p.getByRole('button',{name:'복원',exact:true}).click();await p.locator('[name=confirm]').check();await p.getByRole('button',{name:'버전 복원',exact:true}).click();await p.getByRole('dialog').waitFor({state:'hidden'});
+ assert.equal(await p.locator('.st-card').count(),1);assert.match(await p.locator('.st-card').innerText(),/공개 중 · 1판/);assert.equal((await f.doc(d.versionId)).document.current,true);
+ await p.getByRole('button',{name:'삭제한 자료',exact:true}).click();assert.match(await p.locator('.st-card').innerText(),/2판 · 이수 기록 보존/);await p.getByRole('button',{name:'복원',exact:true}).click();await p.locator('[name=confirm]').check();await p.getByRole('button',{name:'버전 복원',exact:true}).click();await p.getByRole('dialog').waitFor({state:'hidden'});
  assert.equal((await f.doc(v2.versionId)).document.status,'draft');assert.equal((await f.doc(d.versionId)).document.current,true);assert.ok((await p.evaluate(()=>writes)).every(x=>x.includes('/versions/')));
 });
 for(const kind of ['disease','practice','sop'])browserTest('real Korean PDF download, safe assessment handling and complete pagination '+kind,async t=>{
@@ -58,7 +58,7 @@ for(const kind of ['disease','practice','sop'])browserTest('real Korean PDF down
  const d=kind==='practice'?await f.c.trainingSaveNew(f.DB,actor,{kind:'education',title:'한글 교육자료 '+kind,body,sources:[await f.c.trainingSource(f.DB,'source')]}):await f.create(actor,{kind:kind==='sop'?'sop':'education',title:'한글 교육자료 '+kind,body});
  const p=await pageFor(t,f,kind==='sop'?'owner':'hq',390),external=[],debug=[];p.on('request',r=>{debug.push(r.url());if(!r.url().startsWith(origin))external.push(r.url());});p.on('pageerror',e=>debug.push(e.message));
  if(kind==='sop')await p.getByRole('button',{name:'병원 SOP',exact:true}).click();
- await p.getByRole('button',{name:'자료·검토 열기',exact:true}).click();const before=(await f.doc(d.versionId,actor)).document;
+ await p.getByRole('button',{name:kind==='sop'?'업무지침 열기':'초안 검토',exact:true}).click();const before=(await f.doc(d.versionId,actor)).document;
  const event=p.waitForEvent('download');await p.getByRole('button',{name:'PDF 다운로드',exact:true}).click();const download=await event.catch(async e=>{throw Error(await p.locator('[data-dialog-status]').innerText()+' / '+JSON.stringify(debug)+' / '+e.message);});assert.match(download.suggestedFilename(),/_v1\.pdf$/);
  const dest=resolve(root,'../../tmp/pdfs/training-'+kind+'.pdf');mkdirSync(resolve(root,'../../tmp/pdfs'),{recursive:true});await download.saveAs(dest);const buffer=readFileSync(dest);assert.equal(buffer.subarray(0,5).toString(),'%PDF-');
  const pdfjs=await import(pathToFileURL(require.resolve('pdfjs-dist/legacy/build/pdf.mjs')).href),pdf=await pdfjs.getDocument({data:new Uint8Array(buffer),useSystemFonts:false}).promise;let text='';
@@ -67,7 +67,7 @@ for(const kind of ['disease','practice','sop'])browserTest('real Korean PDF down
  assert.deepEqual(external,[]);assert.deepEqual(await p.evaluate(()=>writes),[]);assert.deepEqual((await f.doc(d.versionId,actor)).document,before);await pdf.destroy();
 });
 browserTest('PDF font download failure is visible and retry succeeds without a text fallback',async t=>{
- const f=fixture(t);await localSop(f);const p=await pageFor(t,f);await p.getByRole('button',{name:'병원 SOP',exact:true}).click();await p.getByRole('button',{name:'자료·검토 열기',exact:true}).click();
+ const f=fixture(t);await localSop(f);const p=await pageFor(t,f);await p.getByRole('button',{name:'병원 SOP',exact:true}).click();await p.getByRole('button',{name:'업무지침 열기',exact:true}).click();
  await p.route('**/pretendard-regular-1.3.9.ttf',r=>r.fulfill({status:503,body:'Unavailable'}));await p.getByRole('button',{name:'PDF 다운로드',exact:true}).click();await p.locator('[data-dialog-status]').getByText('PDF 한글 글꼴을 불러오지 못했습니다. 연결을 확인하고 다시 다운로드해주세요.',{exact:true}).waitFor();
  assert.equal(await p.getByRole('button',{name:'PDF 다운로드',exact:true}).isEnabled(),true);await p.unroute('**/pretendard-regular-1.3.9.ttf');const event=p.waitForEvent('download');await p.getByRole('button',{name:'PDF 다운로드',exact:true}).click();assert.match((await event).suggestedFilename(),/\.pdf$/);
 });
@@ -79,7 +79,7 @@ async function courseLifecycle(f,d,action,actor=f.owner){const i=await f.api('/c
 for(const width of [390,1280])browserTest('SOP delete confirmation, cancellation, trash and restore '+width,async t=>{
  const f=fixture(t),d=await localSop(f);await f.publish(d.versionId);const aid=await f.enroll(d.versionId);await f.attempt(aid,[]);
  const p=await pageFor(t,f,'owner',width);await p.getByRole('button',{name:'병원 SOP',exact:true}).click();await versionAction(p,'버전 삭제');
- const dialog=p.getByRole('dialog');await dialog.waitFor();assert.match(await dialog.innerText(),/선택한 버전\s+v1/);assert.match(await dialog.innerText(),/이수 완료\s+1건/);assert.ok(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+ const dialog=p.getByRole('dialog');await dialog.waitFor();assert.match(await dialog.innerText(),/선택한 버전\s+1판/);assert.match(await dialog.innerText(),/이수 완료\s+1건/);assert.ok(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
  await p.getByRole('button',{name:'삭제 확정',exact:true}).click();assert.deepEqual(await p.evaluate(()=>writes),[]);
  mkdirSync(resolve(root,'../outputs'),{recursive:true});await p.screenshot({path:resolve(root,`../outputs/training-delete-confirm-${width}.png`),fullPage:true});
  await p.getByRole('button',{name:'취소',exact:true}).focus();await p.keyboard.press('Enter');await dialog.waitFor({state:'hidden'});assert.equal(await p.locator('.st-card').count(),1);
@@ -101,10 +101,32 @@ browserTest('stale delete confirmation and network failure preserve visible mate
  await p.getByRole('button',{name:'취소',exact:true}).click();assert.equal(await p.locator('.st-card').count(),1);await versionAction(p,'버전 삭제');await p.locator('[name=confirm]').check();await p.route('**/api/versions/*/delete?*',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'시험 연결 오류'})}));await p.getByRole('button',{name:'삭제 확정',exact:true}).click();await p.locator('[data-dialog-status]').getByText('시험 연결 오류',{exact:true}).waitFor();assert.equal(await p.getByRole('dialog').isVisible(),true);assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM staff_training_course_lifecycle').get().n,0);
 });
 browserTest('common course management remains HQ-only and deleted learning history remains visible',async t=>{
- const f=fixture(t),d=await approved(f,f.hq);const aid=await f.enroll(d.versionId);await f.attempt(aid);
- const clinic=await pageFor(t,f);await clinic.getByRole('button',{name:'자료 보기',exact:true}).click();assert.equal(await clinic.getByRole('button',{name:'버전 삭제',exact:true}).count(),0);assert.equal(await clinic.getByRole('button',{name:'수정본 만들기',exact:true}).count(),0);assert.match(await clinic.getByRole('dialog').innerText(),/수정·삭제는 HQ/);
- const hq=await pageFor(t,f,'hq');await versionAction(hq,'버전 삭제');await hq.locator('[name=confirm]').check();await hq.getByRole('button',{name:'삭제 확정',exact:true}).click();await hq.getByRole('dialog').waitFor({state:'hidden'});assert.equal(await hq.locator('.st-card').count(),0);
- const staff=await pageFor(t,f,'staff');assert.equal(await staff.getByRole('button',{name:'삭제한 자료',exact:true}).count(),0);await staff.getByRole('button',{name:'내 교육',exact:true}).click();assert.match(await staff.locator('.st-card').innerText(),/이수 완료/);assert.match(await staff.locator('.st-card').innerText(),/100점/);assert.match(await staff.locator('.st-card').innerText(),/자료 삭제됨/);assert.equal(await staff.getByRole('button',{name:'다시 보기',exact:true}).count(),0);
+ const f=fixture(t),d=await approved(f,f.hq),aid=await f.enroll(d.versionId);
+ await f.attempt(aid);
+ const savedBody=()=>f.sqlite.prepare('SELECT body_json FROM staff_training_versions WHERE id=?').get(d.versionId).body_json;
+ const savedResults=()=>f.sqlite.prepare('SELECT completed_at,score FROM staff_training_assignments WHERE id=?').get(aid);
+ const body=savedBody(),results=savedResults();
+ const clinic=await pageFor(t,f);
+ await clinic.getByRole('button',{name:'자료 보기',exact:true}).click();
+ const clinicDoc=clinic.getByRole('dialog');
+ assert.equal(await clinicDoc.getByRole('button',{name:'버전 삭제',exact:true}).count(),0);
+ assert.equal(await clinicDoc.getByRole('button',{name:'수정본 만들기',exact:true}).count(),0);
+ assert.match(await clinicDoc.innerText(),/수정·삭제는 HQ/);
+ const hq=await pageFor(t,f,'hq');
+ await versionAction(hq,'버전 삭제');
+ await hq.locator('[name=confirm]').check();
+ await hq.getByRole('button',{name:'삭제 확정',exact:true}).click();
+ await hq.getByText('아직 표시할 자료가 없습니다.',{exact:true}).waitFor();
+ const staff=await pageFor(t,f,'staff');
+ assert.equal(await staff.getByRole('button',{name:'삭제한 자료',exact:true}).count(),0);
+ await staff.getByRole('button',{name:'내 교육',exact:true}).click();
+ const history=staff.locator('.st-card');
+ await history.getByText('이수 완료',{exact:true}).waitFor();
+ await history.getByText('자료 삭제됨',{exact:true}).waitFor();
+ await history.getByText('최근 점수 100점',{exact:true}).waitFor();
+ assert.equal(await history.getByRole('button',{name:'다시 보기',exact:true}).count(),0);
+ assert.deepEqual(savedResults(),results);
+ assert.equal(savedBody(),body);
 });
 browserTest('trash deduplicates versions and active AI disables deletion',async t=>{
  const f=fixture(t),d=await localSop(f);await f.publish(d.versionId);const doc=(await f.doc(d.versionId)).document;await f.api('/versions/'+d.versionId+'/revise','POST',{revision:doc.revision});await courseLifecycle(f,d,'delete');
@@ -121,7 +143,7 @@ before(async()=>{
   const u=new URL(req.url,'http://localhost'),name=u.pathname.slice(1),f=fixtures.get(u.searchParams.get('test'));
   if(name==='fixture'){
    res.setHeader('Content-Type','text/html; charset=utf-8');
-   res.end(`<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/staff-training.css"><style>body{margin:0;background:#f3f6fb;font-family:Arial,sans-serif}main{max-width:1250px;margin:auto;padding:24px}@media(max-width:600px){main{padding:16px}}</style><main id="root"></main><script src="/hq-workspace.js"></script><script src="/staff-training.js"></script><link rel="stylesheet" href="/training-automation.css"><script src="/training-automation.js"></script><script>
+   res.end(`<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/staff-training.css"><style>body{margin:0;background:#f3f6fb;font-family:Arial,sans-serif}main{max-width:1250px;margin:auto;padding:24px}@media(max-width:600px){main{padding:16px}}</style><div id="loginOverlay" class="hidden" hidden></div><main id="root"></main><script src="/hq-workspace.js"></script><script src="/staff-training.js"></script><link rel="stylesheet" href="/training-automation.css"><script src="/training-automation.js"></script><script>
 const params=new URLSearchParams(location.search);window.writes=[];window.failLoad=false;window.slow=false;window.syntheticIdentity='session-a';
 window.app=StaffTraining.mount(document.getElementById('root'),{separateSop:params.get('separate')==='1',common:params.get('role')==='hq',identity:()=>syntheticIdentity,request:async(p,o={})=>{
  if(failLoad&&p==='/')throw Error('시험 연결 오류');
@@ -146,7 +168,7 @@ for(const role of ['staff','hq'])for(const width of [390,1280])browserTest('read
  const f=fixture(t),body=f.body();for(const s of body.sections)s.items[0].sourceIds=['guardian','ref1'];
  const sourceTitle='Reference title for education readability and safe staff workflow '.repeat(3).trim();
  const d=await f.create(f.hq,{body,references:[{title:sourceTitle,excerpt:'Synthetic source excerpt for browser testing only. No clinical use.',url:'https://example.org/reference',rightsConfirmed:true}]});await f.publish(d.versionId,f.hq);
- const before=JSON.stringify((await f.doc(d.versionId,f.hq)).document.body),p=await pageFor(t,f,role,width),open=()=>p.getByRole('button',{name:role==='hq'?'자료·검토 열기':'자료 보기',exact:true}).click();await open();
+ const before=JSON.stringify((await f.doc(d.versionId,f.hq)).document.body),p=await pageFor(t,f,role,width),open=()=>p.getByRole('button',{name:role==='hq'?'공개본 열기':'자료 보기',exact:true}).click();await open();
  const toggle=p.getByRole('button',{name:'문장별 근거 보기',exact:true}),citations=p.locator('[data-item-sources]'),sources=p.locator('.st-sources').first();
  await toggle.waitFor();assert.equal(await toggle.getAttribute('aria-expanded'),'false');assert.equal(await citations.count(),3);assert.equal(await citations.first().isVisible(),false);assert.equal(await sources.getAttribute('open'),null);assert.doesNotMatch(await p.locator('.st-reading').innerText(),/Reference title/);
  assert.ok(await p.locator('dialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
@@ -160,7 +182,7 @@ browserTest('clinic management offers assignment and SOP without content creatio
  const f=fixture(t);await approved(f,f.hq);const p=await pageFor(t,f);
  await p.getByRole('button',{name:'교육 배정·이수',exact:true}).click();assert.equal(await p.getByRole('button',{name:'교육자료 만들기',exact:true}).count(),0);assert.equal(await p.getByRole('button',{name:'직원 배정',exact:true}).count(),1);assert.match(await p.locator('[data-content]').innerText(),/HQ에서 제작/);
  await p.getByRole('button',{name:'병원 SOP',exact:true}).click();await p.getByRole('button',{name:'SOP 작성',exact:true}).click();assert.equal(await p.locator('[name=sourceContentId]').count(),0);assert.equal(await p.getByRole('button',{name:'AI 교육 초안 생성',exact:true}).count(),0);
- await p.getByLabel('SOP 제목').fill('시험 마감 절차');await p.getByRole('button',{name:'직접 작성',exact:true}).click();await p.getByRole('button',{name:'내용 수정',exact:true}).waitFor();assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM staff_training_courses WHERE kind='sop'").get().n,1);assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM staff_training_generation_jobs').get().n,0);
+ await p.getByLabel('업무지침 제목').fill('시험 마감 절차');await p.getByRole('button',{name:'직접 작성',exact:true}).click();await p.getByRole('button',{name:'내용 수정',exact:true}).waitFor();assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM staff_training_courses WHERE kind='sop'").get().n,1);assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM staff_training_generation_jobs').get().n,0);
 });
 for(const width of [390,1280])browserTest('HQ creates an independent practice draft with no guardian source '+width,async t=>{
  const f=fixture(t);f.provider=practiceProvider(f);const p=await pageFor(t,f,'hq',width);await p.getByRole('button',{name:'교육자료 만들기',exact:true}).click();await p.getByLabel('제작 방식',{exact:true}).selectOption('practice');await p.getByLabel('교육 제목·주제',{exact:true}).fill('입원 환자 인수인계');
@@ -168,7 +190,13 @@ for(const width of [390,1280])browserTest('HQ creates an independent practice dr
  await p.getByRole('button',{name:'AI 교육 초안 생성',exact:true}).click();assert.match(await p.locator('[data-dialog-status]').innerText(),/사용료 안내/);assert.equal(f.provider.calls.length,0);assert.ok(await p.locator('dialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
  mkdirSync(resolve(root,'../outputs'),{recursive:true});await p.screenshot({path:resolve(root,`../outputs/training-practice-form-${width}.png`),fullPage:true});
  await p.locator('[name=confirmSend]').check();await p.getByRole('button',{name:'AI 교육 초안 생성',exact:true}).click();await p.getByRole('button',{name:'내용 수정',exact:true}).waitFor();assert.equal(f.provider.calls.length,2);assert.equal(await p.locator('.st-reading>section').count(),6);assert.match(await p.locator('dialog').innerText(),/업무 체크리스트/);assert.equal(f.sqlite.prepare('SELECT source_content_id FROM staff_training_versions').get().source_content_id,'');
- await p.getByRole('button',{name:'내용 수정',exact:true}).click();assert.equal(await p.locator('[data-section]').count(),6);await p.getByRole('button',{name:'초안 저장',exact:true}).click();await p.getByRole('button',{name:'검토 요청',exact:true}).waitFor();const row=f.sqlite.prepare('SELECT body_json,status FROM staff_training_versions').get();assert.equal(JSON.parse(row.body_json).format,'practice');assert.equal(JSON.parse(row.body_json).config.level,'실무');assert.equal(row.status,'draft');
+ await p.getByRole('button',{name:'내용 수정',exact:true}).click();assert.equal(await p.locator('[data-section]').count(),6);
+ const save=p.getByRole('button',{name:'초안 저장',exact:true}),first=p.locator('[data-items]').first();
+ const previous=await first.inputValue(),replacement='가상 교육의 인수인계 항목을 확인합니다.';
+ assert.equal(await save.isEnabled(),false);
+ await first.fill(replacement);assert.equal(await save.isEnabled(),true);
+ await first.fill(previous);assert.equal(await save.isEnabled(),false);
+ await first.fill(replacement);await save.click();await p.getByRole('button',{name:'검토 요청',exact:true}).waitFor();const row=f.sqlite.prepare('SELECT body_json,status FROM staff_training_versions').get();assert.equal(JSON.parse(row.body_json).format,'practice');assert.equal(JSON.parse(row.body_json).config.level,'실무');assert.equal(JSON.parse(row.body_json).sections[0].items[0].text,replacement);assert.equal(row.status,'draft');
 });
 browserTest('published practice and disease courses can be filtered and practice is assignable',async t=>{
  const f=fixture(t);await approved(f,f.hq,'질환 시험 교육');const d=await f.api('/generate-topic','POST',{config:practiceConfig,confirmSend:true,webSearch:false,references:[practiceReference]},f.hq,practiceProvider(f));await f.publish(d.versionId,f.hq);
@@ -188,7 +216,7 @@ async function approved(f,actor=f.owner,title='시험 직원 교육'){const d=aw
 browserTest('source picker searches and filters the complete 68-item library without an AI call',async t=>{
  const f=fixture(t);for(let i=1;i<46;i++){const id='central-'+i;f.sqlite.prepare('INSERT INTO master_content_documents VALUES(?,?,?,?)').run(id,JSON.stringify(f.central),'1','published');f.sqlite.prepare('INSERT INTO master_content_registry VALUES(?,?,?,?)').run(id,'중앙 자료 '+i,'시험','published');}
  const p=await pageFor(t,f,'hq');await p.getByRole('button',{name:'교육자료 만들기',exact:true}).click();await p.locator('[name=sourceContentId] option[value="builtin:cruciate"]').waitFor({state:'attached'});
- assert.equal(await p.locator('[name=sourceContentId] option').count(),69);assert.match(await p.locator('[data-source-count]').innerText(),/전체 68개 · 기본 자료 22개 · 중앙 게시 자료 46개/);
+ assert.equal(await p.locator('[name=sourceContentId] option').count(),69);assert.match(await p.locator('[data-source-count]').innerText(),/전체 68개 · 기본 자료 22개 · 공통 보호자 안내자료 46개/);
  await p.getByLabel('원본 검색',{exact:true}).fill('전십자인대 수술');assert.equal(await p.locator('[name=sourceContentId] option').count(),2);await p.getByLabel('교육 원본',{exact:true}).selectOption('builtin:cruciate');assert.equal(await p.getByRole('button',{name:'AI 교육 초안 생성',exact:true}).isEnabled(),true);
  await p.getByLabel('원본 출처',{exact:true}).selectOption('central');assert.equal(await p.getByLabel('교육 원본',{exact:true}).inputValue(),'');assert.equal(await p.getByRole('button',{name:'AI 교육 초안 생성',exact:true}).isEnabled(),false);assert.match(await p.locator('[data-source-count]').innerText(),/현재 조건 0개/);
  await p.getByRole('button',{name:'검색·필터 초기화',exact:true}).click();assert.equal(await p.locator('[name=sourceContentId] option').count(),69);await p.getByLabel('원본 출처',{exact:true}).selectOption('central');assert.equal(await p.locator('[name=sourceContentId] option').count(),47);assert.deepEqual(await p.evaluate(()=>writes),[]);
@@ -266,7 +294,7 @@ browserTest('SOP entry disables AI and requires an explicit title',async t=>{
  await p.getByRole('button',{name:'병원 SOP',exact:true}).click();await p.getByRole('button',{name:'SOP 작성',exact:true}).click();
  assert.equal(await p.getByRole('button',{name:'AI 교육 초안 생성',exact:true}).isVisible(),false);
  await p.getByRole('button',{name:'직접 작성',exact:true}).click();
- assert.match(await p.locator('[data-dialog-status]').innerText(),/SOP 제목/);
+ assert.match(await p.locator('[data-dialog-status]').innerText(),/업무지침 제목/);
 });
 browserTest('failed load is not rendered as an empty library and can recover',async t=>{
  const f=fixture(t),p=await pageFor(t,f);await p.evaluate(()=>{app.clear();failLoad=true;app.open();});
@@ -276,12 +304,15 @@ browserTest('failed load is not rendered as an empty library and can recover',as
 });
 browserTest('dialog escapes content and confirms loss of unsaved edits',async t=>{
  const f=fixture(t),d=await f.create(f.hq,{title:'<img src=x onerror=alert(1)>'}),p=await pageFor(t,f,'hq');
- await p.getByRole('button',{name:'자료·검토 열기',exact:true}).click();
+ await p.getByRole('button',{name:'초안 검토',exact:true}).click();
  assert.equal(await p.locator('dialog img').count(),0);
  await p.getByRole('button',{name:'내용 수정',exact:true}).click();await p.locator('[data-items]').first().fill('수정 내용');
- p.once('dialog',d=>d.dismiss());await p.getByRole('button',{name:'닫기',exact:true}).click();
- assert.equal(await p.locator('dialog').isVisible(),true);
- p.once('dialog',d=>d.accept());await p.getByRole('button',{name:'닫기',exact:true}).click();
+ const editor=p.getByRole('dialog');
+ await editor.getByRole('button',{name:'닫기',exact:true}).click();
+ await editor.getByRole('button',{name:'작성 계속',exact:true}).click();
+ assert.equal(await p.locator('[data-items]').first().inputValue(),'수정 내용');
+ await editor.getByRole('button',{name:'닫기',exact:true}).click();
+ await editor.getByRole('button',{name:'저장하지 않고 닫기',exact:true}).click();
  assert.equal(await p.locator('dialog').count(),0);assert.equal((await f.doc(d.versionId,f.hq)).document.revision,1);
 });
 for(const width of [390,1280])browserTest('responsive reading and library layout '+width,async t=>{
@@ -295,7 +326,7 @@ for(const width of [390,1280])browserTest('responsive reading and library layout
 });
 browserTest('HQ approval requires reviewer identity and exposes common scope',async t=>{
  const f=fixture(t),d=await f.create(f.hq);await f.api('/versions/'+d.versionId+'/review','POST',{revision:1},f.hq);const p=await pageFor(t,f,'hq');
- await p.getByRole('button',{name:'자료·검토 열기',exact:true}).click();await p.getByRole('button',{name:'검토 후 승인',exact:true}).click();
+ await p.getByRole('button',{name:'초안 검토',exact:true}).click();await p.getByRole('button',{name:'검토 후 승인',exact:true}).click();
  assert.match(await p.locator('dialog').innerText(),/모든 병원/);
  await p.getByLabel('검토 의료진 이름').fill('시험 수의사');
  for(const key of ['clinical','evidence','privacy','rights'])await p.locator('[data-approve] [name='+key+']').check();
@@ -320,8 +351,11 @@ browserTest('real CLINIC document loads training module and navigates without a 
  await p.evaluate(()=>{document.getElementById('clinicSyncStatus').dataset.state='error';});
  assert.equal(await p.locator('#clinicSyncStatus').isVisible(),true);
  await p.evaluate(()=>{document.getElementById('clinicSyncStatus').dataset.state='idle';saasMe.permissions={mode:'default'};saasMe.role='owner';go('patients');});
- assert.equal(await p.locator('#r61-patient-context').isVisible(),true);
- assert.equal(await p.locator('#clinicSyncStatus').isVisible(),true);
+ await p.locator('#patients.active-view').waitFor();
+ assert.equal(await p.locator('#r61-patient-context').isVisible(),false);
+ assert.equal(await p.locator('#clinicSyncStatus').isVisible(),false);
+ await p.evaluate(()=>{document.getElementById('clinicSyncStatus').dataset.state='error';});
+ await p.locator('#clinicSyncStatus').waitFor({state:'visible'});
 });
 browserTest('real HQ navigation loads the education center through the current router',async t=>{
  const context=await browser.newContext();t.after(()=>context.close());await context.route('**/*',r=>r.request().url().startsWith(origin)?r.continue():r.abort());
@@ -337,12 +371,12 @@ browserTest('real HQ navigation loads the education center through the current r
 });
 async function supplementationPage(t,width=1280){
  const f=fixture(t),d=await f.create(f.hq,{title:'직원 교육 보완 · 화면 검증용',body:{...f.body(),gaps:['병태생리·관찰 기준을 확인해주세요.','병원 보고 절차를 확인해주세요.']}});f.provider=supplementProvider(f);
- const p=await pageFor(t,f,'hq',width);await p.getByRole('button',{name:'자료·검토 열기',exact:true}).click();await p.getByRole('button',{name:'부족한 내용 AI 보완',exact:true}).click();return {f,d,p};
+ const p=await pageFor(t,f,'hq',width);await p.getByRole('button',{name:'초안 검토',exact:true}).click();await p.getByRole('button',{name:'부족한 내용 AI 보완',exact:true}).click();return {f,d,p};
 }
 async function generateSupplement(p){await p.locator('[name=confirmSend]').check();await p.getByRole('button',{name:'AI 보완 초안 작성',exact:true}).click();await p.getByRole('heading',{name:'AI 보완안 비교·반영',exact:true}).waitFor();}
 browserTest('supplement generation requires acknowledgement and survives reload without changing the course',async t=>{
  const {f,d,p}=await supplementationPage(t);await p.getByRole('button',{name:'AI 보완 초안 작성',exact:true}).click();assert.match(await p.locator('[data-dialog-status]').innerText(),/사용료 안내/);assert.equal(f.provider.calls.length,0);await generateSupplement(p);assert.equal(f.provider.calls.length,2);assert.equal((await f.doc(d.versionId,f.hq)).document.revision,1);assert.equal(await p.locator('[name=item]:checked').count(),0);
- await p.reload();await p.locator('.st-tabs').waitFor();await p.getByRole('button',{name:'자료·검토 열기',exact:true}).click();await p.getByRole('button',{name:'보완안 열기',exact:true}).click();await p.locator('[data-supplement-apply]').waitFor();assert.equal(f.provider.calls.length,2);
+ await p.reload();await p.locator('.st-tabs').waitFor();await p.getByRole('button',{name:'초안 검토',exact:true}).click();await p.getByRole('button',{name:'보완안 열기',exact:true}).click();await p.locator('[data-supplement-apply]').waitFor();assert.equal(f.provider.calls.length,2);
 });
 for(const width of [390,1280])browserTest('supplement comparison and explicit selective apply '+width,async t=>{
  const {f,d,p}=await supplementationPage(t,width);await generateSupplement(p);assert.equal(await p.locator('[name=replaceQuiz]').isEnabled(),false);await p.locator('[name=item]').first().check();assert.equal(await p.locator('[name=resolvedGap]').first().isEnabled(),false);assert.equal(await p.locator('[name=replaceQuiz]').isEnabled(),false);
@@ -352,7 +386,7 @@ for(const width of [390,1280])browserTest('supplement comparison and explicit se
 });
 browserTest('partial supplementation preserves questions and review gaps',async t=>{const {f,d,p}=await supplementationPage(t);await generateSupplement(p);await p.locator('[name=item]').first().check();await p.locator('[name=confirmReviewed]').check();await p.getByRole('button',{name:'선택한 내용 초안에 반영',exact:true}).click();await p.getByRole('button',{name:'내용 수정',exact:true}).waitFor();const doc=(await f.doc(d.versionId,f.hq)).document;assert.equal(doc.body.gaps.length,2);assert.equal(doc.body.quiz[0].question,'시험 문항 0');assert.equal(doc.body.sections[1].items.length,1);});
 browserTest('stale supplement remains readable but has no apply controls',async t=>{const {f,d,p}=await supplementationPage(t);await generateSupplement(p);await f.api('/versions/'+d.versionId,'PUT',{revision:1,body:f.body()},f.hq);await p.getByRole('button',{name:'기존 자료로 돌아가기',exact:true}).click();await p.getByRole('button',{name:'보완안 열기',exact:true}).click();await p.getByRole('heading',{name:'AI 보완안 비교·반영',exact:true}).waitFor();assert.match(await p.locator('dialog').innerText(),/기존 자료가 변경/);assert.equal(await p.getByRole('button',{name:'선택한 내용 초안에 반영',exact:true}).count(),0);});
-browserTest('failed supplement is visible in history without claiming an empty or completed result',async t=>{const {f,p}=await supplementationPage(t);f.provider=supplementProvider(f,{fail:true});await p.locator('[name=confirmSend]').check();await p.getByRole('button',{name:'AI 보완 초안 작성',exact:true}).click();await p.getByRole('dialog').getByText(/AI 제공 서비스가 생성을 완료하지 못했습니다/).waitFor();await p.reload();await p.locator('.st-tabs').waitFor();await p.getByRole('button',{name:'자료·검토 열기',exact:true}).click();await p.getByRole('button',{name:'보완안 열기',exact:true}).click();await p.getByRole('heading',{name:'AI 보완안 비교·반영',exact:true}).waitFor();assert.match(await p.locator('dialog').innerText(),/생성 미완료/);assert.equal(f.provider.calls.length,1);});
+browserTest('failed supplement is visible in history without claiming an empty or completed result',async t=>{const {f,p}=await supplementationPage(t);f.provider=supplementProvider(f,{fail:true});await p.locator('[name=confirmSend]').check();await p.getByRole('button',{name:'AI 보완 초안 작성',exact:true}).click();await p.getByRole('dialog').getByText(/AI 제공 서비스가 생성을 완료하지 못했습니다/).waitFor();await p.reload();await p.locator('.st-tabs').waitFor();await p.getByRole('button',{name:'초안 검토',exact:true}).click();await p.getByRole('button',{name:'보완안 열기',exact:true}).click();await p.getByRole('heading',{name:'AI 보완안 비교·반영',exact:true}).waitFor();assert.match(await p.locator('dialog').innerText(),/생성 미완료/);assert.equal(f.provider.calls.length,1);});
 browserTest('clearing a session closes private documents and discards pending results',async t=>{
  const f=fixture(t);await approved(f);const p=await pageFor(t,f,'staff');
  await p.getByRole('button',{name:'자료 보기',exact:true}).click();await p.locator('dialog').waitFor();assert.equal(await p.locator('dialog').count(),1);
@@ -363,7 +397,7 @@ browserTest('clearing a session closes private documents and discards pending re
 });
 browserTest('failed composition can reuse evidence with new acknowledgement and no repeated search',async t=>{
  const {f,d,p}=await supplementationPage(t);f.provider=supplementProvider(f,{mutate:r=>r.items=[]});await p.locator('[name=confirmSend]').check();await p.getByRole('button',{name:'AI 보완 초안 작성',exact:true}).click();await p.getByRole('dialog').getByText(/AI가 추가할 보완 내용을 제안하지 않았습니다/).waitFor();
- await p.reload();await p.locator('.st-tabs').waitFor();await p.getByRole('button',{name:'자료·검토 열기',exact:true}).click();await p.getByRole('button',{name:'보완안 열기',exact:true}).click();await p.getByRole('button',{name:'저장된 근거로 다시 작성',exact:true}).click();
+ await p.reload();await p.locator('.st-tabs').waitFor();await p.getByRole('button',{name:'초안 검토',exact:true}).click();await p.getByRole('button',{name:'보완안 열기',exact:true}).click();await p.getByRole('button',{name:'저장된 근거로 다시 작성',exact:true}).click();
  assert.equal(await p.locator('[name=webSearch]').isChecked(),false);assert.equal(await p.locator('[name=webSearch]').isEnabled(),false);assert.equal(await p.locator('[name=confirmSend]').isChecked(),false);f.provider=supplementProvider(f);await generateSupplement(p);assert.equal(f.provider.calls.length,1);assert.equal(f.provider.calls[0].tools,undefined);assert.equal((await f.doc(d.versionId,f.hq)).document.revision,1);
 });
 
@@ -390,13 +424,13 @@ async function versionAction(p,name,id){const button=p.locator('.st-card-manage'
 for(const width of [390,1280])browserTest('workflow SOP groups versions and keeps numeric order across delete and restore '+width,async t=>{
  const f=fixture(t),one=await localSop(f,'01. 진료 시작·마감 점검'),two=await localSop(f,'02. 접수'),ten=await localSop(f,'10. 감염 관리');for(const d of [one,two,ten])await f.publish(d.versionId);
  const v2=await f.api('/versions/'+one.versionId+'/revise','POST',{revision:(await f.doc(one.versionId)).document.revision});const p=await pageFor(t,f,'owner',width);await p.getByRole('button',{name:'병원 SOP',exact:true}).click();
- assert.deepEqual(await p.locator('.st-card h2').allTextContents(),['01. 진료 시작·마감 점검','02. 접수','10. 감염 관리']);assert.equal(await p.locator('.st-card').count(),3);assert.match(await p.locator('.st-card').first().innerText(),/작성 중 · v2/);assert.equal(await p.getByRole('button',{name:'수정본 이어쓰기',exact:true}).count(),1);
+ assert.deepEqual(await p.locator('.st-card h2').allTextContents(),['01. 진료 시작·마감 점검','02. 접수','10. 감염 관리']);assert.equal(await p.locator('.st-card').count(),3);assert.match(await p.locator('.st-card').first().innerText(),/작성 중 2판/);assert.equal(await p.getByRole('button',{name:'수정본 이어쓰기',exact:true}).count(),1);
  await versionAction(p,'버전 삭제',v2.versionId);await p.locator('[name=confirm]').check();await p.getByRole('button',{name:'삭제 확정',exact:true}).click();await p.getByRole('dialog').waitFor({state:'hidden'});assert.equal(await p.locator('.st-card h2').first().innerText(),'01. 진료 시작·마감 점검');
  await p.getByRole('button',{name:'삭제한 자료',exact:true}).click();await p.getByRole('button',{name:'복원',exact:true}).click();await p.locator('[name=confirm]').check();await p.getByRole('button',{name:'버전 복원',exact:true}).click();await p.getByRole('dialog').waitFor({state:'hidden'});await p.getByRole('button',{name:'병원 SOP',exact:true}).click();assert.equal(await p.locator('.st-card').count(),3);assert.equal((await f.doc(one.versionId)).document.current,true);
  assert.ok(await p.locator('body').evaluate(e=>e.scrollWidth<=innerWidth));await p.screenshot({path:resolve(root,'../workflow-sop-'+width+'.png'),fullPage:true});
 });
 browserTest('workflow filters are isolated by tab and categories only include relevant materials',async t=>{
- const f=fixture(t),sop=await localSop(f,'01. 업무'),edu=await approved(f,f.hq,'교육 자료');await f.publish(sop.versionId);const p=await pageFor(t,f);await p.getByRole('button',{name:'병원 SOP',exact:true}).click();await p.getByLabel('교육자료 검색').fill('01.');await p.locator('[data-category]').selectOption({index:1});await p.getByRole('button',{name:'교육자료실',exact:true}).click();assert.equal(await p.getByLabel('교육자료 검색').inputValue(),'');assert.equal(await p.locator('[data-category]').inputValue(),'');assert.match(await p.locator('.st-card h2').innerText(),/교육 자료/);await p.getByRole('button',{name:'병원 SOP',exact:true}).click();assert.equal(await p.getByLabel('교육자료 검색').inputValue(),'01.');assert.equal(await p.locator('.st-card').count(),1);await p.getByRole('button',{name:'조건 해제',exact:true}).click();assert.equal(await p.getByLabel('교육자료 검색').inputValue(),'');assert.equal(await p.locator('[data-category]').inputValue(),'');
+ const f=fixture(t),sop=await localSop(f,'01. 업무'),edu=await approved(f,f.hq,'교육 자료');await f.publish(sop.versionId);const p=await pageFor(t,f);await p.getByRole('button',{name:'병원 SOP',exact:true}).click();await p.getByLabel('업무지침 검색').fill('01.');await p.locator('[data-category]').selectOption({index:1});await p.getByRole('button',{name:'교육자료실',exact:true}).click();assert.equal(await p.getByLabel('교육자료 검색').inputValue(),'');assert.equal(await p.locator('[data-category]').count(),0);assert.match(await p.locator('.st-card h2').innerText(),/교육 자료/);await p.getByRole('button',{name:'병원 SOP',exact:true}).click();assert.equal(await p.getByLabel('업무지침 검색').inputValue(),'01.');assert.notEqual(await p.locator('[data-category]').inputValue(),'');assert.equal(await p.locator('.st-card').count(),1);await p.getByRole('button',{name:'조건 해제',exact:true}).click();assert.equal(await p.getByLabel('업무지침 검색').inputValue(),'');assert.equal(await p.locator('[data-category]').inputValue(),'');
 });
 browserTest('workflow loading preserves prior cards on refresh failure and session clearing removes them',async t=>{
  const f=fixture(t);await approved(f,f.hq,'보존할 교육');const p=await pageFor(t,f);await p.evaluate(()=>{slow=true;failLoad=true;});await p.getByRole('button',{name:'새로고침',exact:true}).click();await p.getByText(/기존 목록을 유지했습니다/).waitFor();assert.match(await p.locator('.st-card').innerText(),/보존할 교육/);await p.evaluate(()=>{syntheticIdentity='next-session';app.clear();});assert.equal(await p.locator('.st-card').count(),0);
@@ -405,12 +439,12 @@ browserTest('workflow reading actions and table of contents are above long text 
  const f=fixture(t);await approved(f,f.hq,'긴 교육');const p=await pageFor(t,f,'staff');await p.getByRole('button',{name:'자료 보기',exact:true}).click();await p.getByRole('dialog').waitFor();assert.equal(await p.locator('.st-reading-actions [data-st=download]').count(),1);assert.equal(await p.locator('.st-doc-toc button').count(),3);await p.locator('.st-doc-toc button').nth(1).click();assert.equal(await p.locator('#stSection1').evaluate(e=>document.activeElement===e),true);await p.getByRole('button',{name:'닫기',exact:true}).click();assert.equal(await p.getByRole('button',{name:'자료 보기',exact:true}).evaluate(e=>document.activeElement===e),true);
 });
 
-for(const width of [390,1280])browserTest('approval preflight guides explicit gap decisions and retains approval gate '+width,async t=>{const f=fixture(t),d=await f.create(f.hq,{body:{...f.body(),gaps:['원내 연락 담당자 확인']}}),p=await pageFor(t,f,'hq',width);await p.getByRole('button',{name:'자료·검토 열기',exact:true}).click();await p.getByRole('button',{name:'검토 항목 정리',exact:true}).click();await p.getByLabel('검토 의료진 이름').fill('시험 검토자');await p.getByLabel('처리 방식',{exact:true}).selectOption('guidance');await p.getByLabel('처리 사유·본문 위치·적용 안내',{exact:true}).fill('연락 담당자와 보고 경로는 해당 병원의 현행 지침을 확인합니다.');await p.locator('[name="confirmReviewed"]').check();assert.ok(await p.locator('dialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1));await p.getByRole('button',{name:'처리 내용 저장',exact:true}).click();await p.getByText('적용 전 확인사항',{exact:true}).waitFor();assert.equal((await f.doc(d.versionId,f.hq)).document.status,'draft');assert.equal((await f.doc(d.versionId,f.hq)).document.body.gaps.length,0);assert.equal((await f.doc(d.versionId,f.hq)).document.body.gapReviews.length,1);assert.equal(await p.getByRole('button',{name:'승인하고 공개',exact:true}).count(),0);});
+for(const width of [390,1280])browserTest('approval preflight guides explicit gap decisions and retains approval gate '+width,async t=>{const f=fixture(t),d=await f.create(f.hq,{body:{...f.body(),gaps:['원내 연락 담당자 확인']}}),p=await pageFor(t,f,'hq',width);await p.getByRole('button',{name:'초안 검토',exact:true}).click();await p.getByRole('button',{name:'검토 항목 정리',exact:true}).click();await p.getByLabel('검토 의료진 이름').fill('시험 검토자');await p.getByLabel('처리 방식',{exact:true}).selectOption('guidance');await p.getByLabel('보완 내용·적용 안내 (10자 이상)',{exact:true}).fill('연락 담당자와 보고 경로는 해당 병원의 현행 지침을 확인합니다.');await p.locator('[name="confirmReviewed"]').check();assert.ok(await p.locator('dialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1));await p.getByRole('button',{name:'처리 내용 저장',exact:true}).click();await p.getByText('적용 전 확인사항',{exact:true}).waitFor();assert.equal((await f.doc(d.versionId,f.hq)).document.status,'draft');assert.equal((await f.doc(d.versionId,f.hq)).document.body.gaps.length,0);assert.equal((await f.doc(d.versionId,f.hq)).document.body.gapReviews.length,1);assert.equal(await p.getByRole('button',{name:'승인하고 공개',exact:true}).count(),0);});
 
 for(const width of [390,1280])browserTest('separate SOP entry preserves documents and education return '+width,async t=>{
  const f=fixture(t),d=await localSop(f,'합성 분류 시험');await f.publish(d.versionId);const p=await pageFor(t,f,'owner',width,true);
  assert.equal(await p.locator('.st-tabs [data-tab=sop]').count(),0);await p.evaluate(async()=>{app.prepareSection('sop');await app.open();});
- assert.equal(await p.evaluate(()=>app.section()),'sop');await p.getByRole('button',{name:'자료·검토 열기',exact:true}).click();await p.locator('.st-reading').waitFor();await p.locator('dialog [data-st=close]').click();
+ assert.equal(await p.evaluate(()=>app.section()),'sop');await p.getByRole('button',{name:'업무지침 열기',exact:true}).click();await p.locator('.st-reading').waitFor();await p.locator('dialog [data-st=close]').click();
  assert.equal(await p.locator('.st-tabs [data-tab=mine]').count(),0);await p.evaluate(async()=>{app.prepareSection('education');await app.open();});
  assert.equal(await p.locator('.st-tabs [data-tab=sop]').count(),0);assert.equal(await p.locator('.st-tabs [data-tab=mine]').count(),1);assert.ok(await p.locator('body').evaluate(e=>e.scrollWidth<=innerWidth+1));
 });
