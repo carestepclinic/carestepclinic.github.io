@@ -7,7 +7,10 @@
   let registerBack=false,exitReturn=null,exitResume=null,contractDocs=null,contractResume=null;
   const openLeavePeriods=new Set();
   const valid=n=>!disposed&&n===generation&&identity===a.identity()&&a.ready(),manager=()=>!!list?.manager;
-  function comparable(p){const r={};for(const k of Object.keys(labels))if(k!=='profile'||!card?.card.userId)r[k]=p[k];return JSON.stringify(r);}
+  const qualificationFields=['name','number','issued','expires'];
+  const emptyNewQualification=q=>q.newRow&&!qualificationFields.some(field=>String(q[field]??'').trim());
+  const editableValue=(person,field)=>field==='qualifications'?(person.qualifications||[]).filter(q=>!emptyNewQualification(q)).map(({newRow,...q})=>q):person[field];
+  function comparable(p){const r={};for(const k of Object.keys(labels))if(k!=='profile'||!card?.card.userId)r[k]=editableValue(p,k);return JSON.stringify(r);}
   const extra=g.ClinicPersonnelPayroll?.create({identity:a.identity,ready:a.ready,request:a.request,refresh:refreshExtra,navigateTab:extraNavigate,openAttendance,openPayrollEmployee:(id,month)=>readCard(id,null,month)});
   const essentials=g.ClinicStaffEssentials?.create({
    openContractDocuments:()=>{if(manager()&&card?.card.id&&!busy&&!loading){contractDocs={id:card.card.id,documentId:'',needsSelection:false};tab='documents';message='';render();}},
@@ -160,7 +163,7 @@
    if(tab==='salary'&&manager()){const details=document.createElement('details');details.className='personnel-panel';details.open=salaryOpen;details.ontoggle=()=>{if(details.isConnected)salaryOpen=details.open;};details.innerHTML='<summary>이전 연도별 총액 · 보관자료</summary><fieldset data-salary-box></fieldset>';body.append(details);salaryEditor();}
    root.querySelector('[data-profile-effective]')?.addEventListener('change',e=>profileDateChange(e.target));
    root.querySelector('[data-card-form]').onsubmit=e=>{e.preventDefault();void save();};root.querySelector('[data-card-form]').oninput=e=>{const el=e.target;if(el.hasAttribute('data-profile-reason'))profileReason=el.value;if(el.name in labels)draft[el.name]=el.value;if(el.dataset.profile)draft.profile[el.dataset.profile]=['weeklyHours','weeklyHoliday'].includes(el.dataset.profile)?Number(el.value):el.value;updateDirty();};root.querySelector('[data-card-form]').onchange=e=>{const el=e.target;if(el.hasAttribute('data-profile-reason'))profileReason=el.value;if(el.name in labels)draft[el.name]=el.value;if(el.dataset.profile)draft.profile[el.dataset.profile]=['weeklyHours','weeklyHoliday'].includes(el.dataset.profile)?Number(el.value):el.value;updateDirty();};
-   root.querySelector('[data-link]')?.addEventListener('click',linkDialog);root.querySelector('[data-account]')?.addEventListener('click',openTeam);if(tab==='qualifications'){qualifications();root.querySelector('[data-add-qualification]')?.addEventListener('click',()=>{draft.qualifications.push({name:'',number:'',issued:'',expires:''});qualifications();updateDirty();});}updateDirty();
+   root.querySelector('[data-link]')?.addEventListener('click',linkDialog);root.querySelector('[data-account]')?.addEventListener('click',openTeam);if(tab==='qualifications'){qualifications();root.querySelector('[data-add-qualification]')?.addEventListener('click',()=>{draft.qualifications.push({name:'',number:'',issued:'',expires:'',newRow:true});qualifications();updateDirty();});}updateDirty();
   }
   function updateDirty(){const changed=draft&&(comparable(draft)!==comparable(baseline)||profileChanges().length),save=root.querySelector('[data-save]');if(save){save.hidden=!manager();save.disabled=busy||extra?.busy()||!draft.name.trim()||!!card.stored&&!changed;root.querySelector('[data-save-bar]').hidden=!['basic','employment','qualifications','salary'].includes(tab)||tab==='salary'&&card.stored&&!changed;save.textContent=tab==='salary'?'인사정보·보관 금액 저장':'변경사항 저장';root.querySelector('[data-dirty]').textContent=changed?'저장하지 않은 변경사항이 있습니다.':'';}}
   function establishedProfile(){const p=baseline.profile;return !!(p.joined||p.left||p.reviewOn||p.note||p.weeklyHours||p.weeklyHoliday>=0||p.kind!=='employee');}
@@ -187,10 +190,29 @@
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   function pendingEmployment(){return card.card.userId&&!same(draft.profile,baseline.profile)?{draft:clone(draft.profile),baseline:clone(baseline.profile),revision:card.profileRevision}:null;}
   function restoreEmployment(p){if(p){draft.profile=p.draft;baseline.profile=p.baseline;card.profileRevision=p.revision;}}
-  function localFields(){return Object.keys(labels).filter(k=>(k!=='profile'||!card.card.userId)&&!same(draft[k],baseline[k]));}
+  function localFields(){return Object.keys(labels).filter(k=>(k!=='profile'||!card.card.userId)&&!same(editableValue(draft,k),editableValue(baseline,k)));}
+  function overlappingFields(latest,fields){
+   return fields.filter(k=>!same(editableValue(latest.card,k),editableValue(baseline,k))&&!same(editableValue(latest.card,k),editableValue(draft,k)));
+  }
   function adoptLatest(latest,keep){const old=clone(draft),pending=pendingEmployment();card=latest;baseline={...blank(),...clone(latest.card),profile:{...profile(),...latest.card.profile}};draft=clone(baseline);for(const k of keep)draft[k]=old[k];restoreEmployment(pending);requestCache=null;}
+  function validateQualifications(){
+   for(const [index,q] of draft.qualifications.entries()){
+    if(emptyNewQualification(q))continue;
+    const missingName=!String(q.name??'').trim();
+    const invalidDates=q.issued&&q.expires&&q.expires<q.issued;
+    if(!missingName&&!invalidDates)continue;
+    tab='qualifications';
+    message=missingName?'자격·면허명을 입력해주세요.':'유효 종료일은 취득일 이후로 입력해주세요.';
+    render();
+    const field=root.querySelector('[data-q="'+index+'"][data-field="'+(missingName?'name':'expires')+'"]');
+    field?.setAttribute('aria-invalid','true');
+    field?.focus();
+    return false;
+   }
+   return true;
+  }
   async function save(){
-   if(!manager()||busy||extra?.busy()||!root.querySelector('[data-card-form]').reportValidity())return;
+   if(!manager()||busy||extra?.busy()||!root.querySelector('[data-card-form]').reportValidity()||!validateQualifications())return;
    if(profileChanges().length&&establishedProfile()&&!profileReason.trim()){tab='employment';message='기존 근무 기준을 변경한 사유를 입력해주세요.';render();root.querySelector('[data-profile-reason]')?.focus();return;}
    const n=generation,ordinary=!card.stored||localFields().length>0;
    if(ordinary)await saveCard();
@@ -202,12 +224,13 @@
    if(!salaryValid()){tell('세전 월급은 0원 이상 100억원 이하의 정수로 입력해주세요.');tab='salary';render();const box=root.querySelector('[data-salary-box]');if(box){salaryOpen=true;box.parentElement.open=true;}root.querySelector('[data-salary-amount]')?.focus();return;}
    await operation(async n=>{
     tell('인사정보를 저장하고 있습니다…');
-    let r;for(let attempt=0;attempt<3;attempt++){
-     try{r=await post({action:'save',id:card.card.id,revision:card.revision,person:draft,reason:profileChanges().length?(profileReason.trim()||'최초 등록'):''});break;}
+    let r,person;for(let attempt=0;attempt<3;attempt++){
+     person={...draft,qualifications:editableValue(draft,'qualifications')};
+     try{r=await post({action:'save',id:card.card.id,revision:card.revision,person,reason:profileChanges().length?(profileReason.trim()||'최초 등록'):''});break;}
      catch(e){if((e.status||e.statusCode)!==409)throw e;
       if(card.card.id){const latest=await a.request('/personnel?id='+encodeURIComponent(card.card.id));if(!valid(n))return;
        if((latest.card.userId||'')!==(card.card.userId||''))throw Error('연결된 직원 계정이 변경되었습니다. 작성 내용은 유지했습니다. 계정 연결을 확인해주세요.');
-       const changed=localFields(),collisions=changed.filter(k=>!same(latest.card[k],baseline[k])&&!same(latest.card[k],draft[k]));
+       const changed=localFields(),collisions=overlappingFields(latest,changed);
        if(collisions.length){await conflict(latest,collisions);return;}adoptLatest(latest,changed);
       }else{const latest=await a.request('/personnel');if(!valid(n))return;card.revision=latest.revision;list=latest;requestCache=null;}
      }
@@ -216,6 +239,7 @@
     if(!valid(n))return;
     // Retain the acknowledged identity before a follow-up read can fail.
     const pending=pendingEmployment(),oldId=card.card.id;
+    draft.qualifications=person.qualifications;
     for(const k of Object.keys(labels))if(k!=='profile'||!card.card.userId)card.card[k]=clone(draft[k]);
     card.card.id=r.id;card.stored=true;card.revision=r.revision??card.revision;draft.id=r.id;baseline=clone(draft);restoreEmployment(pending);
     if(oldId!==r.id&&documentChoices.has(oldId)){documentChoices.set(r.id,documentChoices.get(oldId));documentChoices.delete(oldId);}
@@ -226,7 +250,7 @@
    const id=card.card.id;
    try{const latest=await a.request('/personnel?id='+encodeURIComponent(id));if(!valid(n)||card.card.id!==id)return;
     if((latest.card.userId||'')!==(card.card.userId||''))throw Error('연결된 직원 계정이 변경되었습니다.');
-    const changed=localFields(),collisions=changed.filter(k=>!same(latest.card[k],baseline[k])&&!same(latest.card[k],draft[k]));
+    const changed=localFields(),collisions=overlappingFields(latest,changed);
     card.readPending=false;
     if(collisions.length){render();await conflict(latest,collisions);return;}
     adoptLatest(latest,changed);list.revision=latest.revision;
@@ -236,9 +260,9 @@
   async function conflict(latest=null,collisions=null){
    const n=generation;latest=latest||await a.request('/personnel?id='+encodeURIComponent(card.card.id));if(!valid(n))return;
    if((latest.card.userId||'')!==(card.card.userId||''))throw Error('연결된 직원 계정이 변경되었습니다. 작성 내용은 유지했습니다. 계정 연결을 확인해주세요.');
-   const changed=localFields();collisions=collisions||changed.filter(k=>!same(latest.card[k],baseline[k])&&!same(latest.card[k],draft[k]));
+   const changed=localFields();collisions=collisions||overlappingFields(latest,changed);
    if(!collisions.length){adoptLatest(latest,changed);message='최신 상태를 확인했습니다. 작성 내용은 유지됩니다. 다시 처리해주세요.';render();return;}
-   const d=document.createElement('dialog');d.className='personnel personnel-dialog';d.innerHTML='<h2>최신 인사정보와 비교</h2><p>같은 항목이 서로 다르게 수정되었습니다. 선택한 항목은 작성한 내용으로, 나머지는 최신 값으로 반영합니다.</p>'+collisions.map(k=>'<label class="personnel-panel"><input type="checkbox" data-keep="'+k+'" checked> '+esc(labels[k])+'<div class="personnel-grid"><div>작성한 내용<pre>'+esc(display(draft[k]))+'</pre></div><div>최신 내용<pre>'+esc(display(latest.card[k]))+'</pre></div></div></label>').join('')+'<button data-cancel>작성 계속</button> <button data-merge>선택 내용으로 비교 완료</button>';
+   const d=document.createElement('dialog');d.className='personnel personnel-dialog';d.innerHTML='<h2>최신 인사정보와 비교</h2><p>같은 항목이 서로 다르게 수정되었습니다. 선택한 항목은 작성한 내용으로, 나머지는 최신 값으로 반영합니다.</p>'+collisions.map(k=>'<label class="personnel-panel"><input type="checkbox" data-keep="'+k+'" checked> '+esc(labels[k])+'<div class="personnel-grid"><div>작성한 내용<pre>'+esc(display(editableValue(draft,k)))+'</pre></div><div>최신 내용<pre>'+esc(display(editableValue(latest.card,k)))+'</pre></div></div></label>').join('')+'<button data-cancel>작성 계속</button> <button data-merge>선택 내용으로 비교 완료</button>';
    dialogs.add(d);document.body.append(d);d.querySelector('[data-cancel]').onclick=()=>d.close();d.onclose=()=>{dialogs.delete(d);d.remove();};
    d.querySelector('[data-merge]').onclick=()=>{const keep=changed.filter(k=>!collisions.includes(k));for(const x of d.querySelectorAll('[data-keep]:checked'))keep.push(x.dataset.keep);adoptLatest(latest,keep);message='최신 내용과 비교했습니다. 확인 후 저장해주세요.';d.close();render();};d.showModal();
   }

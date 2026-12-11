@@ -4,6 +4,48 @@ before(async()=>{({fixture:base}=await import(pathToFileURL(path.join(apiRoot,'t
 after(async()=>{await browser?.close();await new Promise(r=>server.close(r));});
 async function fixture(t,width=1440,role='owner',shell=false){const f=base(t),id=String(++serial);f.actor=f[role];sessions.set(id,f);t.after(()=>sessions.delete(id));const p=await browser.newPage({viewport:{width,height:960}});p.setDefaultTimeout(6500);const errors=[];p.on('pageerror',e=>errors.push(e.message));await p.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());await p.goto(url+'/?id='+id+(shell?'&shell=1':''));await p.locator('[data-people]').waitFor();t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});return {...f,p};}
 async function card(p,id='account:staff'){await p.locator('[data-person="'+id+'"]').click();await p.locator('[name=name]').waitFor();}
+for(const width of [390,1440])test('personnel blank qualification rows do not block saving or overwrite updated qualifications '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ const original={name:'기존 자격',number:'가상-1',issued:'2024-01-02',expires:'2027-01-02'};
+ await f.post({action:'save',id,person:{name:'가상 직원',qualifications:[original]}});
+ await p.reload();await card(p);
+ await p.locator('[data-tab=qualifications]').click();
+ const add=p.locator('[data-add-qualification]');
+ await add.click();
+ await p.locator('[data-q="1"][data-field=name]').fill('   ');
+ assert.equal(await p.locator('[data-save]').isDisabled(),true);
+ assert.equal(await p.locator('[data-dirty]').innerText(),'');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
+ await p.locator('[data-tab=basic]').click();
+ await p.locator('[name=phone]').fill('010-0000-1234');
+ const prior=await f.api('GET',null,f.owner,'id='+id),updated={...original,number:'가상-2'};
+ await f.post({action:'save',id,person:{...prior.card,qualifications:[updated]}});
+ await saved(p);
+ assert.equal(await p.locator('dialog').count(),0);
+ const persisted=(await f.api('GET',null,f.owner,'id='+id)).card;
+ assert.equal(persisted.phone,'010-0000-1234');
+ assert.deepEqual(JSON.parse(JSON.stringify(persisted.qualifications)),[updated]);
+ await p.locator('[data-tab=qualifications]').click();
+ assert.equal(await p.locator('[data-q="1"]').count(),0);
+ await add.click();
+ await p.locator('[data-q="1"][data-field=number]').fill('가상-3');
+ await p.locator('[data-tab=basic]').click();
+ const count=await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length);
+ await p.locator('[data-save]').click();
+ const requiredName=p.locator('[data-q="1"][data-field=name]');
+ await requiredName.waitFor();
+ assert.equal(await requiredName.getAttribute('aria-invalid'),'true');
+ assert.equal(await requiredName.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await p.locator('[data-q="1"][data-field=number]').inputValue(),'가상-3');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),count);
+ await requiredName.fill('추가 자격');
+ await saved(p);
+ assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.qualifications[1].number,'가상-3');
+ for(const field of ['name','number','issued','expires'])await p.locator('[data-q="0"][data-field="'+field+'"]').fill('');
+ await p.locator('[data-save]').click();
+ assert.equal(await p.locator('[data-q="0"][data-field=name]').getAttribute('aria-invalid'),'true');
+ assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.qualifications[0].number,updated.number);
+});
 for(const width of [390,1440])test('personnel leave period links to the recorded start day and preserves the open card panel '+width,async t=>{
  const f=await fixture(t,width,'owner',true),p=f.p,id='account:staff',date='2026-10-13';
  await f.post({action:'save',id,person:{name:'가상 직원'}});

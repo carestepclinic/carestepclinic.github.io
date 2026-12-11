@@ -1414,6 +1414,44 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
   assert.equal((await f.api()).leaves.length,0);
  });
 
+ for(const [width,role] of [[390,'staff'],[1440,'owner']])test('leave half day restores unchanged selections after editing times and refreshing '+width,async t=>{
+  const f=await fixture(t,width,role),p=f.p,unchanged='2026-12-10',changed='2026-12-11',excluded='2026-12-12';
+  const savePlan=body=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({...body,requestKey:crypto.randomUUID()})}),f.env,f.owner);
+  for(const date of [unchanged,changed,excluded])await savePlan(schedule(date));
+  await refreshDay(p,unchanged);
+  await p.locator('[data-leave-new]').click();
+  const d=p.locator('dialog'),check=date=>d.locator('[data-leave-day="'+date+'"]'),save=d.locator('[type=submit]');
+  if(role==='owner')await d.locator('[name=employee]').selectOption('staff');
+  await d.locator('[name=to]').fill(excluded);
+  await d.locator('[name=to]').dispatchEvent('change');
+  await check(excluded).uncheck();
+  await d.locator('[name=leaveKind]').selectOption('am');
+  assert.equal(await check(unchanged).isDisabled(),true);
+  assert.equal(await save.isDisabled(),true);
+  const start=d.locator('[name=remainStart]');
+  await start.fill('14:00');
+  assert.equal(await check(unchanged).isChecked(),true);
+  assert.equal(await check(changed).isChecked(),true);
+  assert.equal(await check(excluded).isChecked(),false);
+  await start.fill('');
+  assert.equal(await save.isDisabled(),true);
+  await savePlan({...schedule(changed),revision:1,breakMinutes:30});
+  await d.locator('[data-leave-refresh]').click();
+  await d.getByText(/변경된 날짜는 다시 선택해주세요/).waitFor();
+  await start.fill('14:00');
+  assert.equal(await check(unchanged).isChecked(),true);
+  assert.equal(await check(changed).isChecked(),false);
+  assert.equal(await check(excluded).isChecked(),false);
+  assert.equal(await save.isEnabled(),true);
+  const originalPlans=(await f.api()).plans.filter(plan=>plan.work_date!==unchanged);
+  await save.click();
+  await d.waitFor({state:'detached'});
+  const r=await f.api();
+  assert.deepEqual(Array.from(r.leaves,x=>[x.date,x.status]),[[unchanged,role==='staff'?'pending':'approved']]);
+  assert.deepEqual(r.plans.filter(plan=>plan.work_date!==unchanged),originalPlans);
+  assert.equal(r.items.length,0);
+ });
+
  for(const width of [390,1440])test('allowance query year alone never prompts to discard, but actual edits do '+width,async t=>{
   const f=await fixture(t,width),p=f.p;
   await allowanceOpen(p);
