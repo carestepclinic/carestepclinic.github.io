@@ -887,7 +887,7 @@ test('payroll compares changed salary and work terms and records confirmation wi
  await p.getByText('급여 기준 재확인 필요',{exact:true}).waitFor();
  const publish=p.locator('[data-pay-publish]');
  assert.equal(await publish.isDisabled(),true);
- await p.getByText(/급여 기준을 위에서 비교/).waitFor();
+ await p.locator('#pay-publication-review').filter({hasText:'급여에 영향을 주는 근태·급여 기준 변경을 위에서 비교·재확인한 뒤 공개할 수 있습니다.'}).waitFor();
  assert.equal((await f.api('GET',null,f.staff,q)).statement,null);
  const panel=p.locator('[data-pay-attendance-review]');
  assert.match(await panel.locator('[data-pay-criteria=pay]').innerText(),/2,000,000원[\s\S]*2,300,000원/);
