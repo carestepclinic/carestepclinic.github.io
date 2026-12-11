@@ -832,11 +832,11 @@
    d.onConflict=async()=>{d.conflicted=false;await read();};breakEditor(d,segment?.breaks||(!segment?r.breaks:[])||[],()=>({start:activeSegment(current)?.inAt||current.in_at,end:new Date(Date.parse(serverTime)+performance.now()-observedAt).toISOString()}));d.addEventListener('input',()=>touched=true);d.querySelector('[data-break-add]').addEventListener('click',()=>touched=true);void read();
   }
   function segmentDialog(id,date,base){
-   const manager=data.manager;
+   const manager=data.manager;let basis=base;
    const initial=base.segments||[{id:'first',inAt:base.in_at,outAt:base.out_at,breakMinutes:base.break_minutes,breaks:base.breaks}];
    const d=show(manager?'근무 구간 보완':'누락·정정 요청','<p>'+esc(name(id))+' · '+date+'</p><div data-segment-rows></div>'+button('근무 구간 추가','data-segment-add')+'<label>메모<textarea name="note" maxlength="1000">'+esc(base.note||'')+'</textarea></label><label>등록·정정 사유<textarea name="reason" maxlength="1000" required></textarea></label>',form=>{
     const value=n=>form.querySelector('[name='+n+']').value;
-    return send({action:manager?'record.save':'request.submit',userId:id,date,revision:base.revision,segments:collect(),note:value('note'),reason:value('reason')});
+    return send({action:manager?'record.save':'request.submit',userId:id,date,recordId:basis?.id??null,revision:basis?.revision||0,segments:collect(),note:value('note'),reason:value('reason')});
    });
    if(!d)return;
    const rows=d.querySelector('[data-segment-rows]'),addRow=d.querySelector('[data-segment-add]'),originals=new Map();
@@ -867,7 +867,16 @@
    };
    d.onConflict=()=>conflictLoad(d,()=>readAttendance('/attendance?month='+date.slice(0,7)+'&userId='+encodeURIComponent(id)),(latest,box)=>{
     const saved=latest.items.find(x=>x.user_id===id&&x.work_date===date);
-    box.innerHTML='<p>근태 기록이나 처리 상태가 변경되었습니다. 입력한 구간을 유지했습니다.</p>'+(saved?comparison([['근무 구간',saved.segments?.length?segmentSummary(saved.segments):historyText(saved),segmentSummary(collect())]],'최신 기록','작성한 구간'):'');
+    const pending=latest.requests.some(x=>x.user_id===id&&x.work_date===date&&x.status==='pending');
+    const canContinue=!latest.monthClosed&&(manager?latest.manager:!pending);
+    box.innerHTML='<p>근태 기록이나 처리 상태가 변경되었습니다. 입력한 구간을 유지했습니다.</p>'+
+     comparison([['근무 구간',saved?.segments?.length?segmentSummary(saved.segments):historyText(saved),segmentSummary(collect())],
+      ['메모',saved?.note||'',d.querySelector('[name=note]').value]],'최신 기록','작성 내용')+
+     (canContinue?button('최신 기록을 기준으로 계속 작성','data-segment-rebase'):'<p>현재 상태에서는 저장할 수 없습니다.</p>');
+    box.querySelector('[data-segment-rebase]')?.addEventListener('click',()=>{
+     if(busy)return;
+     basis=saved;d.conflicted=false;box.replaceChildren();d.querySelector('[data-error]').textContent='';d.refresh();
+    });
    });
    d.resetDirty();
   }
@@ -940,18 +949,24 @@
    let base=record(id,date);const scheduled=plan(id,date),startsAfterMidnight=scheduled?.kind==='work'&&day(scheduled.start_at)!==date;
    const manager=data.manager,pending=data.requests.find(x=>x.user_id===id&&x.work_date===date&&x.status==='pending');if(!manager&&pending){requestView(pending.id);return;}
    if(base?.segments?.length)return segmentDialog(id,date,base);
-   const d=show(manager?'출퇴근 기록 보완':'누락·정정 요청','<p>'+esc(name(id))+' · '+date+'</p><div class="att-form-grid">'+input('출근 일시','inAt',base?local(base.in_at):startsAfterMidnight?local(scheduled.start_at):date+'T09:00','datetime-local','required')+input('퇴근 일시','outAt',base?local(base.out_at):'','datetime-local')+input('실제 휴게시간(분)','breakMinutes',base?.break_minutes||0,'number','min="0" max="2160" required')+'</div><label>메모<textarea name="note" maxlength="1000">'+esc(base?.note||'')+'</textarea></label><label>등록·정정 사유<textarea name="reason" maxlength="1000" required></textarea></label><small>원래 출퇴근 시각과 변경 이력은 보존됩니다.</small>',d=>{const value=n=>d.querySelector('[name='+n+']').value;return send({action:manager?'record.save':'request.submit',userId:id,date,revision:base?.revision||0,inAt:utc(value('inAt')),outAt:utc(value('outAt')),breakMinutes:Number(value('breakMinutes')),note:value('note'),reason:value('reason'),breaks:d.breaks?.()});});
+   const d=show(manager?'출퇴근 기록 보완':'누락·정정 요청','<p>'+esc(name(id))+' · '+date+'</p><div class="att-form-grid">'+input('출근 일시','inAt',base?local(base.in_at):startsAfterMidnight?local(scheduled.start_at):date+'T09:00','datetime-local','required')+input('퇴근 일시','outAt',base?local(base.out_at):'','datetime-local')+input('실제 휴게시간(분)','breakMinutes',base?.break_minutes||0,'number','min="0" max="2160" required')+'</div><label>메모<textarea name="note" maxlength="1000">'+esc(base?.note||'')+'</textarea></label><label>등록·정정 사유<textarea name="reason" maxlength="1000" required></textarea></label><small>원래 출퇴근 시각과 변경 이력은 보존됩니다.</small>',d=>{const value=n=>d.querySelector('[name='+n+']').value;return send({action:manager?'record.save':'request.submit',userId:id,date,recordId:base?.id??null,revision:base?.revision||0,inAt:utc(value('inAt')),outAt:utc(value('outAt')),breakMinutes:Number(value('breakMinutes')),note:value('note'),reason:value('reason'),breaks:d.breaks?.()});});
    if(!d)return;const fields=()=>Object.fromEntries(recordFields.map(([n])=>[n,d.querySelector('[name='+n+']').value]));
    d.canSave=()=>!base||recordFields.some(([n])=>fields()[n]!==recordValues(base)[n]);
    d.updateFields=()=>d.querySelectorAll('[name]').forEach(x=>x.disabled=busy||!!d.conflicted);
    d.onConflict=()=>conflictLoad(d,()=>a.request('/attendance?month='+date.slice(0,7)+'&userId='+encodeURIComponent(id)),(result,box)=>{
     const pending=result.requests.find(x=>x.user_id===id&&x.work_date===date&&x.status==='pending');if(!manager&&pending){box.innerHTML='<h4>이미 승인 대기 중인 요청이 있습니다.</h4><p>현재 작성 내용은 입력칸에 유지했습니다. 아래 제출 내용은 관리자 확인 후 반영됩니다.</p>'+requestSummary(pending);return;}
     const latest=result.items.find(r=>r.user_id===id&&r.work_date===date),values=recordValues(latest),draft=fields();
-    box.innerHTML='<h4>최신 기록과 작성 내용 비교</h4><p>작성 내용은 유지했습니다. 반영할 값을 선택해주세요.</p>'+comparison(recordFields.map(([n,l])=>[l,n==='breaks'?breakSummary(JSON.parse(values[n])):values[n],n==='breaks'?breakSummary(JSON.parse(draft[n])):draft[n]]),'최신 저장 내용','현재 작성 내용')+recordFields.filter(([n])=>values[n]!==draft[n]).map(([n,l])=>'<label>'+esc(l)+'<select data-choice="'+n+'"><option value="draft">현재 작성 내용 유지</option><option value="latest">최신 저장 내용 사용</option></select></label>').join('')+button('선택 내용으로 저장','data-rebase');
+    const comparisonRows=recordFields.map(([n,label])=>[label,n==='breaks'?breakSummary(JSON.parse(values[n])):values[n],n==='breaks'?breakSummary(JSON.parse(draft[n])):draft[n]]);
+    if(latest?.segments?.length||result.monthClosed||manager&&!result.manager){
+     if(latest?.segments?.length)comparisonRows.push(['최신 근무 구간',segmentSummary(latest.segments),'']);
+     box.innerHTML='<h4>최신 기록과 작성 내용 비교</h4><p>작성 내용을 유지했습니다. '+(latest?.segments?.length?'최신 기록은 근무 구간 보완에서 확인해주세요.':'마감 또는 권한 상태가 변경되어 저장할 수 없습니다.')+'</p>'+comparison(comparisonRows,'최신 저장 내용','현재 작성 내용');
+     return;
+    }
+    box.innerHTML='<h4>최신 기록과 작성 내용 비교</h4><p>작성 내용은 유지했습니다. 반영할 값을 선택해주세요.</p>'+comparison(comparisonRows,'최신 저장 내용','현재 작성 내용')+recordFields.filter(([n])=>values[n]!==draft[n]).map(([n,l])=>'<label>'+esc(l)+'<select data-choice="'+n+'"><option value="draft">현재 작성 내용 유지</option><option value="latest">최신 저장 내용 사용</option></select></label>').join('')+button('선택 내용으로 저장','data-rebase');
     box.querySelector('[data-rebase]').onclick=()=>{if(busy)return;box.querySelectorAll('[data-choice]').forEach(x=>{if(x.value==='latest')d.querySelector('[name='+x.dataset.choice+']').value=values[x.dataset.choice];});const chosenRest=d.querySelector('[name=breakMinutes]').value;d.restoreBreaks(JSON.parse(d.querySelector('[name=breaks]').value));const restMismatch=d.breaks().length&&chosenRest!==d.querySelector('[name=breakMinutes]').value;d.querySelector('[name=breakMinutes]').value=chosenRest;base=latest;d.conflicted=false;box.replaceChildren();d.querySelector('[data-error]').textContent='';d.refresh();if(restMismatch){d.querySelector('[data-error]').textContent='선택한 휴게시간과 휴게 구간 합계가 다릅니다. 구간을 확인해주세요.';return;}if(d.canSave())d.querySelector('form').requestSubmit();else d.querySelector('[data-error]').textContent='최신 기록과 같습니다. 저장할 변경이 없습니다.';};
    });breakEditor(d,base?.breaks||[]);d.refresh();
   }
-  function reviewDialog(id){const r=data.items.find(x=>x.id===id),p=plan(r.user_id,r.work_date);show('근무시간 확인','<p>'+esc(name(r.user_id))+' · '+r.work_date+'</p><p>실제 근무 '+minutes(r.calculation.net)+'</p><p>계획 초과 '+minutes(r.calculation.overtime)+' · 휴무일 근무 '+minutes(r.calculation.holiday)+'</p><small>현재 근무표와 기록 기준으로 확인합니다. 이후 변경되면 다시 확인이 필요합니다.</small>',()=>send({action:'record.review',userId:r.user_id,date:r.work_date,revision:r.revision,scheduleRevision:p.revision}));}
+  function reviewDialog(id){const r=data.items.find(x=>x.id===id),p=plan(r.user_id,r.work_date);show('근무시간 확인','<p>'+esc(name(r.user_id))+' · '+r.work_date+'</p><p>실제 근무 '+minutes(r.calculation.net)+'</p><p>계획 초과 '+minutes(r.calculation.overtime)+' · 휴무일 근무 '+minutes(r.calculation.holiday)+'</p><small>현재 근무표와 기록 기준으로 확인합니다. 이후 변경되면 다시 확인이 필요합니다.</small>',()=>send({action:'record.review',userId:r.user_id,date:r.work_date,recordId:r.id,revision:r.revision,scheduleRevision:p.revision}));}
   const requestStates={pending:'승인 대기',approved:'반영 완료',rejected:'반려',withdrawn:'철회'};
   function requestSummary(r){
    const times=[r.created_at?'최초 제출 '+local(r.created_at).replace('T',' '):'',r.status==='withdrawn'&&r.updated_at?'철회 '+local(r.updated_at).replace('T',' '):''].filter(Boolean);
@@ -994,15 +1009,19 @@
    draw();
   }
   function requestDialog(id){
-   let r=data.requests.find(x=>x.id===id);if(!r)return;const uid=r.user_id,date=r.work_date;let current=record(uid,date),allowed=true,canApprove=true;
+   let r=data.requests.find(x=>x.id===id);if(!r)return;const uid=r.user_id,date=r.work_date;let current=record(uid,date),allowed=true,canApprove=r.recordMatches??((current?.revision||0)===r.record_revision);
    const preview=()=>{const p=r.proposal,old=recordValues(current),proposed={inAt:local(p.inAt),outAt:local(p.outAt),breakMinutes:String(p.breakMinutes),note:p.note||'',breaks:JSON.stringify(p.breaks||[])};const fields=recordFields.map(([n,l])=>[l,n==='breaks'?breakSummary(JSON.parse(old[n])):old[n],n==='breaks'?breakSummary(JSON.parse(proposed[n])):proposed[n]]);if(current?.segments?.length||p.segments?.length)fields.push(['실제 근무 구간',segmentSummary(current?.segments),segmentSummary(p.segments)]);return comparison(fields,'현재 기록','정정 요청');};
-   const d=show('정정 요청 검토','<p>'+esc(name(uid))+' · '+date+'</p><div data-request-comparison>'+preview()+'</div><p data-request-reason>사유: '+esc(r.reason)+'</p><label>처리<select name="decision"><option value="approve">반영</option><option value="reject">반려</option></select></label><label data-rejection-reason hidden>반려 사유<textarea name="reason" maxlength="1000"></textarea></label>',d=>send({action:'request.'+d.querySelector('[name=decision]').value,id:r.id,revision:r.revision,reason:d.querySelector('[name=reason]').value}));
+   const d=show('정정 요청 검토','<p>'+esc(name(uid))+' · '+date+'</p><div data-request-comparison>'+preview()+'</div>'+(canApprove?'':'<p data-request-changed role="status">출퇴근 기록이 변경되었습니다. 최신 기록과 정정 요청을 비교해주세요.</p>')+'<p data-request-reason>사유: '+esc(r.reason)+'</p><label>처리<select name="decision"><option value="approve">반영</option><option value="reject">반려</option></select></label><label data-rejection-reason hidden>반려 사유<textarea name="reason" maxlength="1000"></textarea></label>',d=>{
+    const decision=d.querySelector('[name=decision]').value;
+    return send({action:'request.'+decision,id:r.id,revision:r.revision,reason:d.querySelector('[name=reason]').value,
+     ...(decision==='approve'?{recordId:current?.id??null,recordRevision:current?.revision||0}:{})});
+   });
    if(!d)return;const decision=d.querySelector('[name=decision]'),reason=d.querySelector('[name=reason]');
    d.canSave=()=>allowed&&(decision.value==='approve'?canApprove:decision.value==='reject'&&!!reason.value.trim());
    d.updateFields=()=>{const reject=decision.value==='reject';d.querySelector('[data-rejection-reason]').hidden=!reject;reason.required=allowed&&reject;reason.readOnly=!allowed;decision.disabled=busy||!!d.conflicted||!allowed;decision.querySelector('[value=approve]').disabled=!canApprove;};
    d.onConflict=async()=>{await conflictLoad(d,()=>readAttendance('/attendance?month='+date.slice(0,7)+'&userId='+encodeURIComponent(uid)),(latest,box)=>{
-    const next=latest.requests.find(x=>x.id===id);current=latest.items.find(x=>x.user_id===uid&&x.work_date===date);allowed=!!next&&next.status==='pending'&&latest.manager&&!latest.monthClosed;canApprove=allowed&&(current?.revision||0)===next.record_revision;
-    if(next){r=next;d.querySelector('[data-request-comparison]').innerHTML=preview();d.querySelector('[data-request-reason]').textContent='사유: '+r.reason;}
+    const next=latest.requests.find(x=>x.id===id);current=latest.items.find(x=>x.user_id===uid&&x.work_date===date);allowed=!!next&&next.status==='pending'&&latest.manager&&!latest.monthClosed;canApprove=allowed&&(next.recordMatches??((current?.revision||0)===next.record_revision));
+    if(next){r=next;d.querySelector('[data-request-changed]')?.remove();d.querySelector('[data-request-comparison]').innerHTML=preview();d.querySelector('[data-request-reason]').textContent='사유: '+r.reason;}
     const message=!next?'요청을 더 이상 확인할 수 없습니다. 저장할 수 없습니다.':next.status!=='pending'?({'approved':'이미 반영 완료된 요청입니다.','rejected':'이미 반려된 요청입니다.','withdrawn':'직원이 철회한 요청입니다.'}[next.status]||'이미 처리된 요청입니다.')+' 중복 처리하지 않습니다.':!latest.manager?'처리 권한이 변경되어 저장할 수 없습니다.':latest.monthClosed?'마감된 달입니다. 마감을 해제한 뒤 다시 확인해주세요.':!canApprove?'출퇴근 기록이 변경되어 이 요청을 반영할 수 없습니다. 최신 기록과 요청을 비교한 뒤 필요하면 반려하고 새 정정 요청을 받아주세요.':'최신 상태를 불러왔습니다. 선택한 처리와 작성한 사유는 유지했습니다.';
     box.innerHTML='<p role="status">'+esc(message)+'</p>'+(next?.decision?'<p>처리 안내: '+esc(next.decision)+'</p>':'')+(reason.value?'<small>작성한 반려 사유는 입력칸에 유지했습니다.</small>':'');d.querySelector('[data-error]').textContent='';d.conflicted=!allowed;d.refresh();void load();
    });};d.refresh();

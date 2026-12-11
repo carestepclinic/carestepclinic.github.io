@@ -1161,3 +1161,80 @@ for(const width of [390,1440])test('prior-month inbox navigates directly to pend
  assert.match(await p.locator('[data-day-details]').innerText(),/퇴근 기록 확인 필요/);
  assert.equal(await dialog.count(),0);
 });
+
+for(const [width,role] of [[1440,'owner'],[390,'staff']])test('stale editor keeps its draft and compares a replaced attendance record '+role,async t=>{
+ const f=await fixture(t,width,role),p=f.p,seed=record();
+ const write=body=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({requestKey:crypto.randomUUID(),...body})}),f.env,f.owner);
+ await write(seed);await refreshDay(p);
+ const first=(await f.api()).items[0];
+ await p.locator('[data-edit="staff"]').click();
+ const d=p.locator('dialog'),note=d.locator('[name=note]'),reason=d.locator('[name=reason]');
+ await note.fill('가상 입력 보존');
+ await reason.fill('가상 사유 보존');
+ await write({action:'record.void',id:first.id,revision:first.revision,reason:'가상 무효'});
+ await write({...seed,recordId:null,inAt:'2026-12-07T01:00:00.000Z',note:'가상 새 기록'});
+ await d.locator('[type=submit]').click();
+ await d.getByRole('heading',{name:'최신 기록과 작성 내용 비교'}).waitFor();
+ assert.equal(await note.inputValue(),'가상 입력 보존');
+ assert.equal(await reason.inputValue(),'가상 사유 보존');
+ assert.match(await d.locator('[data-conflict]').innerText(),/가상 새 기록/);
+ const replacement=(await f.api()).items[0];
+ assert.notEqual(replacement.id,first.id);
+ await d.locator('[data-choice=inAt]').selectOption('latest');
+ await d.locator('[data-rebase]').click();
+ await d.waitFor({state:'hidden'});
+ const result=await f.api();
+ if(role==='owner'){
+  assert.equal(result.items[0].id,replacement.id);
+  assert.equal(result.items[0].in_at,replacement.in_at);
+  assert.equal(result.items[0].note,'가상 입력 보존');
+ }else{
+  assert.equal(result.items[0].note,'가상 새 기록');
+  assert.equal(result.requests[0].status,'pending');
+  assert.equal(result.requests[0].reason,'가상 사유 보존');
+  assert.equal(result.requests[0].proposal.inAt,replacement.in_at);
+ }
+});
+test('approval refresh compares the current record without losing a reason already drafted',async t=>{
+ const f=await fixture(t),p=f.p,seed=record();
+ await f.post(seed);
+ const r=(await f.api()).items[0];
+ await f.post({...seed,action:'request.submit',recordId:r.id,revision:r.revision,reason:'가상 원래 요청'});
+ await refreshDay(p);
+ await p.locator('[data-request]').click();
+ const d=p.locator('dialog'),decision=d.locator('[name=decision]'),reason=d.locator('[name=reason]');
+ await decision.selectOption('reject');await reason.fill('가상 반려 입력');await decision.selectOption('approve');
+ f.sqlite.prepare('UPDATE care_staff_attendance SET id=?,in_at=? WHERE id=?').run('synthetic-new-id','2026-12-07T01:00:00.000Z',r.id);
+ await d.locator('[type=submit]').click();
+ await d.locator('[data-conflict]').getByText(/출퇴근 기록이 변경되어/).waitFor();
+ assert.equal(await reason.inputValue(),'가상 반려 입력');
+ assert.equal(await d.locator('[type=submit]').isDisabled(),true);
+ assert.match(await d.locator('[data-request-comparison]').innerText(),/10:00/);
+ assert.equal((await f.api()).requests[0].status,'pending');
+ assert.equal((await f.api()).items[0].id,'synthetic-new-id');
+ await decision.selectOption('reject');
+ assert.equal(await reason.inputValue(),'가상 반려 입력');
+});
+
+test('stale segmented attendance keeps the draft and can continue after comparing the latest record',async t=>{
+ const f=await fixture(t),p=f.p,seed=record();
+ await f.post(seed);await refreshDay(p);
+ const first=(await f.api()).items[0];
+ await p.locator('[data-segment-edit="staff"]').click();
+ const d=p.locator('dialog');
+ await d.locator('[name=note]').fill('가상 근무 구간 메모');
+ await d.locator('[name=reason]').fill('가상 정정 사유 유지');
+ await f.post({action:'record.void',id:first.id,revision:first.revision,reason:'가상 무효'});
+ await f.post({...seed,recordId:null,inAt:'2026-12-07T01:00:00.000Z',note:'가상 새 기록'});
+ await d.locator('[type=submit]').click();
+ const compare=d.locator('[data-conflict]');
+ await compare.getByText('최신 기록을 기준으로 계속 작성',{exact:true}).waitFor();
+ assert.match(await compare.innerText(),/가상 새 기록/);
+ assert.equal(await d.locator('[name=note]').inputValue(),'가상 근무 구간 메모');
+ await compare.locator('[data-segment-rebase]').click();
+ assert.equal(await d.locator('[name=reason]').inputValue(),'가상 정정 사유 유지');
+ assert.equal((await f.api()).items[0].note,'가상 새 기록');
+ await d.locator('[type=submit]').click();
+ await d.waitFor({state:'hidden'});
+ assert.equal((await f.api()).items[0].note,'가상 근무 구간 메모');
+});
