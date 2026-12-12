@@ -27,24 +27,61 @@ test('update opens new version and keeps unsaved input in original tab',async()=
 test('unchanged version and failed update lookup leave workspace alone',async()=>{
  const {p}=await page('dental');try{await p.evaluate(()=>ClinicUpdateNotice.check());assert.equal(await p.locator('.cs-update-notice').count(),0);await p.route(url+'/index.html',r=>r.fulfill({status:503,body:'temporarily unavailable'}));await p.evaluate(()=>ClinicUpdateNotice.check());assert.equal(await p.locator('.cs-update-notice').count(),0);assert.ok(await p.locator('form[data-list-layout]').isVisible());}finally{await p.close();}
 });
-test('dashboard keeps warning cards outside collapsed normal status',async()=>{
+test('dashboard keeps normal status collapsed and only displays the selected filter heading when needed',async()=>{
  const {p}=await page('dental');try{
   await p.evaluate(()=>{go('dashboard');});await p.locator('.r61-normal-status').waitFor({state:'attached'});
   assert.equal(await p.locator('.r61-normal-status').getAttribute('open'),null);
   assert.equal(await p.locator('.r61-normal-status .r61-overview-grid').count(),0);
   assert.equal(await p.locator('.r61-normal-status .r61-status-chips').count(),1);
-  await p.evaluate(()=>{workFirstFilter='all';renderWorkFirstDashboard();});
-  assert.equal(await p.locator('#workFirstListTitle').innerText(),'업무 목록');
-  assert.equal(await p.locator('[data-work-filter=care]').isVisible(),false);
+  await p.locator('#clinicToday-tab-clinical').click();
+  const all=p.locator('[data-work-filter=all]'),care=p.locator('[data-work-filter=care]'),title=p.locator('#workFirstListTitle');
+  assert.equal(await all.isVisible(),true);
+  assert.equal(await title.isVisible(),false);
+  assert.equal(await care.isVisible(),false);
+  await p.waitForFunction(()=>!followupScheduleLoading);
+  await p.evaluate(()=>{
+   followupScheduleRows=[{sourceType:'visit',id:'test-visit',patientName:'가상 환자',title:'가상 진료 일정',dueDate:CarestepStabilization.today(),status:'scheduled'}];
+   renderWorkFirstDashboard();
+  });
+  const visit=p.locator('#workFirstList').getByText('가상 환자 · 가상 진료 일정',{exact:true});
+  await visit.waitFor();
+  await care.click();
+  assert.equal(await title.isVisible(),true);
+  assert.equal(await title.innerText(),'진료');
+  assert.equal(await p.locator('#workFirstListMeta').innerText(),'1건');
+  await all.click();
+  assert.equal(await title.isVisible(),false);
+  assert.equal(await visit.isVisible(),true);
  }finally{await p.close();}
 });
-for(const width of [390,1280,1440])test('calculator compact input and type layout '+width,async()=>{
+for(const width of [390,1179,1180,1280,1281,1440])test('calculator compact input and type layout '+width,async()=>{
  const {p,errors}=await page('dental',width);try{
-  await p.evaluate(()=>go('practice',{practiceTab:'calc'}));await p.locator('.pt-calc-common').waitFor();
-  const boxes=await p.locator('.pt-calc-common').evaluate(e=>Object.fromEntries(['[data-common-inputs]','.pt-mobile-calc-select','.pt-flow-context'].map(s=>{const b=e.querySelector(s).getBoundingClientRect();return[s,{x:b.x,y:b.y,width:b.width}];})));
-  if(width>1100&&width<=1280){assert.ok(boxes['.pt-mobile-calc-select'].x>boxes['[data-common-inputs]'].x+boxes['[data-common-inputs]'].width,JSON.stringify(boxes));}
+  await p.evaluate(()=>go('practice',{practiceTab:'calc'}));
+  const header=p.locator('.pt-organized .pt-calc-common'),picker=header.locator('[data-calc-jump]'),side=p.locator('.pt-calc-nav');
+  await header.waitFor();
+  assert.equal(await picker.isVisible(),width<=1280);
+  assert.equal(await side.isVisible(),width>1280);
+  if(width<=1280){
+   const boxes=await header.evaluate(e=>Object.fromEntries(Object.entries({input:'[data-common-inputs]',picker:'.pt-mobile-calc-select',tools:'.pt-calc-view-tools'}).map(([key,selector])=>{
+    const {left,right,top,bottom}=e.querySelector(selector).getBoundingClientRect();
+    return [key,{left,right,top,bottom}];
+   })));
+   if(width>=1180){
+    assert.ok(boxes.picker.left>=boxes.input.right&&boxes.tools.left>=boxes.picker.right,JSON.stringify(boxes));
+    assert.ok(Math.abs(boxes.input.bottom-boxes.picker.bottom)<=1,JSON.stringify(boxes));
+   }else assert.ok(boxes.picker.top>=boxes.input.bottom,JSON.stringify(boxes));
+  }
+  const weight=header.locator('[data-common-weight]'),species=header.locator('[data-ref-species]');
+  await species.selectOption('dog');await weight.fill('5.25');
+  if(width<=1280)await picker.selectOption('fluid');
+  else await side.locator('[data-kind=fluid]').click();
+  await p.locator('[data-kind-panel=fluid]').waitFor();
+  assert.equal(await weight.inputValue(),'5.25');
+  assert.equal(await species.inputValue(),'dog');
+  await header.locator('.pt-patient-options > summary').click();
+  assert.equal(await header.locator('.pt-patient-options').evaluate(e=>e.open),true);
+  assert.ok(await header.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));assert.deepEqual(errors,[]);
-  await p.screenshot({path:root+'/../clinic-redesign-preview/calculator-review-'+width+'.png',fullPage:false});
  }finally{await p.close();}
 });
 
