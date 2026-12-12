@@ -348,7 +348,41 @@ for(const width of [390,1440])test('hospital settings save and reopen preserve w
  const f=await fixture(t,width),p=f.p;await p.locator('[data-hours-settings]').click();await p.locator('[name=day3kind]').waitFor();assert.equal(await p.locator('dialog [type=submit]').isDisabled(),true);await p.locator('[name=day3kind]').selectOption('holiday');await p.locator('[name=day6kind]').selectOption('work');await p.locator('[name=day6start]').fill('10:00');await p.locator('[name=day6end]').fill('14:00');await p.locator('[name=day6rest]').fill('30');await p.locator('[data-add-hours]').click();await p.locator('[name=ex0date]').fill('2026-12-25');await p.locator('[name=ex0label]').fill('성탄절 휴진');if(process.env.ATT_SHOTS)await p.screenshot({path:path.join(process.env.ATT_SHOTS,'hospital-hours-'+width+'.png')});await p.evaluate(()=>failPost=true);await p.locator('dialog [type=submit]').click();await p.locator('[data-error]').filter({hasText:'연결 실패'}).waitFor();assert.equal(await p.locator('[name=ex0date]').inputValue(),'2026-12-25');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog')&&!document.querySelector('[data-refresh]').disabled);await p.locator('[data-hours-settings]').click();await p.locator('[name=day3kind]').waitFor();assert.equal(await p.locator('[name=day3kind]').inputValue(),'holiday');assert.equal(await p.locator('[name=day6start]').inputValue(),'10:00');assert.equal(await p.locator('[name=ex0label]').inputValue(),'성탄절 휴진');assert.equal(await p.locator('dialog [type=submit]').isDisabled(),true);assert.equal(scheduleRows(f).length,0);
 });
 test('hospital settings conflict compares in place and keeps draft until explicit choice',async t=>{
- const f=await fixture(t),p=f.p;await putHours(f,hospitalHours());await p.locator('[data-hours-settings]').click();await p.locator('[name=day3kind]').waitFor();await p.locator('[name=day3kind]').selectOption('holiday');const newer=hospitalHours();newer.week[3]={kind:'work',start:'10:00',end:'14:00',rest:0,overnight:false};await putHours(f,newer,1);await p.locator('dialog [type=submit]').click();await p.locator('[data-retry-hours-save]').waitFor();assert.equal(await p.locator('[name=day3kind]').inputValue(),'holiday');assert.match(await p.locator('[data-conflict]').innerText(),/10:00–14:00/);await p.locator('[data-retry-hours-save]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));const r=await f.api('GET',null,'settings=hours');assert.equal(r.revision,3);assert.equal(r.hours.week[3].kind,'holiday');
+ const f=await fixture(t),p=f.p;await putHours(f,hospitalHours());await p.locator('[data-hours-settings]').click();await p.locator('[name=day3kind]').selectOption('holiday');const newer=hospitalHours();newer.week[3]={kind:'work',start:'10:00',end:'14:00',rest:0,overnight:false};await putHours(f,newer,1);await p.locator('dialog [type=submit]').click();
+ const compare=p.locator('[data-conflict]'),apply=p.locator('[data-retry-hours-save]');
+ await apply.waitFor();
+ assert.equal(await apply.isDisabled(),true);
+ assert.equal(await p.locator('[name=day3kind]').inputValue(),'holiday');
+ assert.equal(await compare.locator('tbody tr').count(),1);
+ assert.match(await compare.innerText(),/10:00–14:00/);
+ await compare.locator('[data-hours-choice="day3"]').selectOption('draft');
+ await apply.click();await p.waitForFunction(()=>!document.querySelector('dialog'));
+ const r=await f.api('GET',null,'settings=hours');assert.equal(r.revision,3);assert.equal(r.hours.week[3].kind,'holiday');
+});
+for(const width of [390,1440])test('hospital hours automatically merge separate weekdays, exception additions and removals '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,base=hospitalHours();
+ base.exceptions=[{date:'2026-12-23',kind:'holiday',label:'삭제할 예외'}];
+ await putHours(f,base);await f.post(schedule());await f.post(record());
+ const records=JSON.stringify({plans:scheduleRows(f),punches:f.sqlite.prepare('SELECT * FROM care_staff_attendance').all()});
+ await p.locator('[data-hours-settings]').click();
+ const d=p.locator('dialog');
+ await d.locator('[name=day3kind]').selectOption('holiday');
+ await d.locator('[data-exception-wrap] summary').click();
+ await d.locator('[data-remove-hours]').click();
+ await d.locator('[data-holiday-date="2026-12-25"]').check();
+ const latest=hospitalHours();
+ latest.week[1].start='10:00';latest.weeklyAlertHours=42;
+ latest.exceptions=[...base.exceptions,{date:'2026-12-24',kind:'holiday',label:'다른 관리자 예외'}];
+ await putHours(f,latest,1);
+ await d.locator('[type=submit]').click();
+ await d.waitFor({state:'detached'});
+ const saved=await f.api('GET',null,'settings=hours');
+ assert.equal(saved.revision,3);
+ assert.equal(saved.hours.week[1].start,'10:00');
+ assert.equal(saved.hours.week[3].kind,'holiday');
+ assert.equal(saved.hours.weeklyAlertHours,42);
+ assert.deepEqual(Array.from(saved.hours.exceptions,entry=>entry.date),['2026-12-24','2026-12-25']);
+ assert.equal(JSON.stringify({plans:scheduleRows(f),punches:f.sqlite.prepare('SELECT * FROM care_staff_attendance').all()}),records);
 });
 test('reused shift stays selected after preview changes and is marked directly edited only when changed',async t=>{
  const f=await fixture(t),p=f.p;await f.post({...schedule('2026-12-01'),startAt:'2026-12-01T11:00:00.000Z',endAt:'2026-12-01T23:00:00.000Z',breakMinutes:90});await refreshDay(p,'2026-12-08');await p.locator('[data-plan]').click();await planReady(p);await p.locator('[name=savedShift]').selectOption({label:'20:00–08:00 (다음 날) · 휴게 90분'});await planReady(p);assert.match(await p.locator('[name=savedShift] option:checked').innerText(),/20:00–08:00/);await p.locator('[name=to]').fill('2026-12-09');await planReady(p);assert.match(await p.locator('[name=savedShift] option:checked').innerText(),/20:00–08:00/);await p.locator('[name=rest]').fill('80');await planReady(p);assert.equal(await p.locator('[name=savedShift] option:checked').innerText(),'직접 수정');await p.locator('[name=rest]').fill('90');await planReady(p);assert.match(await p.locator('[name=savedShift] option:checked').innerText(),/20:00–08:00/);await savePlan(p);
@@ -439,7 +473,21 @@ test('holiday hours respects 120 date limit and unknown years without guessing',
  const f=await fixture(t),p=f.p,h=hospitalHours();h.exceptions=Array.from({length:120},(_,i)=>({date:new Date(Date.UTC(2025,0,1+i)).toISOString().slice(0,10),kind:'holiday',label:'기존'}));await putHours(f,h);await p.locator('[data-hours-settings]').click();await p.locator('[data-holiday-year]').waitFor();await p.locator('[data-holiday-date="2026-12-25"]').check();assert.equal(await p.locator('[data-holiday-apply]').isDisabled(),true);assert.match(await p.locator('[data-holiday-status]').innerText(),/120개/);assert.equal(await p.locator('[data-exception]').count(),120);await p.locator('[data-holiday-date="2026-12-25"]').uncheck();await p.locator('[data-close]').click();await p.locator('[data-month]').fill('2028-01');await p.locator('[data-month]').dispatchEvent('change');await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);await p.locator('[data-hours-settings]').click();await p.locator('[data-holiday-year]').waitFor();assert.equal(await p.locator('[data-holiday-year]').inputValue(),'2028');assert.match(await p.locator('[data-holiday-dates]').innerText(),/아직 제공되지/);assert.equal(await p.locator('[data-holiday-group=all]').isDisabled(),true);assert.equal(await p.locator('[data-holiday-apply]').isDisabled(),true);
 });
 test('holiday hours conflict preserves staged dates and choices before explicit resolution',async t=>{
- const f=await fixture(t),p=f.p;await putHours(f,hospitalHours());await p.locator('[data-hours-settings]').click();await p.locator('[data-holiday-date="2026-12-25"]').waitFor();await p.locator('[data-holiday-date="2026-12-25"]').check();await p.locator('[data-holiday-apply]').click();const h=hospitalHours();h.week[1].start='10:00';await putHours(f,h,1);await p.locator('dialog [type=submit]').click();await p.locator('[data-retry-hours-save]').waitFor();assert.equal(await p.locator('[data-holiday-year]').isDisabled(),true);assert.equal(await p.locator('[data-holiday-date="2026-12-25"]').isChecked(),true);assert.equal(await p.locator('[name=ex0date]').inputValue(),'2026-12-25');assert.match(await p.locator('[data-conflict]').innerText(),/10:00–18:00/);assert.equal((await f.api('GET',null,'settings=hours')).hours.exceptions.length,0);
+ const f=await fixture(t),p=f.p;await putHours(f,hospitalHours());await p.locator('[data-hours-settings]').click();await p.locator('[data-holiday-date="2026-12-25"]').check();await p.locator('[data-holiday-apply]').click();
+ await p.locator('[name=day1start]').fill('11:00');
+ const h=hospitalHours();h.week[1].start='10:00';await putHours(f,h,1);
+ await p.locator('dialog [type=submit]').click();await p.locator('[data-retry-hours-save]').waitFor();
+ assert.equal(await p.locator('[data-holiday-year]').isDisabled(),true);
+ assert.equal(await p.locator('[data-holiday-date="2026-12-25"]').isChecked(),true);
+ assert.equal(await p.locator('[name=ex0date]').inputValue(),'2026-12-25');
+ assert.match(await p.locator('[data-conflict]').innerText(),/10:00–18:00/);
+ assert.doesNotMatch(await p.locator('[data-conflict]').innerText(),/2026-12-25/);
+ assert.equal((await f.api('GET',null,'settings=hours')).hours.exceptions.length,0);
+ await p.locator('[data-hours-choice="day1"]').selectOption('saved');
+ await p.locator('[data-retry-hours-save]').click();await p.locator('dialog').waitFor({state:'detached'});
+ const saved=await f.api('GET',null,'settings=hours');
+ assert.equal(saved.hours.week[1].start,'10:00');
+ assert.equal(saved.hours.exceptions[0].date,'2026-12-25');
 });
 
 
@@ -462,8 +510,24 @@ test('same pending month read is shared, rejected read is retryable and server d
  const f=await fixture(t),p=f.p;await p.evaluate(()=>{window.readCount=0;window.blockReads=true;window.rejectRead=true;const old=adapter.request;adapter.request=async(path,o={})=>{if(path.startsWith('/attendance?month=')&&!o.method){readCount++;if(blockReads)await new Promise(r=>setTimeout(r,150));if(rejectRead){rejectRead=false;throw Error('조회 실패 시험');}}return old(path,o);};});await p.evaluate(()=>Promise.all([view.open(),view.open()]));assert.equal(await p.evaluate(()=>readCount),1);assert.match(await p.locator('.att-status').innerText(),/조회 실패 시험/);await p.locator('[data-refresh]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);assert.equal(await p.evaluate(()=>readCount),2);assert.doesNotMatch(await p.locator('.att-status').innerText(),/실패/);f.setClock('2027-01-02T01:00:00.000Z');await f.post({...record('2027-01-02'),userId:'owner',inAt:'2027-01-01T15:00:00.000Z',outAt:'2027-01-02T00:00:00.000Z'});await p.locator('[data-prev]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);assert.equal(await p.locator('[data-clock]').innerText(),'내 기록 보기');
 });
 
-for(const width of [390,1440])test('unapplied holiday conflicts remain visible with pending selections until explicit latest choice '+width,async t=>{
- const f=await fixture(t,width),p=f.p;await putHours(f,hospitalHours());await p.locator('[data-hours-settings]').click();await p.locator('[data-holiday-date="2026-12-25"]').check();const other=hospitalHours();other.week[1].start='10:00';await putHours(f,other,1);await p.locator('dialog [type=submit]').click();await p.locator('[data-retry-hours-save]').waitFor();assert.match(await p.locator('[data-conflict]').innerText(),/2026-12-25.*성탄절.*휴진/);assert.equal(await p.locator('[data-holiday-date="2026-12-25"]').isChecked(),true);const bounds=await p.locator('dialog [data-close]').boundingBox();assert.ok(bounds.y>=0&&bounds.y+bounds.height<=960);assert.equal((await f.api('GET',null,'settings=hours')).hours.exceptions.length,0);await p.locator('[data-use-hours]').click();assert.equal(await p.locator('[data-holiday-date]:checked').count(),0);assert.equal(await p.locator('[name=day1start]').inputValue(),'10:00');assert.equal(await p.locator('dialog [type=submit]').isDisabled(),true);
+for(const width of [390,1440])test('unapplied holiday conflicts compare only the same date and keep independent changes '+width,async t=>{
+ const f=await fixture(t,width),p=f.p;await putHours(f,hospitalHours());await p.locator('[data-hours-settings]').click();await p.locator('[data-holiday-date="2026-12-25"]').check();
+ await p.locator('[name=day3kind]').selectOption('holiday');
+ const other=hospitalHours();other.week[1].start='10:00';
+ other.exceptions=[{date:'2026-12-25',label:'성탄절 오후',kind:'work',start:'13:00',end:'17:00',rest:0,overnight:false}];
+ await putHours(f,other,1);
+ await p.locator('dialog [type=submit]').click();await p.locator('[data-retry-hours-save]').waitFor();
+ assert.equal(await p.locator('[data-conflict] tbody tr').count(),1);
+ assert.match(await p.locator('[data-conflict]').innerText(),/2026-12-25.*성탄절.*휴진/);
+ assert.equal(await p.locator('[data-holiday-date="2026-12-25"]').isChecked(),true);
+ const bounds=await p.locator('dialog [data-close]').boundingBox();
+ assert.ok(bounds.y>=0&&bounds.y+bounds.height<=960);
+ await p.locator('[data-hours-choice="2026-12-25"]').selectOption('saved');
+ await p.locator('[data-retry-hours-save]').click();await p.locator('dialog').waitFor({state:'detached'});
+ const saved=await f.api('GET',null,'settings=hours');
+ assert.equal(saved.hours.week[1].start,'10:00');
+ assert.equal(saved.hours.week[3].kind,'holiday');
+ assert.equal(saved.hours.exceptions[0].start,'13:00');
 });
 test('unapplied holiday choice protects close and deselecting restores clean state',async t=>{
  const f=await fixture(t),p=f.p;await putHours(f,hospitalHours());await p.locator('[data-hours-settings]').click();await p.locator('[data-holiday-date="2026-12-25"]').check();await p.locator('[data-close]').click();await p.getByRole('button',{name:'취소',exact:true}).click();assert.equal(await p.locator('[data-holiday-date="2026-12-25"]').isChecked(),true);await p.locator('[data-holiday-date="2026-12-25"]').uncheck();assert.equal(await p.locator('dialog [type=submit]').isDisabled(),true);await p.locator('[data-close]').click();assert.equal(await p.locator('dialog').count(),0);assert.equal((await f.api('GET',null,'settings=hours')).revision,1);

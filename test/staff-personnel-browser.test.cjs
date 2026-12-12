@@ -975,6 +975,44 @@ test('business wage ledger prints separate A4 staff sections with item amounts a
  assert.ok((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length>=2);
 });
 
+for(const width of [390,1440])test('wage ledger clears output during an incomplete month and exports only the loaded month '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',month='2026-11',next='2026-10';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ const prep=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+ await f.post({action:'payroll.finalize',id,month,payrollRevision:prep.revision,sourceToken:prep.preparation.token,confirmed:true,reason:'가상 장부 확인',draft:{employer:'가상 병원',payDate:'2026-11-25',earnings:[{name:'기본급',amount:2400000,calculation:'월급 기준'}],deductions:[]}});
+ await p.reload();await card(p);await p.locator('[data-tab=payroll]').click();
+ const panel=p.locator('[data-staff-export=ledger]');
+ await panel.locator('summary').click();
+ const field=panel.locator('[data-staff-field=ledgerMonth]'),table=panel.locator('[data-staff-report] table');
+ const print=panel.locator('[data-staff-action=print]'),csv=panel.locator('[data-staff-action=download]');
+ await field.fill(month);await table.getByText(month,{exact:true}).first().waitFor();
+ assert.equal(await csv.isEnabled(),true);
+ let signalHeld,release;
+ const held=new Promise(resolve=>{signalHeld=resolve;}),waiting=new Promise(resolve=>{release=resolve;});
+ t.after(release);
+ await p.route(/\/personnel\?wageLedger=1&month=2026-10$/,async route=>{
+  signalHeld();
+  await waiting;
+  await route.continue();
+ });
+ await field.fill(next);await held;
+ assert.equal(await print.isDisabled(),true);
+ assert.equal(await csv.isDisabled(),true);
+ assert.equal(await table.count(),0);
+ await field.fill('');
+ release();
+ await panel.getByText('급여 월을 선택해주세요.',{exact:true}).waitFor();
+ assert.equal(await print.isDisabled(),true);
+ assert.equal(await csv.isDisabled(),true);
+ assert.equal(await table.count(),0);
+ await field.fill(month);
+ await table.getByText(month,{exact:true}).first().waitFor();
+ const [download]=await Promise.all([p.waitForEvent('download'),csv.click()]);
+ assert.equal(download.suggestedFilename(),'사업장 임금대장-'+month+'.csv');
+ assert.match(fs.readFileSync(await download.path(),'utf8'),/"2026-11","가상 직원"/);
+ assert.equal(await print.isEnabled(),true);
+});
+
 test('payroll compares changed salary and work terms and records confirmation without replacing the statement',async t=>{
  const f=await fixture(t,390),p=f.p,id='account:staff',month='2026-11',q='id='+id+'&payroll=1&month='+month;
  await f.post({action:'save',id,person:{name:'가상 직원'}});

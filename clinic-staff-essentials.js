@@ -136,31 +136,45 @@
     '<p role="status" data-staff-export-state></p><div class="personnel-bar">'+btn('다시 조회','read')+btn('CSV 다운로드','download')+btn('인쇄·PDF','print')+'</div><div data-staff-report></div>';
    host.append(panel);
    const msg=panel.querySelector('[data-staff-export-state]'),result=panel.querySelector('[data-staff-report]'),input=panel.querySelector('[data-staff-field]');
-   let rows=null,ledgerItems=null,serial=0;
+   let report=null,pendingMonth=null,serial=0;
    const buttons=[...panel.querySelectorAll('[data-staff-action=print],[data-staff-action=download]')];
    const setReady=ready=>buttons.forEach(b=>b.disabled=!ready);
    setReady(false);
-   async function read(){
-    const seq=++serial,m=input?.value;
-    if(ledger&&!/^\d{4}-\d{2}$/.test(m||''))return;
+   async function read(force=false){
+    const m=input?.value||'';
+    if(pendingMonth===m||!force&&report?.month===m)return;
+    const seq=++serial;
+    report=null;pendingMonth=null;setReady(false);result.replaceChildren();
+    if(ledger&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)){msg.textContent='급여 월을 선택해주세요.';return;}
     if(ledger)ledgerMonth=m;
-    rows=null;ledgerItems=null;setReady(false);result.replaceChildren();msg.textContent='자료를 불러오고 있습니다…';
+    pendingMonth=m;msg.textContent='자료를 불러오고 있습니다…';
     try{
      const data=await a.request('/personnel?'+(ledger?'wageLedger=1&month='+encodeURIComponent(m):'staffRegister=1'));
-     if(!panel.isConnected||seq!==serial)return;
-     rows=ledger?ledgerRows(data.items,m):registerRows(data.items);if(ledger)ledgerItems=data.items;
+     if(!panel.isConnected||seq!==serial||ledger&&input.value!==m)return;
+     const rows=ledger?ledgerRows(data.items,m):registerRows(data.items);
+     report={rows,items:data.items,month:m};
      result.innerHTML=table(rows);
      if(!ledger&&a.openRegisterPerson)bindRegisterCorrections(result,data.items,(id,issue)=>{registerOpen=true;a.openRegisterPerson(id,issue);});
-     msg.textContent=ledger?'확정본과 실제 처리 기록을 표시합니다. 초안 금액은 장부에 포함하지 않습니다.':'기존 인사정보 기준입니다. 확인이 필요한 항목은 인사카드에서 보완할 수 있습니다.';
+     msg.textContent=ledger?m+' 확정본과 실제 처리 기록을 표시합니다. 초안 금액은 장부에 포함하지 않습니다.':'기존 인사정보 기준입니다. 확인이 필요한 항목은 인사카드에서 보완할 수 있습니다.';
      setReady(rows.length>1);
     }catch(error){if(panel.isConnected&&seq===serial)msg.textContent=error.message||'조회하지 못했습니다. 다시 조회해주세요.';}
+    finally{if(seq===serial)pendingMonth=null;}
    }
-   panel.ontoggle=()=>{if(ledger)ledgerOpen=panel.open;else registerOpen=panel.open;if(panel.open)void read();};
+   panel.ontoggle=()=>{if(ledger)ledgerOpen=panel.open;else registerOpen=panel.open;if(panel.open)void read(true);};
    if(panel.open)queueMicrotask(()=>{if(panel.isConnected)void read();});
-   if(input)input.onchange=()=>void read();
-   panel.querySelector('[data-staff-action=read]').onclick=()=>void read();
-   panel.querySelector('[data-staff-action=download]').onclick=()=>{if(rows)download(title+(ledger?'-'+input.value:'-'+day())+'.csv',rows);};
-   panel.querySelector('[data-staff-action=print]').onclick=()=>{if(rows){const clinic=a.clinicName();print(title+(ledger?' · '+input.value:''),clinic,ledger?ledgerPrint(ledgerItems,input.value,clinic):table(rows),ledger);}};
+   if(input)input.oninput=input.onchange=()=>void read();
+   panel.querySelector('[data-staff-action=read]').onclick=()=>void read(true);
+   const readyReport=()=>report?.rows.length>1&&(!ledger||input.value===report.month)?report:null;
+   panel.querySelector('[data-staff-action=download]').onclick=()=>{
+    const ready=readyReport();
+    if(ready)download(title+'-'+(ledger?ready.month:day())+'.csv',ready.rows);
+   };
+   panel.querySelector('[data-staff-action=print]').onclick=()=>{
+    const ready=readyReport();
+    if(!ready)return;
+    const clinic=a.clinicName();
+    print(title+(ledger?' · '+ready.month:''),clinic,ledger?ledgerPrint(ready.items,ready.month,clinic):table(ready.rows),ledger);
+   };
   }
   function person(host,p,kind,resume=null){
    const key=p.id+'|'+kind,state=forms.get(key)||{open:false,input:{},note:'',changed:false};forms.set(key,state);
