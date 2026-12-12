@@ -178,6 +178,10 @@
   }
   function person(host,p,kind,resume=null){
    const key=p.id+'|'+kind,state=forms.get(key)||{open:false,input:{},note:'',changed:false};forms.set(key,state);
+   if(kind==='departure'&&!state.departure)state.departure={mode:'enroll',insurers:new Map(),drafts:new Map()};
+   const departure=state.departure;
+   const departureType=()=>departure.mode==='retirement'?'severance':departure.insurers.get(departure.mode)||'pension';
+   const departureKey=()=>departure.mode+'|'+departureType();
    if(kind==='exit'&&resume){state.open=true;state.exitLeft=resume.left;}
    if(kind==='contracts'&&resume){
     state.open=true;
@@ -186,7 +190,7 @@
    const panel=document.createElement('details');panel.className='personnel-panel';panel.dataset.staffPerson=kind;panel.open=state.open;
    panel.innerHTML='<summary>'+({contracts:'근로계약서 이력·교부',rehire:'재직 이력·재입사',exit:'퇴직 마감',certificate:'사용증명서 발급',departure:'4대보험 신고·퇴직급여'})[kind]+'</summary><div data-staff-person-body></div>';host.append(panel);
    const body=panel.querySelector('[data-staff-person-body]');
-   const v=(name,fallback='')=>state.input[name]??fallback;
+   const v=(name,fallback='')=>(departure?departure.drafts.get(departureKey())?.[name]:state.input[name])??fallback;
    let exit=null,loadTicket=0,returnAction=resume?.action;
    function paint(){
     const records=(a.current()||p).staffRecords||{};
@@ -231,10 +235,10 @@
        field('실제 재입사일','rehireOn',v('rehireOn'),'date','max="'+day()+'"')+field('재입사 등록 사유','rehireReason',v('rehireReason'),'text','maxlength="500"')+'</div>'+btn('재입사 등록','rehire'));
      }
     }else if(kind==='departure'){
-     const current=a.current()||p,profile=current.profile||{},mode=v('kind','enroll'),retirement=mode==='retirement';
+     const current=a.current()||p,profile=current.profile||{},mode=departure.mode,retirement=mode==='retirement';
      const docs=(current.documents||[]).filter(x=>!x.archived),entries=(records.departure||[]).slice().reverse();
      body.innerHTML=note+'<p>외부에서 실제로 처리한 신고·퇴직급여의 날짜와 증빙을 기록합니다.</p><div class="personnel-grid">'+
-      select('업무','kind',departureKinds,mode)+(retirement?'':select('보험','type',Object.fromEntries(Object.entries(departureTypes).slice(0,4)),v('type','pension')))+
+      select('업무','kind',departureKinds,mode)+(retirement?'':select('보험','type',Object.fromEntries(Object.entries(departureTypes).slice(0,4)),departureType()))+
       field(retirement?'퇴사일':'자격 변동일','eventOn',v('eventOn',mode==='enroll'?profile.joined:profile.left),'date','max="'+day()+'"')+
       select('처리 상태','status',departureStates,v('status','pending'))+field('세무사 전달·신고일','submittedOn',v('submittedOn'),'date','max="'+day()+'"')+
       field(retirement?'실제 지급일':'접수 완료일','completedOn',v('completedOn'),'date','max="'+day()+'"')+
@@ -258,10 +262,28 @@
     for(const input of body.querySelectorAll('[data-staff-field]'))values[input.dataset.staffField]=input.type==='checkbox'?input.checked:input.value;
     return values;
    }
+   function retainDeparture(values){
+    const {kind,type,...draft}=values;
+    departure.drafts.set(departureKey(),draft);
+    state.changed=true;
+   }
    function bind(){
     body.querySelector('[data-exit-period]')?.addEventListener('change',e=>{state.exitLeft=e.target.value;void readExit();});
-    for(const input of body.querySelectorAll('[data-staff-field]'))input.oninput=()=>{state.input=collect();state.changed=true;};
-    body.querySelector('[data-staff-field=kind]')?.addEventListener('change',()=>{state.input={...state.input,...collect()};delete state.input.eventOn;paint();});
+    for(const input of body.querySelectorAll('[data-staff-field]')){
+     const field=input.dataset.staffField;
+     if(departure&&(field==='kind'||field==='type')){
+      input.onchange=()=>{
+       if(field==='kind')departure.mode=input.value;
+       else departure.insurers.set(departure.mode,input.value);
+       if(!receipt.has(key))state.note='';
+       paint();
+       body.querySelector('[data-staff-field="'+field+'"]')?.focus();
+      };
+     }else input.oninput=()=>{
+      if(departure)retainDeparture(collect());
+      else {state.input=collect();state.changed=true;}
+     };
+    }
     for(const control of body.querySelectorAll('[data-staff-action]'))control.onclick=()=>void handle(control.dataset.staffAction);
    }
    async function readExit(){
@@ -310,9 +332,12 @@
      payload={action:'staff.certificate',certificate:{fields,salary:values.salaryText,issuedOn:values.issuedOn}};
     }
     if(!payload)return;
-    state.input=values;
+    const savedDeparture=departure?departureKey():null;
+    if(departure)retainDeparture(values);else state.input=values;
     const ack=await a.save(payload,()=>{
-     state.changed=false;state.input={};state.note='저장했습니다.';receipt.delete(key);
+     if(departure){departure.drafts.delete(savedDeparture);state.changed=departure.drafts.size>0;}
+     else {state.changed=false;state.input={};}
+     state.note='저장했습니다.';receipt.delete(key);
     });
     if(!panel.isConnected)return;
     if(!ack)return;

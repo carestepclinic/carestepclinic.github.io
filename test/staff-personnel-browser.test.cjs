@@ -4,6 +4,49 @@ before(async()=>{({fixture:base}=await import(pathToFileURL(path.join(apiRoot,'t
 after(async()=>{await browser?.close();await new Promise(r=>server.close(r));});
 async function fixture(t,width=1440,role='owner',shell=false){const f=base(t),id=String(++serial);f.actor=f[role];sessions.set(id,f);t.after(()=>sessions.delete(id));const p=await browser.newPage({viewport:{width,height:960}});p.setDefaultTimeout(6500);const errors=[];p.on('pageerror',e=>errors.push(e.message));await p.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());await p.goto(url+'/?id='+id+(shell?'&shell=1':''));await p.locator('[data-people]').waitFor();t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});return {...f,p};}
 async function card(p,id='account:staff'){await p.locator('[data-person="'+id+'"]').click();await p.locator('[name=name]').waitFor();}
+for(const width of [390,1440])test('personnel departure keeps separate drafts by operation and insurer and clears only the saved draft '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ await card(p);await saved(p);
+ await p.locator('[data-tab=hr]').click();
+ const panel=p.locator('[data-staff-person=departure]'),field=name=>panel.locator('[data-staff-field="'+name+'"]');
+ await panel.locator('summary').click();
+ await field('eventOn').fill('2026-10-02');
+ await field('status').selectOption('completed');
+ await field('submittedOn').fill('2026-10-03');
+ await field('completedOn').fill('2026-10-04');
+ await field('reference').fill('가상 취득 증빙');
+ await field('type').selectOption('health');
+ assert.equal(await field('reference').inputValue(),'');
+ await field('reference').fill('가상 건강보험 초안');
+ await field('kind').selectOption('withdraw');
+ assert.equal(await field('status').inputValue(),'pending');
+ assert.equal(await field('completedOn').inputValue(),'');
+ assert.equal(await field('reference').inputValue(),'');
+ await field('eventOn').fill('2026-11-02');
+ await field('reference').fill('가상 상실 증빙');
+ await field('kind').selectOption('retirement');
+ assert.equal(await field('reference').inputValue(),'');
+ await field('amount').fill('100000');
+ await field('kind').selectOption('enroll');
+ assert.equal(await field('type').inputValue(),'health');
+ assert.equal(await field('reference').inputValue(),'가상 건강보험 초안');
+ await field('type').selectOption('pension');
+ assert.equal(await field('eventOn').inputValue(),'2026-10-02');
+ assert.equal(await field('completedOn').inputValue(),'2026-10-04');
+ assert.equal(await field('reference').inputValue(),'가상 취득 증빙');
+ await panel.getByRole('button',{name:'처리 기록 저장',exact:true}).click();
+ const rows=panel.locator('tbody tr');
+ await rows.getByText('가상 취득 증빙',{exact:true}).waitFor();
+ assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.staffRecords.departure.length,1);
+ assert.equal(await field('reference').inputValue(),'');
+ await field('kind').selectOption('withdraw');
+ assert.equal(await field('eventOn').inputValue(),'2026-11-02');
+ assert.equal(await field('reference').inputValue(),'가상 상실 증빙');
+ await p.locator('[data-tab=basic]').click();await p.locator('[data-tab=hr]').click();
+ assert.equal(await field('reference').inputValue(),'가상 상실 증빙');
+ await field('kind').selectOption('retirement');
+ assert.equal(await field('amount').inputValue(),'100000');
+});
 for(const width of [390,1440])test('personnel blank qualification rows do not block saving or overwrite updated qualifications '+width,async t=>{
  const f=await fixture(t,width),p=f.p,id='account:staff';
  const original={name:'기존 자격',number:'가상-1',issued:'2024-01-02',expires:'2027-01-02'};

@@ -234,14 +234,37 @@ test('schedule target change keeps edited hours and identical dates are not rewr
  const f=await fixture(t),p=f.p;await f.post(schedule());await refreshDay(p);await p.locator('[data-plan]').click();await p.locator('[name=employee]').selectOption('staff');await p.locator('[name=to]').fill('2026-12-08');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));assert.equal(f.sqlite.prepare("SELECT revision FROM care_staff_schedules WHERE work_date='2026-12-07'").get().revision,1);assert.equal(f.sqlite.prepare('SELECT count(*) n FROM care_staff_schedules').get().n,2);
  await p.locator('[data-plan]').click();await p.locator('[name=start]').fill('11:00');await p.locator('[name=employee]').selectOption('staff');assert.equal(await p.locator('[name=start]').inputValue(),'11:00');assert.match(await p.locator('[data-prefill]').innerText(),/직접 입력한/);
 });
-test('record conflict preserves draft and reason, lets latest note win and retries on latest revision',async t=>{
- const f=await fixture(t),p=f.p;await f.post(record());await refreshDay(p);await p.locator('[data-edit=staff]').click();await p.locator('[name=outAt]').fill('2026-12-07T20:00');await p.locator('[name=reason]').fill('퇴근 수정 사유');await f.post({...record(),revision:1,note:'다른 관리자의 최신 메모'});await p.locator('dialog [type=submit]').click();await p.locator('[data-rebase]').waitFor();assert.equal(await p.locator('[name=outAt]').inputValue(),'2026-12-07T20:00');assert.equal(await p.locator('[name=reason]').inputValue(),'퇴근 수정 사유');assert.match(await p.locator('[data-conflict]').innerText(),/다른 관리자의 최신 메모/);assert.equal(await p.locator('dialog [type=submit]').isDisabled(),true);await p.locator('[data-choice=note]').selectOption('latest');await p.locator('[data-rebase]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));const row=(await f.api()).items[0];assert.equal(row.revision,3);assert.equal(row.note,'다른 관리자의 최신 메모');assert.equal(row.out_at,'2026-12-07T11:00:00.000Z');assert.equal((await f.api('GET',null,'month=2026-12&date=2026-12-07')).history[0].after.reason,'퇴근 수정 사유');
+for(const [width,role] of [[1440,'owner'],[390,'staff']])test('record conflict merges disjoint edits without a comparison '+role,async t=>{
+ const f=await fixture(t,width,role),p=f.p,date='2026-12-07';
+ const seed={...record(date),inAt:date+'T00:00:27.000Z'};
+ const write=body=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({requestKey:crypto.randomUUID(),...body})}),f.env,f.owner);
+ await write(seed);await refreshDay(p);await p.locator('[data-edit=staff]').click();
+ const d=p.locator('dialog');
+ await d.locator('[name=outAt]').fill(date+'T20:00');
+ await d.locator('[name=reason]').fill('퇴근 수정 사유');
+ await write({...seed,revision:1,note:'다른 관리자의 최신 메모'});
+ await d.locator('[type=submit]').click();await d.waitFor({state:'detached'});
+ const result=await f.api(),row=result.items[0];
+ assert.equal(row.in_at,seed.inAt);assert.equal(row.note,'다른 관리자의 최신 메모');
+ if(role==='owner'){
+  assert.equal(row.revision,3);
+  assert.equal(row.out_at,date+'T11:00:00.000Z');
+  const {history}=await f.api('GET',null,'month=2026-12&date='+date);
+  assert.ok(history.some(entry=>entry.after?.reason==='퇴근 수정 사유'));
+  assert.ok(history.some(entry=>entry.after?.reason===seed.reason));
+ }else{
+  assert.equal(row.out_at,seed.outAt);
+  assert.equal(result.requests[0].status,'pending');
+  assert.equal(result.requests[0].proposal.inAt,seed.inAt);
+  assert.equal(result.requests[0].proposal.outAt,date+'T11:00:00.000Z');
+  assert.equal(result.requests[0].proposal.note,'다른 관리자의 최신 메모');
+ }
 });
 test('conflict latest-load failure can retry in place without losing the draft',async t=>{
- const f=await fixture(t),p=f.p;await f.post(record());await refreshDay(p);await p.locator('[data-edit=staff]').click();await p.locator('[name=note]').fill('내 작성 메모');await p.locator('[name=reason]').fill('메모 수정');await f.post({...record(),revision:1,note:'서버 메모'});await p.evaluate(()=>{const original=adapter.request;let fail=true;adapter.request=async(path,o={})=>{if(o.method!=='POST'&&fail){fail=false;throw Error('최신 조회 연결 실패');}return original(path,o);};});await p.locator('dialog [type=submit]').click();await p.locator('[data-reload]').waitFor();assert.equal(await p.locator('[name=note]').inputValue(),'내 작성 메모');await p.locator('[data-reload]').click();await p.locator('[data-rebase]').waitFor();await p.locator('[data-rebase]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));assert.equal((await f.api()).items[0].note,'내 작성 메모');
+ const f=await fixture(t),p=f.p;await f.post(record());await refreshDay(p);await p.locator('[data-edit=staff]').click();await p.locator('[name=note]').fill('내 작성 메모');await p.locator('[name=reason]').fill('메모 수정');await f.post({...record(),revision:1,note:'서버 메모'});await p.evaluate(()=>{const original=adapter.request;let fail=true;adapter.request=async(path,o={})=>{if(o.method!=='POST'&&fail){fail=false;throw Error('최신 조회 연결 실패');}return original(path,o);};});await p.locator('dialog [type=submit]').click();await p.locator('[data-reload]').waitFor();assert.equal(await p.locator('[name=note]').inputValue(),'내 작성 메모');await p.locator('[data-reload]').click();await p.locator('[data-rebase]').waitFor();assert.equal(await p.locator('[data-rebase]').isDisabled(),true);await p.locator('[data-choice=note]').selectOption('draft');await p.locator('[data-rebase]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));assert.equal((await f.api()).items[0].note,'내 작성 메모');
 });
 test('another concurrent edit after comparison is not overwritten without a new comparison',async t=>{
- const f=await fixture(t),p=f.p;await f.post(record());await refreshDay(p);await p.locator('[data-edit=staff]').click();await p.locator('[name=note]').fill('내 메모');await p.locator('[name=reason]').fill('메모 보완');await f.post({...record(),revision:1,note:'서버 2'});await p.locator('dialog [type=submit]').click();await p.locator('[data-rebase]').waitFor();await f.post({...record(),revision:2,note:'서버 3'});await p.locator('[data-rebase]').click();await p.locator('[data-conflict]').filter({hasText:'서버 3'}).waitFor();assert.equal((await f.api()).items[0].note,'서버 3');await p.locator('[data-choice=note]').selectOption('latest');await p.locator('[data-rebase]').click();assert.equal(await p.locator('dialog [type=submit]').isDisabled(),true);assert.equal((await f.api()).items[0].revision,3);
+ const f=await fixture(t),p=f.p;await f.post(record());await refreshDay(p);await p.locator('[data-edit=staff]').click();await p.locator('[name=note]').fill('내 메모');await p.locator('[name=reason]').fill('메모 보완');await f.post({...record(),revision:1,note:'서버 2'});await p.locator('dialog [type=submit]').click();await p.locator('[data-rebase]').waitFor();await f.post({...record(),revision:2,note:'서버 3'});await p.locator('[data-choice=note]').selectOption('draft');await p.locator('[data-rebase]').click();await p.locator('[data-conflict]').filter({hasText:'서버 3'}).waitFor();assert.equal((await f.api()).items[0].note,'서버 3');await p.locator('[data-choice=note]').selectOption('latest');await p.locator('[data-rebase]').click();assert.equal(await p.locator('dialog [type=submit]').isDisabled(),true);assert.equal((await f.api()).items[0].revision,3);
 });
 test('schedule conflict shows latest versus draft and resumes unsaved dates only',async t=>{
  const f=await fixture(t),p=f.p;await f.post(schedule());await refreshDay(p);await p.locator('[data-plan]').click();await p.locator('[name=employee]').selectOption('staff');await p.locator('[name=rest]').fill('30');await p.locator('[name=to]').fill('2026-12-08');await planReady(p);await p.locator('[name=replace]').check();await f.post({...schedule(),revision:1,breakMinutes:90});await p.locator('dialog [type=submit]').click();await p.locator('[data-retry-plan]').waitFor();assert.match(await p.locator('[data-conflict]').innerText(),/휴게 90분/);assert.match(await p.locator('[data-conflict]').innerText(),/휴게 30분/);await p.locator('[data-keep-plan]').click();await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));assert.equal(f.sqlite.prepare("SELECT break_minutes FROM care_staff_schedules WHERE work_date='2026-12-07'").get().break_minutes,90);assert.equal(f.sqlite.prepare("SELECT break_minutes FROM care_staff_schedules WHERE work_date='2026-12-08'").get().break_minutes,30);
@@ -1331,6 +1354,7 @@ for(const [width,role] of [[1440,'owner'],[390,'staff']])test('stale editor keep
  const replacement=(await f.api()).items[0];
  assert.notEqual(replacement.id,first.id);
  await d.locator('[data-choice=inAt]').selectOption('latest');
+ await d.locator('[data-choice=note]').selectOption('draft');
  await d.locator('[data-rebase]').click();
  await d.waitFor({state:'hidden'});
  const result=await f.api();
@@ -1366,6 +1390,21 @@ test('approval refresh compares the current record without losing a reason alrea
  assert.equal(await reason.inputValue(),'가상 반려 입력');
 });
 
+for(const width of [390,1440])test('segmented attendance merges a note change with an independent time correction '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,seed=record(),inAt='2026-12-07T00:30:14.000Z';
+ await f.post(seed);await refreshDay(p);
+ await p.locator('[data-segment-edit="staff"]').click();
+ const d=p.locator('dialog');
+ await d.locator('[name=note]').fill('가상 근무 구간 메모');
+ await d.locator('[name=reason]').fill('가상 메모 보완');
+ await f.post({...seed,revision:1,inAt});
+ await d.locator('[type=submit]').click();
+ await d.waitFor({state:'detached'});
+ const result=(await f.api()).items[0];
+ assert.equal(result.note,'가상 근무 구간 메모');
+ assert.equal(result.in_at,inAt);
+ assert.equal(result.out_at,seed.outAt);
+});
 test('stale segmented attendance keeps the draft and can continue after comparing the latest record',async t=>{
  const f=await fixture(t),p=f.p,seed=record();
  await f.post(seed);await refreshDay(p);
@@ -1378,13 +1417,14 @@ test('stale segmented attendance keeps the draft and can continue after comparin
  await f.post({...seed,recordId:null,inAt:'2026-12-07T01:00:00.000Z',note:'가상 새 기록'});
  await d.locator('[type=submit]').click();
  const compare=d.locator('[data-conflict]');
- await compare.getByText('최신 기록을 기준으로 계속 작성',{exact:true}).waitFor();
+ await compare.locator('[data-segment-rebase]').waitFor();
  assert.match(await compare.innerText(),/가상 새 기록/);
  assert.equal(await d.locator('[name=note]').inputValue(),'가상 근무 구간 메모');
- await compare.locator('[data-segment-rebase]').click();
  assert.equal(await d.locator('[name=reason]').inputValue(),'가상 정정 사유 유지');
  assert.equal((await f.api()).items[0].note,'가상 새 기록');
- await d.locator('[type=submit]').click();
+ await compare.locator('[data-choice=note]').selectOption('draft');
+ await compare.locator('[data-choice="segment:first"]').selectOption('latest');
+ await compare.locator('[data-segment-rebase]').click();
  await d.waitFor({state:'hidden'});
  assert.equal((await f.api()).items[0].note,'가상 근무 구간 메모');
 });
