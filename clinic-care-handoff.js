@@ -49,11 +49,12 @@
   drafts.delete(key);
   return reopen(v,C().context('ward',item));
  }
- async function continueHandoffRoom(v,draft,key,warning='',preferred=draft.room||''){
+ async function continueHandoffRoom(v,draft,key,warning='',preferred=draft.room||'',startNew){
   const {s,c,body,out}=v;
   out.textContent='인계는 저장했습니다.';
   body.innerHTML='<p><b>'+esc(c.patient.name)+'</b></p><form class="cx-handoff-form"><label>빈 입원실<select name="room"><option value="">입원실 선택</option></select></label><p role="status" data-room-only-status></p><div class="cx-actions"><button type="button" data-room-only-refresh>빈 입원실 다시 조회</button><button type="submit">입원실 배정 다시 시도</button><button type="button" data-room-only-finish>미배정으로 마치기</button></div></form>';
   const f=body.querySelector('form'),picker=f.elements.room,status=f.querySelector('[data-room-only-status]'),refresh=f.querySelector('[data-room-only-refresh]'),submit=f.querySelector('[type=submit]'),finish=f.querySelector('[data-room-only-finish]');
+  const newAction=startNew?button(body,'새 인계 작성',startNew):null;
   let item=null,choices=[],roomReady=false,loading=false,saving=false,canAssign=false;
   lock(v,f,false);
   function controls(){
@@ -62,6 +63,7 @@
    refresh.disabled=loading||saving;
    finish.disabled=loading||saving||!item;
    finish.textContent=item&&(item.room_id||item.status==='closed')?'입원기록 열기':'미배정으로 마치기';
+   if(newAction)newAction.disabled=loading||saving;
   }
   async function loadRooms(next=picker.value||draft.room||'',problem=''){
    loading=true;roomReady=false;controls();
@@ -115,17 +117,66 @@
   };
   await loadRooms(preferred,warning);
  }
- async function handoff(ref){
+ async function savedWardLinks(v,wards){
+  const {s,c}=v,found=[],sourceStarted=Date.parse(c.source.created_at);
+  async function find(row){
+   const path=base+encodeURIComponent(row.id),seen=new Set();
+   let before='',revision=null;
+   for(let i=0;i<100;i++){
+    const r=await s.request(path+(before?'?before='+encodeURIComponent(before):'')),item=r.item;
+    if(!item||item.id!==row.id||item.patient_id!==c.patient.id||item.kind!=='admission'||item.status==='closed'||item.body.deleted)return null;
+    if(revision!==null&&item.revision!==revision)throw Error('입원기록이 변경되었습니다. 저장된 인계를 다시 확인해주세요.');
+    revision=item.revision;
+    const recent=item.body.lastHandoff;
+    if(handoffOrigin(recent?.note)===c.id)return {item,at:recent.at};
+    const events=r.events||[],match=events.find(e=>e.kind==='handoff'&&handoffOrigin(e.body?.note)===c.id);
+    if(match)return {item,at:match.recorded_at||match.body.at};
+    const oldest=Date.parse(events.at(-1)?.recorded_at);
+    if(!r.hasMoreEvents||oldest<sourceStarted)return null;
+    if(!r.next||seen.has(r.next))throw Error('저장된 인계 조회를 마치지 못했습니다. 다시 시도해주세요.');
+    seen.add(r.next);before=r.next;
+   }
+   throw Error('인계 이력이 많습니다. 입원 보드에서 해당 입원기록을 확인해주세요.');
+  }
+  for(let i=0;i<wards.length;i+=4)found.push(...(await Promise.all(wards.slice(i,i+4).map(find))).filter(Boolean));
+  return found;
+ }
+ function openSavedWardLink(v,ref,key,links){
+  const {body,out}=v;
+  const startNew=()=>{drafts.delete(key);return handoff(ref,true);};
+  const open=link=>{
+   if(!v.s.valid()||!link)return;
+   const {item}=link;
+   const draft={savedWardId:item.id,target:item.id};
+   drafts.set(key,draft);
+   return continueHandoffRoom(v,draft,key,'','',startNew);
+  };
+  if(links.length===1)return open(links[0]);
+  out.textContent='이 마취기록에서 연결된 입원 인계가 여러 건 있습니다.';
+  body.innerHTML='<label>이어갈 입원기록<select data-saved-ward-select><option value="">입원기록 선택</option></select></label>';
+  const picker=body.querySelector('[data-saved-ward-select]');
+  for(const {item,at} of links)picker.append(new Option([item.body.title||'입원',stamp(at||item.created_at),item.room_id?item.body.admissionRoomName||item.body.location||'배정 완료':'방 미지정'].join(' · '),item.id));
+  const resume=button(body,'선택한 입원기록 이어가기',()=>open(links.find(({item})=>item.id===picker.value)));
+  resume.disabled=true;picker.onchange=()=>{resume.disabled=!picker.value;};
+  button(body,'새 인계 작성',startNew);
+ }
+ async function handoff(ref,newHandoff=false){
   const v=await start(ref,'마취 후 입원실 인계');if(!v)return;
   let {c,s,body,out}=v;
   try{
    if(c.kind!=='surgery')throw Error('마취기록에서 열어주세요.');
    if(!C().canCreate(s.a,'ward'))throw Error('입원기록 작성 권한이 필요합니다.');
-   const key=s.a.identity()+':handoff:'+c.id,previousDraft=drafts.get(key);
+   const key=s.a.identity()+':handoff:'+c.id,previousDraft=newHandoff?null:drafts.get(key);
    if(previousDraft?.savedWardId){await continueHandoffRoom(v,previousDraft,key);return;}
-   const [events,related,members]=await Promise.all([history(v),C().related(c,'clinical',s.request),s.request('/practice/clinical/members')]);
+   const related=await C().related(c,'clinical',s.request),wards=related.filter(x=>x.kind==='ward'&&x.status!=='closed');
+   if(!newHandoff&&(!previousDraft||previousDraft.attempt)){
+    const saved=await savedWardLinks(v,wards);
+    if(!s.valid())return;
+    if(saved.length){await openSavedWardLink(v,ref,key,saved);return;}
+   }
+   const [events,members]=await Promise.all([history(v),s.request('/practice/clinical/members')]);
    c=v.c;if(!s.valid())return;
-   const parts=handoffParts(c,events),wards=related.filter(x=>x.kind==='ward'&&x.status!=='closed');
+   const parts=handoffParts(c,events);
    const draft=previousDraft||{selected:[],note:'',target:wards.length===1?wards[0].id:'',recipient:'',room:''};
    drafts.set(key,draft);
    body.innerHTML='<p><b>'+esc(c.patient.name)+'</b> · '+esc(c.date+' · '+c.title)+'</p><p>실제 투약은 참고 기록으로만 인계합니다. 새 투약 일정은 별도로 지시해주세요.</p><form class="cx-handoff-form"><label>연결할 입원기록<select name="target"><option value="">선택해주세요</option>'+wards.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.date+' · '+x.title)+'</option>').join('')+'<option value="new">새 입원 등록</option></select></label><div data-handoff-room hidden><label>입원실 배정 · 선택<select name="room"><option value="">미배정으로 인계</option></select></label><p role="status" data-handoff-room-status></p><button type="button" data-handoff-room-reload hidden>빈 입원실 다시 조회</button></div><label>인수할 직원<select name="recipient"><option value="">선택해주세요</option>'+(members.members||[]).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.display_name)+'</option>').join('')+'</select></label><details><summary>기존 입원 인계 내용 보기</summary><pre data-previous>입원기록을 선택해주세요.</pre></details><div class="cx-care-list">'+parts.map((x,i)=>'<label class="cx-care-card"><span><input type="checkbox" data-part="'+i+'" '+(draft.selected.includes(x.id)?'checked':'')+'>'+esc(x.title)+'</span><pre>'+esc(x.text)+'</pre></label>').join('')+'</div><label>추가 인계·관찰 지시<textarea name="note" rows="3" maxlength="1800">'+esc(draft.note)+'</textarea></label><label class="cx-check"><input type="checkbox" name="reviewed">현재 상태와 투약 시각, 인계할 내용을 확인했습니다.</label><button type="submit">선택 내용 입원 인계 저장</button></form>';
@@ -257,7 +308,8 @@
     }catch(err){if(s.valid()){out.textContent=err.message;lock(v,f,false);}}};
   }catch(e){if(s.valid()){out.textContent=e.message;button(body,'다시 확인',()=>precautions(ref));}}
  }
- function originId(c){return /^\[마취 인계 · [^\n]+ · ([\w-]+) · v\d+\]/.exec(c.source?.body?.lastHandoff?.note||'')?.[1]||'';}
+ function handoffOrigin(note){return /^\[마취 인계 · [^\n]+ · ([\w-]+) · v\d+\]/.exec(note||'')?.[1]||'';}
+ function originId(c){return handoffOrigin(c.source?.body?.lastHandoff?.note);}
  async function openOrigin(ref){const v=await start(ref,'인계한 마취 원본');if(!v)return;try{const id=originId(v.c);if(!id)throw Error('연결된 마취 인계가 없습니다.');const source=await C().fresh({kind:'surgery',id},v.s.request);same(source.source,v.c,'surgery');v.body.innerHTML='<p>'+esc(source.patient.name+' · '+source.date+' · '+source.title)+'</p><p>원본의 최신 내용을 엽니다. 저장된 입원 인계는 그대로 유지됩니다.</p>';button(v.body,'마취기록 열기',()=>reopen(v,source));}catch(e){if(v.s.valid())v.out.textContent=e.message;}}
  const sourceBadgeCache=new Map();
  function updateSourceBadge(button,ref){

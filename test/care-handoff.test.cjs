@@ -21,7 +21,7 @@ let browser;before(async()=>browser=await chromium.launch({executablePath:proces
 async function setup(t,width=1200){const p=await browser.newPage({viewport:{width,height:900}});t.after(()=>p.close());await p.route('**/*',r=>r.fulfill({body:'<html></html>',contentType:'text/html'}));await p.goto('https://synthetic.invalid');await p.setContent('<main id="root"></main>');await p.addStyleTag({path:path.resolve(__dirname,'../clinic-connections.css')});for(const f of ['clinic-inpatients.js','clinic-care-handoff.js','clinic-connections.js'])await p.addScriptTag({path:path.resolve(__dirname,'..',f)});
  await p.evaluate(()=>{const patient={id:'p',name:'가상 환자',species:'dog'},make=(id,kind)=>({id,kind,patient_id:'p',patient,revision:1,status:'active',body:{title:'가상 기록',species:'dog',tasks:[{id:'pending',title:'관찰',status:'planned'}]}});window.T={patient,surgery:make('surgery','surgery'),ward:make('ward','admission'),events:[{id:'ev',kind:'phase',revision:1,body:{phase:'recovery',note:'회복 상태 관찰'}}],rx:{patient,checks:{id:'checks',revision:1,body:{allergy:'present',allergyText:'가상 약물 발진',checkedAt:'2099-01-01'}}},intakes:{items:[{id:'intake',patient_id:'p',revision:1,created_at:'2099-01-02',body:{medications:'가상 복용약'}}]},writes:[],nav:[],fail:'',scope:'a',readonly:false,acks:new Map(),dropOnce:false,pages:false};T.rooms=[{id:'dog-room',name:'가상 강아지 입원실',kind:'dog',revision:1,patientCase:null},{id:'other-room',name:'가상 대체 입원실',kind:'dog',revision:1,patientCase:null},{id:'cat-room',name:'가상 고양이 입원실',kind:'cat',revision:1,patientCase:null}];T.ward.body.wardPlan={checks:{allergy:'unknown',fasting:'present'},note:'기존 지시',reviewHours:3,fastUntil:'',limits:{temperature:{min:36,max:40}},pendingTests:'검사 대기',nextReview:'재평가'};
  const request=async(url,o={})=>{if(T.fail&&url.includes(T.fail))throw Error('가상 조회 실패');if(o.method){const x=JSON.parse(o.body);T.writes.push({url,data:x});if(T.acks.has(x.requestKey))return structuredClone(T.acks.get(x.requestKey));if(url==='/practice/clinical/cases'){T.new=make('new','admission');T.acks.set(x.requestKey,{id:'new',revision:1});return {id:'new',revision:1};}const r=url.includes('/surgery/')?T.surgery:url.includes('/new/')?T.new:T.ward;if(x.revision!==r.revision)throw Error('revision conflict');if(x.kind==='connection.source-review'){for(const i of x.data.items){const row=T.preview.links.find(l=>l.key===i.key);if(row.currentText!==i.expectedText)throw Error('원본 변경');row.changed=false;row.seenText=row.currentText;if(i.mode==='apply')row.displayText=row.currentText;row.decision=i.mode;row.reviewedAt='2099-01-02';}T.preview.revision=r.revision+1;}if(x.kind==='room.assign'){const room=T.rooms.find(room=>room.id===x.data.roomId);if(T.takeRoom){T.takeRoom=false;room.patientCase={id:'other-patient'};}if(!room||room.patientCase||room.revision!==x.data.roomRevision)throw Object.assign(Error('가상 입원실 충돌'),{status:409});r.room_id=room.id;r.body.admissionRoomName=room.name;room.patientCase={id:r.id};}if(x.kind==='handoff')r.body.lastHandoff={...x.data,at:'2099-01-02',by:'u'};if(x.kind==='ward.plan')r.body.wardPlan=x.data;if(x.kind==='surgery.checks')r.body.surgeryChecks=x.data;if(x.kind==='anesthesia.sheet')r.body.anesthesiaSheet=x.data;r.revision++;const result={revision:r.revision};T.acks.set(x.requestKey,result);if(T.dropOnce||T.dropAssignment&&x.kind==='room.assign'){T.dropOnce=false;T.dropAssignment=false;throw Error('가상 응답 유실');}return result;}
- if(url.endsWith('/source-links')){T.sourceReads=(T.sourceReads||0)+1;return structuredClone(T.preview||{patientId:'p',revision:T.ward.revision,links:[],unresolved:0});}if(url.includes('/rx/patients/'))return structuredClone(T.rx);if(url.startsWith('/intakes'))return structuredClone(T.intakes);if(url.endsWith('/rooms'))return {items:structuredClone(T.rooms)};if(url.endsWith('/members'))return {members:[{id:'u',display_name:'가상 직원'}]};if(url.includes('patient-summary'))return {patient:T.patient,items:[T.ward,...(T.new?[T.new]:[])].map(x=>({id:x.id,category:'admission',title:'입원',status:x.status})),nextCursor:''};if(url.includes('/cases/')){const id=url.split('/cases/')[1].split('?')[0],item=id==='surgery'?T.surgery:id==='new'?T.new:T.ward;if(id==='surgery'&&T.pages)return {item:structuredClone(item),events:url.includes('?before=')?T.events:[],hasMoreEvents:!url.includes('?before='),next:url.includes('?before=')?null:2};return {item:structuredClone(item),events:id==='surgery'?T.events:[],hasMoreEvents:false};}throw Error('Unhandled '+url);};ClinicConnections.config({ready:()=>true,identity:()=>T.scope,can:k=>!T.readonly||k.endsWith('.read'),access:()=>({allowed:!T.readonly}),request,notice:m=>T.notice=m,navigate:async(...args)=>{T.nav.push(args);return true;}});});return p;}
+ if(url.endsWith('/source-links')){T.sourceReads=(T.sourceReads||0)+1;return structuredClone(T.preview||{patientId:'p',revision:T.ward.revision,links:[],unresolved:0});}if(url.includes('/rx/patients/'))return structuredClone(T.rx);if(url.startsWith('/intakes'))return structuredClone(T.intakes);if(url.endsWith('/rooms'))return {items:structuredClone(T.rooms)};if(url.endsWith('/members'))return {members:[{id:'u',display_name:'가상 직원'}]};if(url.includes('patient-summary'))return {patient:T.patient,items:[T.ward,...(T.new?[T.new]:[])].map(x=>({id:x.id,category:'admission',title:'입원',status:x.status})),nextCursor:''};if(url.includes('/cases/')){const id=url.split('/cases/')[1].split('?')[0],item=id==='surgery'?T.surgery:id==='new'?T.new:T.ward;if(id==='surgery'&&T.pages)return {item:structuredClone(item),events:url.includes('?before=')?T.events:[],hasMoreEvents:!url.includes('?before='),next:url.includes('?before=')?null:2};return {item:structuredClone(item),events:id==='surgery'?T.events:(T.inpatientEvents?.[id]||[]),hasMoreEvents:false};}throw Error('Unhandled '+url);};ClinicConnections.config({ready:()=>true,identity:()=>T.scope,can:k=>!T.readonly||k.endsWith('.read'),access:()=>({allowed:!T.readonly}),request,notice:m=>T.notice=m,navigate:async(...args)=>{T.nav.push(args);return true;}});});return p;}
 async function openH(p){await p.evaluate(()=>ClinicCareHandoff.handoff({kind:'surgery',id:'surgery',patientId:'p'}));}
 async function selectH(p){await p.locator('[data-part]').first().check();await p.locator('[name=recipient]').selectOption('u');await p.locator('[name=reviewed]').check();}
 for(const width of [390,1200])test('handoff uses existing admission, preserves tasks and original recovery '+width,async t=>{const p=await setup(t,width);await openH(p);await selectH(p);assert.ok(await p.locator('dialog').evaluate(x=>x.scrollWidth<=x.clientWidth+1));await p.getByRole('button',{name:'선택 내용 입원 인계 저장'}).click();assert.equal(await p.evaluate(()=>T.writes.length),1);assert.equal(await p.evaluate(()=>T.writes[0].data.kind),'handoff');assert.equal(await p.evaluate(()=>T.ward.body.tasks.length),1);assert.match(await p.evaluate(()=>T.ward.body.lastHandoff.note),/회복 상태 관찰/);assert.equal(await p.evaluate(()=>T.events[0].body.note),'회복 상태 관찰');assert.equal(await p.evaluate(()=>T.nav[0][0]),'ward');});
@@ -76,6 +76,46 @@ test('handoff can reopen the saved state and finish without assigning a room',as
  assert.equal(await p.evaluate(()=>T.nav[0][2]),'ward');
  assert.equal(await p.evaluate(()=>T.ward.body.tasks.length),1);
 });
+test('handoff recovers the exact saved ward after a fresh browser module',async t=>{
+ const p=await setup(t,390);await openH(p);
+ await p.locator('[name=room]').selectOption('dog-room');await selectH(p);
+ await p.evaluate(()=>T.takeRoom=true);
+ await p.getByRole('button',{name:'선택 내용 입원 인계 저장'}).click();
+ await p.getByRole('button',{name:'미배정으로 마치기'}).waitFor();
+ const saved=await p.evaluate(()=>structuredClone(T.ward.body.lastHandoff));
+ await p.getByRole('button',{name:'닫기',exact:true}).click();
+ await p.addScriptTag({path:path.resolve(__dirname,'../clinic-care-handoff.js')});
+ await p.evaluate(()=>T.surgery.revision++);
+ await openH(p);
+ const picker=p.locator('[name=room]');
+ await p.getByText('인계는 저장했습니다.',{exact:true}).waitFor();
+ assert.equal(await p.locator('[name=reviewed]').count(),0);
+ await picker.selectOption('other-room');
+ await p.getByRole('button',{name:'입원실 배정 다시 시도'}).click();
+ await p.locator('dialog').waitFor({state:'hidden'});
+ const record=await p.evaluate(()=>T.ward);
+ assert.equal(record.room_id,'other-room');
+ assert.deepEqual(record.body.lastHandoff,saved);
+ assert.deepEqual(await p.evaluate(()=>T.writes.map(w=>w.data.kind)),['handoff','room.assign','room.assign']);
+});
+test('handoff finds the original linked intake in history after a later shift handoff',async t=>{
+ const p=await setup(t,1200);
+ await p.evaluate(()=>{
+  T.surgery.created_at='2026-12-12T00:00:00Z';
+  T.ward.body.lastHandoff={note:'합성 교대 인계',at:'2026-12-12T02:00:00Z',recipientId:'u'};
+  T.inpatientEvents={ward:[
+   {kind:'handoff',recorded_at:'2026-12-12T02:00:00Z',body:T.ward.body.lastHandoff},
+   {kind:'handoff',recorded_at:'2026-12-12T01:00:00Z',body:{note:'[마취 인계 · 2026-12-12 · surgery · v1]\n합성 원래 인계'}}
+  ]};
+ });
+ await openH(p);
+ await p.getByText('인계는 저장했습니다.',{exact:true}).waitFor();
+ await p.getByRole('button',{name:'미배정으로 마치기'}).click();
+ await p.locator('dialog').waitFor({state:'hidden'});
+ assert.equal(await p.evaluate(()=>T.nav[0][2]),'ward');
+ assert.equal(await p.evaluate(()=>T.ward.body.lastHandoff.note),'합성 교대 인계');
+ assert.equal(await p.evaluate(()=>T.writes.length),0);
+});
 test('handoff leaves an existing room assigned and confirms a lost assignment response',async t=>{
  const p=await setup(t);await p.evaluate(()=>{T.ward.room_id='dog-room';T.ward.body.admissionRoomName='기존 합성 입원실';});
  await openH(p);await p.getByText('현재 배정된 입원실을 유지합니다.').waitFor();
@@ -83,7 +123,8 @@ test('handoff leaves an existing room assigned and confirms a lost assignment re
  await selectH(p);await p.getByRole('button',{name:'선택 내용 입원 인계 저장'}).click();
  await p.locator('dialog').waitFor({state:'hidden'});
  assert.deepEqual(await p.evaluate(()=>T.writes.map(w=>w.data.kind)),['handoff']);
- await openH(p);await p.locator('[name=target]').selectOption('new');await p.locator('[name=room]').selectOption('other-room');
+ await openH(p);await p.getByRole('button',{name:'새 인계 작성'}).click();
+ await p.locator('[name=target]').selectOption('new');await p.locator('[name=room]').selectOption('other-room');
  await selectH(p);await p.evaluate(()=>T.dropAssignment=true);
  await p.getByRole('button',{name:'선택 내용 입원 인계 저장'}).click();await p.locator('dialog').waitFor({state:'hidden'});
  assert.deepEqual(await p.evaluate(()=>T.writes.map(w=>w.data.kind)),['handoff','admission','handoff','room.assign']);
