@@ -21,7 +21,7 @@
  const oldTask=p=>p?.internalTasks?.find(t=>t.stageDay===0)||p?.disabledInternalTasks?.find(t=>t.stageDay===0);
  async function ensureIssueContext(c){if(c.issueId&&!g.HealthcheckRecord)await g.ClinicLazyModules?.ensure('healthcheck');return issueContext(c);}
  function issueContext(c){if(!c.issueId)return c;const row=candidates(c).find(x=>x.issueId===c.issueId);if(!row)throw Error('관리 항목의 최신 소견과 수의사 확인 상태를 다시 확인해주세요.');return row;}
- async function start(ref,title){if(ref.dirty){C().notice('작성 중인 내용을 저장한 뒤 연결해주세요.');return null;}const d=C().modal(title),s=C().session(d),body=d.querySelector('[data-cx-body]'),out=d.querySelector('[data-cx-message]');out.textContent='저장된 기록 확인 중…';try{const c=await C().fresh(ref,s.request);if(!c.patient.id||ref.patientId&&ref.patientId!==c.patient.id)throw Error('등록 환자 연결을 확인해주세요.');out.textContent='';return {d,s,body,out,c};}catch(e){if(s.valid()){out.textContent=e.message;const b=document.createElement('button');b.textContent='닫기';b.onclick=C().close;body.append(b);}return null;}}
+ async function start(ref,title,allowUnregisteredWard=false){if(ref.dirty){C().notice('작성 중인 내용을 저장한 뒤 연결해주세요.');return null;}const d=C().modal(title),s=C().session(d),body=d.querySelector('[data-cx-body]'),out=d.querySelector('[data-cx-message]');out.textContent='저장된 기록 확인 중…';try{const c=await C().fresh(ref,s.request);if(c.id!==ref.id||!c.patient.id&&!(allowUnregisteredWard&&c.kind==='ward')||ref.patientId&&ref.patientId!==c.patient.id)throw Error('등록 환자 연결을 확인해주세요.');out.textContent='';return {d,s,body,out,c};}catch(e){if(s.valid()){out.textContent=e.message;const b=document.createElement('button');b.textContent='닫기';b.onclick=C().close;body.append(b);}return null;}}
  async function management(ref){const v=await start(ref,'관리 항목별 재검 업무');if(!v)return;const {s,body,out,c}=v;if(!s.a.can('followup.manage')){out.textContent='후속관리 업무 권한이 필요합니다.';return;}const rows=candidates(c);if(!rows.length){out.textContent='수의사가 확인한 관리 항목이 없습니다. 건강검진에서 먼저 확인해주세요.';return;}
   body.innerHTML='<p>'+esc(c.patient.name)+' · 선택한 항목만 업무로 등록합니다. 권고 시점은 참고하고 실제 날짜를 지정하세요.</p><div class="cx-care-actions"><button data-all>등록 가능한 항목 전체 선택</button><button data-none>전체 해제</button></div><form><div class="cx-care-list"></div><button type="submit">선택한 업무 저장</button></form>';
   const form=body.querySelector('form'),list=body.querySelector('.cx-care-list');let roster=[];try{roster=(await s.request('/members')).members||[];}catch(e){out.textContent=e.message;return;}
@@ -42,13 +42,107 @@
   for(const kind of ['consents','bookings']){const box=document.createElement('section');box.innerHTML='<h3>'+(kind==='consents'?'진료 동의서':'수술실·장비 예약')+'</h3><div class="cx-records"></div>';body.append(box);const host=box.querySelector('div');if(!s.a.can(kind==='consents'?'records.read':'operations.read')){host.textContent='조회 권한이 없습니다.';continue;}try{let rows;if(kind==='bookings'){const result=await s.request('/practice/support/bookings?day='+encodeURIComponent(c.date));if(result.truncated)throw Error('일정이 많습니다. 전체 예약에서 확인해주세요.');rows=(result.items||[]).filter(x=>x.body?.patientId===c.patient.id).map(x=>C().context(kind,x));for(const link of linked.filter(x=>x.kind==='bookings'&&!rows.some(r=>r.id===x.id))){try{const result=await s.request('/practice/support/bookings/'+encodeURIComponent(link.id));if(result.item?.body?.patientId===c.patient.id)rows.push(C().context(kind,result.item));}catch(e){throw Error('묶음 예약 조회 실패 · '+e.message);}}}else rows=await C().related(c,kind,s.request);if(!s.valid())return;const relevant=rows.filter(r=>r.date===c.date||linked.some(x=>x.kind===kind&&x.id===r.id));if(!relevant.length)host.textContent='같은 날짜·진료 묶음의 기록 없음 · 관련 기록에서 다른 날짜도 확인하세요.';for(const r of relevant){const b=document.createElement('button');b.type='button';b.className='cx-care-record';const state=kind==='consents'?({signed:'서명 완료',draft:'서명 전',void:'철회'}[r.status]||'상태 확인'):({cancelled:'예약 취소',booked:'예약됨'}[r.status]||'상태 확인');b.textContent=[r.date,r.plannedAt?.slice(11),r.title,state,...(r.source?.body?.resources||[]).map(x=>x.name),...(r.source?.body?.staffNames||[])].filter(Boolean).join(' · ');b.onclick=async()=>{try{if(await s.a.navigate(kind,r,r.id)!==false)C().close();}catch(e){if(s.valid())out.textContent=e.message;}};host.append(b);}}catch(e){host.textContent='조회 실패 · '+e.message;}}
   const again=document.createElement('button');again.textContent='최신 상태 다시 확인';again.onclick=()=>preparation(ref);body.append(again);void g.ClinicContinuity?.tests(v);
  }
- async function discharge(ref){const v=await start(ref,'퇴원 준비 · 안내·복약·재검');if(!v)return;const {s,body,out,c}=v;if(c.kind!=='ward'){out.textContent='입원 기록에서 열어주세요.';return;}const old=c.source.body.dischargePreparation||{};const fields=[['instructions','퇴원 안내',()=>C().materials(c)],['medications','퇴원 복약표',()=>C().materials(c,3)],['recheck','재검 업무·예약',()=>C().recheck(c)]];
-  body.innerHTML='<p>'+esc(c.patient.name)+' · '+esc(c.title)+'</p><p>안내문·퇴원 처방·재검 일정을 확인한 뒤 준비 상태를 저장하세요. 입원 투약은 퇴원약으로 자동 등록하지 않습니다.</p><form><div class="cx-care-list"></div><label>인계 메모<textarea name="note" maxlength="1000" rows="3">'+esc(old.note||'')+'</textarea></label><p>'+(old.checkedAt?'마지막 준비 확인: '+esc(local(old.checkedAt).replace('T',' ')):'아직 준비 확인을 저장하지 않았습니다.')+'</p><button type="submit">퇴원 준비 확인 저장</button></form>';
-  const form=body.querySelector('form'),editable=C().canCreate(s.a,'surgery'),draftKey=s.a.identity()+':discharge:'+c.id;
-  for(const [name,label,run] of fields){const row=document.createElement('section');row.className='cx-care-card';row.innerHTML='<h3>'+label+'</h3><label>준비 상태<select name="'+name+'"><option value="pending">확인 필요</option><option value="ready">준비 확인함</option><option value="notNeeded">해당 없음</option></select></label><button type="button">'+label+' 열기</button>';row.querySelector('select').value=old[name]||'pending';row.querySelector('button').disabled=!s.a.can(name==='recheck'?'followup.manage':'materials.read');row.querySelector('button').onclick=async()=>{dischargeDrafts.set(draftKey,Object.fromEntries(new FormData(form)));try{await run();}catch(e){if(s.valid())out.textContent=e.message;}};form.querySelector('.cx-care-list').append(row);}
-  void g.ClinicContinuity?.documents(v);const kept=dischargeDrafts.get(draftKey);if(kept)for(const [name,value]of Object.entries(kept))if(form.elements[name])form.elements[name].value=value;
-  if(!editable)form.querySelectorAll('select,textarea,[type=submit]').forEach(x=>x.disabled=true);
-  let saving=false,blocked=false;form.onsubmit=async e=>{e.preventDefault();if(saving||blocked||!editable||!s.valid())return;saving=true;const button=form.querySelector('[type=submit]');button.disabled=true;const data=Object.fromEntries(new FormData(form));try{const saved=await s.request('/practice/clinical/cases/'+encodeURIComponent(c.id)+'/events',{method:'POST',body:JSON.stringify({revision:c.revision,requestKey:crypto.randomUUID(),kind:'connection.discharge',data})});c.revision=saved.revision;dischargeDrafts.delete(draftKey);out.textContent='퇴원 준비 상태를 저장했습니다. 퇴원 처리는 입원 관리에서 진행하세요.';button.textContent='저장 완료';blocked=true;const back=document.createElement('button');back.type='button';back.textContent='입원기록으로 돌아가기';back.onclick=async()=>{if(await s.a.navigate('ward',c,c.id)!==false)C().close();};form.append(back);}catch(e){blocked=true;dischargeDrafts.set(draftKey,data);if(s.valid()){out.textContent=e.message+' · 입력은 유지됩니다.';const retry=document.createElement('button');retry.type='button';retry.textContent='최신 상태 다시 확인';retry.onclick=()=>discharge(ref);out.append(retry);}}finally{saving=false;}};
+ async function discharge(ref){
+  const v=await start(ref,'퇴원 준비 · 안내·복약·재검',true);
+  if(!v)return;
+  const {s,body,out,c}=v;
+  if(c.kind!=='ward'||c.source.kind!=='admission'){out.textContent='입원 기록에서 열어주세요.';return;}
+  const fields=[['instructions','퇴원 안내문'],['medications','퇴원 복약표'],['recheck','재검 업무·예약']];
+  const values=data=>Object.fromEntries([...fields.map(([name])=>[name,data?.[name]||'pending']),['note',data?.note||'']]);
+  const draftKey=JSON.stringify([s.a.identity(),c.id,c.patient.id]);
+  const original=c.source.body.dischargePreparation,stored=dischargeDrafts.get(draftKey);
+  let baseline=values(original),saving=false,needsReload=false,conflicts=[],attempt=stored?.attempt;
+  const canEdit=()=>c.status!=='closed'&&C().canCreate(s.a,'ward');
+  body.innerHTML='<p><b>'+esc(c.patient.name)+'</b> · '+esc(c.title)+'</p>'+
+   '<form class="cx-handoff-form"><div class="cx-care-list">'+fields.map(([name,label])=>'<section class="cx-care-card"><div class="cx-discharge-row"><h3>'+esc(label)+'</h3><label>준비 상태<select name="'+name+'"><option value="pending">확인 필요</option><option value="ready">준비 확인함</option><option value="notNeeded">해당 없음</option></select></label></div><div data-discharge-resource="'+name+'"></div></section>').join('')+'</div>'+
+   '<label>인계 메모<textarea name="note" maxlength="1000" rows="3"></textarea></label><p data-discharge-checked></p>'+
+   '<div data-discharge-compare></div><div class="cx-actions"><button type="submit">퇴원 준비 확인 저장</button><button type="button" data-discharge-refresh hidden>최신 상태 다시 확인</button><button type="button" data-discharge-dismiss>입원기록으로 돌아가기</button></div></form>';
+  const form=body.querySelector('form'),submit=form.querySelector('[type=submit]'),reload=form.querySelector('[data-discharge-refresh]'),compare=form.querySelector('[data-discharge-compare]');
+  const note=form.elements.note,inputs=[...fields.map(([name])=>form.elements[name]),note],labels=Object.fromEntries([...fields,['note','인계 메모']]);
+  const read=()=>Object.fromEntries(inputs.map(input=>[input.name,input.value]));
+  function fill(data){for(const input of inputs)input.value=data[input.name];}
+  function remember(){
+   const current=read();
+   if(inputs.some(input=>current[input.name]!==baseline[input.name]))dischargeDrafts.set(draftKey,{baseline,values:current,attempt,conflicts});
+   else dischargeDrafts.delete(draftKey);
+  }
+  function controls(){
+   const editable=canEdit();
+   for(const input of inputs)input.disabled=!editable||saving;
+   submit.disabled=!editable||saving||needsReload||!!conflicts.length;
+   reload.hidden=!needsReload;reload.disabled=saving;
+  }
+  function checked(record){
+   form.querySelector('[data-discharge-checked]').textContent=record?.checkedAt?'마지막 준비 확인 · '+local(record.checkedAt).replace('T',' '):'아직 준비 확인을 저장하지 않았습니다.';
+  }
+  function compareWith(latest,previous,localDraft,unresolved=conflicts){
+   const fresh=values(latest),merged={...fresh};
+   conflicts=[];
+   for(const [name,value] of Object.entries(localDraft)){
+    if(value===previous[name])continue;
+    merged[name]=value;
+    if((fresh[name]!==previous[name]||unresolved.includes(name))&&fresh[name]!==value)conflicts.push(name);
+   }
+   baseline=fresh;fill(merged);checked(latest);
+   compare.replaceChildren();
+   if(conflicts.length){
+    const meanings={pending:'확인 필요',ready:'준비 확인함',notNeeded:'해당 없음'};
+    const label=(k,value)=>k==='note'?value||'미입력':meanings[value]||value;
+    compare.innerHTML='<section class="cx-care-card"><h3>다른 직원이 저장한 준비 내용</h3>'+conflicts.map(name=>'<div><b>'+esc(labels[name])+'</b><div class="cx-care-grid"><div><small>현재 저장</small><pre>'+esc(label(name,fresh[name]))+'</pre></div><div><small>내 작성</small><pre>'+esc(label(name,merged[name]))+'</pre></div></div></div>').join('')+'<button type="button" data-keep-discharge>작성 내용으로 계속</button></section>';
+    compare.querySelector('button').onclick=()=>{conflicts=[];compare.replaceChildren();remember();controls();};
+   }
+   controls();
+  }
+  if(stored)compareWith(original,stored.baseline,stored.values,stored.conflicts||[]);else {fill(baseline);checked(original);}
+  controls();
+  form.addEventListener('input',e=>{if(inputs.includes(e.target))remember();});
+  form.querySelector('[data-discharge-dismiss]').onclick=()=>{if(!saving){remember();C().close();}};
+  const dischargeReturn=v.dischargeReturn={identity:s.a.identity(),ref:{kind:'ward',id:c.id,patientId:c.patient.id}};
+  v.openResource=(slot)=>{
+   remember();
+   const context={...c,dischargeReturn};
+   return slot==='recheck'?C().recheck(context):C().materials(context,slot==='medications'?3:1);
+  };
+  if(g.ClinicContinuity)void g.ClinicContinuity.documents(v);
+  async function latest(){
+   const fresh=await C().fresh(c,s.request);
+   if(fresh.id!==c.id||fresh.patient.id!==c.patient.id||fresh.source.kind!=='admission')throw Error('같은 환자의 입원기록을 확인해주세요.');
+   c.revision=fresh.revision;c.status=fresh.status;c.source=fresh.source;
+   return fresh.source.body.dischargePreparation;
+  }
+  reload.onclick=async()=>{
+   if(saving||!s.valid())return;
+   const saved=read();saving=true;controls();
+   try{
+    const fresh=await latest();needsReload=false;compareWith(fresh,baseline,saved);
+    const confirmed=attempt&&c.revision>attempt.revision&&fresh?.checkedAt&&inputs.every(input=>saved[input.name]===baseline[input.name]);
+    if(confirmed)attempt=null;
+    remember();
+    out.textContent=confirmed?'퇴원 준비 상태가 저장된 것을 확인했습니다.':'최신 퇴원 준비 상태를 불러왔습니다.';
+    if(g.ClinicContinuity)void g.ClinicContinuity.documents(v);
+   }catch(e){if(s.valid())out.textContent=e.message||'최신 상태를 불러오지 못했습니다.';}
+   finally{if(s.valid()){saving=false;controls();}}
+  };
+  form.onsubmit=async e=>{
+   e.preventDefault();
+   if(saving||needsReload||conflicts.length||!canEdit()||!s.valid())return;
+   const localDraft=read();saving=true;controls();
+   try{
+    const fresh=await latest();
+    compareWith(fresh,baseline,localDraft);remember();
+    if(conflicts.length||!canEdit()){out.textContent=conflicts.length?'변경된 준비 내용을 먼저 확인해주세요.':'종료된 입원기록입니다.';return;}
+    const data=read();
+    const signature=JSON.stringify([c.revision,data]);
+    if(attempt?.signature!==signature)attempt={signature,revision:c.revision,key:crypto.randomUUID()};
+    remember();
+    const saved=await s.request('/practice/clinical/cases/'+encodeURIComponent(c.id)+'/events',{method:'POST',body:JSON.stringify({revision:c.revision,requestKey:attempt.key,kind:'connection.discharge',data})});
+    if(!Number.isInteger(saved?.revision)||saved.revision<=c.revision)throw Error('저장 결과를 확인하지 못했습니다.');
+    c.revision=saved.revision;baseline=data;attempt=null;remember();
+    checked({checkedAt:new Date().toISOString()});
+    out.textContent='퇴원 준비 상태를 저장했습니다. 퇴원 처리는 입원 관리에서 진행하세요.';
+   }catch(e){if(s.valid()){needsReload=true;remember();out.textContent=e.message+' · 입력은 유지됩니다.';}}
+   finally{if(s.valid()){saving=false;controls();}}
+  };
  }
  const dischargeDrafts=new Map();
  function bookingComparison(booking,p){const t=oldTask(p);if(!t)return {state:'missing',label:'연결된 재검 업무가 아직 등록되지 않았습니다.'};if(finished(p))return {state:'complete',label:'재검 업무 완료 · 완료 이력은 유지됩니다.'};if(p.status!=='active'||t.enabled===false||(p.disabledInternalTasks||[]).some(x=>x.stageDay===0))return {state:'inactive',label:'중단·취소된 재검 업무 · 후속관리에서 확인하세요.'};if(booking.status==='cancelled')return {state:'cancelled',label:'예약 취소 · 재검 업무는 별도로 남아 있습니다.'};if(Date.parse(t.dueAt)!==Date.parse(booking.startAt))return {state:'different',label:'예약과 재검 업무의 날짜·시간이 다릅니다.'};return {state:'same',label:'예약과 재검 업무의 날짜·시간이 같습니다.'};}

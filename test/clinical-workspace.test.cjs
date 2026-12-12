@@ -372,6 +372,24 @@ test('room creation, patient selection, rename, guarded deletion and protocol la
 test('unassigned admission can attach to room without duplicate patient or lost tasks',async t=>{
  const {p,api,id,errors}=await fixture(t);await api('/rooms','POST',{requestKey:'ward-existing-attach-001',rooms:[{name:'강아지 01',kind:'dog'}]});await (await show(p,'[data-cl-action=refresh]')).click();await wardSettled(p);await p.locator('[data-cl-action=room-assign]').click();const room=(await api('/rooms')).items[0];await p.locator('.cl-dialog [name=roomId]').selectOption(room.id);await wardSave(p);await p.locator('.cl-ward-patient').waitFor();assert.equal((await api('/cases/'+id)).item.room_id,room.id);assert.equal((await api('/cases')).items.length,1);assert.deepEqual(errors,[]);
 });
+for(const width of [390,1440])test('ward unassigned header groups care actions and hides management details '+width,async t=>{
+ const {p,api,id,errors}=await fixture(t,width);
+ const record=p.locator('[data-ward-unassigned-record]'),workspace=p.locator('#practiceRoot');
+ const actions=record.locator('[data-ward-connection-actions]');
+ await actions.getByRole('button',{name:'환자 주의사항',exact:true}).waitFor();
+ assert.equal(await actions.getByRole('button',{name:'퇴원 준비',exact:true}).count(),1);
+ assert.equal(await actions.getByRole('button',{name:'관련 기록·다음 업무',exact:true}).count(),1);
+ assert.equal(await workspace.locator(':scope > [data-care-transition]').count(),0);
+ assert.equal(await actions.locator('[data-care-transition=source-review]').count(),0);
+ const management=record.locator('.cl-patient-manage');
+ assert.equal(await management.evaluate(el=>el.open),false);
+ assert.equal(await workspace.locator('.cl-identity').count(),1);
+ assert.equal(await record.getByRole('button',{name:'입원실 배정',exact:true}).isVisible(),true);
+ await management.locator('summary').click();
+ assert.equal(await record.getByRole('button',{name:'주호소·담당자 수정',exact:true}).isVisible(),true);
+ assert.equal((await api('/cases/'+id)).item.status,'active');
+ assert.deepEqual(errors,[]);
+});
 for(const width of [390,1440])test('unassigned admission can be discharged after recovering a failed detail read '+width,async t=>{
  const {p,api,f,errors,requests}=await fixture(t,width,false,false);
  const id=(await api('/cases')).items[0].id;

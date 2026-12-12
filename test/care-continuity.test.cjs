@@ -5,8 +5,8 @@ let browser;before(async()=>browser=await chromium.launch({executablePath:proces
 async function setup(t,width=1200){const p=await browser.newPage({viewport:{width,height:900}});t.after(()=>p.close());await p.route('**/*',r=>r.fulfill({body:'<html></html>',contentType:'text/html'}));await p.goto('https://synthetic.invalid');await p.setContent('<div id="root"></div>');for(const f of ['clinic-connections.css'])await p.addStyleTag({path:path.resolve(__dirname,'..',f)});for(const f of ['record-handoff.js','clinic-care-links.js','clinic-continuity.js','clinic-connections.js'])await p.addScriptTag({path:path.resolve(__dirname,'..',f)});
  await p.evaluate(()=>{const patient={id:'p',name:'가상 환자',species:'dog',chartNumber:'TEST'},record={id:'ward',kind:'admission',patient_id:'p',patient,revision:1,status:'active',body:{title:'입원',tasks:[{title:'기존 투약'}],careLinks:{}}};window.T={record,patient,rows:[{id:'hc',kind:'healthcheck',patient,date:'2099-01-01',title:'검진',revisitTasks:[]}],writes:[],nav:[],fail:'',readonly:false,task:{caseKey:'task',patientId:'p',revision:1,internalTasks:[{stageDay:0,title:'혈압 재검',status:'scheduled'}]},materials:[{id:'doc',revision:1,kind:'discharge',title:'퇴원 안내',text:'보존할 안내문',createdAt:'2099-01-01'},{id:'med',revision:1,kind:'medication',title:'복약표',text:'보존할 복약표',createdAt:'2099-01-01'}]};
  const request=async(url,o={})=>{if(T.fail&&url.includes(T.fail))throw Error('Synthetic failure');if(o.method){const data=JSON.parse(o.body);T.writes.push({url,data});if(url==='/r61/materials'){T.materials.push({...data,id:'new',revision:1});return {id:'new'};}if(data.revision!==T.record.revision)throw Error('revision conflict');const x=data.data,L=T.record.body.careLinks;
- if(x.action==='tests')L.tests=x.records;if(x.action==='revisit')L.revisits=[x.task];if(x.action==='recheck')L.recheck=x.task;if(x.action==='document'){L.documents=L.documents||{};L.documents[x.slot]={id:x.materialId,revision:x.materialRevision};}if(x.action==='delivery'){L.documents[x.slot].deliveredRevision=x.delivered?x.materialRevision:null;}T.record.revision++;return {revision:T.record.revision};}
- if(url.startsWith('/followup/cases/'))return {case:structuredClone(T.task)};if(url==='/patients/p/workspace')return {patient:T.patient,guardian:{name:'가상 보호자'}};if(url.includes('patient-summary'))return {patient:T.patient,items:T.rows.map(x=>({...x,category:x.kind})),nextCursor:''};if(url.endsWith('/care-materials'))return {patientId:'p',materials:structuredClone(T.materials)};if(url.endsWith('/hc'))return {item:{id:'hc',kind:'consult',patient_id:'p',patient,revision:1,body:{category:'healthcheck',healthcheckChart:{date:'2099-01-01',labs:[{name:'혈당',value:'100',unit:'mg/dL'}]}}}};if(url.includes('/clinical/cases/'))return {item:structuredClone(T.record)};throw Error('Unhandled '+url);};ClinicConnections.config({ready:()=>true,identity:()=> 'scope',can:k=>!T.readonly||k.endsWith('.read'),access:()=>({allowed:!T.readonly}),notice:m=>T.notice=m,request,navigate:async(...x)=>{T.nav.push(x);return true;}});
+ if(data.kind==='connection.discharge')T.record.body.dischargePreparation={...x,checkedAt:'2099-01-02T00:00:00Z'};if(x.action==='tests')L.tests=x.records;if(x.action==='revisit')L.revisits=[x.task];if(x.action==='recheck')L.recheck=x.task;if(x.action==='document'){L.documents=L.documents||{};L.documents[x.slot]={id:x.materialId,revision:x.materialRevision};}if(x.action==='delivery'){L.documents[x.slot].deliveredRevision=x.delivered?x.materialRevision:null;}T.record.revision++;if(T.losePreparationReply&&data.kind==='connection.discharge'){T.losePreparationReply=false;throw Error('저장 응답 유실');}return {revision:T.record.revision};}
+ if(url==='/members')return {members:[]};if(url.startsWith('/followup/cases/')){const key=decodeURIComponent(url.split('/').at(-1));if(key===T.task.caseKey)return {case:structuredClone(T.task)};throw Object.assign(Error('업무 없음'),{status:404});}if(url==='/patients/p/workspace')return {patient:T.patient,guardian:{name:'가상 보호자'}};if(url.includes('patient-summary'))return {patient:T.patient,items:T.rows.map(x=>({...x,category:x.kind})),nextCursor:''};if(url.endsWith('/care-materials'))return {patientId:'p',materials:structuredClone(T.materials)};if(url.endsWith('/hc'))return {item:{id:'hc',kind:'consult',patient_id:'p',patient,revision:1,body:{category:'healthcheck',healthcheckChart:{date:'2099-01-01',labs:[{name:'혈당',value:'100',unit:'mg/dL'}]}}}};if(url.includes('/clinical/cases/'))return {item:structuredClone(T.record)};throw Error('Unhandled '+url);};ClinicConnections.config({ready:()=>true,identity:()=> 'scope',can:k=>!T.readonly||k.endsWith('.read'),access:()=>({allowed:!T.readonly}),notice:m=>T.notice=m,request,navigate:async(...x)=>{T.nav.push(x);return true;}});
  window.panel=async()=>{const d=ClinicConnections.modal('가상 연결'),s=ClinicConnections.session(d),c=ClinicConnections.context(T.record.kind==='surgery'?'surgery':'ward',T.record);return {d,s,c,body:d.querySelector('[data-cx-body]'),out:d.querySelector('[data-cx-message]')};};});return p;}
 for(const width of [390,1200])test('revisit carries patient and purpose with blank new clinical values '+width,async t=>{const p=await setup(t,width);await p.evaluate(()=>ClinicContinuity.revisit({caseKey:'task',patientId:'p',stageDay:0}));await p.getByRole('button',{name:'새 건강검진 작성'}).click();await p.getByRole('button',{name:'이 날짜로 기록 시작'}).click();const nav=await p.evaluate(()=>T.nav[0]);assert.equal(nav[0],'healthcheck');assert.equal(nav[1].patient.id,'p');assert.equal(nav[1].revisitPurpose,'재검 목적: 혈압 재검');assert.deepEqual(nav[1].revisitTask,{caseKey:'task',stageDay:0});assert.equal(nav[1].record.labs,undefined);assert.equal(await p.evaluate(()=>T.writes.length),0);});
 test('existing revisit record opens and never completes task',async t=>{const p=await setup(t);await p.evaluate(()=>{T.rows[0].revisitTasks=[{caseKey:'task',stageDay:0}];return ClinicContinuity.revisit({caseKey:'task',patientId:'p',stageDay:0});});await p.getByRole('button',{name:'2099-01-01 · 검진 열기'}).click();assert.equal(await p.evaluate(()=>T.nav[0][2]),'hc');assert.equal(await p.evaluate(()=>T.writes.length),0);});
@@ -19,3 +19,73 @@ test('editing a document requires review and saves a new document, no delivery',
 test('read-only staff cannot connect or confirm delivery',async t=>{const p=await setup(t);await p.evaluate(async()=>{T.readonly=true;return ClinicContinuity.documents(await panel());});assert.equal(await p.getByRole('button',{name:'이 문서 연결',exact:true}).count(),0);assert.equal(await p.getByRole('button',{name:'이 내용의 보호자 전달 확인'}).count(),0);});
 test('preparation save followed by document linkage retains the latest admission revision',async t=>{const p=await setup(t);await p.evaluate(()=>ClinicCareLinks.discharge({kind:'ward',id:'ward',patientId:'p'}));await p.getByRole('combobox',{name:'퇴원 안내문 선택'}).waitFor();await p.locator('[name=instructions]').selectOption('ready');await p.getByRole('button',{name:'퇴원 준비 확인 저장'}).click();await p.getByText('퇴원 준비 상태를 저장했습니다.',{exact:false}).waitFor();await p.getByRole('combobox',{name:'퇴원 안내문 선택'}).selectOption('doc');await p.getByRole('button',{name:'이 문서 연결',exact:true}).first().click();await p.getByRole('button',{name:'이 내용의 보호자 전달 확인'}).waitFor();assert.equal(await p.evaluate(()=>T.writes[1].data.revision),2);assert.equal(await p.evaluate(()=>T.record.revision),3);});
 test('document edit survives closing and print uses frozen escaped content',async t=>{const p=await setup(t,390);await p.evaluate(async()=>{window.open=()=>({opener:null,document:{write:x=>T.print=x,close(){}},focus(){},print(){T.printed=true;}});return ClinicContinuity.documents(await panel());});await p.getByRole('combobox',{name:'퇴원 안내문 선택'}).selectOption('doc');await p.getByRole('button',{name:'문서 보기·수정·출력'}).first().click();await p.locator('.cx-care-editor textarea').fill('유지할 내용 <script>');await p.getByRole('button',{name:'닫기 · 입력 보관'}).click();await p.getByRole('button',{name:'문서 보기·수정·출력'}).first().click();assert.equal(await p.locator('.cx-care-editor textarea').inputValue(),'유지할 내용 <script>');await p.getByRole('button',{name:'현재 내용 인쇄'}).click();assert.equal(await p.evaluate(()=>T.printed),true);assert.match(await p.evaluate(()=>T.print),/유지할 내용 &lt;script&gt;/);assert.ok(await p.locator('dialog').evaluate(x=>x.scrollWidth<=x.clientWidth+1));await p.screenshot({path:path.resolve(__dirname,'../../care-continuity-document-mobile.png'),fullPage:true});});
+for(const [width,resource] of [[390,'document'],[1200,'recheck']])test('return from discharge '+resource+' preserves pending values '+width,async t=>{
+ const p=await setup(t,width);
+ await p.evaluate(()=>{
+  T.materials=[];
+  ClinicConnections.config({...ClinicConnections.adapter(),materials:async(c,step)=>{
+   T.builderStep=step;
+   document.querySelector('#root').innerHTML='<div id="wizardSteps">가상 안내문 작성</div>';
+   ClinicConnections.showMaterialReference(c);
+   return true;
+  }});
+  return ClinicCareLinks.discharge({kind:'ward',id:'ward',patientId:'p'});
+ });
+ const d=p.getByRole('dialog');
+ const card=d.locator('[data-discharge-resource=instructions]');
+ await card.getByText('이 환자에게 저장된 문서가 없습니다.',{exact:true}).waitFor();
+ assert.equal(await card.getByRole('button',{name:'문서 보기·수정·출력'}).count(),0);
+ await d.locator('[name=instructions]').selectOption('ready');
+ await d.locator('[name=medications]').selectOption('notNeeded');
+ await d.locator('[name=note]').fill('아직 저장하지 않은 퇴원 준비 메모');
+ if(resource==='document'){
+  await card.getByRole('button',{name:'퇴원 안내문 새로 작성'}).click();
+  await d.waitFor({state:'hidden'});
+  assert.equal(await p.evaluate(()=>T.builderStep),1);
+ }else{
+  await d.getByRole('button',{name:'재검 업무 등록·예약'}).click();
+  await d.getByRole('heading',{name:'재검·후속관리 업무',exact:true}).waitFor();
+ }
+ await p.getByRole('button',{name:'퇴원 준비로 돌아가기',exact:true}).click();
+ await d.getByRole('heading',{name:/퇴원 준비/}).waitFor();
+ assert.equal(await d.locator('[name=instructions]').inputValue(),'ready');
+ assert.equal(await d.locator('[name=medications]').inputValue(),'notNeeded');
+ assert.equal(await d.locator('[name=note]').inputValue(),'아직 저장하지 않은 퇴원 준비 메모');
+ assert.equal(await p.evaluate(()=>T.writes.length),0);
+ assert.equal(await p.evaluate(()=>T.record.status),'active');
+ assert.ok(await d.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+});
+test('discharge preparation uses ward edit access and compares only concurrent changes to the draft',async t=>{
+ const p=await setup(t,390);
+ const open=()=>p.evaluate(()=>ClinicCareLinks.discharge({kind:'ward',id:'ward',patientId:'p'}));
+ await p.evaluate(()=>ClinicConnections.config({...ClinicConnections.adapter(),access:key=>({allowed:key!=='surgery'})}));
+ await open();
+ const d=p.getByRole('dialog'),submit=d.getByRole('button',{name:'퇴원 준비 확인 저장'});
+ assert.equal(await submit.isEnabled(),true);
+ await d.locator('[name=note]').fill('내 메모');
+ await d.getByRole('button',{name:'닫기',exact:true}).click();
+ await p.evaluate(()=>{T.record.revision++;T.record.body.dischargePreparation={instructions:'ready',note:'다른 직원의 메모'};});
+ await open();await d.getByText('다른 직원의 메모',{exact:true}).waitFor();
+ assert.equal(await d.locator('[name=note]').inputValue(),'내 메모');
+ assert.equal(await d.locator('[name=instructions]').inputValue(),'ready');
+ assert.equal(await submit.isDisabled(),true);
+ await d.getByRole('button',{name:'작성 내용으로 계속'}).click();
+ await submit.click();await d.getByText(/퇴원 준비 상태를 저장했습니다/).waitFor();
+ const saved=await p.evaluate(()=>({write:T.writes[0].data,status:T.record.status,links:T.record.body.careLinks}));
+ assert.equal(saved.write.kind,'connection.discharge');
+ assert.equal(saved.write.data.instructions,'ready');
+ assert.equal(saved.write.data.note,'내 메모');
+ assert.equal(saved.status,'active');assert.deepEqual(saved.links,{});
+});
+test('lost preparation reply is reconciled without another write or discharge',async t=>{
+ const p=await setup(t,390);
+ await p.evaluate(()=>{T.losePreparationReply=true;return ClinicCareLinks.discharge({kind:'ward',id:'ward',patientId:'p'});});
+ const d=p.getByRole('dialog'),note=d.locator('[name=note]');
+ await note.fill('저장된 준비 메모');
+ await d.getByRole('button',{name:'퇴원 준비 확인 저장'}).click();
+ await d.getByRole('button',{name:'최신 상태 다시 확인'}).click();
+ await d.getByText('퇴원 준비 상태가 저장된 것을 확인했습니다.',{exact:true}).waitFor();
+ assert.equal(await note.inputValue(),'저장된 준비 메모');
+ assert.deepEqual(await p.evaluate(()=>T.writes.map(x=>x.data.kind)),['connection.discharge']);
+ assert.equal(await p.evaluate(()=>T.record.status),'active');
+});

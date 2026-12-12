@@ -13,6 +13,44 @@ test('new precautions store only selected source reference',async t=>{const p=aw
 test('change badge checks in background once, survives render and leaves drafts intact',async t=>{const p=await setup(t);await changedSource(p);await p.evaluate(()=>{T.ref={kind:'ward',id:'ward',patientId:'p',revision:1,linkedSources:true,dirty:false};T.dispose=ClinicConnections.attach(document.querySelector('#root'),()=>T.ref);});await p.getByRole('button',{name:'원본 변경 1개 · 확인',exact:true}).waitFor();await p.evaluate(()=>document.querySelector('#root').append(document.createElement('p')));await p.waitForTimeout(100);assert.equal(await p.evaluate(()=>T.sourceReads),1);await p.evaluate(()=>{T.ref.dirty=true;document.querySelector('#root').dispatchEvent(new Event('input'));});await p.waitForFunction(()=>document.querySelector('[data-care-transition=source-review]').disabled);assert.equal(await p.evaluate(()=>T.writes.length),0);});
 test('applied handoff addendum escapes markup and preserves only the current handoff reference',()=>{const item={body:{lastHandoff:{at:'now'},sourceLinks:[{destination:'handoff',handoffAt:'now',appliedAt:'2099-01-01',label:'label',displayText:'<script>unsafe</script>'},{destination:'handoff',handoffAt:'old',appliedAt:'2099-01-01',displayText:'hidden old'}]}};const html=H.sourceSummary(item);assert.match(html,/&lt;script&gt;/);assert.doesNotMatch(html,/<script>|hidden old/);assert.match(html,/최초 인계·인수/);});
 test('ward precautions preserve every existing flag, threshold and instruction',()=>{const p={checks:{allergy:'present',fasting:'none'},note:'직접 작성',fastUntil:'2099-01-01T00:00:00Z',reviewHours:2,limits:{temperature:{min:36,max:40}},pendingTests:'결과 대기',nextReview:'다음 확인'};const r=H.planPayload({kind:'ward',source:{body:{wardPlan:p}}},['새 참고']);assert.equal(r.kind,'ward.plan');assert.deepEqual({...r.data,note:p.note},p);assert.equal(r.data.note,'직접 작성\n\n새 참고');assert.equal(H.planPayload({kind:'ward',source:{body:{wardPlan:r.data}}},['새 참고']),null);});
+for(const [registered,width] of [[true,390],[false,1200]])test('ward precautions can be entered directly without importable sources '+registered,async t=>{
+ const p=await setup(t,width);
+ await p.evaluate(registered=>{
+  T.rx.checks=null;T.intakes.items=[];
+  if(!registered){T.ward.patient_id=null;delete T.ward.patient.id;}
+  return ClinicCareHandoff.precautions({kind:'ward',id:'ward',patientId:registered?'p':''});
+ },registered);
+ const d=p.getByRole('dialog'),area=d.getByLabel('주의사항 직접 입력');
+ await d.getByText(registered?'연결할 알레르기·복용약 자료가 없습니다.':'등록 환자와 연결하면 문진·약물 확인사항을 가져올 수 있습니다.',{exact:true}).waitFor();
+ assert.equal(await d.getByRole('button',{name:'연결 원본 변경 확인'}).count(),0);
+ await area.fill('직접 적은 관찰 주의사항');await d.getByRole('button',{name:'직접 입력 저장'}).click();
+ await d.waitFor({state:'hidden'});
+ const {body,writes}=await p.evaluate(()=>({body:T.ward.body,writes:T.writes}));
+ assert.match(body.wardPlan.note,/기존 지시\n\n직접 적은 관찰 주의사항/);
+ assert.equal(body.wardPlan.checks.fasting,'present');
+ assert.equal(body.wardPlan.pendingTests,'검사 대기');
+ assert.equal(writes.length,1);assert.equal(writes[0].data.sourceLinks,undefined);
+});
+test('precaution draft survives a lookup failure and only selected sources need confirmation',async t=>{
+ const p=await setup(t,390);
+ await p.evaluate(()=>{T.fail='/intakes';return ClinicCareHandoff.precautions({kind:'ward',id:'ward'});});
+ const d=p.getByRole('dialog'),area=d.getByLabel('주의사항 직접 입력');
+ await d.getByText(/보호자 문진 조회 실패/).waitFor();
+ await area.fill('보존할 직접 입력');await p.evaluate(()=>T.fail='');
+ await d.getByRole('button',{name:'자료 다시 조회'}).click();
+ await d.locator('[data-risk]').nth(1).waitFor();
+ assert.equal(await area.inputValue(),'보존할 직접 입력');
+ await d.locator('[data-risk]').first().check();
+ await d.getByRole('button',{name:'주의사항 저장',exact:true}).click();
+ await d.getByText('선택한 자료와 현재 환자 상태를 대조해주세요.',{exact:true}).waitFor();
+ assert.equal(await p.evaluate(()=>T.writes.length),0);
+ await d.locator('[name=reviewed]').check();
+ await d.getByRole('button',{name:'주의사항 저장',exact:true}).click();
+ await d.waitFor({state:'hidden'});
+ const result=await p.evaluate(()=>T.writes[0].data);
+ assert.match(result.data.note,/보존할 직접 입력/);
+ assert.deepEqual(result.sourceLinks.map(x=>x.field),['allergy']);
+});
 test('surgical review flags are never auto confirmed',()=>{const r=H.planPayload({kind:'surgery',source:{body:{surgeryChecks:{consent:'confirmed',at:'old'},anesthesiaSheet:{note:'기존',surgeon:'기존 담당',tube:'7'}}}},['문진']);assert.equal(r.kind,'anesthesia.sheet');assert.equal(r.data.surgeon,'기존 담당');assert.equal(r.data.tube,'7');assert.equal(r.data.note,'기존\n\n문진');});
 test('long handoff text is blocked rather than silently truncated',()=>assert.throws(()=>H.append('', ['a'.repeat(2001)],2000),/2000/));
 test('medication corrections and voids are respected; preparations are never administrations',()=>{const c={source:{body:{anesthesiaPreparation:[{name:'미투여'}],tasks:[{id:'todo',title:'처치',status:'held'},{id:'done',title:'완료',status:'done'}]}}},e=(rev,id,name,voided=false)=>({revision:rev,kind:'anesthesia.entry',body:{recordId:id,marker:'medication',observedAt:'2099-01-01T00:00:00Z',administration:{name,amount:1,unit:'mg',route:'IV'},voided}});const rows=H.handoffParts(c,[e(1,'a','old'),e(2,'a','correct'),e(3,'b','void'),e(4,'b','void',true)]);assert.equal(rows.length,2);assert.match(rows[0].text,/correct/);assert.doesNotMatch(JSON.stringify(rows),/old|미투여|void/);});

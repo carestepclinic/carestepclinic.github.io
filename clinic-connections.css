@@ -11,3 +11,12 @@
 .cx-source-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.cx-source-compare>div{min-width:0}.cx-source-addendum{padding:12px;border:1px solid #b5d6d1;border-radius:10px;background:#f1f8f6}.cx-source-addendum pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}.cx-source-addendum h4{margin:0 0 8px}@media(max-width:600px){.cx-source-compare{grid-template-columns:1fr}}
 
 [data-care-transition="source-review"][data-changed="true"]{color:#814b05;border-color:#c28a3a;background:#fff8eb}
+.cs-ward-record-links[hidden],.cs-connections [data-precautions-confirm][hidden]{display:none}
+.cs-ward-record-links{margin:8px 0}
+.cs-ward-record-links>.cs-connections-open{margin:0}
+.cx-discharge-row{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px 14px}
+.cx-discharge-row h3,.cx-discharge-row>label{margin:0}
+.cx-discharge-row>label{display:flex;align-items:center;gap:8px}
+.cx-discharge-row select{width:auto}
+.cs-connections>header{flex-wrap:wrap}
+[data-clinical-material-reference]>[data-discharge-return]{margin:0 8px 8px 0}

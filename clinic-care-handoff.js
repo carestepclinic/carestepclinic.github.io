@@ -4,7 +4,7 @@
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const stamp=v=>v&&Number.isFinite(Date.parse(v))?new Date(Date.parse(v)+32400000).toISOString().slice(0,16).replace('T',' '):'확인일 미기록';
  const base='/practice/clinical/cases/';
- function same(item,c,kind){if(!item||item.patient_id!==c.patient.id||item.kind!==kind||item.body?.deleted)throw Error('같은 환자의 유효한 기록을 다시 선택해주세요.');return item;}
+ function same(item,c,kind){if(!item||(item.patient_id||'')!==c.patient.id||item.kind!==kind||item.body?.deleted)throw Error('같은 환자의 유효한 기록을 다시 선택해주세요.');return item;}
  function assertOpen(item){if(item.status==='closed')throw Error('종료된 기록에는 추가하지 않습니다. 진행 중인 기록을 선택해주세요.');}
  function append(old,blocks,max){const additions=blocks.filter(x=>x&&!String(old||'').includes(x)),note=[old,...additions].filter(Boolean).join('\n\n');if(note.length>max)throw Error('내용이 '+max+'자를 넘습니다. 선택 항목이나 추가 메모를 줄여주세요. 원문은 줄이지 않습니다.');return note;}
  function planPayload(c,blocks){const ward=c.kind==='ward',p=c.source.body[ward?'wardPlan':'anesthesiaSheet']||{},note=append(p.note||'',blocks,ward?2000:3000);if(note===(p.note||''))return null;
@@ -59,7 +59,7 @@
   return item?.room_id?item.body.admissionRoomName||item.body.location||'배정된 입원실':'방 미지정';
  }
  function button(host,label,run){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{b.disabled=true;try{await run();}catch(e){let out=host.querySelector('[data-local-error]');if(!out){out=document.createElement('p');out.dataset.localError='';out.setAttribute('role','alert');host.append(out);}out.textContent=e.message;}finally{if(b.isConnected)b.disabled=false;}};host.append(b);return b;}
- async function start(ref,title){if(ref.dirty){C().notice('작성 중인 내용을 저장한 뒤 연결해주세요.');return null;}const d=C().modal(title),s=C().session(d),body=d.querySelector('[data-cx-body]'),out=d.querySelector('[data-cx-message]');try{out.textContent='환자와 저장 기록 확인 중…';const c=await C().fresh(ref,s.request);if(!c.patient.id||ref.patientId&&ref.patientId!==c.patient.id)throw Error('등록 환자를 연결해주세요.');if(!['ward','surgery'].includes(c.kind))throw Error('마취·입원 기록에서 열어주세요.');out.textContent='';return {d,s,body,out,c};}catch(e){if(s.valid())out.textContent=e.message;return null;}}
+ async function start(ref,title,allowUnregisteredWard=false){if(ref.dirty){C().notice('작성 중인 내용을 저장한 뒤 연결해주세요.');return null;}const d=C().modal(title),s=C().session(d),body=d.querySelector('[data-cx-body]'),out=d.querySelector('[data-cx-message]');try{out.textContent='환자와 저장 기록 확인 중…';const c=await C().fresh(ref,s.request);if(c.id!==ref.id||!c.patient.id&&!(allowUnregisteredWard&&c.kind==='ward')||ref.patientId&&ref.patientId!==c.patient.id)throw Error('등록 환자를 연결해주세요.');if(!['ward','surgery'].includes(c.kind))throw Error('마취·입원 기록에서 열어주세요.');out.textContent='';return {d,s,body,out,c};}catch(e){if(s.valid())out.textContent=e.message;return null;}}
  function lock(v,form,on){form.inert=on;v.d.querySelector('[data-cx-close]').disabled=on;v.d.oncancel=e=>{e.preventDefault();if(!form.inert)C().close();};}
  async function reopen(v,c){try{if(await v.s.a.navigate(c.kind,c,c.id)!==false){C().close();v.s.a.notice('저장했습니다. 기존 처치·확인 상태는 유지됩니다.');}}catch(e){v.out.textContent='저장 완료 · 화면 갱신을 다시 시도해주세요.';button(v.body,'저장 기록 열기',()=>reopen(v,c));}}
  async function savedWard(v,draft){
@@ -161,7 +161,7 @@
    let before='',revision=null;
    for(let i=0;i<100;i++){
     const r=await s.request(path+(before?'?before='+encodeURIComponent(before):'')),item=r.item;
-    if(!item||item.id!==row.id||item.patient_id!==c.patient.id||item.kind!=='admission'||item.status==='closed'||item.body.deleted)return null;
+    if(!item||item.id!==row.id||(item.patient_id||'')!==c.patient.id||item.kind!=='admission'||item.status==='closed'||item.body.deleted)return null;
     if(revision!==null&&item.revision!==revision)throw Error('입원기록이 변경되었습니다. 저장된 인계를 다시 확인해주세요.');
     revision=item.revision;
     const recent=item.body.lastHandoff;
@@ -438,19 +438,103 @@
   for(const i of intakes?.items||[]){if(i.patient_id!==pid)continue;for(const [k,label]of [['allergies','알레르기·이상반응'],['medications','복용약']])if(i.body?.[k])rows.push({id:i.id+':'+k,source:'보호자 문진 · 현재 상태 확인 필요',date:i.created_at,revision:i.revision,label,text:i.body[k],origin:i.id});}return rows;
  }
  const block=r=>'['+r.source+' · '+stamp(r.date)+' · '+r.origin+' · v'+r.revision+']\n'+r.label+': '+r.text;
- async function precautions(ref){const v=await start(ref,'환자 주의사항 연결');if(!v)return;const {c,s,body,out}=v;
-  try{same(c.source,c,c.kind==='ward'?'admission':'surgery');assertOpen(c.source);if(!C().canCreate(s.a,c.kind))throw Error('기록 작성 권한이 필요합니다.');const key=s.a.identity()+':precautions:'+c.id,draft=drafts.get(key)||{selected:[]};drafts.set(key,draft);
+ async function precautions(ref){
+  const v=await start(ref,ref.kind==='ward'?'환자 주의사항':'환자 주의사항 연결',true);
+  if(!v)return;
+  const {s,body,out}=v;
+  let c=v.c;
+  try{
+   const ward=c.kind==='ward',slot=ward?'wardPlan':'anesthesiaSheet';
+   same(c.source,c,ward?'admission':'surgery');assertOpen(c.source);
+   if(!C().canCreate(s.a,c.kind))throw Error('기록 작성 권한이 필요합니다.');
+   const key=s.a.identity()+':precautions:'+c.id,draft=drafts.get(key)||{selected:[],note:''};
+   drafts.set(key,draft);
+   body.innerHTML='<p><b>'+esc(c.patient.name)+'</b></p><section class="cx-care-card"><h3>현재 기록의 주의사항</h3><pre data-current-precautions></pre></section><form class="cx-handoff-form">'+
+    (ward?'<label>주의사항 직접 입력<textarea name="directNote" maxlength="2000" rows="3" placeholder="추가로 기록할 주의사항">'+esc(draft.note||'')+'</textarea></label>':'')+
+    '<section class="cx-care-card"><h3>문진·약물 확인사항 가져오기</h3><p role="status" data-precautions-status></p><div class="cx-care-list" data-precautions-source></div><label class="cx-check" data-precautions-confirm hidden><input type="checkbox" name="reviewed">선택한 내용과 현재 환자 상태를 대조했습니다.</label><button type="button" data-precautions-reload hidden>자료 다시 조회</button><div data-precautions-review></div></section>'+
+    '<button type="submit" disabled>선택한 주의사항 추가</button></form>';
+   const f=body.querySelector('form'),submit=f.querySelector('[type=submit]'),source=f.querySelector('[data-precautions-source]');
+   const current=body.querySelector('[data-current-precautions]'),status=f.querySelector('[data-precautions-status]'),reload=f.querySelector('[data-precautions-reload]'),review=f.querySelector('[data-precautions-review]');
+   let rows=[],loading=false;
+   const note=()=>f.elements.directNote?.value.trim()||'';
+   const chosen=()=>[...f.querySelectorAll('[data-risk]:checked:not(:disabled)')].map(x=>rows[+x.dataset.risk]);
+   function update(){
+    const selected=chosen().length;
+    submit.disabled=!note()&&!selected;
+    submit.textContent=note()?(selected?'주의사항 저장':'직접 입력 저장'):'선택한 주의사항 추가';
+    f.querySelector('[data-precautions-confirm]').hidden=!f.querySelector('[data-risk]:not(:disabled)');
+   }
+   function showCurrent(){
+    current.textContent=c.source.body[slot]?.note||'미입력';
+    review.replaceChildren();
+    if(c.patient.id&&(c.source.body.sourceLinks?.length||originId(c)||/\[(의료진 확인 기록|보호자 문진 · 현재 상태 확인 필요) · /.test(current.textContent))){
+     button(review,'연결 원본 변경 확인',()=>reviewSources(ref));
+    }
+   }
    const rxRequest=()=>s.a.can('clinical.calculate')?s.request('/practice/rx/patients/'+encodeURIComponent(c.patient.id)):Promise.reject(Error('약물 확인사항 조회 권한이 없습니다.'));
-   const intakeRequest=()=>s.request('/intakes?patientId='+encodeURIComponent(c.patient.id));const results=await Promise.allSettled([rxRequest(),intakeRequest()]);if(!s.valid())return;
-   const rx=results[0].status==='fulfilled'?results[0].value:null,intakes=results[1].status==='fulfilled'?results[1].value:null,rows=precautionRows(rx,intakes,c.patient.id),previous=c.source.body[c.kind==='ward'?'wardPlan':'anesthesiaSheet']?.note||'',linked=r=>previous.includes(block(r))||(c.source.body.sourceLinks||[]).some(x=>x.destination==='precautions'&&x.id===r.origin&&x.field===r.id.split(':').at(-1))||previous.split('\n').some((line,i,lines)=>line.includes(' · '+r.origin+' · v')&&lines[i+1]?.startsWith(r.label+': '));
-   body.innerHTML='<p><b>'+esc(c.patient.name)+'</b> · 기존 내용은 유지하고 선택한 내용을 추가합니다. 확인 날짜가 지난 정보는 현재 상태와 대조해주세요.</p><section class="cx-care-card"><h3>현재 기록의 주의사항</h3><pre>'+esc(previous||'미입력')+'</pre></section><form class="cx-handoff-form"><div class="cx-care-list">'+rows.map((r,i)=>'<label class="cx-care-card"><span><input type="checkbox" data-risk="'+i+'" '+(linked(r)?'disabled':draft.selected.includes(r.id)?'checked':'')+'>'+esc(r.label)+'</span><small>'+esc(r.source+' · '+stamp(r.date))+(linked(r)?' · 이미 연결됨 · 변경 내용은 원본 변경 확인에서 검토':'')+'</small><pre>'+esc(r.text)+'</pre></label>').join('')+'</div><label class="cx-check"><input type="checkbox" name="reviewed">선택한 내용과 현재 환자 상태를 대조했습니다.</label><button type="submit" '+(!rows.some(r=>!linked(r))?'disabled':'')+'>선택한 주의사항 추가</button></form>';
-   button(body,'연결 원본 변경 확인',()=>reviewSources(ref));if(!rows.length)out.textContent='연결할 알레르기·복용약 정보가 없습니다.';if(intakes?.next){const p=document.createElement('p');p.textContent='최근 문진 50건입니다. 이전 내용은 사전문진 목록에서 확인해주세요.';body.append(p);}results.forEach((r,i)=>{if(r.status==='rejected'){const p=document.createElement('p');p.setAttribute('role','alert');p.textContent=(i?'보호자 문진':'의료진 약물 확인사항')+' 조회 실패 · '+r.reason.message;body.append(p);}});if(results.some(r=>r.status==='rejected'))button(body,'자료 다시 조회',()=>precautions(ref));
-   const f=body.querySelector('form');f.oninput=e=>{draft.selected=[...f.querySelectorAll('[data-risk]:checked')].map(x=>rows[+x.dataset.risk].id);if(e.target!==f.elements.reviewed)f.elements.reviewed.checked=false;};
-   f.onsubmit=async e=>{e.preventDefault();if(f.inert||!s.valid())return;try{if(!f.elements.reviewed.checked)throw Error('현재 환자 상태와 대조해주세요.');const selected=[...f.querySelectorAll('[data-risk]:checked')].map(x=>rows[+x.dataset.risk]);if(!selected.length)throw Error('추가할 항목을 선택해주세요.');lock(v,f,true);
-     const [latest,rxi,iti]=await Promise.all([C().fresh(c,s.request),selected.some(x=>x.id.startsWith('rx:'))?rxRequest():null,selected.some(x=>!x.id.startsWith('rx:'))?intakeRequest():null]);if(latest.patient.id!==c.patient.id)throw Error('환자가 변경되었습니다.');assertOpen(latest.source);const updated=precautionRows(rxi,iti,c.patient.id);if(selected.some(r=>!updated.some(x=>x.id===r.id&&block(x)===block(r))))throw Error('원본 정보가 변경되었습니다. 다시 조회해 비교해주세요.');
-     const event=planPayload(latest,selected.map(block));if(!event){drafts.delete(key);await reopen(v,latest);return;}if(latest.revision!==c.revision)throw Error('현재 기록이 변경되었습니다. 다시 열어 기존 내용과 비교해주세요.');const sourceLinks=selected.map(x=>({type:x.id.startsWith('rx:')?'rx':'intake',id:x.origin,field:x.id.split(':').at(-1),revision:x.revision,block:block(x)}));event.sourceLinks=sourceLinks;const hash=JSON.stringify(event);if(draft.attempt?.hash!==hash)draft.attempt={hash,payload:{...event,revision:c.revision,requestKey:crypto.randomUUID()}};
-     await s.request(base+encodeURIComponent(c.id)+'/events',{method:'POST',body:JSON.stringify(draft.attempt.payload)});drafts.delete(key);await reopen(v,latest);
-    }catch(err){if(s.valid()){out.textContent=err.message;lock(v,f,false);}}};
+   const intakeRequest=()=>s.request('/intakes?patientId='+encodeURIComponent(c.patient.id));
+   async function loadSources(){
+    if(loading||!s.valid())return;
+    if(!c.patient.id){status.textContent='등록 환자와 연결하면 문진·약물 확인사항을 가져올 수 있습니다.';return;}
+    loading=true;reload.hidden=true;status.textContent='문진·약물 확인사항을 확인하는 중입니다.';
+    try{
+     const results=await Promise.allSettled([rxRequest(),intakeRequest()]);
+     if(!s.valid())return;
+     const rx=results[0].status==='fulfilled'?results[0].value:null,intakes=results[1].status==='fulfilled'?results[1].value:null;
+     rows=precautionRows(rx,intakes,c.patient.id);
+     const previous=c.source.body[slot]?.note||'',links=c.source.body.sourceLinks||[];
+     const linked=r=>previous.includes(block(r))||links.some(x=>x.destination==='precautions'&&x.id===r.origin&&x.field===r.id.split(':').at(-1))||previous.split('\n').some((line,i,lines)=>line.includes(' · '+r.origin+' · v')&&lines[i+1]?.startsWith(r.label+': '));
+     source.innerHTML=rows.map((r,i)=>'<label class="cx-care-card"><span><input type="checkbox" data-risk="'+i+'" '+(linked(r)?'disabled':draft.selected.includes(r.id)?'checked':'')+'>'+esc(r.label)+'</span><small>'+esc(r.source+' · '+stamp(r.date))+(linked(r)?' · 이미 연결됨':'')+'</small><pre>'+esc(r.text)+'</pre></label>').join('');
+     const failed=results.some(r=>r.status==='rejected');
+     status.textContent=failed?'일부 자료를 확인하지 못했습니다.':rows.length?'현재 상태와 대조할 항목을 선택하세요.':'연결할 알레르기·복용약 자료가 없습니다.';
+     for(const [i,result] of results.entries())if(result.status==='rejected'){
+      const p=document.createElement('p');p.setAttribute('role','alert');
+      p.textContent=(i?'보호자 문진':'의료진 약물 확인사항')+' 조회 실패 · '+result.reason.message;source.append(p);
+     }
+     reload.hidden=!failed;
+     if(intakes?.next){const p=document.createElement('p');p.textContent='최근 문진 50건입니다. 이전 내용은 사전문진 목록에서 확인해주세요.';source.append(p);}
+     f.elements.reviewed.checked=false;
+    }catch(e){if(s.valid()){status.textContent=e.message||'가져올 자료를 확인하지 못했습니다.';reload.hidden=false;}}
+    finally{if(s.valid()){loading=false;update();}}
+   }
+   reload.onclick=()=>void loadSources();
+   f.oninput=e=>{
+    draft.note=f.elements.directNote?.value||'';
+    if(e.target.matches('[data-risk]')){draft.selected=chosen().map(x=>x.id);f.elements.reviewed.checked=false;}
+    update();
+   };
+   f.onsubmit=async e=>{
+    e.preventDefault();if(f.inert||!s.valid())return;
+    const selected=chosen(),manual=note();
+    if(!manual&&!selected.length)return;
+    if(selected.length&&!f.elements.reviewed.checked){out.textContent='선택한 자료와 현재 환자 상태를 대조해주세요.';return;}
+    lock(v,f,true);
+    try{
+     const [latest,rx,intakes]=await Promise.all([C().fresh(c,s.request),selected.some(x=>x.id.startsWith('rx:'))?rxRequest():null,selected.some(x=>!x.id.startsWith('rx:'))?intakeRequest():null]);
+     if(!s.valid())return;
+     same(latest.source,c,ward?'admission':'surgery');assertOpen(latest.source);
+     if(latest.id!==c.id||!C().canCreate(s.a,c.kind))throw Error('선택한 기록과 작성 권한을 확인해주세요.');
+     const updated=precautionRows(rx,intakes,c.patient.id);
+     if(selected.some(r=>!updated.some(x=>x.id===r.id&&block(x)===block(r)))){
+      reload.hidden=false;f.elements.reviewed.checked=false;
+      throw Error('원본 정보가 변경되었습니다. 다시 조회해 비교해주세요.');
+     }
+     const event=planPayload(latest,[manual,...selected.map(block)]);
+     if(!event){drafts.delete(key);await reopen(v,latest);return;}
+     if(latest.revision!==c.revision){
+      c=v.c=latest;showCurrent();await loadSources();
+      throw Error('입원·마취기록이 바뀌었습니다. 최신 내용과 작성한 주의사항을 확인한 뒤 저장해주세요.');
+     }
+     if(selected.length)event.sourceLinks=selected.map(x=>({type:x.id.startsWith('rx:')?'rx':'intake',id:x.origin,field:x.id.split(':').at(-1),revision:x.revision,block:block(x)}));
+     const hash=JSON.stringify([c.revision,event]);
+     if(draft.attempt?.hash!==hash)draft.attempt={hash,payload:{...event,revision:c.revision,requestKey:crypto.randomUUID()}};
+     const saved=await s.request(base+encodeURIComponent(c.id)+'/events',{method:'POST',body:JSON.stringify(draft.attempt.payload)});
+     if(saved?.id!==c.id||saved.revision!==c.revision+1)throw Error('저장 결과를 확인하지 못했습니다. 작성한 내용이 유지됩니다.');
+     drafts.delete(key);await reopen(v,latest);
+    }catch(err){if(s.valid())out.textContent=err.message;}
+    finally{if(s.valid()){lock(v,f,false);update();}}
+   };
+   showCurrent();update();await loadSources();
   }catch(e){if(s.valid()){out.textContent=e.message;button(body,'다시 확인',()=>precautions(ref));}}
  }
  function handoffOrigin(note){return /^\[마취 인계 · [^\n]+ · ([\w-]+) · v\d+\]/.exec(note||'')?.[1]||'';}

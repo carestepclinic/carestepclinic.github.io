@@ -77,9 +77,30 @@
   }catch(e){if(s.valid())message.textContent=e.message;}
  }
  async function materials(c,step=1,selected=false){if(step===3&&!selected&&g.RecordHandoff?.medications(c).length)return medicationPicker(c); const a=adapter;if(!c.patient.id)throw Error('등록 환자를 먼저 연결해주세요.');const ok=await a.materials(c,step);if(ok!==false)close();}
+ function addDischargeReturn(host,c,fromBuilder=false){
+  const origin=c.dischargeReturn,a=adapter;
+  if(!origin||!a||origin.identity!==a.identity()||!g.ClinicCareLinks)return;
+  const back=document.createElement('button');back.type='button';back.dataset.dischargeReturn='';back.textContent='퇴원 준비로 돌아가기';
+  const status=document.createElement('span');status.setAttribute('role','status');
+  back.onclick=async()=>{
+   if(!a.ready()||a.identity()!==origin.identity)return;
+   back.disabled=true;
+   try{
+    if(fromBuilder){
+     const current=g.crmMaterialContext?.()?.patientId;
+     if(current&&current!==origin.ref.patientId)throw Error('작성 중인 자료의 환자가 달라졌습니다. 입원 보드에서 해당 환자 기록을 열어주세요.');
+     if(await a.navigate('ward',c,origin.ref.id)===false||a.identity()!==origin.identity)return;
+    }
+    await g.ClinicCareLinks.discharge(origin.ref);
+   }catch(e){status.textContent=e.message||'퇴원 준비를 다시 열지 못했습니다.';}
+   finally{back.disabled=false;}
+  };
+  host.append(back,status);
+ }
  const recheckDrafts=new Map();
  const recheckKey=c=>adapter.identity()+':'+taskKey(c);
  async function recheck(c){if(!adapter?.ready()||!adapter.can('followup.manage')||!c.patient.id)return;const d=modal('재검·후속관리 업무'),s=session(d),body=d.querySelector('[data-cx-body]'),out=d.querySelector('[data-cx-message]');out.textContent='기존 업무 확인 중…';
+  addDischargeReturn(d.querySelector('header'),c);
   const key=taskKey(c);let prior=null;
   try{if(c.issueId){const latest=await fresh(c,s.request);if(latest.patient.id!==c.patient.id)throw Error('환자 연결이 변경되었습니다.');c=await g.ClinicCareLinks.ensureIssueContext({...latest,issueId:c.issueId});if(!s.valid())return;}try{prior=(await s.request('/followup/cases/'+encodeURIComponent(key))).case;}catch(e){if(![404].includes(Number(e.status||e.statusCode)))throw e;}
    if(prior&&prior.patientId!==c.patient.id)throw Error('기존 업무의 환자가 다릅니다.');const old=prior?.internalTasks?.find(x=>x.stageDay===0);const roster=await s.request('/members');if(!s.valid())return;roster.members=(roster.members||[]).filter(x=>x.status==='active');if(old?.assigneeUserId&&!roster.members.some(x=>x.userId===old.assigneeUserId))roster.members.push({userId:old.assigneeUserId,displayName:'기존 담당자 · 확인 필요',status:'active'});
@@ -95,6 +116,7 @@
  }
  async function appointments(c,creating=false){
   const d=modal('예정된 예약 확인'),s=session(d),body=d.querySelector('[data-cx-body]'),out=d.querySelector('[data-cx-message]');out.textContent='오늘부터 1년간의 예약 확인 중…';
+  addDischargeReturn(d.querySelector('header'),c);
   try{const rows=await futureBookings(c,s.request);if(!s.valid())return;out.textContent=rows.length?'기존 예약을 먼저 확인해주세요.':'오늘부터 1년간 예정된 예약이 없습니다.';body.innerHTML='<p>'+esc(c.patient.name)+' · 재검 계획 '+esc(c.followupDate||c.date)+'</p><div class="cx-records"></div>';const list=body.querySelector('.cx-records');if(c.recheckOrigin){const back=document.createElement('button');back.textContent='재검 업무로 돌아가기 · 입력 유지';back.onclick=()=>recheck(c.recheckOrigin);body.prepend(back);}
    for(const row of rows){const b=document.createElement('button');b.textContent=row.plannedAt.replace('T',' ')+' · '+row.title;b.onclick=async()=>{b.disabled=true;try{if(await s.a.navigate('bookings',row,row.id)!==false)close();}catch(e){if(s.valid())out.textContent=e.message;}finally{b.disabled=false;}};list.append(b);}
    if(canCreate(s.a,'bookings')){const b=document.createElement('button');b.textContent='별도 예약 작성';b.onclick=async()=>{if(!s.valid())return;const date=creating?c.date:c.followupDate||today();if(rows.some(x=>x.date===date)&&!g.confirm('같은 날짜에 예약이 있습니다. 별도로 작성할까요?'))return;b.disabled=true;try{if(await s.a.navigate('bookings',{...c,date,plannedAt:creating?c.plannedAt:date+'T10:00'})!==false)close();}catch(e){if(s.valid())out.textContent=e.message;}finally{b.disabled=false;}};list.append(b);}
@@ -108,6 +130,7 @@
  }
  async function medicationPicker(c){
   const d=modal('복약표로 이어받을 처방 선택'),s=session(d),body=d.querySelector('[data-cx-body]'),out=d.querySelector('[data-cx-message]'),rows=g.RecordHandoff.medications(c);
+  addDischargeReturn(d.querySelector('header'),c);
   body.innerHTML='<p>'+esc(c.patient.name)+' · '+esc(c.date)+'<br>현재 사용할 처방만 선택하세요. 투약 시간은 복약표에서 직접 확인합니다.</p><div class="cx-selection">'+rows.map((r,i)=>'<label class="cx-import-row cx-check"><input type="checkbox" data-rx="'+i+'" '+(!r.allowed?'disabled':'')+'><span>'+esc([r.eye,r.original.name,r.original.amount,r.original.frequency,r.original.duration,r.original.note].filter(Boolean).join(' · '))+(!r.allowed?'<small>기간 또는 문구 길이 확인 필요 · 원문 참고 후 직접 입력</small>':'')+'</span></label>').join('')+'</div><label class="cx-check"><input type="checkbox" data-rx-confirm>현재 처방과 적용 눈·횟수·기간을 확인했습니다.</label><button data-rx-apply disabled>선택한 처방으로 복약표 준비</button><button data-rx-skip>원문만 참고해 직접 작성</button>';
   const update=()=>{body.querySelector('[data-rx-apply]').disabled=!body.querySelector('[data-rx-confirm]').checked||!body.querySelector('[data-rx]:checked');};body.onchange=update;
   body.querySelector('[data-rx-apply]').onclick=async()=>{const chosen=[...body.querySelectorAll('[data-rx]:checked')].map(x=>rows[+x.dataset.rx].value);if(chosen.length>8){out.textContent='복약표는 최대 8종입니다. 선택을 줄여주세요.';return;}const b=body.querySelector('[data-rx-apply]');b.disabled=true;try{await materials({...c,selectedMedications:chosen},3,true);}catch(e){if(s.valid()){out.textContent=e.message;update();}}};body.querySelector('[data-rx-skip]').onclick=()=>materials(c,3,true).catch(e=>{if(s.valid())out.textContent=e.message;});
@@ -156,9 +179,62 @@
   }catch(e){if(s.valid())out.textContent=e.message;}
  }
 
- function attach(root,getRef){let scheduled=false;const sync=()=>{scheduled=false;if(!adapter?.ready())return;const ref=getRef();if(!ref?.id){root.querySelectorAll('[data-connections-open],[data-care-transition]').forEach(x=>x.remove());return;}const controls=[['related','관련 기록·다음 업무',()=>open(getRef())]];if(g.ClinicContinuity&&ref.kind==='surgery'&&canRead(adapter,'ledger'))controls.push(['ledger-compare','수술대장 확인·비교',()=>g.ClinicContinuity.surgeryLedger(getRef())]);if(g.ClinicCareLinks){if(ref.kind==='healthcheck'&&adapter.can('followup.manage'))controls.push(['management','관리 항목별 재검 업무',()=>g.ClinicCareLinks.management(getRef())]);if(ref.kind==='surgery')controls.push(['preparation','수술 준비 · 동의서·예약',()=>g.ClinicCareLinks.preparation(getRef())]);if(ref.kind==='ward')controls.push(['discharge','퇴원 준비 · 안내·복약·재검',()=>g.ClinicCareLinks.discharge(getRef())]);}if(g.ClinicCareHandoff){if(['ward','surgery'].includes(ref.kind))controls.push(['source-review','연결 원본 변경 확인',()=>g.ClinicCareHandoff.reviewSources(getRef())]);if(ref.kind==='surgery'&&canCreate(adapter,'ward'))controls.push(['handoff','입원실로 인계',()=>g.ClinicCareHandoff.handoff(getRef())]);if(['ward','surgery'].includes(ref.kind)&&canCreate(adapter,ref.kind))controls.push(['precautions','환자 주의사항 연결',()=>g.ClinicCareHandoff.precautions(getRef())]);}root.querySelectorAll('[data-care-transition]').forEach(b=>{if(!controls.some(x=>x[0]===b.dataset.careTransition))b.remove();});for(const [kind,label,run]of controls){let b=root.querySelector(kind==='related'?'[data-connections-open]':'[data-care-transition="'+kind+'"]');if(!b){b=document.createElement('button');b.type='button';if(kind==='related')b.dataset.connectionsOpen='';else b.dataset.careTransition=kind;b.className='cs-connections-open';b.textContent=label;b.onclick=run;root.prepend(b);}b.disabled=!!ref.dirty;b.title=ref.dirty?'저장 후 연결할 수 있습니다.':'';if(kind==='source-review')g.ClinicCareHandoff?.updateSourceBadge(b,ref);}};const schedule=()=>{if(!scheduled){scheduled=true;requestAnimationFrame(sync);}};const observer=new MutationObserver(schedule);observer.observe(root,{subtree:true,childList:true});root.addEventListener('input',schedule);root.addEventListener('change',schedule);schedule();return ()=>{observer.disconnect();root.removeEventListener('input',schedule);root.removeEventListener('change',schedule);};}
+ function attach(root,getRef){
+  let scheduled=false;
+  const sync=()=>{
+   scheduled=false;
+   if(!adapter?.ready())return;
+   const ref=getRef(),wardHost=root.querySelector('[data-ward-connection-actions]');
+   if(!ref?.id){
+    root.querySelectorAll('[data-connections-open],[data-care-transition]').forEach(x=>x.remove());
+    if(wardHost)wardHost.hidden=true;
+    return;
+   }
+   const controls=[['related','관련 기록·다음 업무',()=>open(getRef())]];
+   if(g.ClinicContinuity&&ref.kind==='surgery'&&canRead(adapter,'ledger'))controls.push(['ledger-compare','수술대장 확인·비교',()=>g.ClinicContinuity.surgeryLedger(getRef())]);
+   if(g.ClinicCareLinks){
+    if(ref.kind==='healthcheck'&&adapter.can('followup.manage'))controls.push(['management','관리 항목별 재검 업무',()=>g.ClinicCareLinks.management(getRef())]);
+    if(ref.kind==='surgery')controls.push(['preparation','수술 준비 · 동의서·예약',()=>g.ClinicCareLinks.preparation(getRef())]);
+    if(ref.kind==='ward')controls.unshift(['discharge',wardHost?'퇴원 준비':'퇴원 준비 · 안내·복약·재검',()=>g.ClinicCareLinks.discharge(getRef())]);
+   }
+   if(g.ClinicCareHandoff){
+    if(ref.kind==='surgery'||ref.kind==='ward'&&ref.linkedSources)controls.push(['source-review','연결 원본 변경 확인',()=>g.ClinicCareHandoff.reviewSources(getRef())]);
+    if(ref.kind==='surgery'&&canCreate(adapter,'ward'))controls.push(['handoff','입원실로 인계',()=>g.ClinicCareHandoff.handoff(getRef())]);
+    if(['ward','surgery'].includes(ref.kind)&&canCreate(adapter,ref.kind)){
+     const entry=['precautions',ref.kind==='ward'?'환자 주의사항':'환자 주의사항 연결',()=>g.ClinicCareHandoff.precautions(getRef())];
+     if(ref.kind==='ward')controls.unshift(entry);else controls.push(entry);
+    }
+   }
+   if(wardHost)wardHost.hidden=!controls.length;
+   root.querySelectorAll('[data-care-transition]').forEach(b=>{if(!controls.some(x=>x[0]===b.dataset.careTransition))b.remove();});
+   for(const [kind,label,run] of controls){
+    let b=root.querySelector(kind==='related'?'[data-connections-open]':'[data-care-transition="'+kind+'"]');
+    if(!b){
+     b=document.createElement('button');b.type='button';
+     if(kind==='related')b.dataset.connectionsOpen='';else b.dataset.careTransition=kind;
+     b.className='cs-connections-open';b.textContent=label;b.onclick=run;
+     if(wardHost)wardHost.append(b);else root.prepend(b);
+    }else if(wardHost&&b.parentElement!==wardHost)wardHost.append(b);
+    b.disabled=!!ref.dirty;b.title=ref.dirty?'저장 후 연결할 수 있습니다.':'';
+    if(kind==='source-review')g.ClinicCareHandoff?.updateSourceBadge(b,ref);
+   }
+  };
+  const schedule=()=>{if(!scheduled){scheduled=true;requestAnimationFrame(sync);}};
+  const observer=new MutationObserver(schedule);
+  observer.observe(root,{subtree:true,childList:true});
+  root.addEventListener('input',schedule);root.addEventListener('change',schedule);schedule();
+  return ()=>{observer.disconnect();root.removeEventListener('input',schedule);root.removeEventListener('change',schedule);};
+ }
  function shortage(p){if(!adapter?.ready()||!adapter.can('purchases.read')){adapter?.notice('물품 요청 메뉴 권한을 확인해주세요.');return false;}return adapter.navigate('purchases',{product:p});}
  function materialReference(c){const r=c.record||{};return [names[c.kind]+' · '+c.date+' · '+c.title,r.medications&&'기록된 약물: '+r.medications,...(r.prescriptions||[]).map(x=>'처방 원문: '+[{od:'우안',os:'좌안',ou:'양안',systemic:'전신'}[x.eye],x.name,x.amount,x.frequency,x.duration,x.note].filter(Boolean).join(' · ')),r.followup&&'재검 계획: '+r.followup,r.plan&&'계획: '+r.plan,...(r.tasks||[]).filter(x=>!['cancelled','canceled','deleted'].includes(x.status)&&x.medication).map(x=>'입원 투약 참고: '+x.title)].filter(Boolean).join('\n');}
- function showMaterialReference(c){document.querySelector('[data-clinical-material-reference]')?.remove();const host=document.getElementById('wizardSteps');if(!host)return;const box=document.createElement('details');box.dataset.clinicalMaterialReference='';const title=document.createElement('summary');title.textContent='원본 진료 참고 · 처방 확인 후 작성';const p=document.createElement('p');p.style.whiteSpace='pre-wrap';p.textContent=materialReference(c);box.append(title,p);host.before(box);}
- const api={adapter:()=>adapter,notice:message=>adapter?.notice(message),modal,session,materials,canCreate,relatedPage,episodeRoot,newEntry,created,recheckDrafts,recheckKey,importInto,appointments,episodes,startFrom,futureBookings,fresh,names,materialReference,showMaterialReference,config,context,sexCode,sexParts,species,breedEnglish,ledgerDraft,taskKey,taskSource,intakeNote,related,attach,open,recheck,shortage,close};if(typeof module==='object'&&module.exports)module.exports=api;else g.ClinicConnections=api;
+ function showMaterialReference(c){
+  document.querySelector('[data-clinical-material-reference]')?.remove();
+  const host=document.getElementById('wizardSteps');if(!host)return;
+  const wrapper=document.createElement('section');wrapper.dataset.clinicalMaterialReference='';
+  addDischargeReturn(wrapper,c,true);
+  const box=document.createElement('details'),title=document.createElement('summary'),p=document.createElement('p');
+  title.textContent='원본 진료 참고 · 처방 확인 후 작성';p.style.whiteSpace='pre-wrap';p.textContent=materialReference(c);
+  box.append(title,p);wrapper.append(box);host.before(wrapper);
+ }
+ const api={adapter:()=>adapter,notice:message=>adapter?.notice(message),modal,session,materials,canCreate,relatedPage,episodeRoot,newEntry,created,recheckDrafts,recheckKey,importInto,appointments,episodes,startFrom,futureBookings,fresh,names,materialReference,showMaterialReference,addDischargeReturn,config,context,sexCode,sexParts,species,breedEnglish,ledgerDraft,taskKey,taskSource,intakeNote,related,attach,open,recheck,shortage,close};if(typeof module==='object'&&module.exports)module.exports=api;else g.ClinicConnections=api;
 })(typeof window==='undefined'?globalThis:window);

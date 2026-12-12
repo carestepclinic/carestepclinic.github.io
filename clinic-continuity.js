@@ -10,6 +10,7 @@
  async function revisit(item){
   const a=C().adapter();if(!a.ready()||!a.can('followup.manage')||!a.can('records.read'))return false;
   const d=C().modal('재검 업무 · 재진 기록'),s=C().session(d),body=d.querySelector('[data-cx-body]'),out=d.querySelector('[data-cx-message]');out.textContent='환자와 재진 기록 확인 중…';
+  C().addDischargeReturn(d.querySelector('header'),item);
   try{const row=(await s.request('/followup/cases/'+encodeURIComponent(item.caseKey))).case;if(row?.patientId!==item.patientId)throw Error('재검 업무의 환자가 변경되었습니다.');const t=(row.internalTasks||[]).find(t=>t.stageDay===item.stageDay);if(!t)throw Error('유효한 재검 업무를 다시 선택해주세요.');const patient=await C().fresh({kind:'patient',id:item.patientId},s.request),task={caseKey:item.caseKey,stageDay:item.stageDay},rows=await C().related(patient,'clinical',s.request);if(!s.valid())return false;
    const linked=rows.filter(x=>(x.revisitTasks||[]).some(t=>taskMatch(t,task)));body.innerHTML='<p><b>'+esc(patient.patient.name)+'</b> · '+esc(t.title)+'</p><p>오늘 재진 기록을 연결합니다. 기존 검사값과 완료 상태는 자동 변경하지 않습니다.</p><div data-linked></div><label>연결할 기존 기록<select data-record><option value="">기록 선택</option>'+rows.filter(x=>['healthcheck','chronic','dental','ophthalmic','neuro'].includes(x.kind)).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.date+' · '+C().names[x.kind]+' · '+x.title)+'</option>').join('')+'</select></label><div data-new></div>';
    for(const x of linked)button(body.querySelector('[data-linked]'),x.date+' · '+x.title+' 열기',async()=>{if(await s.a.navigate(x.kind,x,x.id)!==false)C().close();});
@@ -21,17 +22,99 @@
  async function tests(v){const {c,s,body}=v,host=document.createElement('section');host.className='cx-care-card';host.innerHTML='<h3>수술 전 참고 검사</h3><p data-state>검사 기록 확인 중…</p>';body.append(host);const status=host.querySelector('[data-state]');try{const rows=(await C().related(c,'clinical',s.request)).filter(x=>['healthcheck','chronic','dental','ophthalmic','neuro'].includes(x.kind));if(!s.valid())return;const selected=c.source.body.careLinks?.tests||[];status.textContent='검사일을 확인해 참고할 기록을 선택하세요. 검사값과 수술 전 확인 상태는 자동 변경하지 않습니다.';const list=document.createElement('div');host.append(list);for(const x of rows){const row=document.createElement('article');row.className='cx-care-card';row.innerHTML='<label class="cx-check"><input type="checkbox" data-test="'+esc(x.id)+'" '+(selected.some(r=>r.id===x.id)?'checked':'')+'>'+esc(x.date+' · '+C().names[x.kind]+' · '+x.title)+(x.date!==c.date?' <small>다른 날짜 · 참고용</small>':'')+'</label><div data-summary></div>';list.append(row);button(row,'검사 요약 보기',async()=>{const source=await C().fresh(x,s.request);if(source.patient.id!==c.patient.id)throw Error('같은 환자의 기록을 선택해주세요.');row.querySelector('[data-summary]').textContent=testSummary(source);});button(row,'원본 기록 열기',async()=>{if(await s.a.navigate(x.kind,x,x.id)!==false)C().close();});}
    if(!rows.length)status.textContent='연결할 검사 기록이 없습니다.';if(C().canCreate(s.a,'surgery'))button(host,'선택한 참고 검사 연결 저장',async()=>{const records=[...host.querySelectorAll('[data-test]:checked')].map(x=>{const r=rows.find(r=>r.id===x.dataset.test);return {kind:r.kind,id:r.id};});const missing=selected.filter(x=>!rows.some(r=>r.id===x.id));await persist(v,{action:'tests',records:[...missing,...records]});status.textContent='참고 검사 연결을 저장했습니다. 수술 전 평가는 별도로 확인해주세요.';});
   }catch(e){if(s.valid()){status.textContent=e.message+' · 검사 조회 실패';button(host,'검사 목록 다시 확인',()=>{host.remove();return tests(v);});}}}
- async function documents(v){const {c,s,body}=v,host=document.createElement('section');host.className='cx-care-card';host.innerHTML='<h3>이번 퇴원에 사용할 문서</h3><p data-state>저장 문서 확인 중…</p>';body.append(host);const status=host.querySelector('[data-state]');if(!s.a.can('materials.read')){status.textContent='보호자 자료 조회 권한이 필요합니다.';return;}
-  try{const r=await s.request('/practice/clinical/cases/'+encodeURIComponent(c.id)+'/care-materials');if(r.patientId!==c.patient.id)throw Error('문서의 환자가 다릅니다.');if(!s.valid())return;status.textContent=r.truncated?'최근 문서 목록입니다. 오래된 문서는 자료 관리에서 확인해주세요.':'이 환자에게 저장한 문서만 표시합니다. 문서 작성과 전달 확인은 별개입니다.';
-   for(const [slot,label]of [['instructions','퇴원 안내문'],['medications','복약표']]){const saved=c.source.body.careLinks?.documents?.[slot],rows=r.materials.filter(m=>slot==='medications'?m.kind==='medication':m.kind!=='medication'),m=rows.find(x=>x.id===saved?.id),box=document.createElement('section');box.className='cx-care-card';box.innerHTML='<h4>'+label+'</h4><p>'+esc(saved?documentState(saved,m):'연결 문서 없음')+'</p><select aria-label="'+label+' 선택"><option value="">저장 문서 선택</option>'+rows.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===saved?.id?'selected':'')+'>'+esc((x.createdAt||'').slice(0,10)+' · '+x.title)+'</option>').join('')+'</select>';host.append(box);
-    const chosen=()=>{const m=rows.find(x=>x.id===box.querySelector('select').value);if(!m)throw Error('저장 문서를 선택해주세요.');return m;};
-    button(box,'문서 보기·수정·출력',()=>viewDocument(v,chosen(),slot,async()=>{host.remove();await documents(v);}));
-    if(C().canCreate(s.a,'ward')){button(box,'이 문서 연결',async()=>{const m=chosen();await persist(v,{action:'document',slot,materialId:m.id,materialRevision:m.revision});host.remove();await documents(v);});if(m)button(box,saved.deliveredRevision===m.revision?'전달 확인 취소':'이 내용의 보호자 전달 확인',async()=>{await persist(v,{action:'delivery',slot,materialId:m.id,materialRevision:m.revision,delivered:saved.deliveredRevision!==m.revision});host.remove();await documents(v);});}
+ async function documents(v){
+  const {c,s,body}=v,slots=[['instructions','퇴원 안내문'],['medications','복약표']];
+  const embedded=body.querySelector('[data-discharge-resource="instructions"]');
+  const ticket=(v.documentsSeq||0)+1;v.documentsSeq=ticket;
+  const live=()=>s.valid()&&v.documentsSeq===ticket;
+  const standalone=embedded?null:document.createElement('section');
+  if(standalone){standalone.className='cx-care-card';standalone.innerHTML='<h3>이번 퇴원에 사용할 문서</h3>';body.append(standalone);}
+  const hosts=Object.fromEntries(slots.map(([slot])=>{
+   const host=embedded?body.querySelector('[data-discharge-resource="'+slot+'"]'):document.createElement('section');
+   if(standalone){host.className='cx-care-card';standalone.append(host);}
+   return [slot,host];
+  }));
+  const recheckHost=embedded?body.querySelector('[data-discharge-resource="recheck"]'):document.createElement('section');
+  if(standalone){recheckHost.className='cx-care-card';standalone.append(recheckHost);}
+  const announce=(host,message)=>{
+   const p=document.createElement('p');p.setAttribute('role','status');p.textContent=message;host.append(p);
+  };
+  const refresh=async(refreshRecord=false)=>{
+   if(refreshRecord){
+    const latest=await C().fresh(c,s.request);
+    if(latest.patient.id!==c.patient.id||latest.id!==c.id||latest.source.kind!=='admission')throw Error('같은 환자의 입원기록을 확인해주세요.');
+    c.revision=latest.revision;c.source.body.careLinks=latest.source.body.careLinks;
    }
-   button(host,'저장 문서 새로고침',async()=>{const latest=await C().fresh(c,s.request);c.revision=latest.revision;c.source.body.careLinks=latest.source.body.careLinks;host.remove();await documents(v);});
-   const task=c.source.body.careLinks?.recheck,box=document.createElement('section');box.className='cx-care-card';box.innerHTML='<h4>연결된 재검 업무</h4><p>'+esc(task?'재검 업무가 연결되어 있습니다.':'연결된 업무 없음')+'</p>';host.append(box);
-   if(s.a.can('followup.manage')){if(task)button(box,'재검 업무·재진 기록 열기',()=>revisit({...task,patientId:c.patient.id}));button(box,'이 입원기록의 재검 업무 연결',async()=>{const key=g.ClinicCareLinks.key(c);await g.ClinicCareLinks.task(c,s.request).then(row=>{if(!row)throw Error('위의 재검 업무·예약에서 업무를 먼저 저장해주세요.');});await persist(v,{action:'recheck',task:{caseKey:key,stageDay:0}});host.remove();await documents(v);});}
-  }catch(e){if(s.valid()){status.textContent=e.message+' · 문서 조회 실패';button(host,'다시 확인',()=>{host.remove();return documents(v);});}}}
+   standalone?.remove();await documents(v);
+  };
+  const recheck=async()=>{
+   recheckHost.replaceChildren();
+   if(standalone){const title=document.createElement('h4');title.textContent='연결된 재검 업무';recheckHost.append(title);}
+   if(!c.patient.id){announce(recheckHost,'등록 환자와 연결하면 재검 업무를 확인할 수 있습니다.');return;}
+   const task=c.source.body.careLinks?.recheck,manage=s.a.can('followup.manage');
+   if(task){
+    announce(recheckHost,'재검 업무가 연결되어 있습니다.');
+    if(manage)button(recheckHost,'재검 업무·재진 기록 열기',()=>revisit({...task,patientId:c.patient.id,dischargeReturn:v.dischargeReturn}));
+    return;
+   }
+   if(!manage){announce(recheckHost,'연결된 업무 없음');return;}
+   const state=document.createElement('p');state.setAttribute('role','status');state.textContent='재검 업무 확인 중…';recheckHost.append(state);
+   try{
+    const prior=await g.ClinicCareLinks.task(c,s.request);
+    if(!live())return;
+    if(prior?.patientId&&prior.patientId!==c.patient.id)throw Error('재검 업무의 환자를 확인해주세요.');
+    state.textContent=prior?'등록된 재검 업무가 있습니다.':'현재 입원기록에 등록한 재검 업무가 없습니다.';
+    if(embedded)button(recheckHost,prior?'재검 업무·예약 열기':'재검 업무 등록·예약',()=>v.openResource('recheck'));
+    if(prior&&C().canCreate(s.a,'ward'))button(recheckHost,'이 입원기록의 재검 업무 연결',async()=>{
+     await persist(v,{action:'recheck',task:{caseKey:g.ClinicCareLinks.key(c),stageDay:0}});await refresh();
+    });
+   }catch(e){if(live()){state.textContent=e.message+' · 재검 업무 조회 실패';button(recheckHost,'재검 다시 확인',recheck);}}
+  };
+  const recheckRead=recheck();
+  function documentStatus(message){
+   for(const [slot,label] of slots){
+    const host=hosts[slot];host.replaceChildren();
+    if(standalone){const title=document.createElement('h4');title.textContent=label;host.append(title);}
+    announce(host,message);
+   }
+  }
+  if(!c.patient.id){documentStatus('등록 환자와 연결하면 문서를 확인할 수 있습니다.');await recheckRead;return;}
+  if(!s.a.can('materials.read')){documentStatus('보호자 자료 조회 권한이 필요합니다.');await recheckRead;return;}
+  documentStatus('저장 문서 확인 중…');
+  try{
+   const r=await s.request('/practice/clinical/cases/'+encodeURIComponent(c.id)+'/care-materials');
+   if(r.patientId!==c.patient.id||!Array.isArray(r.materials))throw Error('문서의 환자를 다시 확인해주세요.');
+   if(!live())return;
+   for(const [slot,label] of slots){
+    const host=hosts[slot],saved=c.source.body.careLinks?.documents?.[slot];
+    const rows=r.materials.filter(m=>slot==='medications'?m.kind==='medication':m.kind!=='medication'),linked=rows.find(x=>x.id===saved?.id);
+    host.replaceChildren();
+    if(standalone){const title=document.createElement('h4');title.textContent=label;host.append(title);}
+    announce(host,saved?documentState(saved,linked):rows.length?'저장된 문서가 있습니다. 이번 퇴원에 사용할 문서를 선택하세요.':'이 환자에게 저장된 문서가 없습니다.');
+    if(rows.length){
+     const selector=document.createElement('select');selector.setAttribute('aria-label',label+' 선택');
+     selector.append(new Option('저장 문서 선택',''),...rows.map(x=>new Option((x.createdAt||'').slice(0,10)+' · '+x.title,x.id,false,x.id===saved?.id)));
+     host.append(selector);
+     const chosen=()=>rows.find(x=>x.id===selector.value);
+     const view=button(host,'문서 보기·수정·출력',()=>viewDocument(v,chosen(),slot,refresh));
+     const link=C().canCreate(s.a,'ward')?button(host,'이 문서 연결',async()=>{
+      const m=chosen();if(!m)return;await persist(v,{action:'document',slot,materialId:m.id,materialRevision:m.revision});await refresh();
+     }):null;
+     const update=()=>{view.disabled=!chosen();if(link)link.disabled=!chosen()||chosen().id===saved?.id&&chosen().revision===saved?.revision;};
+     selector.onchange=update;update();
+     if(linked&&link)button(host,saved.deliveredRevision===linked.revision?'전달 확인 취소':'이 내용의 보호자 전달 확인',async()=>{
+      await persist(v,{action:'delivery',slot,materialId:linked.id,materialRevision:linked.revision,delivered:saved.deliveredRevision!==linked.revision});await refresh();
+     });
+    }
+    if(embedded&&s.a.can('materials.edit'))button(host,label+' 새로 작성',()=>v.openResource(slot));
+   }
+   if(r.truncated)announce(hosts.instructions,'최근 저장 문서만 표시합니다.');
+   button(standalone||hosts.instructions,'저장 문서 새로고침',()=>refresh(true));
+  }catch(e){
+   if(live()){documentStatus(e.message+' · 문서 조회 실패');button(hosts.instructions,'문서 다시 조회',()=>refresh(true));}
+  }
+  await recheckRead;
+ }
  async function viewDocument(v,m,slot,refresh){const {s,c}=v;if(!s.valid())return;const box=document.createElement('section');box.className='cx-care-editor';box.innerHTML='<h3>저장된 '+(slot==='medications'?'복약표':'안내문')+'</h3><label>제목<input maxlength="120" value="'+esc(m.title)+'"></label><label>내용<textarea rows="12" maxlength="20000">'+esc(m.text)+'</textarea></label><p>수정본은 새 문서로 보존하고 이번 퇴원에 연결합니다. 기존 문서와 전달 이력은 유지합니다.</p><label class="cx-check"><input type="checkbox" data-reviewed>보호자에게 안내할 내용을 확인했습니다.</label>';v.body.append(box);const draftKey=s.a.identity()+':'+c.patient.id+':'+m.id+':'+m.revision,kept=documentDrafts.get(draftKey);if(kept){box.querySelector('input').value=kept.title;box.querySelector('textarea').value=kept.text;}box.addEventListener('input',e=>{if(e.target.matches('input:not([type=checkbox]),textarea')){box.querySelector('[data-reviewed]').checked=false;documentDrafts.set(draftKey,{title:box.querySelector('input').value,text:box.querySelector('textarea').value});}});box.scrollIntoView({block:'start'});button(box,'닫기 · 입력 보관',()=>box.remove());
   button(box,'현재 내용 인쇄',()=>{if(!s.valid())throw Error('화면이 변경되었습니다.');const title=box.querySelector('input').value,text=box.querySelector('textarea').value,w=g.open('','_blank');if(!w)throw Error('인쇄 창을 열 수 없습니다. 팝업 허용 후 다시 시도해주세요.');w.opener=null;w.document.write('<!doctype html><html lang="ko"><meta charset="utf-8"><title>'+esc(title)+'</title><style>body{font:14px/1.7 sans-serif;margin:20mm;color:#173c43}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}h1{font-size:22px}@media print{body{margin:0}}</style><h1>'+esc(title)+'</h1><p>'+esc(c.patient.name)+'</p><pre>'+esc(text)+'</pre></html>');w.document.close();w.focus();w.print();});
   if(C().canCreate(s.a,'ward')&&s.a.can('materials.edit')){let attempted=false;button(box,'수정본 저장·퇴원 문서 연결',async()=>{if(attempted)throw Error('저장 문서 목록을 새로고침해 결과를 확인해주세요.');if(!box.querySelector('[data-reviewed]').checked)throw Error('수정한 안내 내용을 확인해주세요.');const title=box.querySelector('input').value.trim(),text=box.querySelector('textarea').value.trim();if(!title||!text)throw Error('제목과 내용을 입력해주세요.');if(title===m.title&&text===m.text){await persist(v,{action:'document',slot,materialId:m.id,materialRevision:m.revision});documentDrafts.delete(draftKey);box.remove();await refresh();return;}attempted=true;const result=await s.request('/r61/materials',{method:'POST',body:JSON.stringify({patientId:c.patient.id,kind:m.kind,title,text,audience:'guardian',approved:true,finalPublicReview:true})});if(!result.id)throw Error('문서 저장 결과를 확인해주세요.');await persist(v,{action:'document',slot,materialId:result.id,materialRevision:1});documentDrafts.delete(draftKey);await refresh();box.innerHTML='<p>수정본을 저장하고 연결했습니다. 문서 목록을 새로고침해 확인해주세요. 보호자 전달은 아직 확인되지 않았습니다.</p>';});}
