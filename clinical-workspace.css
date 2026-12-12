@@ -309,6 +309,13 @@ body:has(#practice.active-view :is(.cl-workspace:is([data-section=ward],[data-se
 .cl-simple .cl-room .cl-care-team-compact .cl-care-cc{margin:3px 0}
 .cl-simple .cl-room-monitor:empty{display:none}
 .cl-simple .cl-work-more .cl-board-count{white-space:normal;margin:4px 0}
+.cl-ward-unassigned[hidden]{display:none}
+.cl-ward-unassigned{margin:8px 0}
+.cl-ward-unassigned ul{list-style:none;padding:0;margin:0;max-height:min(42vh,340px);overflow:auto}
+.cl-ward-unassigned li{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;padding:6px 0}
+.cl-ward-unassigned li+li{border-top:1px solid #dbe7e3}
+.cl-ward-unassigned li>div:first-child{display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap;min-width:0;overflow-wrap:anywhere}
+.cl-ward-unassigned small{color:#536b72}
 /* A single anesthesia record workspace, with forms in the page. */
 .cl-workspace.cl-anesthesia-page .cl-layout{display:block}
 .cl-anesthesia-page .cl-layout>aside{position:static;margin:0 0 12px}

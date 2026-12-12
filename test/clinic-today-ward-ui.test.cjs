@@ -31,6 +31,30 @@ for(const width of [390,1680])test('today inpatient layout and direct patient na
  assert.match(await p.locator('.cl-ward-detail').innerText(),/입원 시험환자/);
 });
 
+for(const width of [390,1440])test('today and ward census count the same admissions and open unassigned records '+width,async t=>{
+ const p=await openPage(t,width);
+ await p.evaluate(()=>{
+  const admission=(id,name,extra)=>({id,kind:'admission',status:'active',revision:1,patient_id:'',patient:{name,species:'dog'},body:{species:'dog',weight:4,title:'합성 입원',tasks:[],orders:[],infusions:[],wardChecks:[]},...extra});
+  const free=admission('test-free','합성 방 미지정',{room_id:null}),assigned=admission('test-assigned','합성 방 배정',{room_id:'room-1'});
+  const closed=admission('test-closed','합성 퇴원',{status:'closed'}),deleted=admission('test-deleted','합성 삭제',{body:{deleted:{},species:'dog'}});
+  const records=[assigned,free,closed,deleted];
+  const old=saasRequest;
+  saasRequest=async(path,options)=>path.endsWith('/clinical/cases')?{items:records,canManage:true}:
+   path.includes('/clinical/cases/')?{item:records.find(row=>path.endsWith('/'+row.id)),events:[],canManage:true,canRecord:true}:
+   path.endsWith('/clinical/rooms')?{items:[{id:'room-1',name:'강아지 01',kind:'dog',patientCase:assigned}]}:old(path,options);
+  go('dashboard');window.CarestepTodayWard.clear();
+  return window.CarestepTodayWard.refresh();
+ });
+ const today=p.locator('#wardTodayRoot');
+ await today.getByText(/입원 중 2마리.*방 미지정 1마리/).waitFor();
+ assert.equal(await today.locator('.pt-today-ward-patient').count(),2);
+ assert.match(await today.locator('.pt-today-ward-patient').first().innerText(),/합성 방 미지정/);
+ await today.getByRole('button',{name:/합성 방 미지정/}).click();
+ await p.getByText(/입원 환자 2마리 · 방 미지정 1마리 · 사용 중 1실/).waitFor();
+ await p.locator('[data-ward-unassigned-record]').getByRole('heading',{name:/합성 방 미지정/}).waitFor();
+ assert.equal(await p.locator('[data-ward-unassigned-list] li').count(),1);
+});
+
 for(const width of [390,1680])test('restored dashboard loads both summaries without visiting another tab '+width,async t=>{
  const p=await openPage(t,width);
  await p.evaluate(async()=>{

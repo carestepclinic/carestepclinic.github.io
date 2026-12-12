@@ -10,6 +10,19 @@
   return {id:item.patient_id||'',name:p.name||'',guardianName:p.guardianName||'',chartNumber:p.chartNumber||p.externalPatientId||'',species:b.species||p.species||'',breed:p.breed||'',birthDate:p.birthDate||p.birth_date||'',sex:p.sex||'unknown',neutered:p.neutered||'unknown',weight,latestWeightKg:weight,weightMeasuredAt:measured?.observedAt||'',clinicalCaseId:item.id};
  }
  function occupied(items){return (items||[]).filter(r=>r.patientCase?.kind==='admission'&&r.patientCase.status!=='closed'&&!r.patientCase.body?.deleted).sort((a,b)=>String(a.name).localeCompare(String(b.name),'ko',{numeric:true}));}
+ function admissions(items,rooms=[]){
+  const roomNames=new Map(rooms.map(r=>[r.id,r.name]));
+  const roomByCase=new Map(occupied(rooms).map(r=>[r.patientCase.id,r.id]));
+  const seen=new Set();
+  const patients=[];
+  for(const item of items||[]){
+   if(item.kind!=='admission'||item.status==='closed'||item.body?.deleted||!item.id||seen.has(item.id))continue;
+   seen.add(item.id);
+   const roomId=Object.hasOwn(item,'room_id')?item.room_id:roomByCase.get(item.id);
+   patients.push({item,roomId:roomId||'',roomName:roomId?roomNames.get(roomId)||item.body?.admissionRoomName||item.body?.location||'방 배정':''});
+  }
+  return patients;
+ }
  function mount(a){
   let epoch=0;
   async function open(){
@@ -36,5 +49,5 @@
   }
   return {open,clear(){epoch++;}};
  }
- const api={patient,occupied,mount};if(typeof module==='object'&&module.exports)module.exports=api;else g.ClinicInpatients=api;
+ const api={patient,occupied,admissions,mount};if(typeof module==='object'&&module.exports)module.exports=api;else g.ClinicInpatients=api;
 })(typeof window==='undefined'?globalThis:window);
