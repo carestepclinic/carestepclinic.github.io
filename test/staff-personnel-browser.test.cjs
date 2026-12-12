@@ -2134,3 +2134,47 @@ for(const width of [390,1440])test('retirement period retry keeps selected scope
  assert.equal(await exit.locator('[data-staff-field=agreementReason]').inputValue(),'가상 합의 사유');
  assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
 });
+
+
+for(const width of [390,1440])test('insurance follow-up copies saved evidence and keeps history and other drafts '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',filename='가상 건강보험 신고 접수증.pdf';
+ const read=()=>f.api('GET',null,f.owner,'id='+id);
+ await card(p);await saved(p);
+ await f.post({action:'document.add',id,name:filename,dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 synthetic insurance').toString('base64')});
+ const evidenceId=(await read()).card.documents.find(doc=>doc.name===filename).id;
+ const entry={kind:'enroll',type:'health',status:'submitted',eventOn:'2026-10-02',submittedOn:'2026-10-03',reference:'가상 접수번호 4567',evidenceId};
+ await f.post({action:'staff.departure',id,entry});
+ const original=(await read()).card.staffRecords.departure[0];
+ await p.reload();await card(p);await p.locator('[data-tab=hr]').click();
+ const panel=p.locator('[data-staff-person=departure]'),field=name=>panel.locator('[data-staff-field="'+name+'"]');
+ await panel.locator(':scope > summary').click();
+ await field('type').selectOption('health');await field('reference').fill('유지할 별도 작성 내용');
+ await panel.getByRole('button',{name:'후속 기록 작성',exact:true}).click();
+ const status=panel.getByLabel('새 처리 상태'),date=panel.getByLabel('접수 완료일'),save=panel.getByRole('button',{name:'후속 기록 저장',exact:true});
+ assert.equal(await panel.locator('input,select,textarea').count(),2);
+ assert.match(await panel.innerText(),/가상 접수번호 4567/);
+ assert.equal(await panel.getByText(filename,{exact:true}).count(),1);
+ assert.equal(await save.isDisabled(),true);
+ await status.selectOption('completed');
+ assert.equal(await save.isDisabled(),true);
+ await date.fill('2026-10-02');
+ assert.equal(await save.isDisabled(),true);
+ await date.fill('2026-10-04');
+ await panel.getByRole('button',{name:'신고 기록 목록으로'}).click();
+ assert.equal(await field('reference').inputValue(),'유지할 별도 작성 내용');
+ await panel.getByRole('button',{name:'후속 기록 작성',exact:true}).click();
+ assert.equal(await status.inputValue(),'completed');assert.equal(await date.inputValue(),'2026-10-04');
+ await p.evaluate(()=>failPost=true);
+ await save.click();
+ await p.locator('[data-personnel-status]').filter({hasText:'시험 저장 실패'}).waitFor();
+ assert.equal(await status.inputValue(),'completed');assert.equal(await date.inputValue(),'2026-10-04');
+ assert.equal(JSON.stringify((await read()).card.staffRecords.departure),JSON.stringify([original]));
+ await save.click();
+ await panel.getByRole('cell',{name:'2026-10-04',exact:true}).waitFor();
+ assert.equal(await field('reference').inputValue(),'유지할 별도 작성 내용');
+ assert.equal(await panel.getByRole('button',{name:'후속 기록 작성',exact:true}).count(),0);
+ const stored=(await read()).card.staffRecords.departure;
+ assert.equal(stored.length,2);assert.equal(JSON.stringify(stored[0]),JSON.stringify(original));
+ for(const key of ['kind','type','eventOn','submittedOn','reference','evidenceId'])assert.equal(stored[1][key],entry[key]);
+ assert.equal(stored[1].status,'completed');assert.equal(stored[1].completedOn,'2026-10-04');
+});

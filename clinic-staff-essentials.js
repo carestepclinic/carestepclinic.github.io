@@ -21,6 +21,9 @@
  const departureKinds={enroll:'자격 취득',withdraw:'자격 상실',retirement:'퇴직급여'};
  const departureTypes={pension:'국민연금',health:'건강보험',employment:'고용보험',industrial:'산재보험',severance:'퇴직급여'};
  const departureStates={pending:'확인 대기',submitted:'전달·신고함',completed:'완료',notApplicable:'해당 없음'};
+ const departureCase=entry=>JSON.stringify([entry.kind,entry.type,entry.eventOn]);
+ const departureVersion=entry=>JSON.stringify([departureCase(entry),entry.at,entry.status,entry.submittedOn,entry.reference,entry.evidenceId]);
+ const canFollowDeparture=entry=>entry.kind!=='retirement'&&!!entry.submittedOn&&['pending','submitted'].includes(entry.status);
  const certificateLabels={service:'재직 기간',job:'업무',position:'직책',salary:'임금'};
  const issuedCertificateFacts=c=>Object.entries(c.facts||{}).filter(([key])=>Object.hasOwn(certificateLabels,key)).map(([key,value])=>[certificateLabels[key],value]);
  const select=(title,key,options,current)=>'<label>'+title+'<select data-staff-field="'+key+'">'+Object.entries(options).map(([id,label])=>'<option value="'+id+'" '+(current===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label>';
@@ -187,7 +190,7 @@
   }
   function person(host,p,kind,resume=null){
    const key=p.id+'|'+kind,state=forms.get(key)||{open:false,input:{},note:'',changed:false};forms.set(key,state);
-   if(kind==='departure'&&!state.departure)state.departure={mode:'enroll',insurers:new Map(),drafts:new Map()};
+   if(kind==='departure'&&!state.departure)state.departure={mode:'enroll',insurers:new Map(),drafts:new Map(),followups:new Map(),activeFollowup:''};
    const departure=state.departure;
    const departureType=()=>departure.mode==='retirement'?'severance':departure.insurers.get(departure.mode)||'pension';
    const departureKey=()=>departure.mode+'|'+departureType();
@@ -269,6 +272,7 @@
     }else if(kind==='departure'){
      const current=a.current()||p,profile=current.profile||{},mode=departure.mode,retirement=mode==='retirement';
      const docs=(current.documents||[]).filter(x=>!x.archived),entries=(records.departure||[]).slice().reverse();
+     if(departure.activeFollowup){paintDepartureFollowup(current,entries,note);return;}
      body.innerHTML=note+'<p>외부에서 실제로 처리한 신고·퇴직급여의 날짜와 증빙을 기록합니다.</p><div class="personnel-grid">'+
       select('업무','kind',departureKinds,mode)+(retirement?'':select('보험','type',Object.fromEntries(Object.entries(departureTypes).slice(0,4)),departureType()))+
       field(retirement?'퇴사일':'자격 변동일','eventOn',v('eventOn',mode==='enroll'?profile.joined:profile.left),'date','max="'+day()+'"')+
@@ -278,7 +282,15 @@
       field('접수번호·증빙 설명·해당 없음 사유','reference',v('reference'),'text','maxlength="300"')+
       '<label>저장된 증빙<select data-staff-field="evidenceId"><option value="">선택</option>'+docs.map(doc=>documentOption(doc,v('evidenceId'))).join('')+'</select></label></div>'+
       '<div class="personnel-bar">'+btn('처리 기록 저장','departure')+btn('문서 탭 열기','documents')+btn('선택 파일 열기','preview-document')+'</div>'+
-      (entries.length?table([['업무', '기준일','상태','전달일','완료일','금액','증빙'],...entries.map(x=>[departureKinds[x.kind]+' · '+departureTypes[x.type],x.eventOn,departureStates[x.status],x.submittedOn,x.completedOn,x.amount==null?'':x.amount.toLocaleString('ko-KR')+'원',[x.reference,(current.documents||[]).find(d=>d.id===x.evidenceId)?.name].filter(Boolean).join(' · ')])]):'');
+      (entries.length?'<div data-departure-history>'+table([['업무','기준일','상태','전달일','완료일','금액','증빙','후속 기록'],
+       ...entries.map(x=>[departureKinds[x.kind]+' · '+departureTypes[x.type],x.eventOn,departureStates[x.status],
+        x.submittedOn,x.completedOn,x.amount==null?'':x.amount.toLocaleString('ko-KR')+'원',
+        [x.reference,(current.documents||[]).find(d=>d.id===x.evidenceId)?.name].filter(Boolean).join(' · '),''])])+'</div>':'');
+     const seen=new Set();
+     body.querySelectorAll('[data-departure-history] tbody tr').forEach((row,index)=>{
+      const entry=entries[index],group=departureCase(entry),latest=!seen.has(group);seen.add(group);
+      if(latest&&canFollowDeparture(entry)&&!receipt.has(key))row.lastElementChild.innerHTML=btn('후속 기록 작성','departure-followup:'+encodeURIComponent(departureVersion(entry)));
+     });
     }else{
      body.innerHTML=note+'<p>근로자가 요청한 항목을 선택하고 인쇄하세요. 실제 교부 후 발급 기록을 남길 수 있습니다.</p>'+
       Object.entries(certificateLabels).map(([key,label])=>'<label><input type="checkbox" data-staff-field="'+key+'" '+(v(key,false)?'checked':'')+'> '+label+'</label>').join(' ')+
@@ -297,6 +309,57 @@
     const values={};
     for(const input of body.querySelectorAll('[data-staff-field]'))values[input.dataset.staffField]=input.type==='checkbox'?input.checked:input.value;
     return values;
+   }
+   function hasDepartureDrafts(){
+    return departure.drafts.size>0||[...departure.followups.values()].some(draft=>draft.status||draft.completedOn);
+   }
+   function paintDepartureFollowup(current,entries,note){
+    const active=departure.activeFollowup,draft=departure.followups.get(active);
+    const entry=entries.find(item=>departureCase(item)===draft.group);
+    const back=btn('신고 기록 목록으로','departure-followup-back');
+    const ready=entry&&departureVersion(entry)===active&&canFollowDeparture(entry);
+    if(!ready){
+     body.innerHTML=note+back+'<p role="status">신고 기록이 변경됐습니다. 목록에서 최신 기록을 열어주세요.</p>';
+     bind();return;
+    }
+    const doc=(current.documents||[]).find(item=>item.id===entry.evidenceId),evidenceBlocked=!!entry.evidenceId&&(!doc||doc.archived);
+    body.innerHTML=note+back+'<h4>4대보험 후속 기록</h4>'+
+     table([['항목','기존 신고 정보'],['업무',departureKinds[entry.kind]+' · '+departureTypes[entry.type]],
+      ['기준일',entry.eventOn],['전달·신고일',entry.submittedOn],['현재 상태',departureStates[entry.status]],
+      ['접수번호·증빙 설명',entry.reference||'미입력'],['증빙',doc?.name||(evidenceBlocked?'문서 확인 필요':'등록된 증빙 없음')]])+
+     (doc&&!doc.archived?btn('증빙 파일 열기','departure-followup-preview'):'')+
+     '<div class="personnel-grid"><label>새 처리 상태<select data-followup-status><option value="">선택</option>'+
+     Object.entries(departureStates).filter(([status])=>status!==entry.status).map(([status,label])=>
+      '<option value="'+status+'">'+label+'</option>').join('')+
+     '</select></label><label>접수 완료일<input type="date" data-followup-completed min="'+esc(entry.submittedOn)+'" max="'+day()+'"></label></div>'+
+     '<p data-followup-status-message role="status"></p>'+btn('후속 기록 저장','departure-followup-save');
+    bind();
+    const status=body.querySelector('[data-followup-status]'),date=body.querySelector('[data-followup-completed]');
+    const save=body.querySelector('[data-staff-action=departure-followup-save]'),message=body.querySelector('[data-followup-status-message]');
+    status.value=draft.status;date.value=draft.completedOn;
+    function sync(){
+     draft.status=status.value;draft.completedOn=date.value;state.changed=hasDepartureDrafts();
+     const completed=draft.status==='completed';
+     date.disabled=!completed;date.required=completed;
+     const warning=evidenceBlocked?'문서 탭에서 연결된 증빙을 확인한 뒤 저장해주세요.':
+      completed&&!entry.reference&&!doc?'기존 신고에 접수번호나 증빙이 필요합니다.':
+      draft.status==='notApplicable'&&!entry.reference?'해당 없음으로 기록하려면 신고 화면에서 사유를 입력해주세요.':'';
+     message.textContent=warning;
+     save.disabled=!draft.status||!!warning||completed&&(!date.value||!date.checkValidity())||receipt.has(key);
+    }
+    status.onchange=date.oninput=sync;sync();
+    save.onclick=async()=>{
+     if(save.disabled||a.busy()||!panel.isConnected)return;
+     const ack=await a.save({action:'staff.departure',entry:{kind:entry.kind,type:entry.type,eventOn:entry.eventOn,
+      submittedOn:entry.submittedOn,reference:entry.reference,evidenceId:entry.evidenceId,status:draft.status,
+      completedOn:draft.status==='completed'?draft.completedOn:''}},()=>{
+      departure.followups.delete(active);departure.activeFollowup='';state.changed=hasDepartureDrafts();
+      state.note='후속 기록을 저장했습니다.';receipt.delete(key);
+     });
+     if(!panel.isConnected||!ack)return;
+     if(ack.pending){state.note='저장은 완료됐습니다. 최신 내역만 다시 불러오세요.';receipt.set(key,true);}
+     paint();
+    };
    }
    function retainDeparture(values){
     const {kind,type,...draft}=values;
@@ -359,6 +422,26 @@
    async function handle(action){
     if(!panel.isConnected||a.busy())return;
     if(kind==='exit'&&(!exit||loadingExit)&&action!=='read-exit'&&action!=='refresh')return;
+    if(departure&&action.startsWith('departure-followup:')){
+     const entries=(a.current()?.staffRecords?.departure||[]).slice().reverse();
+     const version=action.slice('departure-followup:'.length);
+     const entry=entries.find(item=>encodeURIComponent(departureVersion(item))===version);
+     if(!entry||!canFollowDeparture(entry)||entries.find(item=>departureCase(item)===departureCase(entry))!==entry||receipt.has(key))return;
+     const active=departureVersion(entry);
+     if(!departure.followups.has(active))departure.followups.set(active,{group:departureCase(entry),status:'',completedOn:''});
+     departure.activeFollowup=active;state.note='';paint();
+     body.querySelector('[data-followup-status]')?.focus();
+     return;
+    }
+    if(departure&&action==='departure-followup-back'){
+     departure.activeFollowup='';paint();return;
+    }
+    if(departure&&action==='departure-followup-preview'){
+     const draft=departure.followups.get(departure.activeFollowup);
+     const entry=a.current()?.staffRecords?.departure?.findLast(item=>departureCase(item)===draft?.group);
+     if(entry&&departureVersion(entry)===departure.activeFollowup&&entry.evidenceId)await a.previewDocument?.(p.id,entry.evidenceId);
+     return;
+    }
     if(action.startsWith('contract-download:')){
      const current=a.current(),contract=current?.staffRecords?.contracts?.find(x=>x.id===action.slice('contract-download:'.length));
      if(current?.id===p.id&&contract&&current.documents?.some(x=>x.id===contract.documentId))await a.downloadDocument?.(p.id,contract.documentId);
@@ -415,7 +498,7 @@
     const savedDeparture=departure?departureKey():null,savedExit=kind==='exit'?exit.left:null;
     if(departure)retainDeparture(values);else if(savedExit)state.exitDrafts.set(savedExit,values);else state.input=values;
     const ack=await a.save(payload,()=>{
-     if(departure){departure.drafts.delete(savedDeparture);state.changed=departure.drafts.size>0;}
+     if(departure){departure.drafts.delete(savedDeparture);state.changed=hasDepartureDrafts();}
      else if(savedExit){state.exitDrafts.delete(savedExit);state.changed=state.exitDrafts.size>0;}
      else {state.changed=false;state.input={};}
      state.note='저장했습니다.';receipt.delete(key);

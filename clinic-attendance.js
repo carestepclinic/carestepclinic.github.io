@@ -181,7 +181,7 @@
    const visible=data?.month===month&&dataUser===user;
    const returning=ownReturn?.month===month&&ownReturn.user===user&&ownReturn.selected===selected;
    const filtered=visible?data.stats.filter(x=>!user||x.userId===user).map(visibleStats):[],sum=k=>filtered.reduce((n,x)=>n+x[k],0);
-   root.innerHTML='<div class="att-toolbar att-main-toolbar"><div>'+(document.getElementById('viewTitle')?.textContent.trim()==='직원 근태 관리'?'':'<h3>직원 근태 관리</h3>')+(personnelLink?button(returnLabel(),'data-personnel-return'):'')+(priorReturn&&manager?button('미처리 근태 업무로 돌아가기','data-prior-return '+(loading||busy?'disabled':'')):'')+'</div><div>'+(manager?button('근무표 등록','data-plan','att-primary')+(data.scheduleSwapEnabled?button('근무일 교환','data-swap'):'')+button('누락·정정 등록','data-manual '+(!canEditAttendance(user||data.userId,selected)?'disabled title="퇴직일과 재직 기간을 확인해주세요."':''))+button('빈 날짜 휴무로 채우기','data-fill-holidays')+(data.hoursEnabled?button('병원 진료시간·휴진일','data-hours-settings'):''):'')+(data?.leaveEnabled?button(manager?'휴가 등록':'휴가 신청','data-leave-new'):'')+(manager&&data.staffLeavePeriods?button('장기 휴직·복귀','data-long-leave'):'')+(data?.allowanceEnabled?button(manager?'연차 부여·잔여':'내 연차·잔여','data-allowance'): '')+(data?.operationsEnabled?button(manager?'정산·월 마감':'내 근태·정산','data-operations'):'')+(data?.continuityEnabled?button('주간 요약','data-weekly'):'')+button('새로고침','data-refresh '+(loading||clockLoading||busy?'disabled':''))+'</div></div>'+
+   root.innerHTML='<div class="att-toolbar att-main-toolbar"><div>'+(document.getElementById('viewTitle')?.textContent.trim()==='직원 근태 관리'?'':'<h3>직원 근태 관리</h3>')+(personnelLink?button(returnLabel(),'data-personnel-return'):'')+(priorReturn&&manager?button('미처리 근태 업무로 돌아가기','data-prior-return '+(loading||busy?'disabled':'')):'')+'</div><div>'+(manager?button('근무표 등록','data-plan','att-primary')+(data.scheduleSwapEnabled?button('근무일 교환','data-swap'):'')+button('누락·정정 등록','data-manual '+(user&&!canEditAttendance(user,selected)?'disabled title="퇴직일과 재직 기간을 확인해주세요."':''))+button('빈 날짜 휴무로 채우기','data-fill-holidays')+(data.hoursEnabled?button('병원 진료시간·휴진일','data-hours-settings'):''):'')+(data?.leaveEnabled?button(manager?'휴가 등록':'휴가 신청','data-leave-new'):'')+(manager&&data.staffLeavePeriods?button('장기 휴직·복귀','data-long-leave'):'')+(data?.allowanceEnabled?button(manager?'연차 부여·잔여':'내 연차·잔여','data-allowance'): '')+(data?.operationsEnabled?button(manager?'정산·월 마감':'내 근태·정산','data-operations'):'')+(data?.continuityEnabled?button('주간 요약','data-weekly'):'')+button('새로고침','data-refresh '+(loading||clockLoading||busy?'disabled':''))+'</div></div>'+
     '<div data-clock-pane></div>'+
     '<div class="att-filters"><div class="att-month-filter"><label for="att-month">조회 월</label><div class="att-month-controls">'+button('‹','data-prev aria-label="이전 달" '+(loading?'disabled':''))+'<input id="att-month" data-month type="month" value="'+month+'" '+(loading?'disabled':'')+'>'+button('›','data-next aria-label="다음 달" '+(loading?'disabled':''))+button('오늘','data-calendar-today '+(loading||busy?'disabled':''))+'</div></div>'+(manager?'<label>직원<select data-user><option value="">전체 직원</option>'+data.members.map(m=>'<option value="'+esc(m.id)+'" '+(user===m.id?'selected':'')+'>'+esc(m.name)+(m.status!=='active'?' · 비활성':'')+'</option>').join('')+'</select></label>':'')+(data?.roster?'<label>근무 구분<select data-roster-filter>'+[['','전체'],['work','근무자'],['holiday','휴무자'],['leave','휴가자'],['unregistered','근무표 미등록']].map(([v,l])=>'<option value="'+v+'" '+(rosterFilter===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label>':'')+'</div>'+
     '<p class="att-status" role="status">'+esc(error?month+' 근태: '+error+(visible?' 이전 조회 결과입니다.':''):loading?'기록을 확인하고 있습니다.':'')+'</p>'+
@@ -223,7 +223,7 @@
    root.querySelector('[data-refresh]').onclick=()=>void load(error&&!clockError?'month':clockError&&!error?'clock':'both');
    renderClock();
    root.querySelector('[data-hours-settings]')?.addEventListener('click',hoursDialog);
-   root.querySelector('[data-fill-holidays]')?.addEventListener('click',()=>bulkScheduleDialog(true));root.querySelector('[data-plan]')?.addEventListener('click',()=>scheduleDialog());root.querySelector('[data-manual]')?.addEventListener('click',()=>editDialog(user||data.userId,selected));
+   root.querySelector('[data-fill-holidays]')?.addEventListener('click',()=>bulkScheduleDialog(true));root.querySelector('[data-plan]')?.addEventListener('click',()=>scheduleDialog());root.querySelector('[data-manual]')?.addEventListener('click',openManualAttendance);
    root.querySelector('[data-month]').onchange=e=>void changeCalendarMonth(e.target.value);
    for(const [attr,delta] of [['prev',-1],['next',1]])root.querySelector('[data-'+attr+']').onclick=()=>{const d=new Date(month+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+delta);void changeCalendarMonth(d.toISOString().slice(0,7));};
    root.querySelector('[data-calendar-today]').onclick=async()=>{
@@ -1588,6 +1588,26 @@
    d.afterSave=async()=>{const target=selectedDate,uid=state.record.userId;close(true);await open(target,uid);};
    d.querySelector('[type=submit]').textContent='근무일 정정 저장';
    void read();
+  }
+  function openManualAttendance(){
+   if(!data?.manager||data.monthClosed||loading||error||busy||dialog)return;
+   const date=selected;
+   if(user)return editDialog(user,date);
+   const eligible=data.members.filter(member=>canEditAttendance(member.id,date));
+   const chooser=eligible.length?'<label>대상 직원<select data-manual-employee><option value="">직원 선택</option>'+
+    eligible.map(member=>'<option value="'+esc(member.id)+'">'+esc(member.name)+'</option>').join('')+'</select></label>':
+    '<p>이 날짜에 기록을 보완할 수 있는 직원이 없습니다.</p>';
+   const k=epoch,d=show('누락·정정 등록','<p>'+esc(date)+'</p>'+chooser,async()=>{});
+   if(!d)return;
+   d.canSave=()=>false;d.querySelector('[type=submit]').hidden=true;d.refresh();
+   const select=d.querySelector('[data-manual-employee]');
+   if(!select)return;
+   select.onchange=()=>{
+    const id=select.value;
+    if(!valid(k)||dialog!==d||!eligible.some(member=>member.id===id))return;
+    close();editDialog(id,date);
+   };
+   select.focus();
   }
   function editDialog(id,date,previous=null){
    if(!canEditAttendance(id,date)){root.querySelector('.att-status').textContent='직원의 퇴직일과 재직 기간을 확인해주세요.';return;}
