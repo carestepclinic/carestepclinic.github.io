@@ -43,19 +43,38 @@ for(const target of ['new','ward'])test('handoff assigns a selected compatible r
 });
 test('handoff room conflict keeps the saved handoff and can choose another room without writing it again',async t=>{
  const p=await setup(t);await openH(p);
- const picker=p.locator('[name=room]'),submit=p.getByRole('button',{name:'선택 내용 입원 인계 저장'});
+ const picker=p.locator('[name=room]');
  await picker.selectOption('dog-room');await selectH(p);
  await p.locator('[name=note]').fill('합성 인계 유지');await p.locator('[name=reviewed]').check();
  await p.evaluate(()=>T.takeRoom=true);
- await submit.click();
+ await p.getByRole('button',{name:'선택 내용 입원 인계 저장'}).click();
  await p.getByText(/인계는 저장했습니다/).waitFor();
  await p.getByText(/선택한 입원실의 상태가 바뀌었습니다/).waitFor();
- assert.equal(await p.locator('[name=note]').inputValue(),'합성 인계 유지');
+ assert.match(await p.evaluate(()=>T.ward.body.lastHandoff.note),/합성 인계 유지/);
+ assert.equal(await p.locator('[name=reviewed]').count(),0);
  assert.equal(await picker.locator('option[value=dog-room]').count(),0);
- await picker.selectOption('other-room');await p.locator('[name=reviewed]').check();
- await submit.click();await p.locator('dialog').waitFor({state:'hidden'});
+ await p.evaluate(()=>T.surgery.revision++);
+ await picker.selectOption('other-room');
+ await p.getByRole('button',{name:'입원실 배정 다시 시도'}).click();await p.locator('dialog').waitFor({state:'hidden'});
  assert.deepEqual(await p.evaluate(()=>T.writes.map(w=>w.data.kind)),['handoff','room.assign','room.assign']);
  assert.equal(await p.evaluate(()=>T.ward.room_id),'other-room');
+});
+test('handoff can reopen the saved state and finish without assigning a room',async t=>{
+ const p=await setup(t,390);await openH(p);
+ await p.locator('[name=room]').selectOption('dog-room');await selectH(p);
+ await p.evaluate(()=>T.takeRoom=true);
+ await p.getByRole('button',{name:'선택 내용 입원 인계 저장'}).click();
+ await p.getByText(/선택한 입원실의 상태가 바뀌었습니다/).waitFor();
+ await p.getByRole('button',{name:'닫기',exact:true}).click();
+ await p.evaluate(()=>T.surgery.revision++);
+ await openH(p);
+ assert.equal(await p.locator('[name=reviewed]').count(),0);
+ await p.getByRole('button',{name:'미배정으로 마치기'}).click();
+ await p.locator('dialog').waitFor({state:'hidden'});
+ assert.deepEqual(await p.evaluate(()=>T.writes.map(w=>w.data.kind)),['handoff','room.assign']);
+ assert.equal(await p.evaluate(()=>T.ward.room_id),undefined);
+ assert.equal(await p.evaluate(()=>T.nav[0][2]),'ward');
+ assert.equal(await p.evaluate(()=>T.ward.body.tasks.length),1);
 });
 test('handoff leaves an existing room assigned and confirms a lost assignment response',async t=>{
  const p=await setup(t);await p.evaluate(()=>{T.ward.room_id='dog-room';T.ward.body.admissionRoomName='기존 합성 입원실';});

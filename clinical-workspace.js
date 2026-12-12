@@ -826,7 +826,7 @@
     let {item,free}=await read(),picker,attempt='',ready=true;
     if(!current(context)||n!==seq||tab!=='ward'||dialog)return;
     const canSubmit=()=>ready&&!!picker?.value;
-    const d=modal('입원실 배정','<p><b>'+esc(item.patient.name)+'</b> · '+esc(wardPatientIdentifier(item))+'</p>'+select('roomId','빈 입원실',[['','입원실 선택']])+'<p role="status" data-assignment-status></p>',async f=>{
+    const d=modal('입원실 배정','<p><b>'+esc(item.patient.name)+'</b> · '+esc(wardPatientIdentifier(item))+'</p>'+select('roomId','빈 입원실',[['','입원실 선택']])+'<p role="status" data-assignment-status></p><button type="button" data-assignment-reload>빈 입원실 다시 조회</button>',async f=>{
      const room=free.find(r=>r.id===picker.value);
      if(!room)throw Error('배정할 빈 입원실을 선택해주세요.');
      const signature=JSON.stringify([item.revision,room.id,room.revision]);
@@ -835,24 +835,37 @@
      try{
       await api(path+'/events','POST',{revision:item.revision,requestKey:f.dataset.clRequestKey,kind:'room.assign',data:{roomId:room.id,roomRevision:room.revision}});
      }catch(e){
-      if((e.status||e.statusCode)===409&&current(context)&&dialog===d){
-       try{({item,free}=await read());if(current(context)&&dialog===d)optionsFor(room.id);}
-       catch(error){ready=false;free=[];if(current(context)&&dialog===d){optionsFor();status.textContent=error.message||'최신 입원실을 확인하지 못했습니다.';}}
-      }
+      if((e.status||e.statusCode)===409&&live())await refreshOptions();
       throw e;
      }
      selected=id;selectedRoom=room.id;
     },{canSubmit});
     if(!d)return;
     picker=d.querySelector('[name=roomId]');
-    const submit=d.querySelector('[type=submit]'),status=d.querySelector('[data-assignment-status]');
+    const submit=d.querySelector('[type=submit]'),status=d.querySelector('[data-assignment-status]'),reload=d.querySelector('[data-assignment-reload]');
+    const live=()=>current(context)&&dialog===d;
     function optionsFor(picked=''){
      picker.replaceChildren(new Option('입원실 선택',''),...free.map(room=>new Option(roomDisplayName(room),room.id)));
      if(free.some(room=>room.id===picked))picker.value=picked;
-     status.textContent=free.length?'':'배정 가능한 빈 입원실이 없습니다.';
+     status.textContent=free.length?(picked&&!picker.value?'선택한 입원실을 배정할 수 없습니다. 다른 빈 입원실을 선택해주세요.':''):'배정 가능한 빈 입원실이 없습니다.';
      submit.disabled=!canSubmit();
     }
+    async function refreshOptions(){
+     const picked=picker.value;
+     ready=false;reload.disabled=true;picker.disabled=true;submit.disabled=true;
+     status.textContent='빈 입원실을 확인하는 중입니다.';
+     try{
+      const latest=await read();
+      if(!live())return;
+      ({item,free}=latest);
+      ready=true;optionsFor(picked);
+      d.querySelector('[data-cl-error]').textContent='';
+     }catch(e){
+      if(live())status.textContent=e.message||'빈 입원실을 불러오지 못했습니다. 다시 조회해주세요.';
+     }finally{if(live()){reload.disabled=false;picker.disabled=!ready;submit.disabled=!canSubmit();}}
+    }
     picker.onchange=()=>{submit.disabled=!canSubmit();};
+    reload.onclick=()=>{if(!mutating&&!reload.disabled)void refreshOptions();};
     submit.textContent='입원실 배정';
     optionsFor();
    }catch(e){
@@ -892,7 +905,8 @@
     showPatient();
     d.querySelector('[data-discharge-records]').textContent=location?'입원실은 비워지고 기존 기록은 보관됩니다.':'기존 입원·인계 기록은 보관됩니다.';
     d.querySelector('[data-discharge-tasks]').innerHTML=tasks.length?'<section class="cl-discharge-tasks"><h4>미완료 처치 · '+tasks.length+'건</h4><ul>'+tasks.map(task=>{
-     const prn=task.medication?.prn&&!task.prnOrderId,status=prn?'필요 시':statusNames[taskState(task)]||'상태 미확인';
+     const prn=task.medication?.prn&&!task.prnOrderId,state=statusNames[taskState(task)]||'상태 미확인';
+     const status=prn?(task.status==='planned'?'필요 시':'필요 시 · '+state):state;
      const when=Number.isFinite(Date.parse(task.plannedAt))?fmtDate(task.plannedAt):'예정 시각 미정';
      return '<li><b>'+esc(task.title||'처치')+'</b><span>'+esc(when+' · '+status)+'</span></li>';
     }).join('')+'</ul></section>':'';

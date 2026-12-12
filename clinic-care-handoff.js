@@ -26,16 +26,107 @@
  async function start(ref,title){if(ref.dirty){C().notice('작성 중인 내용을 저장한 뒤 연결해주세요.');return null;}const d=C().modal(title),s=C().session(d),body=d.querySelector('[data-cx-body]'),out=d.querySelector('[data-cx-message]');try{out.textContent='환자와 저장 기록 확인 중…';const c=await C().fresh(ref,s.request);if(!c.patient.id||ref.patientId&&ref.patientId!==c.patient.id)throw Error('등록 환자를 연결해주세요.');if(!['ward','surgery'].includes(c.kind))throw Error('마취·입원 기록에서 열어주세요.');out.textContent='';return {d,s,body,out,c};}catch(e){if(s.valid())out.textContent=e.message;return null;}}
  function lock(v,form,on){form.inert=on;v.d.querySelector('[data-cx-close]').disabled=on;v.d.oncancel=e=>{e.preventDefault();if(!form.inert)C().close();};}
  async function reopen(v,c){try{if(await v.s.a.navigate(c.kind,c,c.id)!==false){C().close();v.s.a.notice('저장했습니다. 기존 처치·확인 상태는 유지됩니다.');}}catch(e){v.out.textContent='저장 완료 · 화면 갱신을 다시 시도해주세요.';button(v.body,'저장 기록 열기',()=>reopen(v,c));}}
+ async function savedWard(v,draft){
+  const {s,c}=v,path=base+encodeURIComponent(draft.savedWardId);
+  const response=await s.request(path),item=same(response.item,c,'admission');
+  if(item.id!==draft.savedWardId)throw Error('인계한 입원기록을 다시 확인해주세요.');
+  return {path,item,response};
+ }
+ async function assignSavedRoom(v,draft,room){
+  const {s}=v,{path,item,response}=await savedWard(v,draft);
+  if(!s.valid())return null;
+  assertOpen(item);
+  if(item.room_id===room.id)return item;
+  if(item.room_id)throw Error('이미 다른 입원실에 배정되었습니다.');
+  if(response.canManage===false||response.canRecord===false||!C().canCreate(s.a,'ward'))throw Error('입원실 배정 권한을 확인해주세요.');
+  const signature=JSON.stringify([item.id,item.revision,room.id,room.revision]);
+  if(draft.roomAttempt?.signature!==signature)draft.roomAttempt={signature,payload:{revision:item.revision,requestKey:crypto.randomUUID(),kind:'room.assign',data:{roomId:room.id,roomRevision:room.revision}}};
+  await s.request(path+'/events',{method:'POST',body:JSON.stringify(draft.roomAttempt.payload)});
+  return s.valid()?item:null;
+ }
+ function finishHandoff(v,key,item){
+  if(!v.s.valid()||!item)return;
+  drafts.delete(key);
+  return reopen(v,C().context('ward',item));
+ }
+ async function continueHandoffRoom(v,draft,key,warning='',preferred=draft.room||''){
+  const {s,c,body,out}=v;
+  out.textContent='인계는 저장했습니다.';
+  body.innerHTML='<p><b>'+esc(c.patient.name)+'</b></p><form class="cx-handoff-form"><label>빈 입원실<select name="room"><option value="">입원실 선택</option></select></label><p role="status" data-room-only-status></p><div class="cx-actions"><button type="button" data-room-only-refresh>빈 입원실 다시 조회</button><button type="submit">입원실 배정 다시 시도</button><button type="button" data-room-only-finish>미배정으로 마치기</button></div></form>';
+  const f=body.querySelector('form'),picker=f.elements.room,status=f.querySelector('[data-room-only-status]'),refresh=f.querySelector('[data-room-only-refresh]'),submit=f.querySelector('[type=submit]'),finish=f.querySelector('[data-room-only-finish]');
+  let item=null,choices=[],roomReady=false,loading=false,saving=false,canAssign=false;
+  lock(v,f,false);
+  function controls(){
+   picker.disabled=loading||saving||!roomReady||!canAssign;
+   submit.disabled=picker.disabled||!picker.value;
+   refresh.disabled=loading||saving;
+   finish.disabled=loading||saving||!item;
+   finish.textContent=item&&(item.room_id||item.status==='closed')?'입원기록 열기':'미배정으로 마치기';
+  }
+  async function loadRooms(next=picker.value||draft.room||'',problem=''){
+   loading=true;roomReady=false;controls();
+   status.textContent='최신 입원기록과 빈 방을 확인하는 중입니다.';
+   try{
+    const latest=await savedWard(v,draft);
+    if(!s.valid())return;
+    item=latest.item;
+    if(item.status==='closed'||item.room_id){
+     choices=[];canAssign=false;picker.replaceChildren(new Option('입원실 선택',''));
+     status.textContent=item.status==='closed'?'이미 종료된 입원기록입니다.':'현재 입원실 · '+(item.body.admissionRoomName||item.body.location||'배정 완료');
+     if(item.status!=='closed'&&item.room_id&&item.room_id===draft.roomAttempt?.payload.data.roomId){lock(v,f,false);await finishHandoff(v,key,item);}
+     return;
+    }
+    canAssign=latest.response.canManage!==false&&latest.response.canRecord!==false&&C().canCreate(s.a,'ward');
+    if(!canAssign){status.textContent='입원실 배정 권한이 필요합니다.';return;}
+    const inventory=await s.request('/practice/clinical/rooms');
+    if(!s.valid())return;
+    choices=g.ClinicInpatients.availableRooms(inventory.items,item.body.species);
+    picker.replaceChildren(new Option('입원실 선택',''),...choices.map(room=>new Option(room.name,room.id)));
+    picker.value=choices.some(room=>room.id===next)?next:'';
+    draft.room=picker.value;
+    roomReady=true;
+    status.textContent=next&&!picker.value?'선택한 입원실의 상태가 바뀌었습니다. 다른 방을 선택하거나 미배정으로 마칠 수 있습니다.':problem||(choices.length?'':'배정 가능한 빈 입원실이 없습니다.');
+   }catch(e){
+    if(s.valid())status.textContent=e.message||'최신 입원실을 확인하지 못했습니다. 다시 조회해주세요.';
+   }finally{if(s.valid()){loading=false;controls();}}
+  }
+  picker.onchange=()=>{draft.room=picker.value;controls();};
+  refresh.onclick=()=>void loadRooms();
+  finish.onclick=async()=>{
+   if(!s.valid()||loading||saving)return;
+   saving=true;controls();lock(v,f,true);
+   try{
+    const latest=await savedWard(v,draft);
+    if(s.valid()){lock(v,f,false);await finishHandoff(v,key,latest.item);}
+   }catch(e){if(s.valid())status.textContent=e.message||'입원기록을 불러오지 못했습니다. 다시 시도해주세요.';}
+   finally{if(s.valid()){saving=false;lock(v,f,false);controls();}}
+  };
+  f.onsubmit=async e=>{
+   e.preventDefault();
+   if(!s.valid()||loading||saving||!roomReady||!canAssign)return;
+   const choice=choices.find(room=>room.id===picker.value);
+   if(!choice)return;
+   saving=true;controls();lock(v,f,true);
+   try{
+    const assigned=await assignSavedRoom(v,draft,choice);
+    if(s.valid()&&assigned){lock(v,f,false);await finishHandoff(v,key,assigned);}
+   }catch(error){if(s.valid())await loadRooms(choice.id,error.message);}
+   finally{if(s.valid()){saving=false;lock(v,f,false);controls();}}
+  };
+  await loadRooms(preferred,warning);
+ }
  async function handoff(ref){
   const v=await start(ref,'마취 후 입원실 인계');if(!v)return;
   let {c,s,body,out}=v;
   try{
    if(c.kind!=='surgery')throw Error('마취기록에서 열어주세요.');
    if(!C().canCreate(s.a,'ward'))throw Error('입원기록 작성 권한이 필요합니다.');
+   const key=s.a.identity()+':handoff:'+c.id,previousDraft=drafts.get(key);
+   if(previousDraft?.savedWardId){await continueHandoffRoom(v,previousDraft,key);return;}
    const [events,related,members]=await Promise.all([history(v),C().related(c,'clinical',s.request),s.request('/practice/clinical/members')]);
    c=v.c;if(!s.valid())return;
    const parts=handoffParts(c,events),wards=related.filter(x=>x.kind==='ward'&&x.status!=='closed');
-   const key=s.a.identity()+':handoff:'+c.id,draft=drafts.get(key)||{selected:[],note:'',target:wards.length===1?wards[0].id:'',recipient:'',room:''};
+   const draft=previousDraft||{selected:[],note:'',target:wards.length===1?wards[0].id:'',recipient:'',room:''};
    drafts.set(key,draft);
    body.innerHTML='<p><b>'+esc(c.patient.name)+'</b> · '+esc(c.date+' · '+c.title)+'</p><p>실제 투약은 참고 기록으로만 인계합니다. 새 투약 일정은 별도로 지시해주세요.</p><form class="cx-handoff-form"><label>연결할 입원기록<select name="target"><option value="">선택해주세요</option>'+wards.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.date+' · '+x.title)+'</option>').join('')+'<option value="new">새 입원 등록</option></select></label><div data-handoff-room hidden><label>입원실 배정 · 선택<select name="room"><option value="">미배정으로 인계</option></select></label><p role="status" data-handoff-room-status></p><button type="button" data-handoff-room-reload hidden>빈 입원실 다시 조회</button></div><label>인수할 직원<select name="recipient"><option value="">선택해주세요</option>'+(members.members||[]).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.display_name)+'</option>').join('')+'</select></label><details><summary>기존 입원 인계 내용 보기</summary><pre data-previous>입원기록을 선택해주세요.</pre></details><div class="cx-care-list">'+parts.map((x,i)=>'<label class="cx-care-card"><span><input type="checkbox" data-part="'+i+'" '+(draft.selected.includes(x.id)?'checked':'')+'>'+esc(x.title)+'</span><pre>'+esc(x.text)+'</pre></label>').join('')+'</div><label>추가 인계·관찰 지시<textarea name="note" rows="3" maxlength="1800">'+esc(draft.note)+'</textarea></label><label class="cx-check"><input type="checkbox" name="reviewed">현재 상태와 투약 시각, 인계할 내용을 확인했습니다.</label><button type="submit">선택 내용 입원 인계 저장</button></form>';
    const f=body.querySelector('form'),picker=f.elements.room,roomGroup=f.querySelector('[data-handoff-room]'),roomStatus=f.querySelector('[data-handoff-room-status]'),roomReload=f.querySelector('[data-handoff-room-reload]');
@@ -97,7 +188,6 @@
    roomReload.onclick=()=>void loadRooms();
    f.onsubmit=async e=>{
     e.preventDefault();if(f.inert||!s.valid())return;
-    let handoffSaved=false,requestedRoom=null;
     try{
      if(!f.elements.reviewed.checked)throw Error('인계 내용을 확인해주세요.');
      if(!f.elements.recipient.value)throw Error('인수할 직원을 선택해주세요.');
@@ -107,7 +197,7 @@
      const id=f.elements.target.value;
      if(!id||id!=='new'&&!target)throw Error('입원기록을 다시 선택해주세요.');
      if(draft.room&&!choices.some(room=>room.id===draft.room)&&target?.room_id!==draft.room)throw Error('선택한 입원실을 다시 확인해주세요. 미배정으로 인계하려면 입원실 선택을 해제해주세요.');
-     requestedRoom=choices.find(room=>room.id===picker.value);
+     const requestedRoom=choices.find(room=>room.id===picker.value);
      lock(v,f,true);
      const source=await C().fresh(c,s.request);
      if(!s.valid())return;
@@ -131,36 +221,15 @@
       await s.request(path+'/events',{method:'POST',body:JSON.stringify(draft.attempt.payload)});
      }
      if(!s.valid())return;
-     handoffSaved=true;target=current;
-     if(requestedRoom){
-      const read=await s.request(path),fresh=same(read.item,c,'admission');
-      if(!s.valid())return;assertOpen(fresh);target=fresh;
-      if(fresh.room_id&&fresh.room_id!==requestedRoom.id)throw Error('이미 다른 입원실에 배정되었습니다.');
-      if(!fresh.room_id){
-       if(read.canManage===false||read.canRecord===false||!C().canCreate(s.a,'ward'))throw Error('입원실 배정 권한을 확인해주세요.');
-       const signature=JSON.stringify([fresh.id,fresh.revision,requestedRoom.id,requestedRoom.revision]);
-       if(draft.roomAttempt?.signature!==signature)draft.roomAttempt={signature,payload:{revision:fresh.revision,requestKey:crypto.randomUUID(),kind:'room.assign',data:{roomId:requestedRoom.id,roomRevision:requestedRoom.revision}}};
-       await s.request(path+'/events',{method:'POST',body:JSON.stringify(draft.roomAttempt.payload)});
-      }
-     }
-     if(!s.valid())return;
-     drafts.delete(key);await reopen(v,C().context('ward',target));
+     draft.savedWardId=current.id;
+     if(!requestedRoom){lock(v,f,false);await finishHandoff(v,key,current);return;}
+     try{
+      const assigned=await assignSavedRoom(v,draft,requestedRoom);
+      if(s.valid()){lock(v,f,false);await finishHandoff(v,key,assigned);}
+     }catch(e){if(s.valid())await continueHandoffRoom(v,draft,key,e.message,requestedRoom.id);}
     }catch(err){
      if(!s.valid())return;
-     out.textContent=(handoffSaved?'인계는 저장했습니다. 입원실 배정을 확인해주세요. ':'')+err.message;
-     if(handoffSaved&&requestedRoom){
-      try{
-       const latest=same((await s.request(base+encodeURIComponent(target.id))).item,c,'admission');
-       if(!s.valid())return;
-       target=latest;
-       if(target.room_id===requestedRoom.id){lock(v,f,false);drafts.delete(key);await reopen(v,C().context('ward',target));return;}
-      }catch{}
-      if(!s.valid())return;
-      draft.room='';
-      if(target?.room_id)showAssigned(target);
-      else await loadRooms(true);
-     }
-     if(!s.valid())return;
+     out.textContent=err.message;
      lock(v,f,false);
      if(target)button(body,'입원기록에서 저장 결과 확인',()=>reopen(v,C().context('ward',target)));
      else if(draft.createdId)void loadTarget();

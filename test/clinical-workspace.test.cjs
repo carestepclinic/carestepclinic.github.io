@@ -435,6 +435,50 @@ test('ward unassigned list assigns an existing record after another user takes t
  assert.equal((await api('/cases')).items.length,2);
  assert.deepEqual(errors,[]);
 });
+test('ward room dialog refresh finds a newly free room and keeps a valid selection',async t=>{
+ const {p,api,f,errors}=await fixture(t,390,true);
+ await api('/rooms','POST',{requestKey:'ward-reload-review-room-create',rooms:[{name:'합성 배정 방',kind:'dog'}]});
+ const room=(await api('/rooms')).items[0];
+ const occupied=await api('/cases','POST',{requestKey:'ward-reload-review-room-occupied',kind:'admission',species:'dog',roomId:room.id,roomRevision:room.revision,quickPatient:{name:'합성 배정 환자'}});
+ const pending=await api('/cases','POST',{requestKey:'ward-reload-review-room-pending',kind:'admission',species:'dog',quickPatient:{name:'합성 미지정 환자'}});
+ await (await show(p,'[data-cl-action=refresh]')).click();
+ await p.locator('[data-cl-action=unassigned-assign][data-id="'+pending.id+'"]').click();
+ const d=p.getByRole('dialog'),picker=d.getByLabel('빈 입원실'),reload=d.getByRole('button',{name:'빈 입원실 다시 조회'}),submit=d.getByRole('button',{name:'입원실 배정',exact:true});
+ await d.getByText('배정 가능한 빈 입원실이 없습니다.').waitFor();
+ await api('/cases/'+occupied.id+'/events','POST',{requestKey:'ward-reload-review-room-release',revision:1,kind:'phase',data:{phase:'closed',note:'합성 종료',confirm:true}});
+ await reload.click();await picker.selectOption(room.id);
+ let fail=true;
+ f.clinicalHandler=async(path,m,body)=>{
+  if(path==='/clinical/rooms'&&m==='GET'&&fail){fail=false;throw Error('합성 조회 실패');}
+  return f.extras(path,m,body);
+ };
+ await reload.click();await d.getByText('합성 조회 실패',{exact:true}).waitFor();
+ assert.equal(await picker.inputValue(),room.id);
+ assert.equal(await submit.isDisabled(),true);
+ await reload.click();await p.waitForFunction(()=>!document.querySelector('dialog [type=submit]').disabled);
+ assert.equal(await picker.inputValue(),room.id);
+ assert.equal((await api('/cases/'+pending.id)).item.room_id,null);
+ await submit.click();await d.waitFor({state:'hidden'});
+ assert.equal((await api('/cases/'+pending.id)).item.room_id,room.id);
+ assert.deepEqual(errors,[]);
+});
+test('ward discharge shows the held state of an as-needed treatment',async t=>{
+ const {p,api,errors}=await fixture(t,390,true);
+ const record=await api('/cases','POST',{requestKey:'ward-discharge-held-prn-admission',kind:'admission',species:'dog',quickPatient:{name:'합성 확인 환자'}});
+ const path='/cases/'+record.id,now=new Date().toISOString();
+ await api(path+'/events','POST',{requestKey:'ward-discharge-held-prn-order',revision:1,kind:'order.add',data:{title:'합성 필요 시 처치',category:'injection',plannedAt:now,confirm:true,medication:{drug:'합성 시험 약',dose:1,strength:1,doseUnit:'mg',strengthUnit:'mg',amount:1,amountUnit:'mL',route:'IV',prn:true,minIntervalHours:4,indication:'합성 용도'}}});
+ const task=(await api(path)).item.body.tasks[0];
+ await api(path+'/events','POST',{requestKey:'ward-discharge-held-prn-event',revision:2,kind:'task.record',data:{taskId:task.id,status:'held',actualAt:now,note:'합성 보류 사유'}});
+ await (await show(p,'[data-cl-action=refresh]')).click();
+ await p.locator('[data-cl-action=unassigned-discharge][data-id="'+record.id+'"]').click();
+ const d=p.getByRole('dialog'),row=d.locator('[data-discharge-tasks] li');
+ await row.getByText('합성 필요 시 처치',{exact:true}).waitFor();
+ assert.match(await row.innerText(),/필요 시 · 보류/);
+ await d.getByRole('button',{name:'취소',exact:true}).click();
+ assert.equal((await api(path)).item.body.tasks[0].status,'held');
+ assert.equal((await api(path)).item.status,'active');
+ assert.deepEqual(errors,[]);
+});
 for(const width of [390,1440])test('integrated board, repeated order, recording and handoff '+width,async t=>{const {p,api,id,errors}=await fixture(t,width);await p.locator('[data-cl-action=order]').click();const d=p.locator('.cl-dialog');await d.locator('[name=title]').fill('확인된 처치');await d.locator('[name=instruction]').fill('합성 검증 지시');await d.locator('[name=repeatCount]').fill('3');await d.locator('[name=intervalHours]').fill('8');await confirmRecord(d);await d.getByRole('button',{name:'저장',exact:true}).click();await p.locator('.cl-task').nth(2).waitFor();let r=await api('/cases/'+id);assert.equal(r.item.body.tasks.length,3);assert.equal(Date.parse(r.item.body.tasks[1].plannedAt)-Date.parse(r.item.body.tasks[0].plannedAt),8*3600000);await (await show(p,'[data-cl-action=task]')).click();await (await show(p,'.cl-dialog [name=note]')).fill('수행 확인');await d.getByRole('button',{name:'저장',exact:true}).click();await p.locator('.cl-state-done').waitFor();assert.ok(await p.locator('.cl-workspace').evaluate(e=>e.scrollWidth<=e.clientWidth+1));await p.screenshot({path:path.resolve(root,'../clinical-board-'+width+'.png'),fullPage:true});await p.locator('[data-cl-action=handoff]').click();await d.locator('[name=recipientId]').selectOption('staff');await d.locator('[name=nextTasks]').fill('남은 두 처치 확인');await d.getByRole('button',{name:'저장',exact:true}).click();await p.getByText('최근 인계',{exact:false}).waitFor();r=await api('/cases/'+id);assert.equal(r.item.body.lastHandoff.pendingTaskIds.length,2);assert.deepEqual(errors,[]);});
 test('starter draft can be edited, published and applied with immutable version',async t=>{const {p,api,id,errors}=await fixture(t);await practiceTab(p,'protocols');await wardSettled(p);await (await show(p,'[data-cl-case="'+id+'"]')).click();await wardSettled(p);await p.getByText('근거 연결 초안으로 시작 · 7개').click();await p.locator('[data-cl-action=protocol-starter][data-id=ple]').click();const d=p.locator('.cl-dialog');await d.locator('[name=title]').fill('합성 검토 프로토콜');await d.locator('[data-step=offsetHours]').nth(5).fill('24');await d.getByRole('button',{name:'저장',exact:true}).click();await p.locator('[data-cl-action=protocol-publish]').click();await confirmRecord(d);await d.getByRole('button',{name:'저장',exact:true}).click();await p.locator('[data-cl-action=protocol-apply]').click();await confirmRecord(d);await d.getByRole('button',{name:'저장',exact:true}).click();await practiceTab(p,'ward');await wardSettled(p);await (await show(p,'[data-cl-case="'+id+'"]')).click();await p.locator('.cl-task').nth(5).waitFor();assert.equal((await api('/cases/'+id)).item.body.tasks.length,6);assert.deepEqual(errors,[]);});
 test('clinical calculator shortcut retains context without a separate safety tab',async t=>{const {p,errors}=await fixture(t);assert.equal(await p.locator('[data-cl-tab=safety]').count(),0);await (await show(p,'[data-cl-action=calc][data-kind=batch]')).click();await p.locator('[data-kind-panel=batch]:visible').waitFor();assert.equal(await p.locator('[data-ref-species]').inputValue(),'dog');assert.equal(await p.locator('[data-clinical-review]').count(),0);assert.deepEqual(errors,[]);});
