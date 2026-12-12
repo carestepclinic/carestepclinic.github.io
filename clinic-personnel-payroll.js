@@ -466,6 +466,14 @@
    const duplicates=defaultDeductions.filter(n=>byKey.get(n)>1);
    out.textContent=[r.wage!=null?'예상 공제 '+count+'개 · 과세 급여 '+money(r.wage)+' · '+(auto.options.mealExempt?'식대 월 20만원까지 비과세':'식대 전액 과세')+' · 가족 '+(auto.options.family??'—')+'명 · 자녀 '+(auto.options.children??'—')+'명 · '+auto.options.percent+'%':'',...r.alerts,duplicates.length?'중복 공제 항목 직접 확인 · '+duplicates.join(', '):''].filter(Boolean).join(' / ');
   }
+  async function readSavedPayroll(person,month){
+   const saved=await a.request('/personnel?id='+encodeURIComponent(person)+'&payroll=1&month='+month);
+   if(!saved.manager||saved.month!==month)return {html:'',message:'해당 월의 급여 자료를 확인할 수 없습니다.'};
+   const finalized=saved.versions.at(-1),draft=saved.draft;
+   const finalHTML=finalized?'<section><h4>확정 명세서 · '+esc(finalized.version)+'차</h4>'+statementHTML(finalized)+'</section>':'';
+   const draftHTML=draft?(finalized?'<details><summary>저장된 초안 보기</summary>'+statementHTML(draft)+'</details>':'<section><h4>저장된 초안</h4>'+statementHTML(draft)+'</section>'):'';
+   return {html:finalHTML+draftHTML,message:finalized||draft?month+' 저장 자료':month+'에 저장된 급여 자료가 없습니다.'};
+  }
   function mountPayrollReference(){
    const person=active.person.id,editingMonth=active.month,n=serial;
    const previous=new Date(editingMonth+'-01T00:00:00Z');previous.setUTCMonth(previous.getUTCMonth()-1);
@@ -487,13 +495,9 @@
     }
     loadingMonth=month;lookup.loaded=false;show('','저장된 급여 자료를 불러오는 중입니다.');
     try{
-     const saved=await a.request('/personnel?id='+encodeURIComponent(person)+'&payroll=1&month='+month);
+     const {html,message}=await readSavedPayroll(person,month);
      if(!valid(n)||!panel.isConnected||request!==ticket)return;
-     if(!saved.manager||saved.month!==month){show('','해당 월의 급여 자료를 확인할 수 없습니다.');return;}
-     const finalized=saved.versions.at(-1),draft=saved.draft;
-     const finalHTML=finalized?'<section><h4>확정 명세서 · '+esc(finalized.version)+'차</h4>'+statementHTML(finalized)+'</section>':'';
-     const draftHTML=draft?(finalized?'<details><summary>저장된 초안 보기</summary>'+statementHTML(draft)+'</details>':'<section><h4>저장된 초안</h4>'+statementHTML(draft)+'</section>'):'';
-     show(finalHTML+draftHTML,finalized||draft?month+' 저장 자료':month+'에 저장된 급여 자료가 없습니다.');
+     show(html,message);
     }catch(e){
      if(valid(n)&&panel.isConnected&&request===ticket)show('',friendlyError(e,'급여 자료를 불러오지 못했습니다. 다시 조회해주세요.'));
     }finally{if(request===ticket){loadingMonth='';if(valid(n)&&panel.isConnected)lookup.loaded=true;}}
@@ -837,7 +841,7 @@
    return String(value||'').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').trim().slice(0,64).replace(/[. ]+$/,'')||'직원';
   }
   function reset(){serial++;states.clear();rosterFiltersByMonth.clear();active=null;body=null;ctx=null;working=false;}
-  return {render,dirty,busy:()=>working,reset,print};
+  return {render,dirty,busy:()=>working,reset,print,readSavedPayroll};
  }
  g.ClinicPersonnelPayroll={create};
 })(window);

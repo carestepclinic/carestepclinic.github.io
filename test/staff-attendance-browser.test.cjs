@@ -742,6 +742,12 @@ for(const width of [390,1440])test('history switches the employee in place and i
  const dialog=p.getByRole('dialog'),target=dialog.getByLabel('대상 직원'),body=dialog.locator('[data-history-body]');
  assert.equal(await dialog.getByLabel('조회 날짜').inputValue(),date);
  assert.equal(await target.inputValue(),'');
+ const staffRow=body.locator('article').filter({hasText:'19:15'}),vetRow=body.locator('article').filter({hasText:'20:35'});
+ await staffRow.waitFor();await vetRow.waitFor();
+ assert.equal(await staffRow.locator('[data-history-employee]').textContent(),'대상 직원 시험 직원');
+ assert.equal(await vetRow.locator('[data-history-employee]').textContent(),'대상 직원 시험 수의사');
+ assert.equal(await staffRow.locator('[data-history-actor]').textContent(),await vetRow.locator('[data-history-actor]').textContent());
+ assert.doesNotMatch(await staffRow.locator('[data-history-actor]').textContent(),/시험 직원|시험 수의사/);
  await target.selectOption('staff');
  await p.waitForFunction(()=>!!window.releaseScopedHistory);
  await target.selectOption('vet');

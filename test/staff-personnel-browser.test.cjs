@@ -581,8 +581,40 @@ for(const width of [390,1440]){
   await hr('join.account',true,'유지할 확인');await hr('join.contract',true,'서류 검토');await hr('join.contract',true,'보완 완료');
   const q=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);await f.post({id,action:'payroll.save',month,payrollRevision:q.revision,sourceToken:q.preparation.token,draft:{employer:'시험 병원',earnings:[{name:'기본급',amount:2000000,calculation:'테스트'}],deductions:[],payDate:'',note:'저장한 급여'}});
   await p.locator('[name=phone]').fill('작성 중 연락처');await p.locator('[data-tab=history]').click();const changes=p.locator('[data-history] details').filter({has:p.locator('summary',{hasText:'입퇴사 확인'})}).filter({hasText:'보완 완료'});await changes.locator('summary').click();assert.equal(await changes.locator('tbody tr').count(),1);assert.equal(await changes.locator('tbody th').innerText(),'입사 · 근로계약서 등록');assert.deepEqual(await changes.locator('td pre').allTextContents(),['완료 · 서류 검토','완료 · 보완 완료']);assert.doesNotMatch(await changes.innerText(),/object Object|join\.contract|유지할 확인/);
-  const pay=p.locator('[data-history] details').filter({has:p.locator('[data-history-pay="'+month+'"]')});await pay.locator('summary').click();assert.match(await pay.locator('summary').innerText(),/2026년 9월 급여/);assert.equal(await pay.locator('table').count(),0);await pay.locator('button').click();await p.locator('[data-extra=note]').waitFor();assert.equal(await p.locator('[data-extra=month]').inputValue(),month);assert.equal(await p.locator('[data-extra=note]').inputValue(),'저장한 급여');
-  await p.locator('[data-extra=month]').fill('2026-10');await p.locator('[data-pay-start]').click();await p.locator('[data-extra=note]').fill('다른 달 미저장 급여');await p.locator('[data-tab=history]').click();assert.equal(await pay.evaluate(el=>el.open),true);await pay.locator('button').click();assert.equal(await p.locator('[data-extra=month]').inputValue(),'2026-10');assert.equal(await p.locator('[data-extra=note]').inputValue(),'다른 달 미저장 급여');assert.match(await p.locator('[data-extra-status]').innerText(),/현재 월과 작성 내용은 유지/);await p.locator('[data-tab=basic]').click();assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중 연락처');
+  const pay=p.locator('[data-history] details').filter({has:p.locator('[data-history-pay="'+month+'"]')});
+  await pay.locator('summary').click();
+  assert.match(await pay.locator('summary').innerText(),/2026년 9월 급여/);
+  const openSaved=pay.locator('[data-history-pay]');
+  const result=pay.locator('[data-history-pay-result]');
+  const postCount=async()=>p.evaluate(()=>calls.filter(x=>x[1]==='POST').length);
+  const writes=await postCount();
+  await openSaved.click();
+  await result.getByText('저장한 급여',{exact:true}).waitFor();
+  assert.equal(await p.locator('[data-tab=history]').getAttribute('aria-pressed'),'true');
+  assert.equal(await openSaved.getAttribute('aria-expanded'),'true');
+  assert.equal(await p.locator('[data-extra=note]').count(),0);
+  assert.equal(await postCount(),writes);
+  await p.locator('[data-tab=payroll]').click();
+  await p.locator('[data-extra=month]').fill('2026-10');
+  await p.locator('[data-pay-start]').click();
+  await p.locator('[data-extra=note]').fill('다른 달 미저장 급여');
+  await p.locator('[data-tab=history]').click();
+  assert.equal(await pay.evaluate(el=>el.open),true);
+  await openSaved.click();
+  assert.equal(await result.count(),0);
+  await p.route(url=>url.searchParams.get('payroll')==='1'&&url.searchParams.get('month')===month,
+   route=>route.fulfill({status:503,json:{error:'가상 조회 실패'}}),{times:1});
+  await openSaved.click();
+  await pay.getByText('급여 자료를 불러오지 못했습니다.',{exact:true}).waitFor();
+  await pay.locator('[data-history-pay-retry]').click();
+  await result.getByText('저장한 급여',{exact:true}).waitFor();
+  await p.locator('[data-tab=payroll]').click();
+  assert.equal(await p.locator('[data-extra=month]').inputValue(),'2026-10');
+  assert.equal(await p.locator('[data-extra=note]').inputValue(),'다른 달 미저장 급여');
+  assert.equal(await postCount(),writes);
+  assert.equal((await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month=2026-10')).draft,null);
+  await p.locator('[data-tab=basic]').click();
+  assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중 연락처');
  });
 }
 

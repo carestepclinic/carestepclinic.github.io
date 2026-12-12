@@ -686,7 +686,7 @@
     const from=before.hrChecklist||{},to=after.hrChecklist||{},format=x=>(x?.done?'완료':'미완료')+(x?.note?' · '+x.note:'');
     for(const [key,name] of Object.entries(taskNames))if(format(from[key])!==format(to[key]))rows.push([name,format(from[key]),format(to[key])]);
    }
-   return '<details class="personnel-panel"><summary>'+esc(heading)+'</summary>'+(h.reason?'<p>'+esc(h.reason)+'</p>':'')+(rows.length?'<table><thead><tr><th>항목</th><th>변경 전</th><th>변경 후</th></tr></thead><tbody>'+rows.map(([name,b,a])=>'<tr><th>'+esc(name)+'</th><td><pre>'+esc(b||'미입력')+'</pre></td><td><pre>'+esc(a||'미입력')+'</pre></td></tr>').join('')+'</tbody></table>':'')+(month?'<button type="button" data-history-pay="'+esc(month)+'">'+esc(monthLabel)+' 열기</button>':!rows.length&&!h.reason?'<p>별도로 기록된 변경 내용이 없습니다.</p>':'')+'</details>';
+   return '<details class="personnel-panel"><summary>'+esc(heading)+'</summary>'+(h.reason?'<p>'+esc(h.reason)+'</p>':'')+(rows.length?'<table><thead><tr><th>항목</th><th>변경 전</th><th>변경 후</th></tr></thead><tbody>'+rows.map(([name,b,a])=>'<tr><th>'+esc(name)+'</th><td><pre>'+esc(b||'미입력')+'</pre></td><td><pre>'+esc(a||'미입력')+'</pre></td></tr>').join('')+'</tbody></table>':'')+(month?'<button type="button" data-history-pay="'+esc(month)+'" aria-expanded="false">'+esc(monthLabel)+' 저장 자료 열기</button>':!rows.length&&!h.reason?'<p>별도로 기록된 변경 내용이 없습니다.</p>':'')+'</details>';
   }
   function historyPosition(panel){
    const scrolls=[];
@@ -716,6 +716,42 @@
    body.append(panel);
    const feed=panel.querySelector('[data-history]'),more=panel.querySelector('[data-history-more]'),status=panel.querySelector('[data-history-status]');
    const current=()=>valid(n)&&manager()&&historyView===view&&card?.card.id===id;
+   let savedPayrollView=null;
+   function showSavedPayroll(trigger){
+    const previous=savedPayrollView;
+    if(previous){
+     previous.trigger.setAttribute('aria-expanded','false');
+     previous.panel.remove();
+     savedPayrollView=null;
+     if(previous.trigger===trigger)return;
+    }
+    const month=trigger.dataset.historyPay,section=document.createElement('section');
+    section.className='personnel-panel';
+    section.dataset.historyPayroll='';
+    section.innerHTML='<p role="status"></p><div data-history-pay-result></div><button type="button" data-history-pay-retry hidden>급여 자료 다시 조회</button>';
+    const result={trigger,panel:section},status=section.querySelector('[role=status]'),content=section.querySelector('[data-history-pay-result]'),retry=section.querySelector('[data-history-pay-retry]');
+    savedPayrollView=result;
+    trigger.setAttribute('aria-expanded','true');
+    trigger.after(section);
+    const isCurrent=()=>current()&&savedPayrollView===result;
+    async function read(){
+     retry.hidden=true;
+     status.textContent='저장된 급여 자료를 불러오는 중입니다.';
+     try{
+      const {html,message}=await extra.readSavedPayroll(id,month);
+      if(!isCurrent())return;
+      content.innerHTML=html;
+      status.textContent=message;
+     }catch(e){
+      if(!isCurrent())return;
+      const denied=[401,403].includes(e.status||e.statusCode);
+      status.textContent=denied?'급여 자료 조회 권한을 확인해주세요.':'급여 자료를 불러오지 못했습니다.';
+      retry.hidden=denied;
+     }
+    }
+    retry.onclick=()=>void read();
+    void read();
+   }
    function merge(items){
     const template=document.createElement('template');
     for(const item of items){
@@ -723,8 +759,8 @@
      template.innerHTML=historyEntry(item);
      const node=template.content.firstElementChild;
      for(const pay of node.querySelectorAll('[data-history-pay]'))pay.onclick=()=>{
-      if(busy||extra?.busy()||!current())return;
-      message='';tab='payroll';renderCard(pay.dataset.historyPay);
+      if(busy||!extra?.readSavedPayroll||extra.busy()||!current())return;
+      showSavedPayroll(pay);
      };
      view.entries.set(item.key,{at:item.at,node});
     }
@@ -754,7 +790,7 @@
     }catch(e){
      if(!current())return;
      if([401,403].includes(e.status||e.statusCode)){
-      view.entries.clear();feed.replaceChildren();view.cursor='';more.hidden=true;
+      view.entries.clear();feed.replaceChildren();savedPayrollView=null;view.cursor='';more.hidden=true;
       status.textContent='변경 이력을 조회할 권한을 확인해주세요.';return;
      }
      view.retry=true;view.retryLatest=latest;
