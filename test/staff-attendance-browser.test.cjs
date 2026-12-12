@@ -722,6 +722,57 @@ for(const width of [390,1440])test('hours settings retry is single flight, prese
  await p.evaluate(()=>releaseRetry());await p.locator('[name=day1start]').waitFor();assert.equal(await p.locator('.att-dialog').getAttribute('data-dirty'),'false');assert.equal(await p.locator('[data-hours-body]').getAttribute('aria-busy'),'false');await p.locator('[name=day1start]').fill('11:30');await p.evaluate(()=>oldRetry());assert.equal(await p.evaluate(()=>retryReads),2);assert.equal(await p.locator('[name=day1start]').inputValue(),'11:30');assert.equal(await p.locator('.att-dialog').getAttribute('data-dirty'),'true');await p.locator('[data-close]').click();await p.locator('[data-dialog-cancel]').click();assert.equal(await p.locator('[name=day1start]').inputValue(),'11:30');assert.equal(JSON.stringify(await f.api('GET',null,'settings=hours')),before);
  await p.locator('.att-dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));assert.equal((await f.api('GET',null,'settings=hours')).hours.week[1].start,'11:30');assert.equal(f.sqlite.prepare('SELECT count(*) n FROM care_staff_schedules').get().n,0);
 });
+for(const width of [390,1440])test('history switches the employee in place and ignores an older result '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07';
+ await f.post({...record(date),outAt:date+'T10:15:00.000Z'});
+ await f.post({...record(date),userId:'vet',outAt:date+'T11:35:00.000Z'});
+ await refreshDay(p,date);
+ const previous=await f.api('GET',null,'month=2026-12&date='+date);
+ await p.evaluate(()=>{
+  const request=adapter.request;
+  window.releaseScopedHistory=null;
+  adapter.request=async(path,options)=>{
+   const result=await request(path,options);
+   if(path.includes('&date=')&&path.endsWith('&userId=staff')&&!window.releaseScopedHistory)
+    await new Promise(resolve=>window.releaseScopedHistory=resolve);
+   return result;
+  };
+ });
+ await p.locator('[data-history]').click();
+ const dialog=p.getByRole('dialog'),target=dialog.getByLabel('대상 직원'),body=dialog.locator('[data-history-body]');
+ assert.equal(await dialog.locator('time').getAttribute('datetime'),date);
+ assert.equal(await target.inputValue(),'');
+ await target.selectOption('staff');
+ await p.waitForFunction(()=>!!window.releaseScopedHistory);
+ await target.selectOption('vet');
+ await body.getByText(/20:35/).waitFor();
+ await p.evaluate(async()=>{window.releaseScopedHistory();await new Promise(resolve=>requestAnimationFrame(resolve));});
+ assert.match(await body.innerText(),/20:35/);
+ assert.doesNotMatch(await body.innerText(),/19:15/);
+ await target.selectOption('staff');
+ await body.getByText(/19:15/).waitFor();
+ assert.doesNotMatch(await body.innerText(),/20:35/);
+ assert.equal(await dialog.getAttribute('data-dirty'),'false');
+ await dialog.getByRole('button',{name:'닫기'}).click();
+ assert.equal(await dialog.count(),0);
+ assert.equal(await p.locator('[data-user]').inputValue(),'');
+ assert.deepEqual(await f.api('GET',null,'month=2026-12&date='+date),previous);
+});
+test('history shows staff only their own target and records',async t=>{
+ const f=await fixture(t,390,'staff'),p=f.p,date='2026-12-07';
+ for(const [userId,outTime] of [['staff','10:15'],['vet','11:35']]){
+  await f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',
+   body:JSON.stringify({...record(date),userId,outAt:date+'T'+outTime+':00.000Z',requestKey:crypto.randomUUID()})}),f.env,f.owner);
+ }
+ await refreshDay(p,date);
+ await p.locator('[data-history]').click();
+ const dialog=p.getByRole('dialog'),body=dialog.locator('[data-history-body]');
+ assert.equal(await dialog.locator('time').innerText(),date);
+ assert.match(await dialog.locator('[data-history-scope]').innerText(),/대상 직원 · 시험 직원/);
+ assert.equal(await dialog.locator('[data-history-user]').count(),0);
+ await body.getByText(/19:15/).waitFor();
+ assert.doesNotMatch(await body.innerText(),/20:35|시험 수의사/);
+});
 for(const width of [390,1440])test('history retry stays in same dialog, captures query and does not duplicate or save '+width,async t=>{
  const f=await fixture(t,width),p=f.p;await f.post(record());await refreshDay(p);const before=JSON.stringify(await f.api('GET',null,'month=2026-12&date=2026-12-07'));
  await p.evaluate(()=>{const original=adapter.request;window.historyReads=[];window.releaseHistory=null;adapter.request=async(path,o={})=>{if(path.includes('&date=')){historyReads.push(path);if(historyReads.length<=2)throw Error('이력 시험 연결 실패');const result=await original(path,o);await new Promise(resolve=>releaseHistory=resolve);return result;}return original(path,o);};});

@@ -320,6 +320,40 @@ test('personnel returning during refresh shares pending read and shows its lates
  await p.locator('[data-summary-refresh]').click();await p.waitForFunction(()=>!!window.releasePersonnelRead);const count=await p.evaluate(()=>calls.length);await p.locator('[data-tab=basic]').click();await p.locator('[data-tab=attendance]').click();assert.equal(await p.evaluate(()=>calls.length),count);assert.equal(await p.locator('[data-summary-refresh]').isEnabled(),false);await p.evaluate(()=>window.releasePersonnelRead());await p.locator('[data-summary]').filter({hasText:'출퇴근 기록 1건'}).waitFor();assert.equal(await p.locator('[data-summary-refresh]').isEnabled(),true);
 });
 
+for(const width of [390,1440])test('personnel annual leave shares same-year reads and refreshes independently of the month '+width,async t=>{
+ const {p}=await fixture(t,width);await card(p);
+ await p.evaluate(()=>{
+  const request=adapter.request;
+  window.annualReads=[];window.releaseAnnual=null;window.annualRemaining=5;
+  adapter.request=async(path,options)=>{
+   if(!path.startsWith('/attendance?settings=allowance'))return request(path,options);
+   const year=new URLSearchParams(path.slice(path.indexOf('?')+1)).get('year');
+   annualReads.push(year);
+   if(annualReads.length===1)await new Promise(resolve=>window.releaseAnnual=resolve);
+   return {accounts:[{from:year+'-01-01',to:year+'-12-31',total:15,used:15-annualRemaining,remaining:annualRemaining,pending:0}]};
+  };
+ });
+ await p.locator('[data-tab=attendance]').click();
+ await p.waitForFunction(()=>!!window.releaseAnnual);
+ const month=p.locator('[data-month]'),allowance=p.locator('[data-summary-allowance]'),attendance=p.locator('[data-summary-attendance]');
+ await month.fill('2026-10');
+ await attendance.getByRole('heading',{name:'2026-10 근태'}).waitFor();
+ await p.evaluate(()=>window.releaseAnnual());
+ await allowance.getByRole('cell',{name:'5일',exact:true}).waitFor();
+ await month.fill('2026-11');
+ await attendance.getByRole('heading',{name:'2026-11 근태'}).waitFor();
+ assert.equal(await allowance.getByRole('cell',{name:'5일',exact:true}).isVisible(),true);
+ assert.deepEqual(await p.evaluate(()=>annualReads),['2026']);
+ await p.evaluate(()=>window.annualRemaining=4);
+ await p.getByRole('button',{name:'새로고침',exact:true}).click();
+ await allowance.getByRole('cell',{name:'4일',exact:true}).waitFor();
+ await p.evaluate(()=>window.annualRemaining=6);
+ await month.fill('2027-01');
+ await allowance.getByRole('cell',{name:'6일',exact:true}).waitFor();
+ assert.match(await allowance.innerText(),/2027-01-01/);
+ assert.deepEqual(await p.evaluate(()=>annualReads),['2026','2026','2027']);
+});
+
 for(const [width,failed] of [[390,'attendance'],[1440,'allowance']])test('personnel summary refresh keeps the successful result and retries only '+failed,async t=>{
  const {p}=await fixture(t,width);
  await card(p);

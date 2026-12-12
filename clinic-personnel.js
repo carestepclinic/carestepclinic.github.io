@@ -532,7 +532,7 @@
    const {id,userId}=card.card,n=generation;
    if(!userId){showUnlinked(body,'근태·연차 기록');return;}
    const initialMonth=summaryMonths.get(userId)||today().slice(0,7),uid=encodeURIComponent(userId);
-   body.innerHTML='<label>조회 월<input type="month" data-month value="'+initialMonth+'"></label><button type="button" data-summary-refresh>조회</button><div data-summary><section aria-label="근태" data-summary-attendance></section><section aria-label="연차" data-summary-allowance></section></div><button type="button" data-attendance>이 직원 근태 열기</button>';
+   body.innerHTML='<label>조회 월<input type="month" data-month value="'+initialMonth+'"></label><button type="button" data-summary-refresh>새로고침</button><div data-summary><section aria-label="근태" data-summary-attendance></section><section aria-label="연차" data-summary-allowance></section></div><button type="button" data-attendance>이 직원 근태 열기</button>';
    const monthInput=body.querySelector('[data-month]'),refresh=body.querySelector('[data-summary-refresh]');
    const sections=[
     {name:'근태',el:body.querySelector('[data-summary-attendance]'),path:month=>'/attendance?month='+month+'&userId='+uid,render(r,month){
@@ -551,23 +551,28 @@
    function readSummary(force=false,only){
     const month=monthInput.value;
     if(!/^\d{4}-\d{2}$/.test(month))return;
-    const key=userId+'|'+month;
     summaryMonths.set(userId,month);
-    let entries=summaryCache.get(key);
-    if(!entries){entries=sections.map(()=>({html:'',at:0,pending:null,failed:false}));summaryCache.set(key,entries);}
-    const current=()=>valid(n)&&monthInput.isConnected&&monthInput.value===month&&card?.card.id===id&&card.card.userId===userId&&summaryCache.get(key)===entries;
-    const updateRefresh=()=>{refresh.disabled=entries.some(entry=>entry.pending);};
-    const retryFailed=force&&entries.some(entry=>entry.failed);
-    sections.forEach((section,index)=>{
+    const entries=sections.map(section=>{
+     // Attendance is monthly. The allowance endpoint is already scoped to employee and year.
+     const path=section.path(month);
+     let entry=summaryCache.get(path);
+     if(!entry){entry={html:'',at:0,pending:null,failed:false};summaryCache.set(path,entry);}
+     return {section,path,entry};
+    });
+    const current=(path,entry)=>valid(n)&&monthInput.isConnected&&monthInput.value===month&&card?.card.id===id&&card.card.userId===userId&&summaryCache.get(path)===entry;
+    const updateRefresh=()=>{refresh.disabled=entries.some(({entry})=>entry.pending);};
+    entries.forEach(({section,path,entry})=>{
      if(only&&section!==only)return;
-     const entry=entries[index];
-     const shouldRead=force?(!retryFailed||entry.failed):!entry.failed&&(!entry.html||Date.now()-entry.at>=30000);
+     const shouldRead=force||!entry.failed&&(!entry.html||Date.now()-entry.at>=30000);
      if(!entry.pending&&shouldRead){
-      entry.pending=Promise.resolve().then(()=>a.request(section.path(month))).then(result=>{
+      entry.pending=Promise.resolve().then(()=>a.request(path)).then(result=>{
        entry.html=section.render(result,month);
        entry.at=Date.now();
        entry.failed=false;
-      }).catch(()=>{entry.failed=true;}).finally(()=>{entry.pending=null;});
+      }).catch(error=>{
+       if([401,403,404].includes(error.status||error.statusCode))entry.html='';
+       entry.failed=true;
+      }).finally(()=>{entry.pending=null;});
      }
      const paint=()=>{
       let html=entry.html;
@@ -578,7 +583,7 @@
       if(retry)retry.onclick=()=>readSummary(true,section);
      };
      paint();
-     if(entry.pending)void entry.pending.then(()=>{if(current()){paint();updateRefresh();}});
+     if(entry.pending)void entry.pending.then(()=>{if(current(path,entry)){paint();updateRefresh();}});
     });
     updateRefresh();
    }
