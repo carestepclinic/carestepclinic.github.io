@@ -15,6 +15,7 @@
   const essentials=g.ClinicStaffEssentials?.create({
    openDocuments:openStaffDocuments,
    downloadDocument:downloadPersonnelDocument,
+   previewDocument:previewPersonnelDocument,
    openRegisterPerson:(id,issue)=>{if(manager()&&!card)void readCard(id,{...issue,fromRegister:true});},
    request:a.request,clinicName:()=>a.clinicName?.()||'',current:()=>card?.card,profileRevision:()=>card?.profileRevision,canRehire:()=>!profileChanges().length&&same(draft.status,baseline.status),busy:()=>busy||loading||extra?.busy(),canReadAttendance:()=>list?.attendanceManager!==false||card?.card.userId===list?.selfId,printStatement:statement=>extra?.print(statement),
    navigate:(next,month,focus,fromExit)=>{if(next==='payroll'&&fromExit)exitReturn={...fromExit,id:card.card.id};if(next==='account'){openTeam();return;}if(next==='attendance'&&month&&card?.card.userId)summaryMonths.set(card.card.userId,month);tab=next;renderCard(month,false,null,next==='payroll'&&focus!=='compare',focus==='compare');},
@@ -59,7 +60,7 @@
   function leave(resume){if(busy||extra?.busy()||dialogs.size)return false;if(relatedHop)return true;if(dirty()){if(g.ClinicDialog)return g.ClinicDialog.gate(root,'저장하지 않은 직원 정보가 있습니다.',()=>{draft=clone(baseline);staffDrafts.clear();extra?.reset();essentials?.reset();resume?.();},{valid:()=>identity===a.identity()&&!busy});if(!g.confirm('저장하지 않은 직원 정보를 버리고 이동할까요?'))return false;draft=clone(baseline);staffDrafts.clear();extra?.reset();essentials?.reset();}return true;}
   const status=()=>root.querySelector('[data-personnel-status]');
   function tell(text){message=text;const el=status();if(el)el.textContent=text;}
-  async function open(){if(identity!==a.identity()){extra?.reset();essentials?.reset();identity=a.identity();generation++;registerBack=false;exitReturn=exitResume=documentFlow=documentResume=null;historyView=null;card=draft=baseline=list=null;query='';filter='active';requestCache=null;documentChoices.clear();documentMatches.clear();openDocumentArchives.clear();openLeavePeriods.clear();documentRefresh.clear();summaryMonths.clear();summaryCache.clear();trainingCache.clear();staffDrafts.clear();}disposed=false;if(g.ClinicDemo?.active()){root.innerHTML='<p>직원 인사정보는 병원 계정에서 관리합니다. 체험 화면에서는 실제 직원 정보를 조회하지 않습니다.</p>';return;}if(card){summaryCache.clear();render();return;}await loadList();}
+  async function open(){if(identity!==a.identity()){closeDocumentPreview?.();extra?.reset();essentials?.reset();identity=a.identity();generation++;registerBack=false;exitReturn=exitResume=documentFlow=documentResume=null;historyView=null;card=draft=baseline=list=null;query='';filter='active';requestCache=null;documentChoices.clear();documentMatches.clear();openDocumentArchives.clear();openLeavePeriods.clear();documentRefresh.clear();summaryMonths.clear();summaryCache.clear();trainingCache.clear();staffDrafts.clear();}disposed=false;if(g.ClinicDemo?.active()){root.innerHTML='<p>직원 인사정보는 병원 계정에서 관리합니다. 체험 화면에서는 실제 직원 정보를 조회하지 않습니다.</p>';return;}if(card){summaryCache.clear();render();return;}await loadList();}
   let listLoading;
   async function loadList(){
    const n=generation;
@@ -421,6 +422,51 @@
     const link=document.createElement('a');link.href=r.dataUrl;link.download=r.name;link.click();tell('다운로드를 시작했습니다.');
    });
   }
+  let closeDocumentPreview=null;
+  async function previewPersonnelDocument(personId,documentId){
+   const n=generation,doc=card?.card.documents?.find(item=>item.id===documentId&&!item.archived);
+   if(!doc||!manager()||!valid(n)||card.card.id!==personId||busy||loading||dialogs.size)return;
+   const trigger=document.activeElement,d=document.createElement('dialog');
+   d.className='personnel personnel-dialog';d.setAttribute('aria-label','선택 파일 미리보기');
+   d.innerHTML='<div class="personnel-bar"><h2>선택 파일 미리보기</h2><button type="button" data-preview-close>닫기</button></div>'+
+    '<p data-preview-name style="overflow-wrap:anywhere"></p><p data-preview-status role="status">파일을 불러오고 있습니다.</p><div data-preview-content></div>'+
+    '<div class="personnel-bar"><a data-preview-download hidden>다운로드</a><button type="button" data-preview-retry hidden>다시 불러오기</button></div>';
+   d.querySelector('[data-preview-name]').textContent=doc.name;
+   const status=d.querySelector('[data-preview-status]'),retry=d.querySelector('[data-preview-retry]'),close=d.querySelector('[data-preview-close]');
+   const download=d.querySelector('[data-preview-download]'),content=d.querySelector('[data-preview-content]');
+   let objectUrl='';
+   const cleanup=()=>{
+    if(objectUrl)URL.revokeObjectURL(objectUrl);
+    objectUrl='';dialogs.delete(d);d.remove();
+    if(closeDocumentPreview===cleanup)closeDocumentPreview=null;
+    if(valid(n)&&trigger?.isConnected)trigger.focus({preventScroll:true});
+   };
+   closeDocumentPreview=cleanup;dialogs.add(d);document.body.append(d);
+   close.onclick=()=>d.close();d.onclose=cleanup;d.showModal();
+   async function read(){
+    retry.hidden=true;status.textContent='파일을 불러오고 있습니다.';
+    try{
+     const file=await a.request('/personnel?id='+encodeURIComponent(personId)+'&document='+encodeURIComponent(documentId));
+     if(!d.open||!d.isConnected||!valid(n)||card?.card.id!==personId)return;
+     const match=/^data:(application\/pdf|image\/png|image\/jpeg);base64,([A-Za-z0-9+/]+={0,2})$/.exec(file.dataUrl||'');
+     if(!match)throw Error('파일 형식을 확인하지 못했습니다.');
+     const mime=match[1],bytes=Uint8Array.from(atob(match[2]),c=>c.charCodeAt(0));
+     objectUrl=URL.createObjectURL(new Blob([bytes],{type:mime}));
+     download.href=objectUrl;download.download=file.name||doc.name;download.hidden=false;
+     const pdf=mime==='application/pdf',viewer=document.createElement(pdf?'iframe':'img');
+     if(pdf){viewer.title=doc.name;viewer.style.cssText='display:block;width:100%;height:50vh;border:0';}
+     else {viewer.alt=doc.name;viewer.style.cssText='display:block;max-width:100%;max-height:55vh;object-fit:contain;margin:auto';}
+     viewer.src=objectUrl;content.replaceChildren(viewer);
+     status.textContent=pdf?'PDF가 보이지 않으면 다운로드해 확인하세요.':'';
+    }catch(error){
+     if(!d.open||!d.isConnected||!valid(n))return;
+     status.textContent=error.message||'파일을 불러오지 못했습니다.';
+     retry.hidden=false;
+    }
+   }
+   retry.onclick=()=>void read();
+   await read();
+  }
   function documentRow(doc,canManage){
    const id=esc(doc.id);
    const access=doc.archived?'복원 후 '+(doc.employeeAccess?'관리자·본인 조회':'관리자만 조회'):documentAccessLabel(doc);
@@ -691,7 +737,7 @@
   }
   function printCard(){if(!card?.card.id||busy)return;const p=card.card,f=document.createElement('iframe');f.title='직원 인사카드 인쇄';f.style.cssText='position:fixed;width:1px;height:1px;left:-10000px';document.body.append(f);const rows=Object.entries(labels).filter(([k])=>k!=='managerNote'&&k!=='profile'&&k!=='qualifications'&&k!=='salaries');f.contentDocument.open();f.contentDocument.write('<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>직원 인사카드</title><style>body{font:12pt sans-serif;color:#173d43}h1{font-size:22pt}table{border-collapse:collapse;width:100%}td,th{border:1px solid #a8bdbd;padding:9px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}th{width:25%;background:#eef5f4}tr{break-inside:avoid}@page{size:A4;margin:18mm}</style></head><body><h1>직원 인사카드</h1><p>'+esc(a.clinicName?.()||'')+' · '+esc(today())+' · 저장된 정보 기준</p><table>'+rows.map(([k,l])=>'<tr><th>'+esc(l)+'</th><td>'+esc(display(k==='sex'?({male:'남',female:'여',unspecified:'미기재'}[p[k]]||''):p[k]))+'</td></tr>').join('')+[['입사일',p.profile?.joined],['퇴사일',p.profile?.left],['주당 계약시간',p.profile?.weeklyHours?p.profile.weeklyHours+'시간':'미등록'],['자격·면허',display(p.qualifications)]].map(([l,v])=>'<tr><th>'+esc(l)+'</th><td>'+esc(v||'미입력')+'</td></tr>').join('')+'</table></body></html>');f.contentDocument.close();const clear=()=>f.remove();f.contentWindow.onafterprint=clear;setTimeout(()=>{if(f.isConnected){f.contentWindow.focus();f.contentWindow.print();setTimeout(clear,60000);}},150);}
   const unload=e=>{if(dirty()||busy||extra?.busy()){e.preventDefault();e.returnValue='';}};g.addEventListener('beforeunload',unload);
-  return {open,leave,dispose(){extra?.reset();essentials?.reset();disposed=true;generation++;historyView=documentFlow=documentResume=null;for(const d of dialogs)d.remove();dialogs.clear();documentChoices.clear();documentMatches.clear();openDocumentArchives.clear();openLeavePeriods.clear();documentRefresh.clear();summaryMonths.clear();summaryCache.clear();trainingCache.clear();staffDrafts.clear();card=draft=baseline=list=null;g.removeEventListener('beforeunload',unload);root.replaceChildren();}};
+  return {open,leave,dispose(){extra?.reset();essentials?.reset();disposed=true;generation++;historyView=documentFlow=documentResume=null;closeDocumentPreview?.();for(const d of dialogs)d.remove();dialogs.clear();documentChoices.clear();documentMatches.clear();openDocumentArchives.clear();openLeavePeriods.clear();documentRefresh.clear();summaryMonths.clear();summaryCache.clear();trainingCache.clear();staffDrafts.clear();card=draft=baseline=list=null;g.removeEventListener('beforeunload',unload);root.replaceChildren();}};
  }
  g.ClinicPersonnel={mount};
 })(window);

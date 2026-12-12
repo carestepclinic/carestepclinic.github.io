@@ -1914,3 +1914,62 @@ for(const width of [390,1440])test('personnel back immediately restores the filt
   await contracts.getByText('2026-10-01 체결 · 2026-10-02 ~ 종료일 미정',{exact:true}).waitFor();
   assert.equal((await read()).card.staffRecords.contracts[0].documentId,fresh.id);
  });
+
+
+for(const width of [390,1440])test('document selectors distinguish same names and preview the selected file without saving '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',name='가상 문서.pdf';
+ const pdf=Buffer.from('%PDF-1.4 synthetic contract');
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4XcAAAAASUVORK5CYII=','base64');
+ await card(p);await saved(p);
+ for(const [mime,bytes] of [['application/pdf',pdf],['image/png',png]]){
+  await f.post({action:'document.add',id,name,dataUrl:'data:'+mime+';base64,'+bytes.toString('base64')});
+ }
+ const before=await f.api('GET',null,f.owner,'id='+id);
+ const docs=before.card.documents.filter(doc=>doc.name===name);
+ assert.equal(docs.length,2);
+ const pdfId=docs.find(doc=>doc.bytes===pdf.length).id,pngId=docs.find(doc=>doc.bytes===png.length).id;
+ await p.reload();await card(p);
+ await p.locator('[data-tab=employment]').click();
+ const contracts=p.locator('[data-staff-person=contracts]');
+ await contracts.locator(':scope > summary').click();
+ await contracts.locator('[data-staff-field=signedOn]').fill('2026-11-25');
+ const contractField=contracts.locator('[data-staff-field=documentId]');
+ const openContract=contracts.getByRole('button',{name:'선택 파일 열기',exact:true});
+ assert.equal(await openContract.isDisabled(),true);
+ const labels=await contractField.locator('option').allTextContents();
+ assert.notEqual(labels[1],labels[2]);
+ assert.match(labels[1],/ · \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} · \d+ B$/);
+ await contractField.selectOption(pdfId);
+ await p.evaluate(()=>failGet=true);
+ await openContract.click();
+ const preview=p.getByRole('dialog',{name:'선택 파일 미리보기'});
+ await preview.getByRole('status').filter({hasText:'시험 조회 실패'}).waitFor();
+ await preview.getByRole('button',{name:'다시 불러오기'}).click();
+ const download=preview.getByRole('link',{name:'다운로드'});
+ await download.waitFor();
+ await preview.locator('iframe').waitFor();
+ assert.equal(await download.evaluate(async link=>await (await fetch(link.href)).text()),pdf.toString());
+ await preview.getByRole('button',{name:'닫기',exact:true}).click();
+ assert.equal(await contractField.inputValue(),pdfId);
+ assert.equal(await contracts.locator('[data-staff-field=signedOn]').inputValue(),'2026-11-25');
+ await p.locator('[data-tab=hr]').click();
+ const departure=p.locator('[data-staff-person=departure]');
+ await departure.locator(':scope > summary').click();
+ await departure.locator('[data-staff-field=reference]').fill('입력 유지');
+ const evidence=departure.locator('[data-staff-field=evidenceId]');
+ await evidence.selectOption(pngId);
+ await departure.getByRole('button',{name:'선택 파일 열기',exact:true}).click();
+ await preview.getByRole('img',{name}).waitFor();
+ assert.equal(await preview.locator('[data-preview-download]').evaluate(async link=>{
+  const bytes=new Uint8Array(await (await fetch(link.href)).arrayBuffer());
+  return btoa(String.fromCharCode(...bytes));
+ }),png.toString('base64'));
+ assert.ok(await preview.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ await p.keyboard.press('Escape');
+ await preview.waitFor({state:'detached'});
+ assert.equal(await evidence.inputValue(),pngId);
+ assert.equal(await departure.locator('[data-staff-field=reference]').inputValue(),'입력 유지');
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
+ const after=await f.api('GET',null,f.owner,'id='+id);
+ assert.deepEqual(after.card.staffRecords,before.card.staffRecords);
+});

@@ -3,6 +3,13 @@
  const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const day=()=>new Date(Date.now()+32400000).toISOString().slice(0,10);
  const localDateTime=value=>value?new Date(Date.parse(value)+32400000).toISOString().slice(0,16).replace('T',' '):'';
+ const documentDateFormat=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',dateStyle:'short',timeStyle:'medium'});
+ function documentOption(doc,selected){
+  const date=new Date(doc.addedAt||'');
+  const registered=Number.isFinite(date.getTime())?documentDateFormat.format(date):'등록일시 미확인';
+  const size=Number.isSafeInteger(doc.bytes)&&doc.bytes>=0?(doc.bytes<1024?doc.bytes+' B':(doc.bytes/1024).toLocaleString('ko-KR',{maximumFractionDigits:1})+' KB'):'크기 미확인';
+  return '<option value="'+esc(doc.id)+'" '+(doc.id===selected?'selected':'')+'>'+esc(doc.name+' · '+registered+' · '+size)+'</option>';
+ }
  const btn=(title,key)=>'<button type="button" data-staff-action="'+key+'">'+title+'</button>';
  const field=(title,key,value='',type='text',attrs='')=>'<label>'+title+'<input data-staff-field="'+key+'" type="'+type+'" value="'+esc(value)+'" '+attrs+'></label>';
  const csvCell=value=>typeof value==='number'&&Number.isFinite(value)?String(value):'"'+String(value??'').replace(/^(?:[\t\r\n]|\s*[=+@-])/,"'$&").replace(/"/g,'""')+'"';
@@ -209,7 +216,7 @@
     if(kind==='contracts'){
      const documents=current.documents||[],docs=documents.filter(x=>!x.archived);
      body.innerHTML=note+'<div class="personnel-grid">'+field('계약 체결·갱신일','signedOn',v('signedOn'),'date','max="'+day()+'"')+field('적용 시작일','start',v('start',p.contractStart),'date')+field('적용 종료일','end',v('end',p.contractEnd),'date')+
-      '<label>저장된 계약서<select data-staff-field="documentId"><option value="">문서 선택</option>'+docs.map(doc=>'<option value="'+esc(doc.id)+'" '+(doc.id===v('documentId')?'selected':'')+'>'+esc(doc.name)+'</option>').join('')+'</select></label></div>'+btn('계약 이력 등록','contract')+btn('문서 탭 열기','documents')+
+      '<label>저장된 계약서<select data-staff-field="documentId"><option value="">문서 선택</option>'+docs.map(doc=>documentOption(doc,v('documentId'))).join('')+'</select></label></div>'+btn('계약 이력 등록','contract')+btn('문서 탭 열기','documents')+btn('선택 파일 열기','preview-document')+
       (records.contracts||[]).slice().reverse().map(c=>{
        const linkedDocument=documents.find(x=>x.id===c.documentId);
        return '<article class="personnel-panel" data-contract-record="'+esc(c.id)+'" tabindex="-1"><strong>'+esc(c.signedOn)+' 체결 · '+esc(c.start)+' ~ '+esc(c.end||'종료일 미정')+'</strong>'+(current.profile?.left?'<small> · 보존 기한 '+esc(keepThrough(current.profile.left))+'</small>':'')+'<p>'+esc(linkedDocument?.name||'연결 문서')+'</p>'+
@@ -259,8 +266,8 @@
       field(retirement?'실제 지급일':'접수 완료일','completedOn',v('completedOn'),'date','max="'+day()+'"')+
       (retirement?field('확정 금액(원)','amount',v('amount'),'number','min="0" step="1"'):'')+
       field('접수번호·증빙 설명·해당 없음 사유','reference',v('reference'),'text','maxlength="300"')+
-      '<label>저장된 증빙<select data-staff-field="evidenceId"><option value="">선택</option>'+docs.map(doc=>'<option value="'+esc(doc.id)+'" '+(doc.id===v('evidenceId')?'selected':'')+'>'+esc(doc.name)+'</option>').join('')+'</select></label></div>'+
-      '<div class="personnel-bar">'+btn('처리 기록 저장','departure')+btn('문서 탭 열기','documents')+'</div>'+
+      '<label>저장된 증빙<select data-staff-field="evidenceId"><option value="">선택</option>'+docs.map(doc=>documentOption(doc,v('evidenceId'))).join('')+'</select></label></div>'+
+      '<div class="personnel-bar">'+btn('처리 기록 저장','departure')+btn('문서 탭 열기','documents')+btn('선택 파일 열기','preview-document')+'</div>'+
       (entries.length?table([['업무', '기준일','상태','전달일','완료일','금액','증빙'],...entries.map(x=>[departureKinds[x.kind]+' · '+departureTypes[x.type],x.eventOn,departureStates[x.status],x.submittedOn,x.completedOn,x.amount==null?'':x.amount.toLocaleString('ko-KR')+'원',[x.reference,(current.documents||[]).find(d=>d.id===x.evidenceId)?.name].filter(Boolean).join(' · ')])]):'');
     }else{
      body.innerHTML=note+'<p>근로자가 요청한 항목을 선택하고 인쇄하세요. 실제 교부 후 발급 기록을 남길 수 있습니다.</p>'+
@@ -286,6 +293,12 @@
     state.changed=true;
    }
    function bind(){
+    const preview=body.querySelector('[data-staff-action=preview-document]');
+    if(preview){
+     const selection=body.querySelector(departure?'[data-staff-field=evidenceId]':'[data-staff-field=documentId]');
+     const sync=()=>{preview.disabled=!selection.value||!a.previewDocument;};
+     selection.addEventListener('change',sync);sync();
+    }
     body.querySelector('[data-exit-period]')?.addEventListener('change',e=>{state.exitLeft=e.target.value;void readExit();});
     for(const input of body.querySelectorAll('[data-staff-field]')){
      const field=input.dataset.staffField;
@@ -323,6 +336,11 @@
      return;
     }
     const values=collect();
+    if(action==='preview-document'){
+     const id=departure?values.evidenceId:values.documentId;
+     if(id)await a.previewDocument?.(p.id,id);
+     return;
+    }
     if(action==='documents'&&a.openDocuments){
      a.openDocuments(kind,departure?{mode:departure.mode,insurer:departureType()}:null);
      return;

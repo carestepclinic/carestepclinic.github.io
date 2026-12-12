@@ -2030,3 +2030,34 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
   assert.equal(keys.length,2);assert.equal(keys[0],keys[1]);
   assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
  });
+
+
+for(const width of [390,1440])test('calendar remembers each month and today keeps both filters '+width,async t=>{
+ const f=await fixture(t,width),p=f.p;
+ await p.clock.setFixedTime(new Date('2026-12-12T02:00:00Z'));
+ await p.locator('[data-user]').selectOption('staff');
+ await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ await p.locator('[data-roster-filter]').selectOption('work');
+ const selected=date=>p.locator('[data-day="'+date+'"][aria-pressed=true]');
+ const month=p.locator('[data-month]'),today=p.locator('[data-calendar-today]');
+ await p.locator('[data-day="2026-12-18"]').click();
+ await p.locator('[data-prev]').click();
+ await selected('2026-11-01').waitFor();
+ await p.locator('[data-day="2026-11-24"]').click();
+ await p.locator('[data-next]').click();
+ await selected('2026-12-18').waitFor();
+ await month.fill('2026-11');
+ await month.dispatchEvent('change');
+ await selected('2026-11-24').waitFor();
+ await today.click();
+ await selected('2026-12-12').waitFor();
+ assert.equal(await p.locator('[data-user]').inputValue(),'staff');
+ assert.equal(await p.locator('[data-roster-filter]').inputValue(),'work');
+ await p.locator('[data-day="2026-12-15"]').click();
+ const callsBefore=await p.evaluate(()=>calls.length);
+ await today.click();
+ await selected('2026-12-12').waitFor();
+ assert.equal(await p.evaluate(()=>calls.length),callsBefore);
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call.o.method==='POST').length),0);
+ assert.ok(await p.locator('.att-month-controls').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+});
