@@ -180,10 +180,62 @@
   function saveTerm(){if(!canSaveTerm()||working||active.pending)return;const f=active.forms.term;void mutate({action:'salary.term.save',termId:f.id||'',expectedTerm:f.original||null,term:{effective:f.effective,reason:f.reason,lines:cleanLines(f.lines)}},()=>{active.forms.term=freshForms().term;active.baseline.term=copy(active.forms.term);});}
   function pendingTermPanel(el){if(!pendingTerm())return;el.insertAdjacentHTML('beforeend','<div class="personnel-panel" data-pending-term role="status"><strong>작성 중인 급여 기준이 아직 저장되지 않았습니다.</strong><p>'+esc(active.forms.term.effective||'적용일 미입력')+' · '+cleanLines(active.forms.term.lines).map(x=>esc(x.name)+' '+money(x.amount)).join(' / ')+'</p><p>저장하면 이 달에 적용되는 기준을 다시 불러옵니다. 이미 작성한 금액은 비교 후 선택 반영합니다.</p>'+button('작성한 급여 기준 저장','data-pending-term-save '+(!canSaveTerm()?'disabled':''))+button('급여 기준 작성 계속','data-term-continue')+(!canSaveTerm()?'<p>'+esc(termIssue()||'급여 기준에서 최신 내용과 비교해주세요.')+'</p>':'')+'</div>');el.querySelector('[data-pending-term-save]').onclick=saveTerm;el.querySelector('[data-term-continue]').onclick=()=>a.navigateTab('salary');}
   function legacyComposition(){const d=active.payDraft,b=active.payroll?.preparation?.basis;return !!d&&!!b?.at&&d.earnings.some(x=>x.name==='세전 월급 · 구성 확인 필요')&&active.legacyKept!==JSON.stringify({lines:d.earnings,basis:basisContent(b)});}
+  function termDifferences(original,latest,draft){
+   const rows=[],text=v=>v||'미입력';
+   const add=(label,before,after,input,format=text)=>{
+    if(same(before,after)&&(input===undefined||same(before,input)))return;
+    rows.push([label,format(before),format(after),input===undefined?'—':format(input)]);
+   };
+   const amount=value=>value===null||value===undefined||value===''?'미입력':money(value);
+   add('적용 시작일',original.effective||'',latest.effective||'',draft.effective||'');
+   add('기준 상태',!!original.withdrawn,!!latest.withdrawn,undefined,value=>value?'철회됨':'사용 중');
+   add('변경 사유',original.reason||'',latest.reason||'',draft.reason.trim()||undefined);
+   const groups=term=>{
+    const grouped=new Map();
+    for(const row of significantRows(term.lines||[],'earnings')){
+     const key=itemKey(row.name);
+     if(!grouped.has(key))grouped.set(key,[]);
+     grouped.get(key).push(comparableLine(row));
+    }
+    return grouped;
+   };
+   const [before,after,input]=[original,latest,draft].map(groups);
+   const lineSummary=items=>items.length?items.map(row=>[row.name,amount(row.amount),row.calculation].filter(Boolean).join(' · ')).join('\n'):'없음';
+   for(const key of new Set([...before.keys(),...after.keys(),...input.keys()])){
+    const values=[before,after,input].map(group=>group.get(key)||[]);
+    const name=values.find(items=>items.length)?.[0].name||'항목명 미입력';
+    if(values.every(items=>items.length===1)){
+     const items=values.map(list=>list[0]);
+     add(name+' · 항목명',...items.map(row=>row.name));
+     add(name+' · 금액',...items.map(row=>row.amount),amount);
+     add(name+' · 산출 근거',...items.map(row=>row.calculation));
+    }else add(name,...values,lineSummary);
+   }
+   return rows.length?'<div class="personnel-table"><table><thead><tr><th scope="col">항목</th><th scope="col">기존 값</th>'+
+    '<th scope="col">최신 값</th><th scope="col">내 입력</th></tr></thead><tbody>'+rows.map(([label,...values])=>
+     '<tr><th scope="row">'+esc(label)+'</th>'+values.map(value=>'<td style="white-space:pre-line">'+esc(value)+'</td>').join('')+'</tr>').join('')+
+    '</tbody></table></div>':'<p>표시할 항목 차이가 없습니다. 최신 기준을 확인한 뒤 계속할 수 있습니다.</p>';
+  }
   function salary(){const f=active.forms.term,p=active.person;body.insertAdjacentHTML('beforeend','<h3>급여 기준·변경 이력</h3><p class="personnel-muted">기본급·식대 등을 여기에서 저장하면 해당 월 급여 초안에 항목별로 불러옵니다. 입사일·근로계약 기간은 유지됩니다.</p><div class="personnel-panel"><div class="personnel-grid">'+field('이 급여를 적용할 시작일','effective',f.effective,'date')+field('변경 사유','reason',f.reason,'text','maxlength="500"')+'</div>'+linesHTML(f.lines,'term')+'<p data-term-total></p>'+button(f.id?'기준 수정 저장':'새 급여 기준 저장','data-term-save class="primary"')+' '+button('새 기준 작성','data-term-new')+'<p data-term-status role="status"></p></div><div data-term-list></div>');
-   const total=()=>{body.querySelector('[data-term-total]').textContent='월 세전 합계 '+money(f.lines.reduce((n,x)=>n+Number(x.amount||0),0));body.querySelector('[data-term-save]').disabled=!canSaveTerm();body.querySelector('[data-term-status]').textContent=termIssue()||(canSaveTerm()?'아직 저장되지 않았습니다. 급여 기준 저장 버튼을 눌러주세요.':'저장된 급여 기준과 같은 내용입니다.');};formBind(body.querySelector('.personnel-panel'),f,total);bindLines(f.lines,'term',total);total();body.querySelector('[data-term-save]').onclick=saveTerm;
+   const latest=f.id?p.salaryTerms?.find(t=>t.id===f.id):null,hasConflict=!!(latest&&!same(latest,f.original));
+   const total=()=>{
+    body.querySelector('[data-term-total]').textContent='월 세전 합계 '+money(f.lines.reduce((n,x)=>n+Number(x.amount||0),0));
+    body.querySelector('[data-term-save]').disabled=!canSaveTerm();
+    body.querySelector('[data-term-status]').textContent=hasConflict?'최신 기준과 비교한 뒤 저장할 수 있습니다.':
+     termIssue()||(canSaveTerm()?'아직 저장되지 않았습니다. 급여 기준 저장 버튼을 눌러주세요.':'저장된 급여 기준과 같은 내용입니다.');
+    const values=body.querySelector('[data-term-conflict-values]');
+    if(values)values.innerHTML=termDifferences(f.original,latest,f);
+   };formBind(body.querySelector('.personnel-panel'),f,total);bindLines(f.lines,'term',total);total();body.querySelector('[data-term-save]').onclick=saveTerm;
    body.querySelector('[data-term-new]').onclick=()=>{if(!same(f,active.baseline.term)){tell('작성한 급여 기준을 먼저 저장해주세요.');return;}active.forms.term=freshForms().term;active.baseline.term=copy(active.forms.term);draw();};
-   const latest=f.id?p.salaryTerms?.find(t=>t.id===f.id):null;if(latest&&!same(latest,f.original)){const compare=document.createElement('div');compare.className='personnel-panel';compare.innerHTML='<strong>이 급여 기준이 다른 곳에서 변경되었습니다.</strong><p>최신 기준: '+esc(latest.effective)+' · '+money(latest.total)+' · '+latest.lines.map(x=>esc(x.name)+' '+money(x.amount)).join(' / ')+'</p>'+button('최신 기준 사용','data-term-server')+' '+button('내 작성 내용으로 계속','data-term-local '+(latest.withdrawn?'disabled':''));body.querySelector('[data-term-list]').before(compare);body.querySelector('[data-term-save]').disabled=true;compare.querySelector('[data-term-server]').onclick=()=>{active.forms.term={...copy(latest),original:copy(latest),reason:''};active.baseline.term=copy(active.forms.term);draw();};compare.querySelector('[data-term-local]').onclick=()=>{f.original=copy(latest);draw();};}
+   if(hasConflict){
+    const compare=document.createElement('div');compare.className='personnel-panel';compare.dataset.termConflict='';
+    compare.innerHTML='<h4>변경된 급여 기준 비교</h4><div data-term-conflict-values>'+termDifferences(f.original,latest,f)+'</div>'+
+     button('최신 기준 사용','data-term-server')+' '+button('내 작성 내용으로 계속','data-term-local '+(latest.withdrawn?'disabled':''));
+    body.querySelector('[data-term-list]').before(compare);
+    body.querySelector('[data-term-save]').disabled=true;
+    compare.querySelector('[data-term-server]').onclick=()=>{active.forms.term={...copy(latest),original:copy(latest),reason:''};active.baseline.term=copy(active.forms.term);draw();};
+    compare.querySelector('[data-term-local]').onclick=()=>{f.original=copy(latest);draw();};
+   }
    const rehiredOn=p.employmentPeriods?.length>1?p.profile.joined:'';
    const scope=rehiredOn?(p.profile.employmentId||'rehire:'+rehiredOn):'';
    const applies=t=>(t.employmentScope||'')===scope&&(!rehiredOn||t.effective>=rehiredOn)&&(!p.profile?.left||t.effective<=p.profile.left);

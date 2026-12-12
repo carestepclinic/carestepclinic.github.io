@@ -467,7 +467,46 @@ test('payroll failed save keeps draft and nonoverlapping changes merge',async t=
 
 
 test('payroll uncertain HR save followed by refresh retries original request without duplicates',async t=>{const f=await fixture(t),p=f.p;await card(p);await saved(p);await p.locator('[data-tab=hr]').click();await p.locator('[data-extra=value]').fill('담당 변경');await p.locator('[data-extra=reason]').fill('협의');await p.evaluate(()=>{const original=window.fetch;let drop=true;window.fetch=async(path,opts={})=>{const r=await original(path,opts);if(drop&&opts.method==='POST'&&JSON.parse(opts.body).action==='hr.change.save'){drop=false;throw Error('응답 연결 끊김');}return r;};});await p.locator('[data-hr-save]').click();await p.locator('[data-extra-status]').filter({hasText:'응답 연결 끊김'}).waitFor();await p.locator('[data-extra-reload]').click();await p.locator('[data-extra-status]').filter({hasText:'최신 자료를 확인했습니다.'}).waitFor();await p.locator('[data-hr-save]').click();await p.locator('[data-extra-status]').filter({hasText:'저장했습니다.'}).waitFor();assert.equal((await f.api('GET',null,f.owner,'id=account:staff')).card.hrChanges.length,1);});
-test('payroll term concurrent change compares without discarding local edits',async t=>{const f=await fixture(t),p=f.p;await card(p);await saved(p);const id='account:staff',term={effective:'2026-01-01',reason:'약정',lines:[{name:'기본급',amount:3000000,calculation:'월 고정액'}]};await f.post({action:'salary.term.save',id,term});await p.locator('[data-tab=salary]').click();await p.locator('[data-extra-reload]').click();await p.locator('[data-term-edit]').waitFor();await p.locator('[data-term-edit]').click();await p.locator('[data-extra=termAmount0]').fill('3100000');await p.locator('[data-extra=reason]').fill('인상');const current=(await f.api('GET',null,f.owner,'id='+id)).card.salaryTerms[0];await f.post({action:'salary.term.save',id,termId:current.id,expectedTerm:current,term:{...term,lines:[{name:'기본급',amount:3200000,calculation:'월 고정액'}]}});await p.locator('[data-extra-reload]').click();await p.locator('[data-term-local]').waitFor();assert.equal(await p.locator('[data-term-save]').isDisabled(),true);assert.equal(await p.locator('[data-extra=termAmount0]').inputValue(),'3100000');await p.locator('[data-term-local]').click();await p.locator('[data-term-save]').click();await p.locator('[data-extra-status]').filter({hasText:'저장했습니다.'}).waitFor();assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.salaryTerms[0].total,3100000);});
+for(const width of [390,1440])test('payroll term concurrent change compares without discarding local edits '+width,async t=>{
+ const f=await fixture(t,width),p=f.p;
+ await card(p);await saved(p);
+ const id='account:staff',term={effective:'2026-01-01',reason:'약정',lines:[
+  {name:'기본급',amount:3000000,calculation:'월 고정액'},{name:'식대',amount:200000,calculation:'월 정액'}
+ ]};
+ await f.post({action:'salary.term.save',id,term});
+ await p.locator('[data-tab=salary]').click();
+ await p.locator('[data-extra-reload]').click();
+ await p.locator('[data-term-edit]').click();
+ await p.locator('[data-extra=termAmount0]').fill('3100000');
+ await p.locator('[data-extra=reason]').fill('인상');
+ const current=(await f.api('GET',null,f.owner,'id='+id)).card.salaryTerms[0];
+ await f.post({action:'salary.term.save',id,termId:current.id,expectedTerm:current,term:{...term,lines:[
+  {...term.lines[0],amount:3200000},term.lines[1],{name:'성과급',amount:100000,calculation:'성과 기준'}
+ ]}});
+ await p.locator('[data-extra-reload]').click();
+ await p.locator('[data-term-local]').waitFor();
+ const save=p.locator('[data-term-save]'),compare=p.locator('[data-term-conflict]');
+ const amount=compare.getByRole('row',{name:/기본급 · 금액/}).getByRole('cell');
+ const bonus=compare.getByRole('row',{name:/성과급/}).getByRole('cell');
+ assert.deepEqual(await compare.getByRole('columnheader').allTextContents(),['항목','기존 값','최신 값','내 입력']);
+ assert.deepEqual(await amount.allTextContents(),['3,000,000원','3,200,000원','3,100,000원']);
+ assert.deepEqual(await bonus.allTextContents(),['없음','성과급 · 100,000원 · 성과 기준','없음']);
+ assert.doesNotMatch(await compare.innerText(),/식대|월 고정액|월 정액/);
+ assert.equal(await save.isDisabled(),true);
+ assert.equal(await p.locator('[data-extra=termAmount0]').inputValue(),'3100000');
+ await p.locator('[data-extra=termAmount0]').fill('3150000');
+ assert.equal(await amount.last().textContent(),'3,150,000원');
+ assert.equal(await save.isDisabled(),true);
+ await p.locator('[data-term-local]').click();
+ assert.equal(await p.locator('[data-extra=reason]').inputValue(),'인상');
+ const beforeSave=(await f.api('GET',null,f.owner,'id='+id)).card.salaryTerms[0];
+ assert.equal(beforeSave.total,3500000);
+ await save.click();
+ await p.locator('[data-extra-status]').filter({hasText:'저장했습니다.'}).waitFor();
+ const savedTerm=(await f.api('GET',null,f.owner,'id='+id)).card.salaryTerms[0];
+ assert.equal(savedTerm.total,3350000);
+ assert.equal(savedTerm.reason,'인상');
+});
 
 
 for(const width of [390,1440]){

@@ -606,8 +606,58 @@
    update.reload=()=>{cache.clear();return update(latest,true);};
    return update;
   }
-  function weeklyDialog(){const k=epoch,d=show('주간 근무시간 요약','<p>월요일–일요일 · 월 경계에 걸친 주도 포함합니다. 야간 근무는 출근일 기준으로 집계하며, 계약시간 차이를 법정 연장근로나 수당으로 자동 확정하지 않습니다.</p><div data-weekly-state role="status"></div><div data-weekly-body></div>'+button('다시 조회','data-weekly-retry'),async()=>{});if(!d)return;d.classList.add('att-ops-dialog');let reading=false;d.canSave=()=>false;d.querySelector('[type=submit]').hidden=true;d.updateFields=()=>d.querySelector('[data-weekly-retry]').disabled=reading;
-   async function read(){reading=true;d.refresh();d.querySelector('[data-weekly-state]').textContent='주간 기록을 확인하고 있습니다.';try{const result=await a.request('/attendance?settings=weekly&month='+month+(user?'&userId='+encodeURIComponent(user):''));if(!valid(k)||dialog!==d)return;d.querySelector('[data-weekly-body]').innerHTML='<div class="att-table-wrap"><table><thead><tr><th>주간·직원</th><th>예정 근무</th><th>실제 근무</th><th>주 계약시간</th><th>계약 대비 초과</th><th>확인할 기록</th></tr></thead><tbody>'+result.weeks.map(w=>'<tr><th>'+w.start+' ~ '+w.end+'<br>'+esc(w.name)+'</th><td>'+minutes(w.planned)+'</td><td>'+minutes(w.actual)+(w.running||w.missing?'<small>완료 기록만 집계</small>':'')+'</td><td>'+(w.workBasis?.length?'<small>주 중 기준 변경</small>'+w.workBasis.map(x=>'<br>'+esc(x.from.slice(5)+'~'+x.to.slice(5)+' · 주 '+x.weeklyHours+'시간')).join(''):w.contract===null?'미설정·해당 없음':minutes(w.contract))+'</td><td>'+minutes(w.excess)+'</td><td>근무 중 '+w.running+'건 · 출근 미기록 '+w.missing+'건'+(w.confirmedAbsences>(w.confirmedPartialAbsences||0)?'<br>확정된 미출근 '+(w.confirmedAbsences-(w.confirmedPartialAbsences||0))+'일':'')+(w.confirmedPartialAbsences?'<br>남은 근무 미출근 '+w.confirmedPartialAbsences+'건':'')+(w.absenceRechecks?'<br>미출근 재확인 '+w.absenceRechecks+'건':'')+'</td></tr>').join('')+'</tbody></table></div>';d.querySelector('[data-weekly-state]').textContent='';}catch(e){if(dialog===d)d.querySelector('[data-weekly-state]').textContent=e.message||'주간 기록을 불러오지 못했습니다.';}finally{if(dialog===d){reading=false;d.refresh();}}}d.querySelector('[data-weekly-retry]').onclick=()=>void read();void read();
+  function weeklyDialog(){
+   const k=epoch,query='/attendance?settings=weekly&month='+month+(user?'&userId='+encodeURIComponent(user):'');
+   const monday=new Date(selected+'T00:00:00Z');
+   monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
+   const start=monday.toISOString().slice(0,10);
+   monday.setUTCDate(monday.getUTCDate()+6);
+   const end=monday.toISOString().slice(0,10);
+   const d=show('주간 근무시간 요약',
+    '<p>월요일–일요일 · 월 경계에 걸친 주도 포함합니다. 야간 근무는 출근일 기준으로 집계하며, 계약시간 차이를 법정 연장근로나 수당으로 자동 확정하지 않습니다.</p>'+
+    '<div class="att-actions" role="group" aria-label="주간 요약 범위">'+button('선택한 주','data-weekly-range="selected"')+
+    button('전체 주','data-weekly-range="all"')+'</div><div data-weekly-state role="status"></div><div data-weekly-body></div>'+
+    button('다시 조회','data-weekly-retry'),async()=>{});
+   if(!d)return;
+   d.classList.add('att-ops-dialog');
+   const status=d.querySelector('[data-weekly-state]'),body=d.querySelector('[data-weekly-body]'),retry=d.querySelector('[data-weekly-retry]');
+   const controls=[...d.querySelectorAll('[data-weekly-range]')];
+   let reading=false,range='selected',weeks=null;
+   d.canSave=()=>false;d.querySelector('[type=submit]').hidden=true;d.updateFields=()=>retry.disabled=reading;
+   function draw(){
+    for(const control of controls){
+     const active=control.dataset.weeklyRange===range;
+     control.classList.toggle('att-primary',active);control.setAttribute('aria-pressed',String(active));
+    }
+    if(!weeks)return;
+    const rows=range==='all'?weeks:weeks.filter(w=>w.start===start);
+    body.innerHTML=(range==='selected'?'<p><strong>'+start+' ~ '+end+'</strong></p>':'')+
+     (rows.length?'<div class="att-table-wrap"><table><thead><tr><th>'+(range==='selected'?'직원':'주간·직원')+'</th><th>예정 근무</th><th>실제 근무</th><th>주 계약시간</th><th>계약 대비 초과</th><th>확인할 기록</th></tr></thead><tbody>'+
+      rows.map(w=>'<tr><th>'+(range==='all'?w.start+' ~ '+w.end+'<br>':'')+esc(w.name)+'</th><td>'+minutes(w.planned)+'</td><td>'+minutes(w.actual)+
+       (w.running||w.missing?'<small>완료 기록만 집계</small>':'')+'</td><td>'+
+       (w.workBasis?.length?'<small>주 중 기준 변경</small>'+w.workBasis.map(x=>'<br>'+esc(x.from.slice(5)+'~'+x.to.slice(5)+' · 주 '+x.weeklyHours+'시간')).join(''):
+        w.contract===null?'미설정·해당 없음':minutes(w.contract))+'</td><td>'+minutes(w.excess)+'</td><td>근무 중 '+w.running+'건 · 출근 미기록 '+w.missing+'건'+
+       (w.confirmedAbsences>(w.confirmedPartialAbsences||0)?'<br>확정된 미출근 '+(w.confirmedAbsences-(w.confirmedPartialAbsences||0))+'일':'')+
+       (w.confirmedPartialAbsences?'<br>남은 근무 미출근 '+w.confirmedPartialAbsences+'건':'')+
+       (w.absenceRechecks?'<br>미출근 재확인 '+w.absenceRechecks+'건':'')+'</td></tr>').join('')+'</tbody></table></div>':
+      '<p>'+(range==='selected'?'선택한 주에 표시할 기록이 없습니다.':'이 달에 표시할 주간 기록이 없습니다.')+'</p>');
+   }
+   async function read(){
+    if(reading)return;
+    reading=true;weeks=null;body.replaceChildren();d.refresh();status.textContent='주간 기록을 확인하고 있습니다.';
+    try{
+     const result=await a.request(query);
+     if(!valid(k)||dialog!==d)return;
+     weeks=result.weeks;status.textContent='';draw();
+    }catch(error){
+     if(valid(k)&&dialog===d)status.textContent=error.message||'주간 기록을 불러오지 못했습니다.';
+    }finally{
+     if(valid(k)&&dialog===d){reading=false;d.refresh();}
+    }
+   }
+   for(const control of controls)control.onclick=()=>{range=control.dataset.weeklyRange;draw();};
+   retry.onclick=()=>void read();
+   draw();void read();
   }
 
   const staffWorkKinds={employee:'직원',owner:'원장·사업주',other:'기타'};
