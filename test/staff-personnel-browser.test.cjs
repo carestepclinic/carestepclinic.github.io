@@ -2055,3 +2055,58 @@ for(const width of [390,1440])test('onboarding contract shortcut and document up
  assert.equal(record.card.hrChecklist?.['join.contract'],undefined);
  assert.equal(record.card.staffRecords?.contracts?.length??0,0);
 });
+
+
+for(const width of [390,1440])test('retirement period retry keeps selected scope and draft without exposing stale actions '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',first='2026-09-30',second='2026-12-01';
+ await f.post({action:'save',id,person:{name:'가상 두 퇴직 기간',status:'retired'}});
+ await remoteProfile(f,'staff',{joined:'2026-01-01',left:first});
+ const finalize=async month=>{
+  const data=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+  await f.post({action:'payroll.finalize',id,month,payrollRevision:data.revision,sourceToken:data.preparation.token,confirmed:true,reason:'가상 확인',
+   draft:{payDate:month+'-05',employer:'가상 병원',earnings:[{name:'기본급',amount:1000000,calculation:'월액'}],deductions:[]}});
+ };
+ await finalize('2026-09');
+ const latest=await f.api('GET',null,f.owner,'id='+id);
+ await f.post({action:'employment.rehire',id,joined:'2026-11-01',previousLeft:first,profileRevision:latest.profileRevision,reason:'가상 재입사'});
+ const current=await f.api('GET',null,f.owner,'id='+id);
+ await remoteProfile(f,'staff',{joined:'2026-11-01',left:second},current.profileRevision);
+ await finalize('2026-12');
+ await p.reload();await p.locator('[data-filter]').selectOption('all');await card(p);
+ await p.locator('[data-tab=hr]').click();
+ const exit=p.locator('[data-staff-person=exit]'),picker=exit.locator('[data-exit-period]');
+ await exit.locator('summary').click();
+ await picker.waitFor();assert.equal(await picker.inputValue(),second);
+ const actions=exit.locator('[data-staff-action=exit-payroll],[data-staff-action=exit-print],[data-staff-action=exit]');
+ assert.equal(await actions.count(),3);
+ await exit.locator('[data-staff-field=agreedDue]').fill('2026-12-14');
+ await exit.locator('[data-staff-field=agreementReason]').fill('가상 합의 사유');
+ let release;
+ const blocked=new Promise(resolve=>{release=resolve;});
+ let attempts=0;
+ await p.route(/staffExitLeft=2026-09-30$/,async route=>{
+  if(++attempts!==1){await route.continue();return;}
+  await blocked;
+  await route.fulfill({status:503,json:{error:'가상 퇴직 자료 조회 실패'}});
+ });
+ try{
+  await picker.selectOption(first);
+  await exit.getByRole('status').filter({hasText:'불러오고 있습니다'}).waitFor();
+  assert.equal(await picker.inputValue(),first);
+  assert.equal(await actions.count(),0);
+ }finally{release();}
+ await exit.getByRole('status').filter({hasText:'가상 퇴직 자료 조회 실패'}).waitFor();
+ assert.equal(await picker.inputValue(),first);
+ assert.equal(await actions.count(),0);
+ await exit.getByRole('button',{name:'퇴직 자료 다시 불러오기',exact:true}).click();
+ await exit.getByText(/2026-09 급여/).waitFor();
+ assert.equal(await picker.inputValue(),first);
+ assert.equal(await actions.count(),2);
+ assert.equal(attempts,2);
+ await picker.selectOption(second);
+ await exit.getByText(/2026-12 급여/).waitFor();
+ assert.equal(await actions.count(),3);
+ assert.equal(await exit.locator('[data-staff-field=agreedDue]').inputValue(),'2026-12-14');
+ assert.equal(await exit.locator('[data-staff-field=agreementReason]').inputValue(),'가상 합의 사유');
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
+});

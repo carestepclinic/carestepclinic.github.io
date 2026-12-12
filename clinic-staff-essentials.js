@@ -190,7 +190,10 @@
    const departure=state.departure;
    const departureType=()=>departure.mode==='retirement'?'severance':departure.insurers.get(departure.mode)||'pension';
    const departureKey=()=>departure.mode+'|'+departureType();
-   if(kind==='exit'&&resume){state.open=true;state.exitLeft=resume.left;}
+   if(kind==='exit'){
+    state.exitDrafts??=new Map();
+    if(resume){state.open=true;state.exitLeft=resume.left;}
+   }
    if(kind==='contracts'&&resume){
     state.open=true;
     if(p.documents?.some(d=>d.id===resume.documentId&&!d.archived)){state.input.documentId=resume.documentId;state.changed=true;}
@@ -208,8 +211,9 @@
    const panel=document.createElement('details');panel.className='personnel-panel';panel.dataset.staffPerson=kind;panel.open=state.open;
    panel.innerHTML='<summary>'+({contracts:'근로계약서 이력·교부',rehire:'재직 이력·재입사',exit:'퇴직 마감',certificate:'사용증명서 발급',departure:'4대보험 신고·퇴직급여'})[kind]+'</summary><div data-staff-person-body></div>';host.append(panel);
    const body=panel.querySelector('[data-staff-person-body]');
-   const v=(name,fallback='')=>(departure?departure.drafts.get(departureKey())?.[name]:state.input[name])??fallback;
-   let exit=null,loadTicket=0,returnAction=resume?.action;
+   let exit=null,loadingExit=false,requestedExitLeft='',loadTicket=0,returnAction=resume?.action;
+   const formInput=()=>kind==='exit'?state.exitDrafts.get(exit?.left):departure?departure.drafts.get(departureKey()):state.input;
+   const v=(name,fallback='')=>formInput()?.[name]??fallback;
    function paint(){
     const current=a.current()||p,records=current.staffRecords||{};
     const note='<p data-staff-person-state role="status">'+esc(state.note)+'</p>'+(receipt.has(key)?btn('저장된 내역 다시 불러오기','refresh'):'');
@@ -227,10 +231,15 @@
        btn('교부 기록 저장','deliver:'+c.id)+'</details></article>';
       }).join('');
     }else if(kind==='exit'){
-     if(!exit){body.innerHTML=note+btn('퇴직 자료 조회','read-exit');bind();return;}
+     const periods=state.exitPeriods||[],selected=state.exitLeft||state.exitDefaultLeft;
+     const periodSelect=periods.length>1?'<label>퇴직 차수<select data-exit-period>'+periods.map((x,i)=>
+      '<option value="'+esc(x.left)+'" '+(x.left===selected?'selected':'')+'>'+String(i+1)+'차 · '+esc((x.joined||'입사일 미등록')+' ~ '+x.left)+'</option>').join('')+'</select></label>':'';
+     if(!exit){
+      body.innerHTML=note+periodSelect+(loadingExit?'':btn(state.note?'퇴직 자료 다시 불러오기':'퇴직 자료 조회','read-exit'));
+      bind();return;
+     }
      if(!exit.left){body.innerHTML=note+'<p>재직·계약에 실제 퇴사일을 저장하면 이 날짜를 기준으로 마감 업무를 확인할 수 있습니다.</p>'+btn('재직·계약 열기','employment');bind();return;}
      const prior=exit.review?.left===exit.left?exit.review:{};
-     const periodSelect=exit.periods?.length>1?'<label>퇴직 차수<select data-exit-period>'+exit.periods.map((x,i)=>'<option value="'+esc(x.left)+'" '+(x.left===exit.left?'selected':'')+'>'+String(i+1)+'차 · '+esc((x.joined||'입사일 미등록')+' ~ '+x.left)+'</option>').join('')+'</select></label>':'';
      const reviewLabel=kind=>kind==='criteria'?'급여 기준 재확인 필요':'근태 변경으로 급여 재확인 필요';
      const tasks=[['attendance','마지막 근태 확인'],['leave','연차·미사용분 확인'],['payroll','마지막 급여·금품 정산 확인'],['documents','증명서·문서 교부 확인']];
      body.innerHTML=note+periodSelect+(exit.historical?'<p>이전 재직 기간의 퇴직 마감입니다.</p>':'')+'<p>퇴사일 '+esc(exit.left)+' · 청산 기한 '+esc(exit.deadline)+'</p><p>'+esc(exit.payrollMonth)+' 급여 · '+esc(({draft:'초안',finalized:'확정',none:'미작성'})[exit.payState])+' · '+esc(payLabel[exit.payment])+' · '+(exit.delivered?'명세서 교부 기록 있음':'명세서 교부 기록 없음')+'</p>'+
@@ -312,17 +321,34 @@
       };
      }else input.oninput=()=>{
       if(departure)retainDeparture(collect());
+      else if(kind==='exit'&&exit?.left){state.exitDrafts.set(exit.left,collect());state.changed=true;}
       else {state.input=collect();state.changed=true;}
      };
     }
     for(const control of body.querySelectorAll('[data-staff-action]'))control.onclick=()=>void handle(control.dataset.staffAction);
    }
    async function readExit(){
-    const seq=++loadTicket;state.note='퇴직 자료를 불러오고 있습니다…';paint();
-    try{const result=await a.request('/personnel?id='+encodeURIComponent(p.id)+'&staffExit=1'+(state.exitLeft?'&staffExitLeft='+encodeURIComponent(state.exitLeft):''));if(!panel.isConnected||seq!==loadTicket)return;exit=result;state.note='';}
-    catch(error){if(!panel.isConnected||seq!==loadTicket)return;state.note=error.message||'퇴직 자료를 불러오지 못했습니다.';}
-    paint();
-    if(returnAction){
+    const left=state.exitLeft||'';
+    if(loadingExit&&requestedExitLeft===left)return;
+    const seq=++loadTicket,current=()=>panel.isConnected&&seq===loadTicket;
+    const repaint=()=>{
+     const focused=body.querySelector('[data-exit-period]')===document.activeElement;
+     paint();
+     if(focused)body.querySelector('[data-exit-period]')?.focus({preventScroll:true});
+    };
+    requestedExitLeft=left;loadingExit=true;exit=null;
+    state.note='퇴직 자료를 불러오고 있습니다…';repaint();
+    try{
+     const result=await a.request('/personnel?id='+encodeURIComponent(p.id)+'&staffExit=1'+(left?'&staffExitLeft='+encodeURIComponent(left):''));
+     if(!current())return;
+     if(left&&result.left!==left)throw Error('선택한 퇴직 차수의 자료를 확인하지 못했습니다.');
+     exit=result;state.exitPeriods=result.periods||[];state.exitDefaultLeft=result.left;state.note='';
+    }catch(error){
+     if(!current())return;
+     state.note=error.message||'퇴직 자료를 불러오지 못했습니다.';
+    }
+    loadingExit=false;repaint();
+    if(exit&&returnAction){
      const target=[...body.querySelectorAll('[data-staff-action]')].find(b=>b.dataset.staffAction===returnAction);
      (target||panel.querySelector('summary'))?.focus();
      returnAction='';
@@ -330,6 +356,7 @@
    }
    async function handle(action){
     if(!panel.isConnected||a.busy())return;
+    if(kind==='exit'&&(!exit||loadingExit)&&action!=='read-exit'&&action!=='refresh')return;
     if(action.startsWith('contract-download:')){
      const current=a.current(),contract=current?.staffRecords?.contracts?.find(x=>x.id===action.slice('contract-download:'.length));
      if(current?.id===p.id&&contract&&current.documents?.some(x=>x.id===contract.documentId))await a.downloadDocument?.(p.id,contract.documentId);
@@ -376,10 +403,11 @@
      payload={action:'staff.certificate',certificate:{fields,salary:values.salaryText,issuedOn:values.issuedOn}};
     }
     if(!payload)return;
-    const savedDeparture=departure?departureKey():null;
-    if(departure)retainDeparture(values);else state.input=values;
+    const savedDeparture=departure?departureKey():null,savedExit=kind==='exit'?exit.left:null;
+    if(departure)retainDeparture(values);else if(savedExit)state.exitDrafts.set(savedExit,values);else state.input=values;
     const ack=await a.save(payload,()=>{
      if(departure){departure.drafts.delete(savedDeparture);state.changed=departure.drafts.size>0;}
+     else if(savedExit){state.exitDrafts.delete(savedExit);state.changed=state.exitDrafts.size>0;}
      else {state.changed=false;state.input={};}
      state.note='저장했습니다.';receipt.delete(key);
     });

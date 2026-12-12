@@ -821,7 +821,7 @@ test('month close lists next-day work before punch-in and becomes available afte
  assert.equal(await note.count(),0);
 });
 test('operations employee UI cannot expose manager controls or colleagues',async t=>{const f=await fixture(t,390,'staff'),p=f.p;await p.locator('[data-operations]').click();await p.locator('[data-ops-export]').waitFor();assert.equal(await p.locator('[data-ops-profile]').count(),0);assert.equal(await p.locator('[data-ops-close]').count(),0);assert.doesNotMatch(await p.locator('dialog').innerText(),/시험 원장|시험 수의사/);});
-test('operations profile concurrent edits preserve typed input and offer latest comparison',async t=>{const f=await fixture(t),p=f.p;const profile={userId:'staff',kind:'employee',joined:'2026-01-01',left:'',weeklyHours:40,weeklyHoliday:0,reviewOn:'',note:''};await f.post({action:'profile.save',revision:0,reason:'초기',profile});await refreshDay(p);await p.locator('[data-operations]').click();await p.locator('dialog summary').filter({hasText:'직원 재직·근무 기준'}).click();await p.locator('[data-ops-profile="staff"]').click();await p.locator('[name=weeklyHours]').fill('35');await p.locator('[name=opsReason]').fill('변경');await f.post({action:'profile.save',revision:1,reason:'다른 PC',profile:{...profile,weeklyHours:30}});await p.locator('dialog [type=submit]').click();await p.locator('[data-ops-rebase]').waitFor();assert.equal(await p.locator('[name=weeklyHours]').inputValue(),'35');assert.match(await p.locator('[data-conflict]').innerText(),/30/);await p.locator('[data-ops-rebase]').click();await p.locator('dialog [type=submit]').click();await p.locator('[data-ops-export]').waitFor();await p.locator('dialog [data-close]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));});
+test('operations profile concurrent edits preserve typed input and offer latest comparison',async t=>{const f=await fixture(t),p=f.p;const profile={userId:'staff',kind:'employee',joined:'2026-01-01',left:'',weeklyHours:40,weeklyHoliday:0,reviewOn:'',note:''};await f.post({action:'profile.save',revision:0,reason:'초기',profile});await refreshDay(p);await p.locator('[data-operations]').click();await p.locator('dialog summary').filter({hasText:'직원 재직·근무 기준'}).click();await p.locator('[data-ops-profile="staff"]').click();await p.locator('[name=weeklyHours]').fill('35');await p.locator('[name=opsReason]').fill('변경');await f.post({action:'profile.save',revision:1,reason:'다른 PC',profile:{...profile,weeklyHours:30}});await p.locator('dialog [type=submit]').click();await p.locator('[data-ops-rebase]').waitFor();assert.equal(await p.locator('[name=weeklyHours]').inputValue(),'35');const comparison=p.locator('[data-conflict]');assert.deepEqual(await comparison.getByRole('row').filter({hasText:'주당 계약 근무시간'}).getByRole('cell').allTextContents(),['40시간','30시간','35시간']);assert.equal(await comparison.getByRole('rowheader',{name:'입사일',exact:true}).count(),0);assert.doesNotMatch(await comparison.innerText(),/weeklyHours|recordRevision|userId/);assert.equal(await p.locator('[name=opsReason]').inputValue(),'변경');await p.locator('[data-ops-rebase]').click();await p.locator('dialog [type=submit]').click();await p.locator('[data-ops-export]').waitFor();await p.locator('dialog [data-close]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));});
 test('operations bulk plans exclude dates outside employment without erasing existing plans',async t=>{const f=await fixture(t),p=f.p;await f.post({action:'profile.save',revision:0,reason:'재직 확인',profile:{userId:'owner',kind:'owner',joined:'2026-12-09',left:'2026-12-10',weeklyHours:0,weeklyHoliday:-1,reviewOn:'',note:''}});await refreshDay(p,'2026-12-08');await p.locator('[data-plan]').click();await p.locator('[name=to]').fill('2026-12-11');await planReady(p);assert.equal(await p.locator('[data-row]').count(),2);assert.match(await p.locator('[data-plan-preview]').innerText(),/재직 기간 제외/);await savePlan(p);assert.deepEqual(scheduleRows(f).map(x=>x.work_date),['2026-12-09','2026-12-10']);});
 
 for(const width of [390,1440])test('continuity difference acknowledgment is one step, survives reload, and preserves records '+width,async t=>{const f=await fixture(t,width),p=f.p;await f.post(schedule());await f.post({...record(),inAt:'2026-12-07T01:00:00.000Z'});await refreshDay(p);const original=JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all());await p.locator('.att-work-inbox summary').click();await p.locator('.att-issue-list>div').filter({hasText:'예정 출퇴근과 차이'}).getByRole('button',{name:'차이 사유 확인',exact:true}).click();await p.locator('[name=differenceReason]').fill('확인한 개인 일정');await p.evaluate(()=>failPost=true);await p.locator('dialog [type=submit]').click();await p.locator('[data-error]').filter({hasText:'시험 연결 실패'}).waitFor();assert.equal(await p.locator('[name=differenceReason]').inputValue(),'확인한 개인 일정');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));await refreshDay(p);assert.equal(await p.locator('.att-issue-list>div').filter({hasText:'예정 출퇴근과 차이'}).count(),0);assert.match(await p.locator('[data-day-details]').innerText(),/근태 차이 확인 완료/);assert.equal(JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all()),original);});
@@ -2146,4 +2146,37 @@ for(const width of [390,1440])test('settlement list begins on the selected emplo
  assert.equal(await dialog.locator('[name=ackIssues]').isChecked(),false);
  assert.equal(await dialog.locator('[type=submit]').isDisabled(),true);
  assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+});
+
+
+for(const width of [390,1440])test('settlement conflict lists changed times and keeps entered figures and reason '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07';
+ await f.post(schedule(date));await f.post(record(date));await refreshDay(p,date);
+ await p.locator('[data-operations]').click();
+ const dialog=p.locator('dialog');
+ await dialog.locator('[data-ops-record]').click();
+ await dialog.locator('[name=dayType]').selectOption('work');
+ await dialog.locator('[name=overtime]').fill('15');
+ await dialog.locator('[name=holiday]').fill('0');
+ await dialog.locator('[name=opsReason]').fill('가상 근무시간 확인');
+ await f.post({...record(date),outAt:date+'T11:00:00.000Z',revision:1});
+ await dialog.locator('[type=submit]').click();
+ const diff=dialog.locator('[data-conflict]'),review=diff.locator('[data-ops-rebase]');
+ await review.waitFor();
+ assert.deepEqual(await diff.getByRole('columnheader').allTextContents(),['항목','기존 값','최신 값','내 입력']);
+ assert.deepEqual(await diff.getByRole('row').filter({hasText:'퇴근 시각'}).getByRole('cell').allTextContents(),[date+' 19:00',date+' 20:00','—']);
+ assert.equal(await diff.getByRole('rowheader',{name:'출근 시각',exact:true}).count(),0);
+ assert.doesNotMatch(await diff.innerText(),/recordRevision|scheduleRevision|outAt/);
+ assert.equal(await dialog.locator('[type=submit]').isDisabled(),true);
+ await review.click();
+ assert.equal(await dialog.locator('[name=overtime]').inputValue(),'15');
+ assert.equal(await dialog.locator('[name=opsReason]').inputValue(),'가상 근무시간 확인');
+ assert.equal(await dialog.locator('[type=submit]').isEnabled(),true);
+ const writes=await p.evaluate(()=>calls.filter(call=>call.o.method==='POST').length);
+ assert.equal(writes,1);
+ await dialog.locator('[type=submit]').click();
+ await dialog.locator('[data-ops-record]').waitFor();
+ const state=await f.api('GET',null,'month=2026-12&settings=operations');
+ assert.equal(state.items[0].review.overtime,15);
+ assert.equal(state.items[0].outAt,date+'T11:00:00.000Z');
 });

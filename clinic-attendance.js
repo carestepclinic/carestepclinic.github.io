@@ -852,9 +852,9 @@
    function workTermsHTML(profile){
     return profile?.workTerms?.length?'<details><summary>적용일별 근무 기준</summary>'+profile.workTerms.map(t=>'<p>'+esc((t.effectiveOn||'기존 기준')+' · '+staffWorkKinds[t.kind]+' · 주 '+t.weeklyHours+'시간 · 주휴일 '+(weekDayNames[t.weeklyHoliday]||'미지정'))+'</p>').join('')+'</details>':'';
    }
+   const workBasisAt=(profile,date)=>profile?.workTerms?.filter(x=>x.effectiveOn<=date).at(-1)||profile;
    function selectWorkBasis(preserve){
-    const p=state.profiles.find(x=>x.userId===target);
-    const basis=p?.workTerms?.filter(x=>x.effectiveOn<=value('workEffective')).at(-1)||p;
+    const basis=workBasisAt(state.profiles.find(x=>x.userId===target),value('workEffective'));
     if(!basis)return;
     for(const [control,key] of Object.entries(basisControls)){
      if(!preserve||value(control)===savedBasis[control])el(control).value=basis[key];
@@ -898,7 +898,81 @@
    function returnToList(){mode='';target='';editor.replaceChildren();content.hidden=false;d.conflicted=false;d.querySelector('[data-conflict]').replaceChildren();d.querySelector('[data-error]').textContent='';d.resetDirty();d.scrollTop=listScroll;}
    d.afterSave=async()=>{returnToList();await read();d.scrollTop=listScroll;};
    async function read(){reading=true;state=null;content.replaceChildren();d.querySelector('[data-ops-state]').textContent='정산·재직 기준을 확인하고 있습니다.';d.refresh();try{const r=await a.request('/attendance?settings=operations&month='+month);if(!valid(k)||dialog!==d)return;state=r;draw();d.querySelector('[data-ops-state]').textContent='';}catch(e){if(dialog===d)d.querySelector('[data-ops-state]').textContent=e.message||'불러오지 못했습니다. 같은 창에서 다시 조회해주세요.';}finally{if(dialog===d){reading=false;d.refresh();}}}d.querySelector('[data-ops-retry]').onclick=()=>void read();
-   d.onConflict=async()=>{await conflictLoad(d,()=>a.request('/attendance?settings=operations&month='+month),(r,box)=>{latest=r;const old=payload(),current=mode==='profile.save'?r.profiles.find(p=>p.userId===target):mode==='settlement.save'?r.items.find(x=>x.id===target):{closed:r.closed,records:r.items.length,issues:r.issues.length};box.innerHTML='<b>최신 내용이 변경되었습니다.</b>'+comparison([['저장 내용',JSON.stringify(current||{}),JSON.stringify(old)]],'최신 내역','입력 유지')+button('최신 내역 확인 · 입력 유지','data-ops-rebase');box.querySelector('[data-ops-rebase]').onclick=()=>{if(mode==='settlement.save'&&!latest.items.some(x=>x.id===target&&x.outAt)||mode!=='profile.save'&&mode!=='month.reopen'&&latest.closed){d.querySelector('[data-error]').textContent='마감되었거나 처리할 기록이 없습니다. 입력을 보관한 뒤 창을 닫아주세요.';return;}state=latest;d.conflicted=false;box.replaceChildren();d.querySelector('[data-error]').textContent=mode==='month.close'&&state.pendingOvernight?.length?'전월 야간 근무 종료 후 마감할 수 있습니다. '+state.pendingOvernight.map(x=>local(x.endAt).replace('T',' ')).join(', '):'입력 내용을 유지했습니다. 최신 기준으로 확인 후 저장하세요.';d.refresh();};});};d.refresh();void read();
+   function operationDifferences(fresh){
+    const rows=[],readOnly=Symbol(),text=v=>v==null?'':String(v);
+    const add=(label,before,after,draft=readOnly,format=text)=>{
+     if(fieldEqual(before,after)&&(draft===readOnly||fieldEqual(before,draft)))return;
+     rows.push([label,format(before),format(after),draft===readOnly?'—':format(draft)]);
+    };
+    const mins=v=>v==null?'':v+'분',hours=v=>v==null?'':v+'시간';
+    const numberInput=key=>value(key)===''?null:Number(value(key));
+    if(mode==='profile.save'){
+     const effective=value('workEffective');
+     const values=source=>{
+      const profile=source.profiles.find(p=>p.userId===target),basis=workBasisAt(profile,effective);
+      return {kind:basis?.kind||'employee',joined:profile?.joined||'',left:profile?.left||'',weeklyHours:basis?.weeklyHours??0,
+       weeklyHoliday:basis?.weeklyHoliday??-1,reviewOn:profile?.reviewOn||'',note:profile?.note||'',effectiveOn:basis?.effectiveOn||''};
+     };
+     const before=values(state),after=values(fresh),draft=payload().profile;
+     draft.effectiveOn??=before.effectiveOn;
+     for(const [label,key,format] of [
+      ['근무 기준 적용일','effectiveOn'],['근무 구분','kind',v=>staffWorkKinds[v]],
+      ['입사일','joined'],['퇴사일','left'],['주당 계약 근무시간','weeklyHours',hours],
+      ['약정 주휴일','weeklyHoliday',v=>weekDayNames[v]||'미지정'],['연차 부여 확인일','reviewOn'],['근무 기준 메모','note']
+     ])add(label,before[key],after[key],draft[key],format);
+    }else if(mode==='settlement.save'){
+     const before=state.items.find(r=>r.id===target),after=fresh.items.find(r=>r.id===target);
+     const dateTime=v=>v?local(v).replace('T',' '):'';
+     const planLabel=(source,record)=>{
+      const plan=source.plans.find(p=>p.userId===record?.userId&&p.date===record?.date);
+      if(!plan)return '미등록';
+      if(plan.kind!=='work')return plan.kind==='holiday'?'휴무':'휴가';
+      return dateTime(plan.startAt)+' ~ '+dateTime(plan.endAt)+' · 휴게 '+plan.rest+'분';
+     };
+     const termLabel=(source,record)=>{
+      if(!record)return '';
+      const term=source.workBasis?.find(x=>x.userId===record.userId)?.periods.find(x=>x.from<=record.date&&record.date<=x.to);
+      return term?staffWorkKinds[term.kind]+' · 주 '+term.weeklyHours+'시간 · '+(weekDayNames[term.weeklyHoliday]||'주휴일 미지정'):'미등록';
+     };
+     add('근무표',planLabel(state,before),planLabel(fresh,after));
+     add('적용 근무 기준',termLabel(state,before),termLabel(fresh,after));
+     for(const [label,key,format] of [
+      ['출근 시각','inAt',dateTime],['퇴근 시각','outAt',dateTime],['실제 근무','net',mins],['실제 휴게','rest',mins],
+      ['계획 초과','plannedExtra',mins],['휴무일 근무','offday',mins],['야간 구간','nightWindow',mins],['휴게 제외 야간','nightExact',mins]
+     ])add(label,before?.[key],after?.[key],readOnly,format);
+     add('휴게 시각',breakSummary(before?.breaks||[]),breakSummary(after?.breaks||[]));
+     add('실제 근무 구간',segmentSummary(before?.segments||[]),segmentSummary(after?.segments||[]));
+     for(const [label,key] of [['정산 구분','dayType'],['정산 연장','overtime'],['정산 휴일','holiday'],['정산 야간','night']]){
+      const dayType=key==='dayType';
+      add(label,before?.review?.[key]??null,after?.review?.[key]??null,dayType?value(key)||null:numberInput(key),dayType?v=>settlementLabels[v]:mins);
+     }
+    }else{
+     add('월 마감 상태',state.closed,fresh.closed,readOnly,closed=>closed?'마감 완료':'미마감');
+     for(const [label,key] of [['출퇴근·정산 기록','items'],['근무표','plans'],['휴가','leaves'],['미출근','absences'],
+      ['장기 휴직','leavePeriods'],['확인할 근태 업무','issues'],['전월 야간 근무','pendingOvernight']]){
+      const before=state[key]||[],after=fresh[key]||[];
+      if(!fieldEqual(before,after))rows.push([label,before.length+'건',after.length+'건 · 내역 변경','—']);
+     }
+    }
+    return rows;
+   }
+   d.onConflict=async()=>{await conflictLoad(d,()=>a.request('/attendance?settings=operations&month='+month),(fresh,box)=>{
+    latest=fresh;
+    const rows=operationDifferences(fresh);
+    box.innerHTML='<b>최신 내역과 비교</b>'+
+     (rows.length?comparison(rows,'기존 값','최신 값','내 입력'):'<p>이 화면에서 비교할 항목의 값은 같습니다. 최신 내역을 확인한 뒤 다시 저장할 수 있습니다.</p>')+
+     button('최신 내역 확인 · 입력 유지','data-ops-rebase');
+    box.querySelector('[data-ops-rebase]').onclick=()=>{
+     if(mode==='settlement.save'&&!latest.items.some(x=>x.id===target&&x.outAt)||mode!=='profile.save'&&mode!=='month.reopen'&&latest.closed){
+      d.querySelector('[data-error]').textContent='마감되었거나 처리할 기록이 없습니다. 입력을 보관한 뒤 창을 닫아주세요.';return;
+     }
+     state=latest;d.conflicted=false;box.replaceChildren();
+     d.querySelector('[data-error]').textContent=mode==='month.close'&&state.pendingOvernight?.length?
+      '전월 야간 근무 종료 후 마감할 수 있습니다. '+state.pendingOvernight.map(x=>local(x.endAt).replace('T',' ')).join(', '):
+      '입력 내용을 유지했습니다. 최신 기준으로 확인 후 저장하세요.';
+     d.refresh();
+    };
+   });};d.refresh();void read();
   }
   function exportOperations(source,label){if(!source)return;const member=id=>source.members.find(m=>m.id===id)?.name||'직원',rows=[['자료 구분','직원','날짜','출근','퇴근','휴게(분)','실제 근무(분)','계획 초과(분)','일반 휴무일 근무(분)','정산 구분','정산 연장(분)','정산 휴일(분)','실제 야간(분)','상태'],...source.items.map(r=>[label,member(r.userId),r.date,local(r.inAt),local(r.outAt),r.rest,r.net??'미확정',r.plannedExtra??'미확정',r.offday??'미확정',r.review?.current?settlementLabels[r.review.dayType]:'미확정',...['overtime','holiday','night'].map(k=>r.review?.current?r.review[k]:'미확정'),r.review?.current?'정산 확인':'미확정']),...source.plans.filter(p=>!source.items.some(r=>r.userId===p.userId&&r.date===p.date)).map(p=>[label,member(p.userId),p.date,'','','','','','','','','','',p.outsideEmployment?'퇴사 후 배정 제외':p.kind==='work'?(source.absences||[]).find(x=>x.userId===p.userId&&x.date===p.date)?absenceText(source.absences.find(x=>x.userId===p.userId&&x.date===p.date)):'출퇴근 기록 없음':p.kind==='leave'?'휴가':'휴무']),...source.leaves.map(l=>[label,member(l.userId),l.date,'','','','','','','','','','',({annual:'연차',sick:'병가',other:'기타 휴가'}[l.type]||l.type)+' · '+({full:'종일',am:'오전 반차',pm:'오후 반차'}[l.part]||l.part)+' · '+leaveStates[l.status]]),...(source.leavePeriods||[]).map(p=>[label,member(p.userId),p.from+' ~ '+p.to,'','','','','','','','','','',periodLeaveTypes[p.category]+' · '+noWorkPay[p.paid]+' · 복귀 '+p.returnOn]),...source.issues.map(x=>[label,member(x.userId),x.date,'','','','','','','','','','',x.label])];const cell=v=>'"'+String(v??'').replace(/^[=+@-]/,x=>"'"+x).replace(/"/g,'""')+'"',blob=new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='근태-'+label+'-'+source.month+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 
@@ -1178,7 +1252,12 @@
   })));
   const attendanceRow=r=>({inAt:r?.in_at||'',outAt:r?.out_at||'',breakMinutes:r?.break_minutes??0,breaks:r?.breaks||[]});
   const fieldEqual=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-  function comparison(rows,left,right){const display=v=>/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v)?v.replace('T',' '):v;return '<div class="att-compare"><table><thead><tr><th>항목</th><th>'+esc(left)+'</th><th>'+esc(right)+'</th></tr></thead><tbody>'+rows.map(([label,a,b])=>'<tr class="'+(a!==b?'att-changed':'')+'"><th>'+esc(label)+'</th><td>'+esc(display(a)||'미입력')+'</td><td>'+esc(display(b)||'미입력')+'</td></tr>').join('')+'</tbody></table></div>';}
+  function comparison(rows,...headings){
+   const display=v=>/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v)?v.replace('T',' '):v;
+   return '<div class="att-compare"><table><thead><tr><th>항목</th>'+headings.map(label=>'<th>'+esc(label)+'</th>').join('')+
+    '</tr></thead><tbody>'+rows.map(([label,...values])=>'<tr class="'+(values.some(v=>v!==values[0])?'att-changed':'')+'"><th>'+esc(label)+'</th>'+
+     values.map(v=>'<td>'+esc(display(v)||'미입력')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+  }
   function compareWithdrawn(d,request,rows,apply){
    const changed=[...rows,['reason','등록·정정 사유','',request.reason||'']].filter(([, ,current,previous])=>current!==previous);
    if(!changed.length)return;
