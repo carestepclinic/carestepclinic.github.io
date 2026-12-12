@@ -44,7 +44,7 @@
 .att-leave-dialog form>.att-actions{position:sticky;bottom:-20px;background:#fff;border-top:1px solid #d4e0e0;padding:12px 0;z-index:2}.att-leave-dialog input[type=checkbox]{accent-color:#18766f}
 .att .att-chip.leave,.att .att-count.leave,.att .att-roster-person.leave{background:#f0eafa;color:#594275}
 .att .att-leave-panel,.att .att-leave-stats{margin-top:16px;padding:14px;border:1px solid var(--line,#d4e0e0);border-radius:10px;background:#fff}
-.att .att-leave-list article{display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid #e0e9e9}
+.att .att-leave-filter{display:inline-flex;align-items:center;gap:6px;margin:9px 0 0}.att .att-leave-list article{display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid #e0e9e9}
 .att .att-leave-list article>div{flex:1;min-width:0}.att .att-leave-list small{display:block;overflow-wrap:anywhere}
 .att-leave-state{padding:3px 8px;border-radius:5px;background:#edf5f4;color:#176d68;font-size:12px;white-space:nowrap}.att-leave-state.pending,.att-leave-state.cancel_pending{background:#fff4e2;color:#815108}
 .att-dialog .att-leave-dates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}

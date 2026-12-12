@@ -2061,3 +2061,42 @@ for(const width of [390,1440])test('calendar remembers each month and today keep
  assert.equal(await p.evaluate(()=>calls.filter(call=>call.o.method==='POST').length),0);
  assert.ok(await p.locator('.att-month-controls').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
 });
+
+
+for(const width of [390,1440])test('leave filter keeps pending and cancellation reviews and preserves the opened panel '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,days=['2026-12-10','2026-12-11','2026-12-12'];
+ for(const date of days)await f.post(schedule(date));
+ const apply=date=>({action:'leave.submit',userId:'staff',type:'sick',part:'full',days:[{date,scheduleRevision:1}]});
+ const staffPost=payload=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{
+  method:'POST',body:JSON.stringify({...payload,requestKey:crypto.randomUUID()})
+ }),f.env,f.staff);
+ await f.post(apply(days[0]));
+ const cancelled=await f.post(apply(days[1]));
+ const entry=(await f.api()).leaves.find(x=>x.groupId===cancelled.groupId);
+ await staffPost({action:'leave.cancelRequest',groupId:entry.groupId,versions:[{id:entry.id,revision:entry.revision}]});
+ await staffPost(apply(days[2]));
+ await refreshDay(p,days[2]);
+ const list=p.locator('.att-leave-panel details'),filter=list.getByRole('checkbox',{name:'확인 대기만'});
+ const stateLabels=()=>list.locator('.att-leave-state').allTextContents();
+ assert.deepEqual(await stateLabels(),['승인 완료','취소 승인 대기','승인 대기']);
+ assert.equal(await filter.isChecked(),false);
+ const callsBefore=await p.evaluate(()=>calls.length);
+ await filter.check();
+ assert.deepEqual(await stateLabels(),['취소 승인 대기','승인 대기']);
+ assert.equal(await p.evaluate(()=>calls.length),callsBefore);
+ await p.locator('[data-refresh]').click();
+ await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ assert.equal(await filter.isChecked(),true);
+ await list.getByRole('button',{name:'검토',exact:true}).last().click();
+ const dialog=p.locator('dialog'),decision=dialog.locator('[name=leaveAction]');
+ await decision.locator('option[value="leave.approve"]').waitFor({state:'attached'});
+ await dialog.locator('[type=submit]').click();
+ await list.locator('[data-leave-filter-result]').filter({hasText:'처리 결과'}).waitFor();
+ assert.deepEqual(await stateLabels(),['취소 승인 대기']);
+ assert.equal(await filter.isChecked(),true);
+ assert.equal(await filter.evaluate(el=>el===document.activeElement),true);
+ await filter.uncheck();
+ assert.deepEqual(await stateLabels(),['승인 완료','취소 승인 대기','승인 완료']);
+ assert.equal(await list.evaluate(el=>el.open),true);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
+});

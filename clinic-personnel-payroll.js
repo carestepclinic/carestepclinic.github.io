@@ -9,6 +9,7 @@
  const missingItems=(rows,names)=>names.filter(name=>!rows.some(row=>itemKey(row.name)===itemKey(name)));
  function create(a){
   let states=new Map(),active=null,body=null,ctx=null,working=false,identity=a.identity(),serial=0;
+  const rosterFiltersByMonth=new Map();
   const freshForms=()=>({term:{effective:today(),reason:'',lines:defaultEarnings.map(name=>line(name))},change:{effective:today(),kind:'job',value:'',reason:''},checkNotes:{},reason:'',correctionReason:''});
   function state(c){if(!states.has(c.person.id))states.set(c.person.id,{person:copy(c.person),revision:c.revision,forms:freshForms(),baseline:null,month:today().slice(0,7),payroll:null,payDraft:null,payBase:null,payRevision:null,messages:{salary:'',hr:'',payroll:''},pending:false,cache:null});const s=states.get(c.person.id);if(!s.baseline)s.baseline=copy(s.forms);return s;}
   function dirty(){return [...states.values()].some(s=>!same(s.forms,s.baseline)||payNavigationDirty(s)||!!s.termWithdrawal?.reason.trim());}
@@ -467,10 +468,16 @@
   function payrollRosterLabel(person){
    const stage={'none':'미작성',draft:'초안',finalized:'확정'}[person.stage];
    const recheck=person.criteriaRecheck?'급여 기준 재확인 필요':person.attendanceRecheck?'근태 재확인 필요':'';
-   if(person.stage!=='finalized')return [stage,recheck].filter(Boolean).join(' · ');
    const payment={unpaid:'지급 전',paid:'지급 완료',balance:'정산 차액 있음',review:'지급 확인 필요'}[person.payment];
-   return [stage,recheck,payment,person.delivered?'교부 완료':'교부 전'].filter(Boolean).join(' · ');
+   return [stage,recheck,payment,payment?(person.delivered?'교부 완료':'교부 전'):''].filter(Boolean).join(' · ');
   }
+  const rosterFilters=[
+   ['all','전체',()=>true],
+   ['unfinished','미확정',row=>row.stage==='none'||row.stage==='draft'],
+   ['payment','미지급·차액',row=>row.payment==='unpaid'||row.payment==='balance'],
+   ['delivery','미교부',row=>!!row.payment&&!row.delivered],
+   ['recheck','재확인 필요',row=>row.criteriaRecheck||row.attendanceRecheck||row.payment==='review']
+  ];
   function mountPayrollRoster(){
    const panel=document.createElement('details');
    panel.className='personnel-panel';
@@ -489,15 +496,28 @@
      if(!valid(n)||!panel.isConnected||active!==state||r.month!==month)return;
      const rows=r.items.slice().sort((x,y)=>x.name.localeCompare(y.name,'ko-KR'));
      if(rows.length<=1){host.textContent='조회할 다른 직원이 없습니다.';return;}
-     host.innerHTML='<label>직원 선택<select data-payroll-employee>'+rows.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===state.person.id?'selected':'')+'>'+esc(x.name+(x.status==='retired'?' · 퇴직':x.status==='leave'?' · 휴직':'')+' · '+payrollRosterLabel(x))+'</option>').join('')+'</select></label>';
-     const select=host.querySelector('select');
+     host.innerHTML='<div class="personnel-grid"><label>처리 상태<select data-payroll-roster-filter>'+
+      rosterFilters.map(([value,label])=>'<option value="'+value+'">'+label+'</option>').join('')+
+      '</select></label><label>직원 선택<select data-payroll-employee></select></label></div>';
+     const filter=host.querySelector('[data-payroll-roster-filter]'),select=host.querySelector('[data-payroll-employee]');
+     filter.value=rosterFiltersByMonth.get(month)||'all';
+     const renderEmployeeOptions=()=>{
+      const matches=rosterFilters.find(([value])=>value===filter.value)?.[2]||rosterFilters[0][2];
+      const filtered=rows.filter(matches);
+      host.querySelector('[data-roster-draft]')?.remove();
+      select.innerHTML='<option value="">'+(filtered.length?'직원 선택':'해당하는 직원 없음')+'</option>'+filtered.map(x=>
+       '<option value="'+esc(x.id)+'">'+esc(x.name+(x.status==='retired'?' · 퇴직':x.status==='leave'?' · 휴직':'')+' · '+payrollRosterLabel(x))+'</option>').join('');
+      select.value=filtered.some(x=>x.id===state.person.id)?state.person.id:'';
+      select.disabled=!filtered.length;
+     };
+     filter.onchange=()=>{rosterFiltersByMonth.set(month,filter.value);renderEmployeeOptions();};
+     renderEmployeeOptions();
      // The returned person list contains only status. The selected card loads separately.
      select.onchange=async()=>{
       const id=select.value,target=states.get(id);
-      if(!valid(n)||working||state.pending||id===state.person.id)return;
+      if(!valid(n)||working||state.pending||!id||id===state.person.id)return;
       if(target?.month!==month&&target&&(target.pending||payNavigationDirty(target)||target.forms.reason!==target.baseline.reason||target.forms.correctionReason!==target.baseline.correctionReason)){
-       select.value=state.person.id;
-       host.querySelector('[data-roster-draft]')?.remove();
+       renderEmployeeOptions();
        const hint=document.createElement('div');
        hint.dataset.rosterDraft='';
        hint.innerHTML='<p>'+esc(target.month)+' 급여에 작성 중인 내용이 있습니다.</p>'+button('작성 중인 '+esc(target.month)+' 급여 열기','data-roster-resume');
@@ -508,9 +528,9 @@
        };
        return;
       }
-      select.disabled=true;
-      await a.openPayrollEmployee?.(id,month);
-      if(select.isConnected){select.value=state.person.id;select.disabled=false;}
+      filter.disabled=select.disabled=true;
+      try{await a.openPayrollEmployee?.(id,month);}
+      finally{if(select.isConnected){filter.disabled=false;renderEmployeeOptions();}}
      };
     }catch{
      if(!valid(n)||!panel.isConnected)return;
@@ -764,7 +784,7 @@
   function safePayrollFileName(value){
    return String(value||'').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').trim().slice(0,64).replace(/[. ]+$/,'')||'직원';
   }
-  function reset(){serial++;states.clear();active=null;body=null;ctx=null;working=false;}
+  function reset(){serial++;states.clear();rosterFiltersByMonth.clear();active=null;body=null;ctx=null;working=false;}
   return {render,dirty,busy:()=>working,reset,print};
  }
  g.ClinicPersonnelPayroll={create};

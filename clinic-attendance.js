@@ -14,7 +14,7 @@
   root.classList.add('att');let scope='',epoch=0,seq=0,data=null,month=day().slice(0,7),selected=day(),user='',rosterFilter='',inboxOpen=false,priorInboxOpen=false,loading=false,dialog=null,busy=false,disposed=false,error='',retry=null,selfToday=null,selfDate='',selfClock=null,clockChoice='';
   let priorReturn=null,ownReturn=null,clockRecovery=false,clockStatus='';
   let dataUser='',clockSeq=0,clockLoading=false,clockError='';
-  const calendarDates=new Map(),leavePanelStates=new Map();let leavePanelView=null,processedLeave=null;
+  const calendarDates=new Map(),leavePanelStates=new Map(),pendingLeaveViews=new Set();let leavePanelView=null,processedLeave=null;
   const leavePanelKey=()=>month+'|'+user;
   function rememberLeavePanel(force=false){
    if(!leavePanelView?.el.isConnected)return;
@@ -38,7 +38,7 @@
    return {kind:'empty',label:'기록 없음'};
   }
   function visibleStats(t){const opened=data.items.filter(r=>r.user_id===t.userId&&!r.out_at),running=opened.filter(r=>attendanceStatus(r,plan(r.user_id,r.work_date),r.work_date).kind==='running').length;return {...t,running,pending:Math.max(0,t.pending-opened.length),needsCheck:t.missing+opened.length-running};}
-  function dispose(){priorReturn=ownReturn=null;personnelLink=null;disposed=true;epoch++;seq++;pendingReads.clear();calendarDates.clear();leavePanelStates.clear();leavePanelView=processedLeave=null;dialog?.remove();dialog=null;data=null;retry=null;root.replaceChildren();}
+  function dispose(){priorReturn=ownReturn=null;personnelLink=null;disposed=true;epoch++;seq++;pendingReads.clear();calendarDates.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;dialog?.remove();dialog=null;data=null;retry=null;root.replaceChildren();}
   function close(force=false){if(busy&&!force)return false;if(dialog){dialog.remove();dialog=null;}return true;}
   function leave(resume){if(busy)return false;if(dialog?.dataset.dirty==='true')return g.ClinicDialog.gate(dialog,'작성한 근태 정보가 아직 저장되지 않았습니다.',()=>{priorReturn=ownReturn=null;personnelLink=null;close(true);resume?.();},{valid:()=>valid(epoch)});priorReturn=ownReturn=null;personnelLink=null;close();return true;}
   const pendingReads=new Map();
@@ -114,7 +114,7 @@
    if(scope!==a.identity()){
     epoch++;priorReturn=ownReturn=null;pendingReads.clear();scope=a.identity();data=null;dataUser='';
     selfToday=null;selfDate='';selfClock=null;clockChoice='';clockRecovery=false;clockStatus='';clockError='';clockLoading=false;
-    retry=null;user='';rosterFilter='';inboxOpen=false;priorInboxOpen=false;calendarDates.clear();leavePanelStates.clear();leavePanelView=processedLeave=null;month=day().slice(0,7);selected=day();close(true);
+    retry=null;user='';rosterFilter='';inboxOpen=false;priorInboxOpen=false;calendarDates.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;month=day().slice(0,7);selected=day();close(true);
    }
    disposed=false;if(dialog)return;
    const hasDate=/^\d{4}-\d{2}-\d{2}$/.test(targetDate||'');
@@ -199,9 +199,22 @@
     const view={el:leaveList,key:leavePanelKey(),lastOpen:leaveList.open};
     leavePanelView=view;
     leaveList.ontoggle=()=>{if(leavePanelView===view)rememberLeavePanel();};
+    const filter=leaveList.querySelector('[data-leave-pending-only]');
+    filter.onchange=()=>{
+     if(filter.checked)pendingLeaveViews.add(view.key);
+     else pendingLeaveViews.delete(view.key);
+     render();
+     root.querySelector('[data-leave-pending-only]')?.focus({preventScroll:true});
+    };
     if(processedLeave&&!loading&&!error&&!dialog){
      const updated=[...leaveList.querySelectorAll('[data-leave-group]')].find(b=>b.dataset.leaveGroup===processedLeave.group);
-     if(leaveList.open)updated?.focus();
+     if(leaveList.open){
+      if(updated)updated.focus();
+      else if(filter.checked){
+       leaveList.querySelector('[data-leave-filter-result]').textContent='처리 결과는 전체 내역에서 확인할 수 있습니다.';
+       filter.focus({preventScroll:true});
+      }
+     }
      processedLeave=null;
     }
    }
@@ -284,9 +297,23 @@
   const sharedLeave=(id,date)=>data?.roster?.days.find(r=>r.userId===id&&r.date===date)?.leave;
   const leaveLabel=(id,date)=>ownLeave(id,date)?.label||sharedLeave(id,date)?.label||'휴가';
   function leavePanel(){
-   if(!data.leaveEnabled)return '';const groups=new Map();for(const l of data.leaves||[]){if(!groups.has(l.groupId))groups.set(l.groupId,[]);groups.get(l.groupId).push(l);}const pending=[...groups.values()].filter(ls=>['pending','cancel_pending'].includes(ls[0].status)).length;
-   const open=leavePanelStates.get(leavePanelKey())??!!pending;
-   return '<section class="att-leave-panel"><details '+(open?'open':'')+'><summary>휴가 신청·처리 내역 · '+groups.size+'건'+(pending?' · 확인 대기 '+pending+'건':'')+'</summary><div class="att-leave-list">'+([...groups.values()].map(ls=>{const l=ls[0];return '<article><div><b>'+esc(name(l.userId))+' · '+esc(l.label)+'</b><small>'+ls.map(x=>x.date.slice(5)).join(', ')+'</small></div><span class="att-leave-state '+l.status+'">'+leaveStates[l.status]+'</span>'+button(data.manager&&!data.monthClosed&&['pending','cancel_pending'].includes(l.status)?'검토':'상세','data-leave-group="'+esc(l.groupId)+'"')+'</article>';}).join('')||'<p>이 달의 휴가 내역이 없습니다.</p>')+'</div></details></section>';
+   if(!data.leaveEnabled)return '';
+   const groups=new Map();
+   for(const leave of data.leaves||[]){
+    if(!groups.has(leave.groupId))groups.set(leave.groupId,[]);
+    groups.get(leave.groupId).push(leave);
+   }
+   const awaitsReview=leave=>leave.status==='pending'||leave.status==='cancel_pending';
+   const rows=[...groups.values()],waiting=rows.filter(group=>awaitsReview(group[0]));
+   const key=leavePanelKey(),onlyPending=pendingLeaveViews.has(key),open=leavePanelStates.get(key)??!!waiting.length;
+   const visible=onlyPending?waiting:rows;
+   return '<section class="att-leave-panel"><details '+(open?'open':'')+'><summary>휴가 신청·처리 내역 · '+rows.length+'건'+(waiting.length?' · 확인 대기 '+waiting.length+'건':'')+'</summary>'+
+    '<label class="att-check att-leave-filter"><input type="checkbox" data-leave-pending-only '+(onlyPending?'checked':'')+'> 확인 대기만</label><div data-leave-filter-result role="status"></div>'+
+    '<div class="att-leave-list">'+(visible.map(group=>{
+     const leave=group[0],action=data.manager&&!data.monthClosed&&awaitsReview(leave)?'검토':'상세';
+     return '<article><div><b>'+esc(name(leave.userId))+' · '+esc(leave.label)+'</b><small>'+group.map(x=>x.date.slice(5)).join(', ')+'</small></div>'+
+      '<span class="att-leave-state '+leave.status+'">'+leaveStates[leave.status]+'</span>'+button(action,'data-leave-group="'+esc(leave.groupId)+'"')+'</article>';
+    }).join('')||'<p>'+(onlyPending?'확인 대기인 휴가 내역이 없습니다.':'이 달의 휴가 내역이 없습니다.')+'</p>')+'</div></details></section>';
   }
   function leaveStatistics(){if(!data.leaveEnabled)return '';return '<details class="att-leave-stats"><summary>월별 휴무·휴가 통계</summary><div class="att-table-wrap"><table><thead><tr><th>직원</th><th>일반 휴무</th><th>휴가 합계</th><th>연차·반차</th><th>병가</th><th>기타</th><th>휴가 시간</th><th>대기 날짜</th></tr></thead><tbody>'+(data.leaveStats||[]).filter(t=>!user||t.userId===user).map(t=>'<tr><th>'+esc(t.name)+'</th><td>'+t.holidayDays+'일</td><td>'+t.leaveDays+'일</td><td>'+t.annualDays+'일</td><td>'+t.sickDays+'일</td><td>'+t.otherDays+'일</td><td>'+minutes(t.leaveMinutes)+'</td><td>'+t.pending+'일</td></tr>').join('')+'</tbody></table></div><small>승인된 휴가만 집계합니다. 반차는 0.5일이며 시간은 원래 근무표와 실제 근무할 시간의 차이입니다. 취소 승인 전까지는 휴가로 집계합니다. 연차 부여·잔여는 상단 메뉴에서 확인합니다. 급여는 별도로 정산합니다.</small></details>';}
   function mountLeaveEstimate(editor,source,members,d){

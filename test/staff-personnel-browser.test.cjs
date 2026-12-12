@@ -1973,3 +1973,47 @@ for(const width of [390,1440])test('document selectors distinguish same names an
  const after=await f.api('GET',null,f.owner,'id='+id);
  assert.deepEqual(after.card.staffRecords,before.card.staffRecords);
 });
+
+
+for(const width of [390,1440])test('payroll roster filters status in place and keeps the month and draft across employees '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-10',current='account:staff',other='account:vet';
+ await draftForCycle(p,month);
+ await p.locator('[data-extra=note]').fill('월별 급여 작성 중');
+ await f.post({action:'save',id:other,person:{name:'가상 급여 확인 직원'}});
+ await p.route(/\/personnel\?payrollRoster=1&month=2026-10$/,route=>route.fulfill({json:{month,items:[
+    {id:current,name:'가상 첫 직원',stage:'draft',payment:null},
+    {id:other,name:'가상 급여 확인 직원',stage:'finalized',payment:'unpaid',delivered:false},
+    {id:'balance',name:'가상 정산 차액',stage:'draft',payment:'balance',delivered:false},
+    {id:'check',name:'가상 근태 재확인',stage:'finalized',payment:'paid',delivered:true,attendanceRecheck:true},
+    {id:'pay-check',name:'가상 지급 재확인',stage:'finalized',payment:'review',delivered:true},
+    {id:'done',name:'가상 처리 완료',stage:'finalized',payment:'paid',delivered:true}
+ ]}}));
+ const panel=p.locator('[data-payroll-roster]');
+ await panel.locator('summary').click();
+ const filter=panel.getByRole('combobox',{name:'처리 상태'});
+ const select=panel.getByRole('combobox',{name:'직원 선택'});
+ await filter.waitFor();
+ const values=()=>select.locator('option:not([value=""])').evaluateAll(options=>options.map(x=>x.value).sort());
+ const before=await p.evaluate(()=>calls.length);
+ for(const [value,expected] of [
+  ['unfinished',[current,'balance']],['payment',[other,'balance']],['delivery',[other,'balance']],['recheck',['check','pay-check']],
+  ['all',[current,other,'balance','check','pay-check','done']]
+ ]){
+  await filter.selectOption(value);
+  assert.deepEqual(await values(),expected.sort());
+ }
+ assert.equal(await p.evaluate(()=>calls.length),before);
+ assert.equal(await p.locator('[data-extra=note]').inputValue(),'월별 급여 작성 중');
+ await filter.selectOption('payment');
+ await select.selectOption(other);
+ await p.getByRole('heading',{name:'가상 급여 확인 직원',exact:true}).waitFor();
+ await p.locator('[data-pay-content]').filter({hasText:'급여 준비 자료 · '+month}).waitFor();
+ assert.equal(await filter.inputValue(),'payment');
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),month);
+ await filter.selectOption('all');
+ await select.selectOption(current);
+ await p.locator('[data-extra=note]').waitFor();
+ assert.equal(await p.locator('[data-extra=note]').inputValue(),'월별 급여 작성 중');
+ assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ assert.equal(await p.evaluate(start=>calls.slice(start).filter(call=>call[1]==='POST').length,before),0);
+});
