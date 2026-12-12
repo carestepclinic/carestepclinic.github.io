@@ -232,8 +232,98 @@ for(const width of [390,1440])test('simple discharge: cancel, one confirmation, 
 test('simple discharge: failed save remains open and retry uses the same request key',async t=>{
  const {p,api,f,caseIds,errors}=await summaryFixture(t),id=caseIds[0];await p.locator('.cl-room').first().click();await wardSettled(p);await p.locator('[data-cl-action=discharge]').click();
  let calls=0;const keys=[];f.clinicalHandler=async(path,method,body)=>{if(method==='POST'&&body.kind==='phase'){keys.push(body.requestKey);if(++calls===1)throw Error('Synthetic offline');}return f.extras(path,method,body);};
- const d=p.locator('.cl-dialog');await d.locator('[type=submit]').click();await d.getByText(/Synthetic offline/).waitFor();assert.equal((await api('/cases/'+id)).item.status,'active');assert.equal(await d.locator('[type=submit]').isEnabled(),true);
+ const d=p.locator('.cl-dialog');await d.locator('[type=submit]').click();await d.getByText(/아직 입원 중입니다/).waitFor();assert.equal((await api('/cases/'+id)).item.status,'active');assert.equal(await d.locator('[type=submit]').isEnabled(),true);
  await wardSave(p);assert.equal(keys.length,2);assert.equal(keys[0],keys[1]);assert.equal((await api('/cases/'+id)).events.filter(e=>e.kind==='phase').length,1);assert.deepEqual(errors,[]);
+});
+for(const width of [390,1440])test('ward attention counts and opens unassigned receipts and overdue tasks '+width,async t=>{
+ const {p,api,id,errors}=await fixture(t,width);
+ const path='/cases/'+id,item=(await api(path)).item;
+ const order=await api(path+'/events','POST',{revision:item.revision,requestKey:'ward-attention-overdue-order',kind:'order.add',data:{title:'합성 지연 처치',category:'other',plannedAt:new Date(Date.now()-3600000).toISOString(),confirm:true}});
+ await api(path+'/events','POST',{revision:order.revision,requestKey:'ward-attention-pending-receipt',kind:'handoff',data:{note:'합성 상단 인계',recipientId:'owner'}});
+ await (await show(p,'[data-cl-action=refresh]')).click();
+ const counts=p.locator('[data-ward-attention]'),queue=p.locator('[data-ward-attention-unassigned]');
+ await counts.getByRole('button',{name:'인수 대기 1'}).click();
+ await queue.getByRole('button',{name:/시험 환자 · 인수 대기/}).click();
+ await p.locator('[data-ward-handoff][open]').getByText('합성 상단 인계',{exact:true}).waitFor();
+ await counts.getByRole('button',{name:'지연 1회 · 보류 0회'}).click();
+ await queue.getByRole('button',{name:/시험 환자 · 지연 · 합성 지연 처치/}).click();
+ const task=p.getByRole('dialog');
+ await task.getByRole('heading',{name:'합성 지연 처치'}).waitFor();
+ assert.match(await task.innerText(),/시험 환자/);
+ const after=(await api(path)).item;
+ assert.equal(after.body.tasks[0].status,'planned');
+ assert.equal(after.body.lastHandoff.ackAt||'', '');
+ assert.deepEqual(errors,[]);
+});
+for(const recipient of ['owner','staff'])test('ward receipt reload preserves note and checks the current recipient '+recipient,async t=>{
+ const {p,api,id,errors}=await fixture(t,390);
+ const path='/cases/'+id,item=(await api(path)).item;
+ const send=(revision,note,recipientId,key)=>api(path+'/events','POST',{revision,requestKey:key,kind:'handoff',data:{note,recipientId}});
+ const first=await send(item.revision,'합성 기존 인계','owner','ward-ack-old-handoff');
+ await p.evaluate(()=>{const request=saasRequest;saasRequest=async(...args)=>{try{return await request(...args);}catch(e){if(/다른 직원이 기록했습니다|인계 내용이 변경/.test(e.message))e.status=409;throw e;}};});
+ await (await show(p,'[data-cl-action=refresh]')).click();
+ await p.locator('[data-ward-unassigned-list]').getByText(/인수 확인 대기/).waitFor();
+ await (await show(p,'[data-ward-unassigned-record] [data-cl-action=ward-ack]')).click();
+ const d=p.getByRole('dialog'),note=d.getByLabel('확인 메모'),save=d.getByRole('button',{name:'저장',exact:true});
+ await note.fill('작성 중인 인수 메모');
+ await send(first.revision,'합성 변경 인계',recipient,'ward-ack-new-handoff');
+ await save.click();
+ const recheck=d.getByRole('button',{name:'최신 인계 불러오기'});
+ await recheck.waitFor();
+ assert.equal(await save.isDisabled(),true);
+ await recheck.click();
+ await d.getByText('합성 변경 인계',{exact:true}).waitFor();
+ assert.equal(await note.inputValue(),'작성 중인 인수 메모');
+ if(recipient==='owner'){
+  await save.click();await d.waitFor({state:'hidden'});
+  const result=await api(path);
+  assert.equal(result.item.body.lastHandoff.note,'합성 변경 인계');
+  assert.ok(result.item.body.lastHandoff.ackAt);
+  assert.equal(result.events.find(e=>e.kind==='handoff.ack').body.ackNote,'작성 중인 인수 메모');
+ }else{
+  assert.equal(await save.isDisabled(),true);
+  assert.equal((await api(path)).item.body.lastHandoff.ackAt||'','');
+ }
+ assert.deepEqual(errors,[]);
+});
+for(const width of [390,1440])test('ward discharge lost response opens the verified closed record without another write '+width,async t=>{
+ const {p,api,id,f,errors}=await fixture(t,width);
+ const path='/cases/'+id,item=(await api(path)).item;
+ await api(path+'/events','POST',{revision:item.revision,requestKey:'ward-discharge-recovery-original-task',kind:'order.add',data:{title:'합성 기존 처치',category:'other',plannedAt:'2099-05-01T01:30:00Z',confirm:true}});
+ await (await show(p,'[data-cl-action=refresh]')).click();
+ await wardSettled(p);
+ const tasks=(await api(path)).item.body.tasks;
+ let writes=0,failedRead=false;
+ f.clinicalHandler=async(url,method,body)=>{
+  const result=await f.extras(url,method,body);
+  if(method==='POST'&&url==='/clinical'+path+'/events'&&body.kind==='phase'){
+   writes++;
+   if(width===390)throw Error('Synthetic lost reply');
+   return {};
+  }
+  if(method==='GET'&&url==='/clinical'+path&&writes&&!failedRead){failedRead=true;throw Error('Synthetic offline read');}
+  return result;
+ };
+ await p.locator('[data-ward-unassigned-record] [data-cl-action=discharge]').click();
+ const d=p.getByRole('dialog'),note=d.getByLabel('미완료 처치의 종료·인계 계획'),submit=d.getByRole('button',{name:'퇴원 처리',exact:true});
+ await note.fill('기록할 합성 퇴원 계획');
+ await submit.click();
+ await d.getByText(/퇴원 결과를 확인하지 못했습니다/).waitFor();
+ assert.equal(await note.inputValue(),'기록할 합성 퇴원 계획');
+ assert.equal(await submit.isDisabled(),true);
+ await d.getByRole('button',{name:'퇴원 결과 확인',exact:true}).click();
+ await d.getByText(/퇴원 완료를 확인했습니다/).waitFor();
+ assert.equal(await note.inputValue(),'기록할 합성 퇴원 계획');
+ assert.equal(await submit.count(),0);
+ await d.getByRole('button',{name:'종료 기록 열기',exact:true}).click();
+ await p.locator('[data-ward-unassigned-record]').getByRole('heading',{name:/시험 환자 · 종료 기록/}).waitFor();
+ assert.equal(await p.locator('[data-cl-view]').inputValue(),'all');
+ const after=await api(path);
+ assert.equal(writes,1);
+ assert.equal(after.item.status,'closed');
+ assert.deepEqual(after.item.body.tasks,tasks);
+ assert.equal(after.events.find(e=>e.kind==='phase').body.note,'기록할 합성 퇴원 계획');
+ assert.deepEqual(errors,[]);
 });
 for(const width of [320,390,1440])test('room cards, four care sections, discharge and preserved history '+width,async t=>{
  const {p,api,errors}=await fixture(t,width,true);await (await show(p,'[data-cl-action=room-add]')).click();await p.locator('.cl-dialog [name=dog]').fill('8');await p.locator('.cl-dialog [name=large_dog]').fill('1');await p.locator('.cl-dialog [name=cat]').fill('2');const d=p.locator('.cl-dialog');assert.equal(await d.locator('[name=dog]').inputValue(),'8');assert.equal(await d.locator('[name=large_dog]').inputValue(),'1');assert.equal(await d.locator('[name=cat]').inputValue(),'2');await wardSave(p);await p.locator('.cl-room').nth(10).waitFor({state:'attached'});for(const summary of await p.locator('.cl-vacant-rooms>summary').all())await summary.click();assert.equal(await p.locator('.cl-room').count(),11);assert.ok(await p.locator('.cl-workspace').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
@@ -538,7 +628,7 @@ test('ward assignment verifies a lost response in the same window before opening
  assert.equal(writes,1);
  assert.deepEqual(errors,[]);
 });
-for(const width of [390,1440])test('integrated board, repeated order, recording and handoff '+width,async t=>{const {p,api,id,errors}=await fixture(t,width);await p.locator('[data-cl-action=order]').click();const d=p.locator('.cl-dialog');await d.locator('[name=title]').fill('확인된 처치');await d.locator('[name=instruction]').fill('합성 검증 지시');await d.locator('[name=repeatCount]').fill('3');await d.locator('[name=intervalHours]').fill('8');await confirmRecord(d);await d.getByRole('button',{name:'저장',exact:true}).click();await p.locator('.cl-task').nth(2).waitFor();let r=await api('/cases/'+id);assert.equal(r.item.body.tasks.length,3);assert.equal(Date.parse(r.item.body.tasks[1].plannedAt)-Date.parse(r.item.body.tasks[0].plannedAt),8*3600000);await (await show(p,'[data-cl-action=task]')).click();await (await show(p,'.cl-dialog [name=note]')).fill('수행 확인');await d.getByRole('button',{name:'저장',exact:true}).click();await p.locator('.cl-state-done').waitFor();assert.ok(await p.locator('.cl-workspace').evaluate(e=>e.scrollWidth<=e.clientWidth+1));await p.screenshot({path:path.resolve(root,'../clinical-board-'+width+'.png'),fullPage:true});await p.locator('[data-cl-action=handoff]').click();await d.locator('[name=recipientId]').selectOption('staff');await d.locator('[name=nextTasks]').fill('남은 두 처치 확인');await d.getByRole('button',{name:'저장',exact:true}).click();await p.getByText('최근 인계',{exact:false}).waitFor();r=await api('/cases/'+id);assert.equal(r.item.body.lastHandoff.pendingTaskIds.length,2);assert.deepEqual(errors,[]);});
+for(const width of [390,1440])test('integrated board, repeated order, recording and handoff '+width,async t=>{const {p,api,id,errors}=await fixture(t,width);await p.locator('[data-cl-action=order]').click();const d=p.locator('.cl-dialog');await d.locator('[name=title]').fill('확인된 처치');await d.locator('[name=instruction]').fill('합성 검증 지시');await d.locator('[name=repeatCount]').fill('3');await d.locator('[name=intervalHours]').fill('8');await confirmRecord(d);await wardSave(p);await p.locator('.cl-task').nth(2).waitFor();let r=await api('/cases/'+id);assert.equal(r.item.body.tasks.length,3);assert.equal(Date.parse(r.item.body.tasks[1].plannedAt)-Date.parse(r.item.body.tasks[0].plannedAt),8*3600000);await (await show(p,'[data-cl-action=task]')).click();await (await show(p,'.cl-dialog [name=note]')).fill('수행 확인');await wardSave(p);await p.locator('.cl-state-done').waitFor();assert.ok(await p.locator('.cl-workspace').evaluate(e=>e.scrollWidth<=e.clientWidth+1));await p.screenshot({path:path.resolve(root,'../clinical-board-'+width+'.png'),fullPage:true});await p.locator('[data-cl-action=handoff]').click();await d.locator('[name=recipientId]').selectOption('staff');await d.locator('[name=nextTasks]').fill('남은 두 처치 확인');await wardSave(p);await p.locator('[data-ward-handoff]').getByText('최근 인계',{exact:false}).waitFor();r=await api('/cases/'+id);assert.equal(r.item.body.lastHandoff.pendingTaskIds.length,2);assert.deepEqual(errors,[]);});
 test('starter draft can be edited, published and applied with immutable version',async t=>{const {p,api,id,errors}=await fixture(t);await practiceTab(p,'protocols');await wardSettled(p);await (await show(p,'[data-cl-case="'+id+'"]')).click();await wardSettled(p);await p.getByText('근거 연결 초안으로 시작 · 7개').click();await p.locator('[data-cl-action=protocol-starter][data-id=ple]').click();const d=p.locator('.cl-dialog');await d.locator('[name=title]').fill('합성 검토 프로토콜');await d.locator('[data-step=offsetHours]').nth(5).fill('24');await d.getByRole('button',{name:'저장',exact:true}).click();await p.locator('[data-cl-action=protocol-publish]').click();await confirmRecord(d);await d.getByRole('button',{name:'저장',exact:true}).click();await p.locator('[data-cl-action=protocol-apply]').click();await confirmRecord(d);await d.getByRole('button',{name:'저장',exact:true}).click();await practiceTab(p,'ward');await wardSettled(p);await (await show(p,'[data-cl-case="'+id+'"]')).click();await p.locator('.cl-task').nth(5).waitFor();assert.equal((await api('/cases/'+id)).item.body.tasks.length,6);assert.deepEqual(errors,[]);});
 test('clinical calculator shortcut retains context without a separate safety tab',async t=>{const {p,errors}=await fixture(t);assert.equal(await p.locator('[data-cl-tab=safety]').count(),0);await (await show(p,'[data-cl-action=calc][data-kind=batch]')).click();await p.locator('[data-kind-panel=batch]:visible').waitFor();assert.equal(await p.locator('[data-ref-species]').inputValue(),'dog');assert.equal(await p.locator('[data-clinical-review]').count(),0);assert.deepEqual(errors,[]);});
 for(const width of [390,1440])test('anonymous pasted prescription screens automatically and clears stale findings '+width,async t=>{
@@ -739,10 +829,14 @@ test('anesthesia UX records structured medication and zero infusion rate without
 test('ward UX refreshes elapsed deadlines with unchanged data and keeps handoff current',async t=>{
  const {p,api,caseIds,errors}=await summaryFixture(t,1440),id=caseIds[0];let c=await api('/cases/'+id);const now=await p.evaluate(()=>Date.now());
  await api('/cases/'+id+'/events','POST',{revision:c.item.revision,requestKey:'ux-future-order-001',kind:'order.add',data:{title:'합성 예정 처치',category:'other',confirm:true,plannedAt:new Date(now+45000).toISOString(),repeatCount:1}});
- await (await show(p,'[data-cl-action=refresh]')).click();await wardSettled(p);assert.match(await p.locator('.cl-ward-overview>.cl-toolbar').innerText(),/입원 중 2실 · 입원 가능 1실/);await p.locator('.cl-room').first().click();await wardSettled(p);
+ await (await show(p,'[data-cl-action=refresh]')).click();await wardSettled(p);assert.match(await p.locator('[data-ward-admission-count]').innerText(),/입원 환자 2마리 · 방 미지정 0마리 · 사용 중 2실 \/ 전체 3실/);await p.locator('.cl-room').first().click();await wardSettled(p);
  assert.equal(await p.locator('.cl-task.cl-state-late').count(),0);await p.clock.fastForward(61000);await p.locator('.cl-task.cl-state-late').waitFor({state:'attached'});
  await p.locator('[data-cl-action=handoff]').click();const d=p.locator('.cl-dialog');await d.locator('[name=recipientId]').selectOption('owner');await d.locator('[name=currentState]').fill('합성 인계');await wardSave(p);await p.locator('.cl-handoff-tasks>summary').click();assert.match(await p.locator('.cl-handoff-list').innerText(),/합성 예정 처치.*현재 지연/);
- await p.locator('[data-cl-action=ward-tab][data-id=tasks]').click();await (await show(p,'[data-cl-action=task]')).click();assert.equal(await d.locator('[name=status]').inputValue(),'done');assert.equal((await api('/cases/'+id)).item.body.tasks[0].status,'planned');await wardSave(p);await p.locator('.cl-handoff-tasks>summary').click();await p.getByText('인계 후 완료·미실시·중단된 처치',{exact:true}).click();assert.match(await p.locator('.cl-ward-patient').innerText(),/합성 예정 처치.*완료/);assert.deepEqual(errors,[]);
+ await p.locator('[data-cl-action=ward-tab][data-id=tasks]').click();
+ await p.locator('.cl-calendar-event').filter({hasText:'합성 예정 처치'}).click();
+ await p.locator('.cl-task-hub').getByRole('button',{name:'처치 완료',exact:true}).click();
+ assert.equal(await d.locator('[name=status]').inputValue(),'done');assert.equal((await api('/cases/'+id)).item.body.tasks[0].status,'planned');await wardSave(p);
+ assert.match(await (await show(p,'.cl-handoff-tasks details>p')).innerText(),/합성 예정 처치.*완료/);assert.deepEqual(errors,[]);
 });
 
 test('anesthesia settings leave static fields, retain historical notes and print timed changes',async t=>{
