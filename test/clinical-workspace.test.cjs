@@ -251,6 +251,68 @@ test('room creation, patient selection, rename, guarded deletion and protocol la
 test('unassigned admission can attach to room without duplicate patient or lost tasks',async t=>{
  const {p,api,id,errors}=await fixture(t);await api('/rooms','POST',{requestKey:'ward-existing-attach-001',rooms:[{name:'강아지 01',kind:'dog'}]});await (await show(p,'[data-cl-action=refresh]')).click();await wardSettled(p);await p.locator('[data-cl-action=room-assign]').click();const room=(await api('/rooms')).items[0];await p.locator('.cl-dialog [name=roomId]').selectOption(room.id);await wardSave(p);await p.locator('.cl-ward-patient').waitFor();assert.equal((await api('/cases/'+id)).item.room_id,room.id);assert.equal((await api('/cases')).items.length,1);assert.deepEqual(errors,[]);
 });
+for(const width of [390,1440])test('unassigned admission can be discharged after recovering a failed detail read '+width,async t=>{
+ const {p,api,f,errors,requests}=await fixture(t,width,false,false);
+ const id=(await api('/cases')).items[0].id;
+ await api('/rooms','POST',{requestKey:'unassigned-discharge-room',rooms:[{name:'합성 빈 방',kind:'dog'}]});
+ const hasPendingTask=width===1440;
+ if(hasPendingTask){
+  const initial=await api('/cases/'+id);
+  await api('/cases/'+id+'/events','POST',{revision:initial.item.revision,requestKey:'unassigned-discharge-task',kind:'order.add',data:{title:'합성 미완료 처치',category:'other',plannedAt:new Date().toISOString(),confirm:true}});
+ }
+ const beforeHandoff=await api('/cases/'+id);
+ await api('/cases/'+id+'/events','POST',{revision:beforeHandoff.item.revision,requestKey:'unassigned-discharge-handoff',kind:'handoff',data:{note:'합성 마취 인계',recipientId:'owner'}});
+ const before=await api('/cases/'+id),rooms=await api('/rooms');
+ let detailMode='offline',posts=0;
+ f.clinicalHandler=async(path,method,body)=>{
+  if(path==='/clinical/cases/'+id&&method==='GET'&&detailMode==='offline')throw Error('합성 입원기록 조회 실패');
+  if(method==='POST')posts++;
+  const result=await f.extras(path,method,body);
+  if(path==='/clinical/cases/'+id&&method==='GET'&&detailMode==='readonly')return {...result,canManage:false,canRecord:false};
+  return result;
+ };
+ await practiceTab(p,'ward');
+ await wardSettled(p);
+ await (await show(p,'[data-cl-case="'+id+'"]')).click();
+ const record=p.locator('[data-ward-unassigned-record]'),discharge=record.getByRole('button',{name:'퇴원 처리',exact:true});
+ await record.getByRole('button',{name:'입원기록 다시 불러오기'}).waitFor({timeout:3500}).catch(async error=>{
+  throw Error(JSON.stringify({errors,requests:requests.slice(-12),view:(await p.locator('#practiceRoot').innerText()).slice(-1400)}),{cause:error});
+ });
+ assert.equal(await discharge.count(),0);
+ detailMode='readonly';
+ await record.getByRole('button',{name:'입원기록 다시 불러오기'}).click();
+ await record.getByText(/입원기록 수정 권한이 있는 계정/).waitFor();
+ assert.equal(await discharge.count(),0);
+ detailMode='ready';
+ await (await show(p,'[data-cl-action=refresh]')).click();
+ await discharge.waitFor();
+ const dialog=p.locator('.cl-dialog');
+ await discharge.click();
+ assert.match(await dialog.innerText(),/입원실 미지정/);
+ await dialog.getByRole('button',{name:'취소',exact:true}).click();
+ assert.equal(posts,0);
+ await discharge.click();
+ if(hasPendingTask){
+  await dialog.getByRole('button',{name:'퇴원 처리',exact:true}).click();
+  assert.equal(posts,0);
+  await dialog.getByLabel('미완료 처치의 종료·인계 계획').fill('합성 종료·인계 계획');
+ }
+ await wardSave(p);
+ assert.equal(posts,1);
+ const after=await api('/cases/'+id);
+ assert.equal(after.item.status,'closed');
+ assert.equal(after.item.room_id,before.item.room_id);
+ assert.deepEqual(after.item.body.lastHandoff,before.item.body.lastHandoff);
+ assert.deepEqual(after.item.body.tasks,before.item.body.tasks);
+ if(hasPendingTask)assert.equal(after.events.find(e=>e.kind==='phase').body.note,'합성 종료·인계 계획');
+ assert.deepEqual(await api('/rooms'),rooms);
+ if(!await p.locator('.cl-ward-records').evaluate(e=>e.open))await p.locator('.cl-ward-records>summary').click();
+ await p.locator('[data-cl-view]').selectOption('all');
+ await p.locator('[data-cl-case="'+id+'"]').click();
+ await record.getByRole('heading',{name:/종료 기록/}).waitFor();
+ assert.equal(await discharge.count(),0);
+ assert.deepEqual(errors,[]);
+});
 test('room registration rejects a second occupant and retains unsaved input on conflict',async t=>{
  const {p,api,errors}=await fixture(t,390,true);await api('/rooms','POST',{requestKey:'ward-conflict-rooms-001',rooms:[{name:'강아지 01',kind:'dog'}]});await (await show(p,'[data-cl-action=refresh]')).click();await wardSettled(p);await p.locator('.cl-room').click();await p.locator('[data-cl-action=room-admit]').click();const d=p.locator('.cl-dialog');await d.locator('[name=quickName]').fill('두 번째 환자');const r=(await api('/rooms')).items[0];await api('/cases','POST',{requestKey:'ward-first-admit-001',roomId:r.id,roomRevision:r.revision,kind:'admission',species:'dog',quickPatient:{name:'먼저 입원한 환자'}});await d.getByRole('button',{name:'입원 등록',exact:true}).click();await p.waitForFunction(()=>document.querySelector('.cl-dialog [data-cl-error]')?.textContent.includes('이미 입원'));assert.equal(await d.locator('[name=quickName]').inputValue(),'두 번째 환자');assert.equal((await api('/cases')).items.length,1);assert.deepEqual(errors,[]);
 });
