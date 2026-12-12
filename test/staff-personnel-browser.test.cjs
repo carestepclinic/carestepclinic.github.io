@@ -1880,7 +1880,7 @@ for(const width of [390,1440])test('personnel back immediately restores the filt
   assert.deepEqual(await read(),before);
  });
 
- for(const width of [390,1440])test('contract documents return selects the newly uploaded document and preserves the dates '+width,async t=>{
+ for(const width of [390,1440])test('contract document upload returns to the editor with the uploaded document and dates '+width,async t=>{
   const f=await fixture(t,width),p=f.p,id='account:staff',name='가상 같은 이름 계약서.pdf';
   await card(p);await saved(p);
   const read=()=>f.api('GET',null,f.owner,'id='+id);
@@ -1902,9 +1902,9 @@ for(const width of [390,1440])test('personnel back immediately restores the filt
    const retry=p.getByRole('button',{name:'문서 목록 다시 불러오기'});
    await retry.waitFor();assert.equal(await back.isDisabled(),true);await retry.click();
   }
-  await p.getByText('선택할 계약서 · '+name,{exact:true}).waitFor();
+  await contracts.locator('[data-staff-field=documentId]').waitFor();
+  assert.equal(await back.count(),0);
   const fresh=(await read()).card.documents.find(d=>d.id!==old.id);
-  await back.click();
   const selected=contracts.locator('[data-staff-field=documentId]');
   assert.equal(await selected.inputValue(),fresh.id);
   assert.equal(await signed.inputValue(),'2026-10-01');

@@ -443,7 +443,7 @@
    documentResume={...flow,documentId};
    tab=flow.kind==='contracts'?'employment':'hr';
    message=flow.needsSelection?'등록된 문서는 목록에서 선택할 수 있습니다.':
-    flow.kind==='departure'&&documentId?'새 증빙을 선택했습니다.':'';
+    documentId?(flow.kind==='departure'?'새 증빙을 선택했습니다.':'계약서를 선택했습니다.'):'';
    documentFlow=null;
   }
   function documents(body){
@@ -489,17 +489,17 @@
    try{const fresh=await a.request('/personnel?id='+encodeURIComponent(id));if(!valid(n)||card.card.id!==id)return;
     // Refresh document metadata only. Keep the editable baseline/revision so a later save still detects concurrent changes.
     card.card.documents=clone(fresh.card.documents||[]);
-    let returnToDeparture=false;
+    let returnToEditor=false;
     if(attachment&&attachment.flow===documentFlow&&documentFlow?.id===id){
      const docs=card.card.documents;
      const candidates=attachment.duplicateId?docs.filter(d=>d.id===attachment.duplicateId):
       fresh.revision===attachment.revision?docs.filter(d=>!attachment.previousIds.includes(d.id)):[];
      const candidate=candidates.length===1&&!candidates[0].archived?candidates[0]:null;
      documentFlow.documentId=candidate?.id||'';documentFlow.needsSelection=!candidate;
-     returnToDeparture=!!candidate&&documentFlow.kind==='departure'&&tab==='documents';
+     returnToEditor=!!candidate&&tab==='documents';
     }
     list.revision=fresh.revision;documentRefresh.delete(id);
-    if(returnToDeparture)returnToStaffForm(documentFlow,documentFlow.documentId);
+    if(returnToEditor)returnToStaffForm(documentFlow,documentFlow.documentId);
     else message=done;
     render();
    }catch(e){if(!valid(n)||card.card.id!==id)return;message=done+' 문서 목록 조회에 실패했습니다.';render();}

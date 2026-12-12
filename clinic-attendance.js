@@ -570,7 +570,7 @@
  const weekDayNames=['일','월','화','수','목','금','토'];
  const settlementLabels={work:'근무일',off:'일반 휴무일',weekly:'주휴일',public:'공휴일',agreed:'약정휴일'};
   const singleIssueActions={
-   request:'정정 요청 검토',leave:'휴가 승인 검토',difference:'차이 사유 확인',profile:'근무 기준 확인'
+   request:'정정 요청 검토',leave:'휴가 승인 검토',difference:'차이 사유 확인',profile:'근무 기준 확인',review:'근무시간 확인'
   };
   function issuePanel(){
    if(!data.operationsEnabled)return '';
@@ -624,9 +624,15 @@
    priorReturn??={month,selected,user,rosterFilter,inboxOpen,priorInboxOpen,personnelLink};
    await open(issue.date,issue.userId);
    if(!valid(key)||error||!data?.manager||selected!==issue.date||month!==issue.date.slice(0,7)||data.month!==month||user!==issue.userId)return;
-   const fresh=(data.issues||[]).find(row=>row.type===issue.type&&row.id===issue.id&&row.userId===issue.userId);
+   const fresh=(data.issues||[]).find(row=>row.type===issue.type&&row.id===issue.id&&row.userId===issue.userId&&row.date===issue.date);
    if(fresh?.type==='request')return requestDialog(fresh.id);
    if(fresh?.type==='leave')return leaveReview(fresh.id);
+   if(fresh&&['open','review','rest'].includes(fresh.type)){
+    if(!data.monthClosed)return openTimeIssue(fresh);
+    const status=root.querySelector('.att-status');
+    if(status)status.textContent='마감된 달입니다. 해당 날짜의 기록을 열었습니다.';
+    return;
+   }
    if(!fresh){
     const status=root.querySelector('.att-status');
     if(status)status.textContent='이미 처리되었거나 상태가 변경된 항목입니다. 해당 날짜의 최신 기록을 열었습니다.';
@@ -668,6 +674,12 @@
     else root.querySelector('.att-status').textContent='근무표 또는 승인된 휴가 상태가 변경됐습니다. 해당 날짜의 최신 기록을 확인해주세요.';
    });
   }
+  function openTimeIssue(issue){
+   if(issue.type!=='review')return editDialog(issue.userId,issue.date);
+   const entry=data.items.find(x=>x.id===issue.id);
+   if(entry?.out_at&&plan(issue.userId,issue.date))return reviewDialog(issue.id);
+   return scheduleDialog(issue.userId,issue.date);
+  }
   async function confirmIssue(issue,absence=false){
    if(!issue||loading||busy||dialog||!data?.manager||data.monthClosed)return;
    const k=epoch,targetMonth=month;await load();if(!valid(k)||month!==targetMonth||error)return;
@@ -676,7 +688,7 @@
    if(!current){const el=root.querySelector('.att-status');if(el)el.textContent='이미 처리되었거나 상태가 변경된 항목입니다. 목록을 갱신했습니다.';return;}
    selected=current.date;rosterFilter='';render();
    if(current.type==='difference')return differenceDialog(current.id);
-   if(current.type==='review'){const r=data.items.find(x=>x.id===current.id);if(r?.out_at&&plan(current.userId,current.date))return reviewDialog(current.id);return scheduleDialog(current.userId,current.date);}
+   if(['review','open','rest'].includes(current.type))return openTimeIssue(current);
    if(current.type==='request')return requestDialog(current.id);
    if(current.type==='leave')return leaveReview(current.id);
    if(current.type==='leave_overlap')return reviewLeaveOverlap(current);
@@ -686,7 +698,7 @@
    }
    if(current.type==='profile')return operationsDialog('profiles');
    if(absence&&current.type==='missing')return absenceDialog(current.userId,current.date);
-   if(['missing','open','rest'].includes(current.type))return editDialog(current.userId,current.date);
+   if(current.type==='missing')return editDialog(current.userId,current.date);
   }
   function neighboringWorkTable(conflicts){
    if(!conflicts.length)return '';
