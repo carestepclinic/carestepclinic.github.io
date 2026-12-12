@@ -9,6 +9,37 @@ async function setup(t,width,hq=false){const p=await browser.newPage({viewport:{
  return p;
 }
 async function menu(p,hq,width){if(width<=(hq?900:760)){const b=p.locator(hq?'#hqMenuToggle':'[data-practice-menu]');if(await b.getAttribute('aria-expanded')!=='true')await b.click();}}
+for(const width of [390,1440])test('Clinic category accordion keeps the current page and draft '+width,async t=>{
+ const p=await setup(t,width);
+ await p.waitForFunction(()=>CarestepPractice.route()==='dental'&&document.querySelector('[data-nav-group=records]').open);
+ await menu(p,false,width);
+ const nav=p.locator('.clinic-navigation'),expanded=nav.locator('details[data-nav-group][open]');
+ const records=nav.locator('[data-nav-group=records] > summary'),support=nav.locator('[data-nav-group=clinical] > summary');
+ const favorites=nav.locator('.cs-nav-favorites details');
+ await favorites.locator('summary').click();
+ await p.evaluate(()=>{
+  const form=document.createElement('form');
+  form.innerHTML='<textarea id="nav-test-draft"></textarea>';
+  document.querySelector('#practiceRoot').after(form);
+  document.getElementById('nav-test-draft').value='작성 중인 합성 진료 기록';
+ });
+ const draft=p.locator('#nav-test-draft');
+ await support.click();
+ assert.deepEqual(await expanded.evaluateAll(groups=>groups.map(g=>g.dataset.navGroup)),['clinical']);
+ assert.equal(await nav.locator('[data-tab=dental]').getAttribute('aria-current'),'page');
+ assert.equal(await p.locator('#viewTitle').innerText(),'치과 기록');
+ assert.equal(await draft.inputValue(),'작성 중인 합성 진료 기록');
+ assert.equal(await favorites.evaluate(el=>el.open),true);
+ await records.press('Enter');
+ assert.deepEqual(await expanded.evaluateAll(groups=>groups.map(g=>g.dataset.navGroup)),['records']);
+ await records.press('Space');
+ assert.equal(await expanded.count(),0);
+ await support.click();
+ await nav.locator('[data-tab=calc]').click();
+ await p.waitForFunction(()=>CarestepPractice.route()==='calc');
+ assert.deepEqual(await expanded.evaluateAll(groups=>groups.map(g=>g.dataset.navGroup)),['clinical']);
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
+});
 for(const width of [390,820,1440]){
  test('Clinic records are one level deep and old favorites still navigate '+width,async t=>{
   const p=await setup(t,width);await menu(p,false,width);
@@ -42,7 +73,14 @@ for(const width of [390,820,1440]){
 }
 test('Clinic denied records and favorites remain inaccessible, account switch keeps favorites scoped',async t=>{
  const p=await setup(t,1440);await p.evaluate(()=>{const prior=saasPermission;saasPermission=(key,f)=>key.startsWith('clinical.')||key==='purchases.read'?false:prior(key,f);ClinicNavigation.sync('practice');});
- assert.equal(await p.locator('[data-nav-group=records]').isVisible(),false);assert.equal(await p.locator('[data-nav-group=clinical]').isVisible(),false);
+ const support=p.locator('[data-nav-group=clinical]');
+ assert.equal(await p.locator('[data-nav-group=records]').isVisible(),false);
+ assert.equal(await support.isVisible(),true);
+ await support.locator('summary').click();
+ assert.equal(await support.locator('[data-tab=consents]').isVisible(),true);
+ assert.equal(await support.locator('[data-tab=ward]').isVisible(),false);
+ await p.evaluate(()=>{const prior=saasPermission;saasPermission=(key,f)=>['records.read','operations.read'].includes(key)?false:prior(key,f);ClinicNavigation.permissions();});
+ assert.equal(await support.isVisible(),false);
  assert.equal(await p.locator('[data-favorite-route=dental]').count(),0);assert.equal(await p.locator('[data-favorite-route=purchases]').count(),0);
  await p.evaluate(()=>{saasMe={role:'staff',clinic:{id:'other'},user:{id:'other'}};ClinicNavigation.sync('dashboard');});assert.equal(await p.locator('.cs-favorite-links button').count(),0);
 });
