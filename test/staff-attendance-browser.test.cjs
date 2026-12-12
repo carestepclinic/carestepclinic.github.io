@@ -740,7 +740,7 @@ for(const width of [390,1440])test('history switches the employee in place and i
  });
  await p.locator('[data-history]').click();
  const dialog=p.getByRole('dialog'),target=dialog.getByLabel('대상 직원'),body=dialog.locator('[data-history-body]');
- assert.equal(await dialog.locator('time').getAttribute('datetime'),date);
+ assert.equal(await dialog.getByLabel('조회 날짜').inputValue(),date);
  assert.equal(await target.inputValue(),'');
  await target.selectOption('staff');
  await p.waitForFunction(()=>!!window.releaseScopedHistory);
@@ -767,7 +767,7 @@ test('history shows staff only their own target and records',async t=>{
  await refreshDay(p,date);
  await p.locator('[data-history]').click();
  const dialog=p.getByRole('dialog'),body=dialog.locator('[data-history-body]');
- assert.equal(await dialog.locator('time').innerText(),date);
+ assert.equal(await dialog.getByLabel('조회 날짜').inputValue(),date);
  assert.match(await dialog.locator('[data-history-scope]').innerText(),/대상 직원 · 시험 직원/);
  assert.equal(await dialog.locator('[data-history-user]').count(),0);
  await body.getByText(/19:15/).waitFor();
@@ -2179,4 +2179,49 @@ for(const width of [390,1440])test('settlement conflict lists changed times and 
  const state=await f.api('GET',null,'month=2026-12&settings=operations');
  assert.equal(state.items[0].review.overtime,15);
  assert.equal(state.items[0].outAt,date+'T11:00:00.000Z');
+});
+
+
+for(const width of [390,1440])test('history date moves across months and retries in place without changing the calendar filters '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,earlier='2026-11-30',later='2026-12-01';
+ await f.post({...record(earlier),outAt:earlier+'T11:00:00.000Z'});
+ await f.post({...record(later),outAt:later+'T12:00:00.000Z'});
+ await refreshDay(p,later);
+ await p.locator('[data-user]').selectOption('staff');
+ await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ await p.locator('[data-roster-filter]').selectOption('work');
+ await p.evaluate(()=>{
+  const request=adapter.request;let failOnce=true;
+  adapter.request=(path,options)=>{
+   if(failOnce&&path.includes('&date=2026-11-30')){
+    failOnce=false;throw Error('가상 이력 조회 실패');
+   }
+   return request(path,options);
+  };
+ });
+ await p.locator('[data-history]').click();
+ const dialog=p.getByRole('dialog'),date=dialog.getByLabel('조회 날짜'),employee=dialog.getByLabel('대상 직원');
+ const history=dialog.locator('[data-history-body]');
+ await history.getByText(/21:00/).waitFor();
+ assert.equal(await date.inputValue(),later);
+ await dialog.getByRole('button',{name:'전날'}).click();
+ await history.getByText('가상 이력 조회 실패',{exact:true}).waitFor();
+ assert.equal(await date.inputValue(),earlier);
+ assert.equal(await employee.inputValue(),'staff');
+ await history.getByRole('button',{name:'다시 불러오기'}).click();
+ await history.getByText(/20:00/).waitFor();
+ assert.doesNotMatch(await history.innerText(),/21:00/);
+ await dialog.getByRole('button',{name:'다음 날'}).click();
+ await history.getByText(/21:00/).waitFor();
+ await date.fill(earlier);
+ await history.getByText(/20:00/).waitFor();
+ assert.equal(await employee.inputValue(),'staff');
+ assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ assert.equal(await dialog.getAttribute('data-dirty'),'false');
+ await dialog.getByRole('button',{name:'닫기'}).click();
+ assert.equal(await p.locator('[data-month]').inputValue(),'2026-12');
+ assert.equal(await p.locator('[data-day][aria-pressed=true]').getAttribute('data-day'),later);
+ assert.equal(await p.locator('[data-user]').inputValue(),'staff');
+ assert.equal(await p.locator('[data-roster-filter]').inputValue(),'work');
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call.o.method==='POST').length),0);
 });

@@ -22,6 +22,7 @@
  const departureTypes={pension:'국민연금',health:'건강보험',employment:'고용보험',industrial:'산재보험',severance:'퇴직급여'};
  const departureStates={pending:'확인 대기',submitted:'전달·신고함',completed:'완료',notApplicable:'해당 없음'};
  const certificateLabels={service:'재직 기간',job:'업무',position:'직책',salary:'임금'};
+ const issuedCertificateFacts=c=>Object.entries(c.facts||{}).filter(([key])=>Object.hasOwn(certificateLabels,key)).map(([key,value])=>[certificateLabels[key],value]);
  const select=(title,key,options,current)=>'<label>'+title+'<select data-staff-field="'+key+'">'+Object.entries(options).map(([id,label])=>'<option value="'+id+'" '+(current===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label>';
  const deliveryWays={paper:'종이',electronic:'전자문서',portal:'직원 본인 공개'};
  const statusLabel={active:'재직',leave:'휴직',retired:'퇴직'};
@@ -35,9 +36,9 @@
   return '<div class="personnel-table"><table><thead><tr>'+rows[0].map(n=>'<th scope="col">'+esc(n)+'</th>').join('')+'</tr></thead><tbody>'+rows.slice(1).map((r,i)=>'<tr'+(hasTotal&&i===rows.length-2?' class="ledger-total"':'')+'>'+r.map(value=>'<td>'+esc(value)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
  }
  const ledgerStyle='body.ledger{color:#172b33} .ledger-person+ .ledger-person{break-before:page} .ledger-person h2{margin:0 0 7px;font-size:16pt;color:#183c43;break-after:avoid} .ledger-person h3{margin:12px 0 4px;font-size:11pt;color:#183c43;break-after:avoid} .ledger-meta{font-size:9pt;line-height:1.5;margin:4px 0} .ledger-person th{background:#e9f2f1;text-align:left} .ledger-person th,.ledger-person td{padding:5px 7px;border:1px solid #bccccc} .ledger-person .ledger-total td{font-weight:700;background:#f2f7f6} .ledger-values th:first-child{width:23%} .ledger-values td:nth-child(2){width:20%;text-align:right;font-variant-numeric:tabular-nums} .ledger-events th:first-child{width:20%} .ledger-events th:nth-child(2){width:34%} .ledger-events td:last-child{text-align:right;font-variant-numeric:tabular-nums} .ledger-person p{widows:2;orphans:2} .ledger-person td{line-height:1.45} .ledger-person td:last-child{word-break:keep-all} .ledger-person h2,.ledger-person h3,.ledger-total{print-color-adjust:exact}';
- function print(title,clinic,content,ledger=false){
+ function print(title,clinic,content,ledger=false,headerDate=day()){
   const frame=document.createElement('iframe');frame.title=title;frame.style.cssText='position:fixed;width:1px;height:1px;left:-10000px';document.body.append(frame);
-  const doc=frame.contentDocument;doc.open();doc.write('<!doctype html><html lang="ko"><meta charset="utf-8"><title>'+esc(title)+'</title><style>body{font:11pt sans-serif;color:#183639}table{border-collapse:collapse;width:100%}td,th{border:1px solid #aabdbd;padding:7px;overflow-wrap:anywhere}thead{display:table-header-group}tr{break-inside:avoid}@page{size:A4;margin:15mm}'+(ledger?ledgerStyle:'')+'</style><body class="'+(ledger?'ledger':'')+'"><h1>'+esc(title)+'</h1><p>'+esc(clinic)+' · '+esc(day())+'</p>'+content+'</body></html>');doc.close();
+  const doc=frame.contentDocument;doc.open();doc.write('<!doctype html><html lang="ko"><meta charset="utf-8"><title>'+esc(title)+'</title><style>body{font:11pt sans-serif;color:#183639}table{border-collapse:collapse;width:100%}td,th{border:1px solid #aabdbd;padding:7px;overflow-wrap:anywhere}thead{display:table-header-group}tr{break-inside:avoid}@page{size:A4;margin:15mm}'+(ledger?ledgerStyle:'')+'</style><body class="'+(ledger?'ledger':'')+'"><h1>'+esc(title)+'</h1><p>'+esc(clinic)+' · '+esc(headerDate)+'</p>'+content+'</body></html>');doc.close();
   const clear=()=>frame.remove();frame.contentWindow.onafterprint=clear;setTimeout(()=>{if(frame.isConnected){frame.contentWindow.print();setTimeout(clear,60000);}},150);
  }
  function registerIssues(x){
@@ -284,9 +285,10 @@
       '<div class="personnel-grid">'+field('요청받은 임금 기재 내용','salaryText',v('salaryText'),'text','maxlength="300"')+field('실제 발급일','issuedOn',v('issuedOn',day()),'date','max="'+day()+'"')+'</div>'+
       '<div class="personnel-bar">'+btn('증명서 인쇄·PDF','certificate-print')+btn('발급 기록 저장','certificate')+'</div>'+
       (records.certificates||[]).slice().reverse().map(c=>{
-       const facts=Object.entries(c.facts||{}).filter(([key])=>Object.hasOwn(certificateLabels,key)).map(([key,value])=>[certificateLabels[key],value]);
+       const facts=issuedCertificateFacts(c);
        return '<details class="personnel-panel" data-certificate-history><summary>'+esc([c.issuedOn,...facts.map(([label])=>label)].join(' · '))+'</summary>'+
-        table([['항목','발급 당시 내용'],['성명',c.name||'미기록'],...facts])+'</details>';
+        table([['항목','발급 당시 내용'],['성명',c.name||'미기록'],...facts])+
+         (c.id?btn('사본 인쇄·PDF','certificate-copy:'+esc(c.id)):'')+'</details>';
       }).join('');
     }
     bind();
@@ -360,6 +362,13 @@
     if(action.startsWith('contract-download:')){
      const current=a.current(),contract=current?.staffRecords?.contracts?.find(x=>x.id===action.slice('contract-download:'.length));
      if(current?.id===p.id&&contract&&current.documents?.some(x=>x.id===contract.documentId))await a.downloadDocument?.(p.id,contract.documentId);
+     return;
+    }
+    if(kind==='certificate'&&action.startsWith('certificate-copy:')){
+     const current=a.current(),id=action.slice('certificate-copy:'.length);
+     const issued=current?.id===p.id&&current.staffRecords?.certificates?.find(item=>item.id===id);
+     if(issued)print('사용증명서 사본',a.clinicName(),
+      table([['항목','발급 당시 내용'],['성명',issued.name||'미기록'],...issuedCertificateFacts(issued)]),false,'발급일 '+issued.issuedOn);
      return;
     }
     const values=collect();

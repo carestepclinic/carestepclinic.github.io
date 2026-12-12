@@ -1827,7 +1827,7 @@ for(const width of [390,1440])test('personnel back immediately restores the filt
   assert.equal(await p.locator('[data-employee-access]').isChecked(),true);
  });
 
- for(const width of [390,1440])test('certificate history shows only the original issued values and keeps existing access '+width,async t=>{
+ for(const width of [390,1440])test('certificate history prints a copy of the issued values without changing drafts or access '+width,async t=>{
   const f=await fixture(t,width),p=f.p,id='account:staff',date='2026-10-02';
   await card(p);await saved(p);
   const read=()=>f.api('GET',null,f.owner,'id='+id);
@@ -1848,7 +1848,31 @@ for(const width of [390,1440])test('personnel back immediately restores the filt
    ['성명',originalName],['업무',job],['임금',salary]
   ]);
   assert.equal(await history.getByText('가상 현재 업무',{exact:true}).count(),0);
-  assert.equal(await certificate.locator('[data-staff-field=job]').isChecked(),false);
+  const jobSelection=certificate.locator('[data-staff-field=job]');
+  const salaryDraft=certificate.locator('[data-staff-field=salaryText]');
+  assert.equal(await jobSelection.isChecked(),false);
+  await salaryDraft.fill('가상 작성 중 임금');
+  const writes=await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length);
+  await p.evaluate(()=>{
+   const create=document.createElement.bind(document);
+   document.createElement=(tag,...args)=>{
+    const element=create(tag,...args);
+    if(tag==='iframe')queueMicrotask(()=>{element.contentWindow.print=()=>{
+     window.certificateCopy={title:element.contentDocument.title,content:element.contentDocument.body.innerText};
+     element.contentWindow.onafterprint?.();
+    };});
+    return element;
+   };
+  });
+  await history.getByRole('button',{name:'사본 인쇄·PDF',exact:true}).click();
+  await p.waitForFunction(()=>!!window.certificateCopy);
+  const copy=await p.evaluate(()=>window.certificateCopy);
+  assert.equal(copy.title,'사용증명서 사본');
+  for(const value of [date,originalName,job,salary])assert.ok(copy.content.includes(value));
+  assert.doesNotMatch(copy.content,/가상 현재|가상 작성 중 임금|표시하지 않을 가상 직책/);
+  assert.equal(await salaryDraft.inputValue(),'가상 작성 중 임금');
+  assert.equal(await jobSelection.isChecked(),false);
+  assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),writes);
   assert.deepEqual((await read()).card.staffRecords.certificates,stored.card.staffRecords.certificates);
  });
 

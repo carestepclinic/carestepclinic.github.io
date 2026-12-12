@@ -2009,24 +2009,39 @@
   }
   function historyText(x){if(!x)return '';if(x.kind==='attendance-void')return [archivedRecordTimes(x),x.reason?'사유: '+x.reason:''].filter(Boolean).join('\n');if(x.kind==='attendance-reassignment')return ['연결 근무일 '+x.date,'출근 '+local(x.inAt).replace('T',' '),'퇴근 '+local(x.outAt).replace('T',' '),x.reason?'사유: '+x.reason:''].filter(Boolean).join('\n');if(x.absence)return absenceText(x.absence);if(x.difference)return '근태 차이 확인 · '+x.difference.reason;if(x.profile){const p=x.profile;return [(p.joined||'입사일 미등록')+' ~ '+(p.left||'재직 중'),'주당 계약 '+p.weeklyHours+'시간','주휴일 '+(['일','월','화','수','목','금','토'][p.weeklyHoliday]||'미지정'),p.reviewOn?'연차 확인일 '+p.reviewOn:'',p.note||''].filter(Boolean).join('\n');}if(x.review){const p=x.review;return [settlementLabels[p.dayType]||'미확정','정산 연장 '+minutes(p.overtime)+' · 휴일 '+minutes(p.holiday)+' · 야간 '+minutes(p.night),p.reason||''].join('\n');}if(typeof x.closed==='boolean'&&(!x.kind||x.kind==='attendance-ops'))return x.closed?'월 마감':'미마감';if(x.kind==='attendance-hours')return hoursSummary(x);if(x.kind==='attendance-allowance')return '연차 부여 내역 '+(x.count?x.count+'명 변경':'')+' · 변경 상세는 연차 부여·잔여에서 확인';if(x.kind==='attendance-leave')return [x.label,leaveStates[x.status]||'',x.dates,x.reason?'사유: '+x.reason:''].filter(Boolean).join('\n');const raw=x.proposal||x,p={...raw,inAt:raw.inAt??raw.in_at,outAt:raw.outAt??raw.out_at,startAt:raw.startAt??raw.start_at,endAt:raw.endAt??raw.end_at,breakMinutes:raw.breakMinutes??raw.break_minutes};return [p.inAt?'출근 '+local(p.inAt).replace('T',' '):'',p.outAt?'퇴근 '+local(p.outAt).replace('T',' '):'',p.kind?'근무표 '+(p.kind==='holiday'?'휴무':time(p.startAt)+'–'+time(p.endAt)):'',p.breakMinutes!==undefined?'휴게 '+p.breakMinutes+'분':'',p.note||'',p.segments?.length?segmentSummary(p.segments):'',p.breaks?.length?'휴게 구간\n'+breakSummary(p.breaks):'',x.reason?'사유: '+x.reason:'',x.reviewed?'확인된 계획 초과 '+minutes(x.overtime)+' · 확인된 휴무일 근무 '+minutes(x.holiday):''].filter(Boolean).join('\n');}
   function historyDialog(){
-   const k=epoch,date=selected,selfId=data.userId,query='/attendance?month='+month+'&date='+date;
+   const k=epoch,initialDate=selected,selfId=data.userId;
    const ownScope='<p>대상 직원 · '+esc(name(selfId))+'</p>';
    const scope=data.manager?'<label>대상 직원<select data-history-user><option value="">전체 직원</option>'+data.members.map(m=>'<option value="'+esc(m.id)+'" '+(user===m.id?'selected':'')+'>'+esc(m.name)+(m.status!=='active'?' · 비활성':'')+'</option>').join('')+'</select></label>':ownScope;
-   const d=show('출퇴근 변경 이력','<p>조회 날짜 · <time datetime="'+esc(date)+'">'+esc(date)+'</time></p><div data-history-scope>'+scope+'</div><div data-history-body></div>',async()=>{});
+   const d=show('출퇴근 변경 이력','<div class="att-history-controls"><div><label for="att-history-date">조회 날짜</label>'+
+    '<div class="att-history-date-controls">'+button('‹','data-history-prev aria-label="전날"')+
+    '<input id="att-history-date" data-history-date type="date" min="0001-01-01" max="9999-12-31" value="'+esc(initialDate)+'">'+
+    button('›','data-history-next aria-label="다음 날"')+'</div></div><div data-history-scope>'+scope+'</div></div><div data-history-body></div>',async()=>{});
    if(!d)return;
    d.canSave=()=>false;d.querySelector('[type=submit]').hidden=true;d.refresh();
-   const body=d.querySelector('[data-history-body]');
-   let filter=d.querySelector('[data-history-user]'),pendingTarget=null,ticket=0;
+   const body=d.querySelector('[data-history-body]'),dateInput=d.querySelector('[data-history-date]');
+   let filter=d.querySelector('[data-history-user]'),pendingQuery='',ticket=0;
    async function read(){
-    const target=filter?.value??selfId;
-    if(target===pendingTarget||!valid(k)||dialog!==d)return;
-    pendingTarget=target;
+    if(!valid(k)||dialog!==d)return;
+    const date=dateInput.value,target=filter?.value??selfId;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!dateInput.validity.valid){
+     ticket++;pendingQuery='';body.setAttribute('aria-busy','false');
+     body.innerHTML='<p role="status">조회 날짜를 선택해주세요.</p>';return;
+    }
+    const query='/attendance?month='+date.slice(0,7)+'&date='+date+(target?'&userId='+encodeURIComponent(target):'');
+    if(query===pendingQuery)return;
+    pendingQuery=query;
     const n=++ticket,current=()=>valid(k)&&dialog===d&&n===ticket;
     body.setAttribute('aria-busy','true');body.innerHTML='<p role="status">변경 이력을 불러오는 중입니다.</p>';
-    try{const r=await readAttendance(query+(target?'&userId='+encodeURIComponent(target):''));if(!current())return;if(filter&&r.manager===false){d.querySelector('[data-history-scope]').innerHTML=ownScope;filter=null;}body.innerHTML=r.history.length?r.history.map(h=>'<article><b>'+esc(local(h.created_at).replace('T',' '))+' · 처리자 '+esc(name(h.actor_id))+'</b><p>'+esc({'difference.review':'근태 차이 확인','notice.read':'근태 알림 확인','profile.save':'직원 재직·근무 기준','settlement.save':'정산 확인','month.close':'월 마감','month.reopen':'마감 해제','clock.in':'출근','clock.out':'퇴근','record.save':'기록 보완','record.reassign':'근무일 정정','record.void':'기록 무효 처리','record.restore':'기록 복원','record.review':'근무시간 확인','schedule.save':'근무표 변경','schedule.swap':'근무일 교환','hours.save':'병원 진료시간 설정','request.submit':'정정 요청','request.withdraw':'정정 요청 철회','request.approve':'정정 반영','request.reject':'정정 반려','allowance.save':'연차 부여·조정','leave.submit':'휴가 등록·신청','leave.approve':'휴가 승인','leave.reject':'휴가 반려','leave.withdraw':'휴가 신청 취소','leave.cancel':'휴가 취소·근무표 복원','leave.cancelRequest':'휴가 취소 신청','leave.cancelApprove':'휴가 취소 승인','leave.cancelReject':'휴가 취소 반려'}[h.action]||h.action)+'</p>'+(historyText(h.before)?'<small>변경 전</small><pre>'+esc(historyText(h.before))+'</pre>':'')+'<small>변경 후</small><pre>'+esc(historyText(h.after))+'</pre></article>').join(''):'변경 이력이 없습니다.';}
+    try{const r=await readAttendance(query);if(!current())return;if(filter&&r.manager===false){d.querySelector('[data-history-scope]').innerHTML=ownScope;filter=null;}body.innerHTML=r.history.length?r.history.map(h=>'<article><b>'+esc(local(h.created_at).replace('T',' '))+' · 처리자 '+esc(name(h.actor_id))+'</b><p>'+esc({'difference.review':'근태 차이 확인','notice.read':'근태 알림 확인','profile.save':'직원 재직·근무 기준','settlement.save':'정산 확인','month.close':'월 마감','month.reopen':'마감 해제','clock.in':'출근','clock.out':'퇴근','record.save':'기록 보완','record.reassign':'근무일 정정','record.void':'기록 무효 처리','record.restore':'기록 복원','record.review':'근무시간 확인','schedule.save':'근무표 변경','schedule.swap':'근무일 교환','hours.save':'병원 진료시간 설정','request.submit':'정정 요청','request.withdraw':'정정 요청 철회','request.approve':'정정 반영','request.reject':'정정 반려','allowance.save':'연차 부여·조정','leave.submit':'휴가 등록·신청','leave.approve':'휴가 승인','leave.reject':'휴가 반려','leave.withdraw':'휴가 신청 취소','leave.cancel':'휴가 취소·근무표 복원','leave.cancelRequest':'휴가 취소 신청','leave.cancelApprove':'휴가 취소 승인','leave.cancelReject':'휴가 취소 반려'}[h.action]||h.action)+'</p>'+(historyText(h.before)?'<small>변경 전</small><pre>'+esc(historyText(h.before))+'</pre>':'')+'<small>변경 후</small><pre>'+esc(historyText(h.after))+'</pre></article>').join(''):'변경 이력이 없습니다.';}
     catch(e){if(current()){body.innerHTML='<p role="status">'+esc(e.message||'변경 이력을 불러오지 못했습니다.')+'</p>'+button('다시 불러오기','data-retry-history');body.querySelector('[data-retry-history]').onclick=()=>void read();}}
-    finally{if(current()){pendingTarget=null;body.setAttribute('aria-busy','false');}}
+    finally{if(current()){pendingQuery='';body.setAttribute('aria-busy','false');}}
    }
+   dateInput.onchange=()=>void read();
+   for(const [control,days] of [['prev',-1],['next',1]])d.querySelector('[data-history-'+control+']').onclick=()=>{
+    if(!dateInput.value||!dateInput.validity.valid)dateInput.value=initialDate;
+    dateInput.stepUp(days);
+    void read();
+   };
    if(filter)filter.onchange=()=>void read();
    void read();
   }
