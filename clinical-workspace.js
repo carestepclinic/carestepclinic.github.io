@@ -857,12 +857,10 @@
     if(!item||item.id!==id||item.patient_id!==candidate.item.patient_id||item.kind!=='admission')throw Error('선택한 입원 환자를 다시 확인해주세요.');
     if(!result.canManage||!result.canRecord||a.can?.('records.edit')===false)throw Error('입원기록 수정 권한을 확인해주세요.');
     rememberWardAdmission(item);
-    if(item.room_id||item.status==='closed'||item.body.deleted){
-     await load();
-     if(current(context)&&tab==='ward'){error='입원 상태가 바뀌었습니다. 최신 목록에서 다시 확인해주세요.';render();focusWard(false);}
-     return;
-    }
-    confirmWardDischarge(item,null,true);
+    refreshWardAdmissions();
+    if(item.body.deleted)throw Error('삭제된 입원기록입니다.');
+    const room=wardDischargeRoom(item);
+    confirmWardDischarge(item,room,true,item.status==='closed'?'퇴원 완료를 확인했습니다. 종료 기록을 열 수 있습니다.':room?'입원실에 배정된 환자입니다. 최신 입원실과 처치를 확인해주세요.':'');
    }catch(e){
     if(current(context)&&n===seq&&tab==='ward'){error=e.message||'최신 입원기록을 불러오지 못했습니다.';render();}
    }finally{scheduleOpening=false;if(btn.isConnected){btn.disabled=false;btn.textContent=label;}}
@@ -991,9 +989,12 @@
    };
    update();
   }
-  function confirmWardDischarge(item,room,fromList=false){
+  function wardDischargeRoom(item){
+   return item.room_id?(rooms.find(r=>r.id===item.room_id)||{name:item.body.admissionRoomName||item.body.location||'배정된 입원실'}):null;
+  }
+  function confirmWardDischarge(item,room,fromList=false,initialStatus=''){
    const context=scope,id=item.id,patientId=item.patient_id,path='/cases/'+encodeURIComponent(id),requirePlan=!room;
-   let latest=item,location=room,needsLatest=false,reloading=false,blocked=false,uncertain=false,ended=false,attempt='';
+   let latest=item,location=room,needsLatest=false,reloading=false,ended=item.status==='closed',blocked=ended,uncertain=false,attempt='';
    const canSubmit=()=>!needsLatest&&!reloading&&!blocked;
    const d=modal('퇴원 처리','<p data-discharge-patient></p><p data-discharge-confirm>정말 퇴원 처리하시겠습니까?</p><p class="cl-muted" data-discharge-records></p><div data-discharge-tasks></div><div data-discharge-plan hidden></div><p role="status" data-discharge-status></p><button type="button" data-discharge-reload hidden>최신 기록 불러오기</button><button type="button" data-discharge-open hidden>종료 기록 열기</button>',async f=>{
     const note=f.elements.note?.value.trim()||'';
@@ -1061,7 +1062,7 @@
      if(!fresh||fresh.id!==id||fresh.patient_id!==patientId||fresh.kind!=='admission')throw Error('선택한 입원 환자를 다시 확인해주세요.');
      const changed=fresh.revision!==latest.revision;
      latest=fresh;
-     location=fresh.room_id?(rooms.find(r=>r.id===fresh.room_id)||{name:fresh.body.admissionRoomName||fresh.body.location||'배정된 입원실'}):null;
+     location=wardDischargeRoom(fresh);
      ended=fresh.status==='closed'&&!fresh.body.deleted;
      blocked=ended||!!fresh.body.deleted||!result.canManage||!result.canRecord||a.can?.('records.edit')===false;
      needsLatest=false;uncertain=false;
@@ -1089,6 +1090,7 @@
     submit.before(prep);
    }
    submit.textContent='퇴원 처리';d.querySelector('[data-cl-action=close]').textContent='취소';
+   status.textContent=initialStatus;
    update();
    void readWardChart(item).then(chart=>{if(chart&&live()){showPatient();refreshWardAdmissions();}});
   }

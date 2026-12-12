@@ -325,6 +325,37 @@ for(const width of [390,1440])test('ward discharge lost response opens the verif
  assert.equal(after.events.find(e=>e.kind==='phase').body.note,'기록할 합성 퇴원 계획');
  assert.deepEqual(errors,[]);
 });
+for(const next of ['assign','discharge'])test('ward discharge entry continues with the current admission after concurrent '+next,async t=>{
+ const {p,api,id,errors}=await fixture(t,next==='assign'?390:1440);
+ await api('/rooms','POST',{requestKey:'ward-discharge-entry-room',rooms:[{name:'합성 이동 방',kind:'dog'}]});
+ const room=(await api('/rooms')).items[0],path='/cases/'+id;
+ const before=await api(path);
+ await api(path+'/events','POST',{revision:before.item.revision,requestKey:'ward-discharge-entry-task',kind:'order.add',data:{title:'합성 미완료 처치',category:'other',plannedAt:new Date().toISOString(),confirm:true}});
+ await (await show(p,'[data-cl-action=refresh]')).click();await wardSettled(p);
+ const btn=p.locator('[data-ward-unassigned-list] [data-cl-action=unassigned-discharge][data-id="'+id+'"]'),d=p.getByRole('dialog');
+ await btn.waitFor();
+ const event=next==='assign'?{kind:'room.assign',data:{roomId:room.id,roomRevision:room.revision}}:{kind:'phase',data:{phase:'closed',confirm:true,note:'합성 타 PC 퇴원'}};
+ const current=await api(path);
+ await api(path+'/events','POST',{revision:current.item.revision,requestKey:'ward-discharge-entry-'+next,...event});
+ await btn.click();
+ await d.getByText('합성 미완료 처치',{exact:true}).waitFor();
+ const phases=async()=>(await api(path)).events.filter(e=>e.kind==='phase');
+ if(next==='assign'){
+  await d.getByText(/입원실에 배정된 환자입니다/).waitFor();
+  assert.match(await d.locator('[data-discharge-patient]').innerText(),/합성 이동 방/);
+  assert.equal((await phases()).length,0);
+  await d.getByRole('button',{name:'퇴원 처리',exact:true}).click();
+ }else{
+  assert.equal(await d.getByRole('button',{name:'퇴원 처리',exact:true}).count(),0);
+  await d.getByRole('button',{name:'종료 기록 열기',exact:true}).click();
+  await p.locator('[data-ward-unassigned-record]').getByRole('heading',{name:/종료 기록/}).waitFor();
+ }
+ await d.waitFor({state:'hidden'});
+ assert.equal((await phases()).length,1);
+ assert.equal((await api(path)).item.status,'closed');
+ assert.deepEqual((await api(path)).item.body.tasks,current.item.body.tasks);
+ assert.deepEqual(errors,[]);
+});
 for(const width of [320,390,1440])test('room cards, four care sections, discharge and preserved history '+width,async t=>{
  const {p,api,errors}=await fixture(t,width,true);await (await show(p,'[data-cl-action=room-add]')).click();await p.locator('.cl-dialog [name=dog]').fill('8');await p.locator('.cl-dialog [name=large_dog]').fill('1');await p.locator('.cl-dialog [name=cat]').fill('2');const d=p.locator('.cl-dialog');assert.equal(await d.locator('[name=dog]').inputValue(),'8');assert.equal(await d.locator('[name=large_dog]').inputValue(),'1');assert.equal(await d.locator('[name=cat]').inputValue(),'2');await wardSave(p);await p.locator('.cl-room').nth(10).waitFor({state:'attached'});for(const summary of await p.locator('.cl-vacant-rooms>summary').all())await summary.click();assert.equal(await p.locator('.cl-room').count(),11);assert.ok(await p.locator('.cl-workspace').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
  await p.screenshot({path:path.resolve(root,'../ward-overview-'+width+'.png'),fullPage:true});await p.locator('.cl-room').first().click();await p.locator('[data-cl-action=room-admit]').click();await d.locator('[name=quickName]').fill('합성 입원 환자');await d.locator('[name=chartNumber]').fill('TEST-01');await d.locator('[name=weight]').fill('5');await wardSave(p,'입원 등록');assert.equal(await p.locator('.cl-ward-tabs button').count(),3);const c=(await api('/cases')).items[0];assert.ok(c.room_id);
