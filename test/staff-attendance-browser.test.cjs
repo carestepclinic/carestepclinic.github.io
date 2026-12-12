@@ -2100,3 +2100,50 @@ for(const width of [390,1440])test('leave filter keeps pending and cancellation 
  assert.equal(await list.evaluate(el=>el.open),true);
  assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
 });
+
+
+for(const width of [390,1440])test('settlement list begins on the selected employee and filters rows without narrowing CSV or month closing '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-11',date=month+'-27';
+ for(const userId of ['staff','vet']){
+  await f.post({...schedule(date),userId});await f.post({...record(date),userId});
+ }
+ await p.locator('[data-month]').fill(month);
+ await p.locator('[data-month]').dispatchEvent('change');
+ await refreshDay(p,date);
+ await p.locator('[data-user]').selectOption('staff');
+ await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ await p.locator('[data-operations]').click();
+ const dialog=p.locator('dialog'),employee=dialog.getByRole('combobox',{name:'정산 목록 직원'});
+ const pending=dialog.getByRole('checkbox',{name:'미확정·재확인만'});
+ const rows=dialog.locator('[data-ops-settlement-rows]'),actions=rows.locator('[data-ops-record]');
+ await actions.waitFor();
+ assert.equal(await employee.inputValue(),'staff');
+ assert.match(await rows.innerText(),/시험 직원/);
+ assert.doesNotMatch(await rows.innerText(),/시험 수의사/);
+ const callsBefore=await p.evaluate(()=>calls.length);
+ await pending.check();
+ assert.equal(await p.evaluate(()=>calls.length),callsBefore);
+ await actions.click();
+ await dialog.locator('[name=dayType]').selectOption('work');
+ await dialog.locator('[name=overtime]').fill('0');
+ await dialog.locator('[name=holiday]').fill('0');
+ await dialog.locator('[name=opsReason]').fill('가상 정산 확인');
+ await dialog.locator('[type=submit]').click();
+ await rows.getByText('미확정·재확인할 정산 기록이 없습니다.').waitFor();
+ assert.equal(await pending.isChecked(),true);
+ assert.equal(await employee.inputValue(),'staff');
+ await employee.selectOption('');
+ assert.match(await rows.innerText(),/시험 수의사/);
+ assert.doesNotMatch(await rows.innerText(),/시험 직원/);
+ await pending.uncheck();
+ assert.match(await rows.innerText(),/시험 직원/);
+ await employee.selectOption('staff');
+ const [download]=await Promise.all([p.waitForEvent('download'),dialog.locator('[data-ops-export]').click()]);
+ const csv=fs.readFileSync(await download.path(),'utf8');
+ assert.match(csv,/시험 직원/);assert.match(csv,/시험 수의사/);
+ await dialog.locator('[data-ops-close]').click();
+ await dialog.getByText(/근태 2건.*정산 미확정 1건/).waitFor();
+ assert.equal(await dialog.locator('[name=ackIssues]').isChecked(),false);
+ assert.equal(await dialog.locator('[type=submit]').isDisabled(),true);
+ assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+});

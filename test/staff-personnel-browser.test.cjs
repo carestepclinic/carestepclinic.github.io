@@ -2017,3 +2017,41 @@ for(const width of [390,1440])test('payroll roster filters status in place and k
  assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
  assert.equal(await p.evaluate(start=>calls.slice(start).filter(call=>call[1]==='POST').length,before),0);
 });
+
+
+for(const width of [390,1440])test('onboarding contract shortcut and document upload return to the original checklist drafts '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ await card(p);await saved(p);
+ await p.locator('[data-tab=hr]').click();
+ const joinMemo=p.locator('[data-extra="check-join.contract"]');
+ const exitMemo=p.locator('[data-extra="check-exit.documents"]');
+ const exitSection=p.locator('[data-checks] details').filter({has:exitMemo});
+ await exitSection.locator('summary').click();
+ await joinMemo.fill('가상 입사 확인 메모');await exitMemo.fill('가상 퇴사 확인 메모');
+ const checked=p.locator('[data-check="join.contract"]');
+ await checked.check();
+ const shortcut=p.getByRole('button',{name:'계약 이력 작성 열기',exact:true});
+ await shortcut.click();
+ const contracts=p.locator('[data-staff-person=contracts]');
+ assert.equal(await contracts.evaluate(el=>el.open),true);
+ const signed=contracts.locator('[data-staff-field=signedOn]');
+ assert.equal(await signed.evaluate(el=>el===document.activeElement),true);
+ await signed.fill('2026-11-25');
+ await contracts.locator('[data-staff-field=start]').fill('2026-11-26');
+ await contracts.getByRole('button',{name:'문서 탭 열기',exact:true}).click();
+ await p.locator('[data-file]').setInputFiles({name:'가상 근로계약서.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 onboarding draft')});
+ await p.locator('[data-upload]').click();
+ const back=p.getByRole('button',{name:'입사 확인으로 돌아가기',exact:true});
+ await back.waitFor();
+ assert.equal(await signed.inputValue(),'2026-11-25');
+ assert.match(await contracts.locator('[data-staff-field=documentId] option:checked').textContent(),/가상 근로계약서/);
+ await back.click();
+ assert.equal(await joinMemo.inputValue(),'가상 입사 확인 메모');
+ assert.equal(await exitMemo.inputValue(),'가상 퇴사 확인 메모');
+ assert.equal(await exitSection.evaluate(el=>el.open),true);
+ assert.equal(await checked.isChecked(),true);
+ assert.equal(await shortcut.evaluate(el=>el===document.activeElement),true);
+ const record=await f.api('GET',null,f.owner,'id='+id);
+ assert.equal(record.card.hrChecklist?.['join.contract'],undefined);
+ assert.equal(record.card.staffRecords?.contracts?.length??0,0);
+});
