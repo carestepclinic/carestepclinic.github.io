@@ -14,6 +14,7 @@
  const departureKinds={enroll:'자격 취득',withdraw:'자격 상실',retirement:'퇴직급여'};
  const departureTypes={pension:'국민연금',health:'건강보험',employment:'고용보험',industrial:'산재보험',severance:'퇴직급여'};
  const departureStates={pending:'확인 대기',submitted:'전달·신고함',completed:'완료',notApplicable:'해당 없음'};
+ const certificateLabels={service:'재직 기간',job:'업무',position:'직책',salary:'임금'};
  const select=(title,key,options,current)=>'<label>'+title+'<select data-staff-field="'+key+'">'+Object.entries(options).map(([id,label])=>'<option value="'+id+'" '+(current===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label>';
  const deliveryWays={paper:'종이',electronic:'전자문서',portal:'직원 본인 공개'};
  const statusLabel={active:'재직',leave:'휴직',retired:'퇴직'};
@@ -262,12 +263,15 @@
       '<div class="personnel-bar">'+btn('처리 기록 저장','departure')+btn('문서 탭 열기','documents')+'</div>'+
       (entries.length?table([['업무', '기준일','상태','전달일','완료일','금액','증빙'],...entries.map(x=>[departureKinds[x.kind]+' · '+departureTypes[x.type],x.eventOn,departureStates[x.status],x.submittedOn,x.completedOn,x.amount==null?'':x.amount.toLocaleString('ko-KR')+'원',[x.reference,(current.documents||[]).find(d=>d.id===x.evidenceId)?.name].filter(Boolean).join(' · ')])]):'');
     }else{
-     const labels={service:'재직 기간',job:'업무',position:'직책',salary:'임금'};
      body.innerHTML=note+'<p>근로자가 요청한 항목을 선택하고 인쇄하세요. 실제 교부 후 발급 기록을 남길 수 있습니다.</p>'+
-      Object.entries(labels).map(([key,label])=>'<label><input type="checkbox" data-staff-field="'+key+'" '+(v(key,false)?'checked':'')+'> '+label+'</label>').join(' ')+
+      Object.entries(certificateLabels).map(([key,label])=>'<label><input type="checkbox" data-staff-field="'+key+'" '+(v(key,false)?'checked':'')+'> '+label+'</label>').join(' ')+
       '<div class="personnel-grid">'+field('요청받은 임금 기재 내용','salaryText',v('salaryText'),'text','maxlength="300"')+field('실제 발급일','issuedOn',v('issuedOn',day()),'date','max="'+day()+'"')+'</div>'+
       '<div class="personnel-bar">'+btn('증명서 인쇄·PDF','certificate-print')+btn('발급 기록 저장','certificate')+'</div>'+
-      (records.certificates||[]).slice().reverse().map(c=>'<p>'+esc(c.issuedOn)+' · '+esc(Object.keys(c.facts).map(key=>labels[key]).join(' · '))+'</p>').join('');
+      (records.certificates||[]).slice().reverse().map(c=>{
+       const facts=Object.entries(c.facts||{}).filter(([key])=>Object.hasOwn(certificateLabels,key)).map(([key,value])=>[certificateLabels[key],value]);
+       return '<details class="personnel-panel" data-certificate-history><summary>'+esc([c.issuedOn,...facts.map(([label])=>label)].join(' · '))+'</summary>'+
+        table([['항목','발급 당시 내용'],['성명',c.name||'미기록'],...facts])+'</details>';
+      }).join('');
     }
     bind();
    }
@@ -347,10 +351,10 @@
     }
     else if(action==='departure')payload={action:'staff.departure',entry:{...values,type:values.kind==='retirement'?'severance':values.type,amount:values.amount?Number(values.amount):null}};
     else if(action.startsWith('certificate')){
-     const labels={service:'재직 기간',job:'업무',position:'직책',salary:'임금'},fields=Object.keys(labels).filter(k=>values[k]),profile=p.profile||{};
+     const fields=Object.keys(certificateLabels).filter(k=>values[k]),profile=p.profile||{};
      const facts={service:profile.joined&&(profile.left||p.status!=='retired')?profile.joined+' ~ '+(profile.left||'재직 중'):'',job:p.job,position:p.position,salary:values.salaryText?.trim()};
      if(!fields.length||fields.some(k=>!facts[k])){state.input=values;state.note='직원이 요청한 항목을 선택하고 해당 값을 확인해주세요.';paint();return;}
-     if(action==='certificate-print'){print('사용증명서',a.clinicName(),table([['항목','내용'],['성명',p.name],...fields.map(k=>[labels[k],facts[k]])]));return;}
+     if(action==='certificate-print'){print('사용증명서',a.clinicName(),table([['항목','내용'],['성명',p.name],...fields.map(k=>[certificateLabels[k],facts[k]])]));return;}
      payload={action:'staff.certificate',certificate:{fields,salary:values.salaryText,issuedOn:values.issuedOn}};
     }
     if(!payload)return;

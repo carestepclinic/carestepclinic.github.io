@@ -1793,6 +1793,31 @@ for(const width of [390,1440])test('personnel back immediately restores the filt
   assert.equal(await p.locator('[data-employee-access]').isChecked(),true);
  });
 
+ for(const width of [390,1440])test('certificate history shows only the original issued values and keeps existing access '+width,async t=>{
+  const f=await fixture(t,width),p=f.p,id='account:staff',date='2026-10-02';
+  await card(p);await saved(p);
+  const read=()=>f.api('GET',null,f.owner,'id='+id);
+  const originalName='가상 발급 당시 이름',job='가상 발급 당시 업무 <접수>',salary='발급 당시 가상 임금';
+  await f.post({action:'save',id,person:{...(await read()).card,name:originalName,job,position:'표시하지 않을 가상 직책'}});
+  await f.post({action:'staff.certificate',id,certificate:{fields:['job','salary'],salary,issuedOn:date}});
+  await f.post({action:'save',id,person:{...(await read()).card,name:'가상 현재 이름',job:'가상 현재 업무'}});
+  const stored=await read();
+  assert.equal((await f.api('GET',null,f.staff,'id='+id)).card.staffRecords,undefined);
+  await p.reload();await card(p);await p.locator('[data-tab=hr]').click();
+  const certificate=p.locator('[data-staff-person=certificate]');
+  await certificate.locator(':scope > summary').click();
+  const history=certificate.locator('[data-certificate-history]');
+  assert.equal(await history.evaluate(el=>el.open),false);
+  assert.equal(await history.locator('summary').innerText(),date+' · 업무 · 임금');
+  await history.locator('summary').click();
+  assert.deepEqual(await history.locator('tbody tr').evaluateAll(rows=>rows.map(row=>Array.from(row.cells,cell=>cell.textContent))),[
+   ['성명',originalName],['업무',job],['임금',salary]
+  ]);
+  assert.equal(await history.getByText('가상 현재 업무',{exact:true}).count(),0);
+  assert.equal(await certificate.locator('[data-staff-field=job]').isChecked(),false);
+  assert.deepEqual((await read()).card.staffRecords.certificates,stored.card.staffRecords.certificates);
+ });
+
  for(const width of [390,1440])test('contract history downloads the linked file even when documents share a name '+width,async t=>{
   const f=await fixture(t,width),p=f.p,id='account:staff',name='가상 계약서.pdf';
   const read=()=>f.api('GET',null,f.owner,'id='+id);

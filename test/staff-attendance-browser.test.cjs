@@ -108,6 +108,36 @@ for(const [width,role] of [[390,'staff'],[1440,'owner']])test('closed month perm
  assert.deepEqual((await op()).snapshot,before.snapshot);
 });
 
+for(const width of [390,1440])test('leave list stays open after the final approval and respects manual folding on refresh '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-10';
+ await f.post(schedule(date));
+ await f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({action:'leave.submit',userId:'staff',type:'sick',part:'full',days:[{date,scheduleRevision:1}],reason:'가상 승인 요청',requestKey:crypto.randomUUID()})}),f.env,f.staff);
+ await refreshDay(p,date);
+ const panel=p.locator('.att-leave-panel details'),state=panel.locator('.att-leave-state');
+ assert.equal(await panel.evaluate(x=>x.open),true);
+ assert.equal(await state.innerText(),'승인 대기');
+ await panel.getByRole('button',{name:'검토',exact:true}).click();
+ const dialog=p.locator('dialog');
+ await dialog.locator('[name=leaveAction] option[value="leave.approve"]').waitFor({state:'attached'});
+ await dialog.locator('[type=submit]').click();
+ await dialog.waitFor({state:'detached'});
+ await panel.getByText('승인 완료',{exact:true}).waitFor();
+ assert.equal(await panel.evaluate(x=>x.open),true);
+ assert.equal(await panel.getByRole('button',{name:'상세',exact:true}).evaluate(x=>x===document.activeElement),true);
+ const approved=(await f.api()).leaves;
+ assert.equal(approved[0].status,'approved');
+ const refresh=async()=>{
+  await p.locator('[data-refresh]').click();
+  await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ };
+ await refresh();assert.equal(await panel.evaluate(x=>x.open),true);
+ await panel.locator('summary').click();
+ await refresh();assert.equal(await panel.evaluate(x=>x.open),false);
+ await panel.locator('summary').click();
+ await refresh();await panel.getByText('승인 완료',{exact:true}).waitFor();
+ assert.deepEqual((await f.api()).leaves,approved);
+});
+
 test('mixed-month leave permits only open dates to be corrected from the open month',async t=>{
  const f=await fixture(t),p=f.p,month='2026-11',closedDate=month+'-30',openDate='2026-12-01';
  await f.post(schedule(closedDate));await f.post(schedule(openDate));
@@ -198,7 +228,7 @@ test('approved leave can change pay and cancel for the selected date inside its 
  for(const d of dates)await f.post(schedule(d));
  await f.post({action:'leave.submit',userId:'staff',type:'other',category:'parental',paid:'review',part:'full',days:dates.map(date=>({date,scheduleRevision:1}))});
  await refreshDay(p,dates[0]);
- const open=async()=>{await p.locator('.att-leave-panel summary').click();await p.locator('[data-leave-group]').click();await p.locator('[name=leaveAction]').selectOption('leave.adjust');};
+ const open=async()=>{const list=p.locator('.att-leave-panel details');if(!await list.evaluate(el=>el.open))await list.locator('summary').click();await p.locator('[data-leave-group]').click();await p.locator('[name=leaveAction]').selectOption('leave.adjust');};
  await open();
  const d=p.locator('dialog');
  assert.equal(await d.locator('[data-adjust-date]:checked').count(),0);
