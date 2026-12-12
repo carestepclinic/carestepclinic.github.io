@@ -84,3 +84,24 @@
   max-height: none;
   overflow: visible;
 }
+.att-dialog [data-withdrawn-comparison] .att-check {
+  align-items: flex-start;
+  margin: 0;
+  word-break: keep-all;
+}
+.att-dialog [data-withdrawn-comparison] .att-check input {
+  flex: 0 0 auto;
+}
+.att-dialog [data-withdrawn-status]:empty {
+  display: none;
+}
+@media (max-width: 600px) {
+  .att-dialog [data-withdrawn-comparison] .att-compare th:first-child {
+    width: 30%;
+  }
+  .att-dialog [data-withdrawn-comparison] .att-compare th,
+  .att-dialog [data-withdrawn-comparison] .att-compare td {
+    padding: 7px 5px;
+    font-size: 12px;
+  }
+}

@@ -1095,10 +1095,11 @@ test('employee withdraws a stale correction and starts a fresh draft with origin
  await refreshDay(p,date);
  await p.locator('[data-edit="staff"]').click();
  await p.locator('dialog [name=outAt]').fill(date+'T18:00');
+ await p.locator('dialog [name=note]').fill('철회 전 메모');
  await p.locator('dialog [name=reason]').fill('첫 정정 사유');
  await p.locator('dialog [type=submit]').click();
  await p.locator('[data-request-view]').waitFor();
- await asOwner({...record(date),revision:1,outAt:date+'T11:00:00.000Z'});
+ await asOwner({...record(date),revision:1,outAt:date+'T11:00:00.000Z',note:'최신 메모'});
  await refreshDay(p,date);
  await p.locator('[data-request-view]').click();
  const dialog=p.locator('dialog'),save=dialog.getByRole('button',{name:'요청 철회'});
@@ -1111,13 +1112,59 @@ test('employee withdraws a stale correction and starts a fresh draft with origin
  await dialog.getByRole('button',{name:'최신 기록으로 다시 작성'}).click();
  await dialog.getByRole('heading',{name:'누락·정정 요청'}).waitFor();
  assert.equal(await dialog.locator('[name=outAt]').inputValue(),date+'T20:00');
- await dialog.locator('[name=outAt]').fill(date+'T19:30');
+ const comparison=dialog.locator('[data-withdrawn-comparison]'),apply=comparison.locator('[data-withdrawn-apply]');
+ assert.match(await comparison.innerText(),/최신 기록[\s\S]*철회한 요청[\s\S]*20:00[\s\S]*18:00/);
+ assert.equal(await apply.isDisabled(),true);
+ await dialog.locator('[name=note]').fill('새로 작성한 메모');
+ await comparison.getByRole('checkbox',{name:'퇴근 일시'}).check();
+ await comparison.getByRole('checkbox',{name:'등록·정정 사유'}).check();
+ await apply.click();
+ assert.equal(await dialog.locator('[name=outAt]').inputValue(),date+'T18:00');
+ assert.equal(await dialog.locator('[name=note]').inputValue(),'새로 작성한 메모');
+ assert.equal(await dialog.locator('[name=reason]').inputValue(),'첫 정정 사유');
+ assert.equal(await apply.isDisabled(),true);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM care_staff_attendance_requests').get().count,1);
  await dialog.locator('[name=reason]').fill('다시 확인한 사유');
  await dialog.locator('[type=submit]').click();
  await p.waitForFunction(()=>!document.querySelector('dialog')&&!document.querySelector('[data-refresh]').disabled);
  const rows=f.sqlite.prepare('SELECT status,record_revision FROM care_staff_attendance_requests ORDER BY rowid').all();
  assert.deepEqual(rows.map(r=>[r.status,r.record_revision]),[['withdrawn',1],['pending',2]]);
+ const current=(await f.c.staffAttendance(new Request('https://test.invalid/attendance?month='+date.slice(0,7)),f.env,f.owner)).items.find(x=>x.work_date===date&&x.user_id==='staff');
+ assert.equal(current.note,'최신 메모');
+ assert.equal(current.out_at,date+'T11:00:00.000Z');
  assert.match(await p.locator('[data-day-details]').innerText(),/철회[\s\S]*첫 정정 사유|첫 정정 사유[\s\S]*철회/);
+});
+
+test('employee can copy prior work segments without overwriting the latest note or submitting',async t=>{
+ const f=await fixture(t,1440,'staff'),p=f.p,date='2026-12-07';
+ const asOwner=body=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({requestKey:crypto.randomUUID(),...body})}),f.env,f.owner);
+ const segments=[
+  {id:'first',inAt:date+'T00:00:00.000Z',outAt:date+'T03:00:00.000Z',breakMinutes:0,breaks:[]},
+  {id:'second',inAt:date+'T05:00:00.000Z',outAt:date+'T09:00:00.000Z',breakMinutes:0,breaks:[]}
+ ];
+ await asOwner({...record(date),segments});
+ await refreshDay(p,date);
+ await p.locator('[data-edit="staff"]').click();
+ const d=p.locator('dialog'),out=d.locator('[data-work-segment=second] [name=outAt]');
+ await out.fill(date+'T18:30');
+ await d.locator('[name=reason]').fill('가상 구간 정정');
+ await d.locator('[type=submit]').click();
+ await p.locator('[data-request-view]').waitFor();
+ await asOwner({...record(date),revision:1,note:'최신 구간 메모',segments});
+ await refreshDay(p,date);
+ await p.locator('[data-request-view]').click();
+ await d.getByRole('button',{name:'요청 철회'}).click();
+ await d.getByRole('button',{name:'최신 기록으로 다시 작성'}).click();
+ const choices=d.locator('[data-withdrawn-comparison]');
+ await choices.waitFor();
+ assert.equal(await out.inputValue(),date+'T18:00');
+ await choices.getByRole('checkbox',{name:'근무 구간 전체'}).check();
+ await choices.locator('[data-withdrawn-apply]').click();
+ assert.equal(await out.inputValue(),date+'T18:30');
+ assert.equal(await d.locator('[data-work-segment]').count(),2);
+ assert.equal(await d.locator('[name=note]').inputValue(),'최신 구간 메모');
+ assert.equal(await d.locator('[name=reason]').inputValue(),'');
+ assert.equal(f.sqlite.prepare('SELECT status FROM care_staff_attendance_requests').get().status,'withdrawn');
 });
 
 test('attendance flags a previous month confirmed absence after late overnight work',async t=>{

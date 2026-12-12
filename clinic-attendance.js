@@ -1036,6 +1036,37 @@
   const attendanceRow=r=>({inAt:r?.in_at||'',outAt:r?.out_at||'',breakMinutes:r?.break_minutes??0,breaks:r?.breaks||[]});
   const fieldEqual=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   function comparison(rows,left,right){const display=v=>/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v)?v.replace('T',' '):v;return '<div class="att-compare"><table><thead><tr><th>항목</th><th>'+esc(left)+'</th><th>'+esc(right)+'</th></tr></thead><tbody>'+rows.map(([label,a,b])=>'<tr class="'+(a!==b?'att-changed':'')+'"><th>'+esc(label)+'</th><td>'+esc(display(a)||'미입력')+'</td><td>'+esc(display(b)||'미입력')+'</td></tr>').join('')+'</tbody></table></div>';}
+  function compareWithdrawn(d,request,rows,apply){
+   const changed=[...rows,['reason','등록·정정 사유','',request.reason||'']].filter(([, ,current,previous])=>current!==previous);
+   if(!changed.length)return;
+   const panel=document.createElement('details');panel.open=true;panel.dataset.withdrawnComparison='';
+   panel.innerHTML='<summary>철회한 요청과 최신 기록 비교</summary><p>가져올 항목만 선택하세요. 다시 작성한 요청은 관리자 승인 후 반영됩니다.</p>'+
+    comparison(changed.map(([,label,current,previous])=>[label,current,previous]),'최신 기록','철회한 요청')+
+    button('선택 항목 가져오기','data-withdrawn-apply disabled')+'<p role="status" data-withdrawn-status></p>';
+   d.querySelector('form > p').after(panel);
+   const options=[...panel.querySelectorAll('tbody th')].map((cell,index)=>{
+    const label=document.createElement('label'),checkbox=document.createElement('input');
+    label.className='att-check';checkbox.type='checkbox';checkbox.dataset.withdrawnPart=changed[index][0];
+    label.append(checkbox,cell.textContent);cell.replaceChildren(label);
+    return checkbox;
+   });
+   const submit=panel.querySelector('[data-withdrawn-apply]'),update=d.updateFields;
+   d.updateFields=()=>{
+    update?.();
+    const locked=busy||!!d.conflicted;
+    options.forEach(x=>x.disabled=locked);
+    submit.disabled=locked||!options.some(x=>x.checked);
+   };
+   submit.onclick=()=>{
+    if(submit.disabled)return;
+    const keys=options.filter(x=>x.checked).map(x=>x.dataset.withdrawnPart);
+    apply(keys.filter(key=>key!=='reason'));
+    if(keys.includes('reason'))d.querySelector('[name=reason]').value=request.reason;
+    options.forEach(x=>x.checked=false);
+    panel.querySelector('[data-withdrawn-status]').textContent=keys.length+'개 항목을 작성란에 가져왔습니다.';
+    d.refresh();
+   };
+  }
   async function conflictLoad(d,fetcher,renderLatest){
    const k=epoch,box=d.querySelector('[data-conflict]');box.innerHTML='<p>최신 기록을 확인하고 있습니다.</p>';
    try{const latest=await fetcher();if(!valid(k)||dialog!==d)return;renderLatest(latest,box);}
@@ -1052,6 +1083,7 @@
    };
    function useLatest(latest,merged){
     d.conflicted=false;box.replaceChildren();readLatest=false;
+    d.querySelector('[data-withdrawn-comparison]')?.remove();
     adopt(latest,merged);
     d.refresh();
    }
@@ -1211,10 +1243,12 @@
    }
    d.onConflict=async()=>{d.conflicted=false;await read();};breakEditor(d,segment?.breaks||(!segment?r.breaks:[])||[],()=>({start:activeSegment(current)?.inAt||current.in_at,end:new Date(Date.parse(serverTime)+performance.now()-observedAt).toISOString()}));d.addEventListener('input',()=>touched=true);d.querySelector('[data-break-add]').addEventListener('click',()=>touched=true);void read();
   }
-  function segmentDialog(id,date,base){
+  function segmentDialog(id,date,base,previous,defaultIn){
    const manager=data.manager;let basis=base,save;
-   const initial=base.segments||[{id:'first',inAt:base.in_at,outAt:base.out_at,breakMinutes:base.break_minutes,breaks:base.breaks}];
-   const d=show(manager?'근무 구간 보완':'누락·정정 요청','<p>'+esc(name(id))+' · '+date+'</p><div data-segment-rows></div>'+button('근무 구간 추가','data-segment-add')+'<label>메모<textarea name="note" maxlength="1000">'+esc(base.note||'')+'</textarea></label><label>등록·정정 사유<textarea name="reason" maxlength="1000" required></textarea></label>',()=>save());
+   const segmentsOf=(segments,record)=>segments?.length?segments:record.inAt?[{id:'first',...record}]:[];
+   const current=segmentsOf(base?.segments,attendanceRow(base));
+   const initial=current.length?current:[{id:'first',inAt:utc(defaultIn)}];
+   const d=show(manager?'근무 구간 보완':'누락·정정 요청','<p>'+esc(name(id))+' · '+date+'</p><div data-segment-rows></div>'+button('근무 구간 추가','data-segment-add')+'<label>메모<textarea name="note" maxlength="1000">'+esc(base?.note||'')+'</textarea></label><label>등록·정정 사유<textarea name="reason" maxlength="1000" required></textarea></label>',()=>save());
    if(!d)return;
    const rows=d.querySelector('[data-segment-rows]'),addRow=d.querySelector('[data-segment-add]'),originals=new Map();
    const readTimes=row=>{const old=originals.get(row.dataset.workSegment),get=n=>row.querySelector('[name='+n+']').value;return {start:preserveClock(get('inAt'),old.inAt),end:preserveClock(get('outAt'),old.outAt)};};
@@ -1243,18 +1277,30 @@
    };
    const note=d.querySelector('[name=note]'),reason=d.querySelector('[name=reason]');
    const parts=(segments,comment)=>new Map([['note',comment],...segments.map(x=>['segment:'+x.id,{id:x.id,inAt:x.inAt,outAt:x.outAt||'',breakMinutes:x.breakMinutes??0,breaks:x.breaks||[]}])]);
-   const stored=r=>parts(r?.segments?.length?r.segments:r?[{id:'first',...attendanceRow(r)}]:[],r?.note||'');
+   const stored=r=>parts(segmentsOf(r?.segments,attendanceRow(r)),r?.note||'');
+   const writeSegments=shifts=>{rows.replaceChildren();originals.clear();shifts.forEach(append);};
    save=recordWriter(d,{
     id,date,manager,segmented:true,basis:()=>basis,snapshot:()=>parts(collect(),note.value),stored,
     adopt(latest,merged){
      basis=latest;note.value=merged.get('note');
      const shifts=[...merged.values()].filter(x=>x?.id).sort((a,b)=>a.inAt.localeCompare(b.inAt));
-     rows.replaceChildren();originals.clear();shifts.forEach(append);
+     writeSegments(shifts);
     },
     payload:()=>({action:manager?'record.save':'request.submit',userId:id,date,recordId:basis?.id??null,revision:basis?.revision||0,segments:collect(),note:note.value,reason:reason.value}),
     label:key=>key==='note'?'메모':'근무 구간',
     describe:(key,value)=>key==='note'?value:value?segmentSummary([value]):'구간 없음'
    });
+   if(previous){
+    const {segments,inAt,outAt,breakMinutes,breaks,note:previousNote=''}=previous.proposal;
+    const proposed=segmentsOf(segments,{inAt,outAt,breakMinutes,breaks});
+    compareWithdrawn(d,previous,[
+     ['segments','근무 구간 전체',segmentSummary(current),segmentSummary(proposed)],
+     ['note','메모',base?.note||'',previousNote]
+    ],keys=>{
+     if(keys.includes('segments'))writeSegments(proposed);
+     if(keys.includes('note'))note.value=previousNote;
+    });
+   }
    d.resetDirty();
   }
   function voidOrRestoreDialog(id,restore){
@@ -1321,19 +1367,20 @@
    d.querySelector('[type=submit]').textContent='근무일 정정 저장';
    void read();
   }
-  function editDialog(id,date){
+  function editDialog(id,date,previous=null){
    if(!canEditAttendance(id,date)){root.querySelector('.att-status').textContent='직원의 퇴직일과 재직 기간을 확인해주세요.';return;}
    let base=record(id,date),reference=attendanceRow(base),save;
    const scheduled=plan(id,date),startsAfterMidnight=scheduled?.kind==='work'&&day(scheduled.start_at)!==date;
    const manager=data.manager,pending=data.requests.find(x=>x.user_id===id&&x.work_date===date&&x.status==='pending');
    if(!manager&&pending){requestView(pending.id);return;}
-   if(base?.segments?.length)return segmentDialog(id,date,base);
-   const d=show(manager?'출퇴근 기록 보완':'누락·정정 요청','<p>'+esc(name(id))+' · '+date+'</p><div class="att-form-grid">'+input('출근 일시','inAt',base?local(base.in_at):startsAfterMidnight?local(scheduled.start_at):date+'T09:00','datetime-local','required')+input('퇴근 일시','outAt',base?local(base.out_at):'','datetime-local')+input('실제 휴게시간(분)','breakMinutes',base?.break_minutes||0,'number','min="0" max="2160" required')+'</div><label>메모<textarea name="note" maxlength="1000">'+esc(base?.note||'')+'</textarea></label><label>등록·정정 사유<textarea name="reason" maxlength="1000" required></textarea></label><small>원래 출퇴근 시각과 변경 이력은 보존됩니다.</small>',()=>save());
+   const defaultIn=startsAfterMidnight?local(scheduled.start_at):date+'T09:00';
+   if(base?.segments?.length||previous?.proposal?.segments?.length)return segmentDialog(id,date,base,previous,defaultIn);
+   const d=show(manager?'출퇴근 기록 보완':'누락·정정 요청','<p>'+esc(name(id))+' · '+date+'</p><div class="att-form-grid">'+input('출근 일시','inAt',base?local(base.in_at):defaultIn,'datetime-local','required')+input('퇴근 일시','outAt',base?local(base.out_at):'','datetime-local')+input('실제 휴게시간(분)','breakMinutes',base?.break_minutes||0,'number','min="0" max="2160" required')+'</div><label>메모<textarea name="note" maxlength="1000">'+esc(base?.note||'')+'</textarea></label><label>등록·정정 사유<textarea name="reason" maxlength="1000" required></textarea></label><small>원래 출퇴근 시각과 변경 이력은 보존됩니다.</small>',()=>save());
    if(!d)return;
    const field=name=>d.querySelector('[name='+name+']'),value=name=>field(name).value;
    const fields={inAt:'출근 일시',outAt:'퇴근 일시',rest:'휴게시간·구간',note:'메모'};
    function parts(record,note){
-    const {inAt,outAt,breakMinutes,breaks}=record;
+    const {inAt='',outAt='',breakMinutes=0,breaks=[]}=record;
     return new Map([['inAt',inAt],['outAt',outAt],['rest',{breakMinutes,breaks}],['note',note]]);
    }
    const stored=r=>parts(attendanceRow(r),r?.note||'');
@@ -1347,18 +1394,29 @@
    d.canSave=()=>!base||[...snapshot()].some(([key,item])=>!fieldEqual(item,stored(base).get(key)));
    d.updateFields=()=>d.querySelectorAll('[name]').forEach(x=>x.disabled=busy||!!d.conflicted);
    breakEditor(d,base?.breaks||[]);
+   const describe=(key,item)=>key==='rest'?[item.breakMinutes+'분',breakSummary(item.breaks)].join(' · '):key==='note'?item:local(item).replace('T',' ');
+   function writeFields(values){
+    for(const [key,item] of values){
+     if(key==='rest'){
+      Object.assign(reference,item);
+      field('breakMinutes').value=String(item.breakMinutes);d.restoreBreaks(item.breaks);
+     }else if(key==='note')field('note').value=item;
+     else{reference[key]=item;field(key).value=local(item);}
+    }
+   }
    save=recordWriter(d,{
     id,date,manager,basis:()=>base,snapshot,stored,
     adopt(latest,merged){
-     base=latest;reference={inAt:merged.get('inAt'),outAt:merged.get('outAt'),...merged.get('rest')};
-     field('inAt').value=local(reference.inAt);field('outAt').value=local(reference.outAt);
-     field('breakMinutes').value=String(reference.breakMinutes);
-     field('note').value=merged.get('note');d.restoreBreaks(reference.breaks);
+     base=latest;writeFields(merged);
     },
     payload:()=>({action:manager?'record.save':'request.submit',userId:id,date,recordId:base?.id??null,revision:base?.revision||0,...draft(),note:value('note'),reason:value('reason')}),
-    label:key=>fields[key],
-    describe:(key,item)=>key==='rest'?[item.breakMinutes+'분',breakSummary(item.breaks)].filter(Boolean).join(' · '):key==='note'?item:local(item).replace('T',' ')
+    label:key=>fields[key],describe
    });
+   if(previous){
+    const current=stored(base),proposed=parts(previous.proposal,previous.proposal.note||'');
+    compareWithdrawn(d,previous,[...proposed].map(([key,item])=>[key,fields[key],describe(key,current.get(key)),describe(key,item)]),
+     keys=>writeFields(keys.map(key=>[key,proposed.get(key)])));
+   }
    d.refresh();
   }
   function reviewDialog(id){const r=data.items.find(x=>x.id===id),p=plan(r.user_id,r.work_date);show('근무시간 확인','<p>'+esc(name(r.user_id))+' · '+r.work_date+'</p><p>실제 근무 '+minutes(r.calculation.net)+'</p><p>계획 초과 '+minutes(r.calculation.overtime)+' · 휴무일 근무 '+minutes(r.calculation.holiday)+'</p><small>현재 근무표와 기록 기준으로 확인합니다. 이후 변경되면 다시 확인이 필요합니다.</small>',()=>send({action:'record.review',userId:r.user_id,date:r.work_date,recordId:r.id,revision:r.revision,scheduleRevision:p.revision}));}
@@ -1389,7 +1447,9 @@
     if(!valid(k)||dialog!==d)return;
     if(error){status.textContent='철회는 완료됐습니다. 최신 기록을 다시 불러와 주세요.';start.disabled=false;return;}
     if(data.monthClosed){closed=true;status.textContent='마감된 달입니다.';draw();return;}
-    close();editDialog(uid,date);
+    const previous=data.requests.find(x=>x.id===id&&x.user_id===data.userId&&x.status==='withdrawn');
+    if(!previous?.proposal){status.textContent='철회한 요청을 확인할 수 없습니다. 최신 목록을 다시 확인해주세요.';start.disabled=false;return;}
+    close();editDialog(uid,date,previous);
    };
    d.afterSave=()=>{
     r=!error&&data.requests.find(x=>x.id===id)||{...r,status:'withdrawn'};closed=!error&&data.monthClosed;
