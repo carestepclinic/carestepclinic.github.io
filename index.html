@@ -4815,7 +4815,7 @@ function criticalFallbackPatientReset(){
   carestepSafeCall('reset_med_rows',()=>renderMedicationRows());carestepSafeCall('reset_med_preview',()=>updateMedicationPreview());carestepSafeCall('reset_builder',()=>renderBuilder());carestepSafeCall('reset_output',()=>renderCurrentOutput());carestepSafeCall('reset_readiness',()=>updateReadiness());carestepSafeCall('reset_case_badge',()=>renderGlobalCaseBadge());carestepSafeCall('reset_daily',()=>updateDailyWorkflowIndicators());return true;
 }
 function forceNewCaseReset(templateId='',destination='library'){
-  document.querySelector('[data-clinical-material-reference]')?.remove();
+  document.querySelectorAll('[data-clinical-material-reference],[data-ward-save-from-builder]').forEach(node=>node.remove());
   try{resolveCaseResetGuard(false);}catch{}if(templateId)currentTemplateId=templateId;let ok=true;
   try{ok=beginNewCase(false,true)!==false;}catch(e){console.error('[CARESTEP RECOVERY] beginNewCase failed; using hard fallback',e);ok=criticalFallbackPatientReset();}if(!ok)return false;
   if(typeof clinicSetEducationChoice==='function')clinicSetEducationChoice(templateId);if(templateId){currentTemplateId=templateId;carestepSafeCall('reset_select',()=>renderSelect());carestepSafeCall('reset_recent',()=>markRecentTemplate(currentTemplateId));carestepSafeCall('reset_preset',()=>applyPackagePreset(true));}
@@ -9237,7 +9237,9 @@ function trackingChips(t){
   const p=profileFor(t);
   return (p.tracking||[]).map(x=>`<span class="tracking-chip">${escapeHtml(x)}</span>`).join('');
 }
-function renderAdvancedPdf(){ refreshQrData();
+function renderAdvancedPdf(target=$('pdfDocument')){
+  const live=target===$('pdfDocument');
+  if(live)refreshQrData();
   readCaseInfoFromForm();
   const t=templates.find(x=>x.id===currentTemplateId)||templates[0];
   const today=new Date().toLocaleDateString('ko-KR',{year:'numeric',month:'2-digit',day:'2-digit'});
@@ -9264,10 +9266,23 @@ function renderAdvancedPdf(){ refreshQrData();
   timelineGroups.forEach((days,i)=>pages.push(`<div class="pdf-page"><div class="pdf-brandline"></div>${pdfHeader('회복 타임라인 · '+days.map(d=>'D+'+d).join(' / '),baseDateLabel()?`관리 시작일 ${baseDateLabel()} 기준입니다.`:'관리 시작일을 D+0으로 두고 변화를 기록하세요.',`${pn(4+medPageCount+i)} · RECOVERY TIMELINE`)}<div class="timeline-grid">${days.map(d=>timelineBox(t,d)).join('')}</div><div class="pdf-callout"><strong>개별 진료 계획 우선</strong><p>표시된 날짜는 교육용 관찰 시점입니다. 검사·재진·투약 일정은 담당 수의사의 안내를 따르세요.</p></div><section class="pdf-section"><h2>병원에 전달할 정보</h2>${checklist(stageHandoff(t,days))}</section>${pdfFooter()}</div>`));
   pages.push(`<div class="pdf-page"><div class="pdf-brandline"></div>${pdfHeader('30초 위험신호 카드','아래 변화가 보이면 보호자 판단으로 오래 기다리기보다 의료진의 안내를 받으세요.',`${pageNo.red} · RED FLAGS`)}<div class="pdf-callout danger"><strong>빠른 확인이 필요한 신호</strong>${checklist(t.redFlags)}</div><section class="pdf-section"><h2>병원에 연락할 때 같이 알려주세요</h2>${checklist(['현재 가장 심한 증상 한 가지','증상이 시작된 정확한 시간과 횟수','마지막 식사·물 섭취·약 복용 시간','소변·대변 상태와 최근 변화','가능한 경우 사진 또는 10~30초 영상'])}</section><section class="pdf-section"><h2>하지 말아야 할 것</h2><div class="pdf-grid"><div class="pdf-mini"><strong>임의 재투약</strong><span>토했다고 같은 약을 자동으로 다시 투약하지 않습니다.</span></div><div class="pdf-mini"><strong>사람용 약</strong><span>진통제·소화제 등 사람용 약을 임의로 추가하지 않습니다.</span></div><div class="pdf-mini"><strong>억지 급여</strong><span>의식·호흡·삼킴이 불안정한 상태에서 음식이나 물을 억지로 먹이지 않습니다.</span></div><div class="pdf-mini"><strong>장시간 대기</strong><span>호흡곤란·의식저하·지속 출혈 등 응급신호는 다음날까지 기다리지 않습니다.</span></div></div></section>${pdfFooter()}</div>`);
   pages.push(`<div class="pdf-page"><div class="pdf-brandline"></div>${pdfHeader('7일 회복 기록표 & 진료 질문','매일 1분씩 기록하면 재진 때 훨씬 정확한 정보를 전달할 수 있습니다.',`${pageNo.log} · CARE LOG`)}<section class="pdf-section"><h2>7일 기록표</h2><table class="pdf-table week-table"><thead><tr><th>날짜</th><th>${escapeHtml(recordRows[0]||'식사')}</th><th>${escapeHtml(recordRows[1]||'약')}</th><th>${escapeHtml(recordRows[2]||'증상')}</th><th>메모</th></tr></thead><tbody>${weekRows}</tbody></table></section><section class="pdf-section"><h2>진료실에서 물어볼 질문</h2><div class="question-grid">${qs}</div></section><div class="contact-strip"><div><strong>${escapeHtml(hospitalName())}</strong><div style="font-size:10px;color:#c1c9d6;margin-top:4px">${hospital.director?`대표원장 ${escapeHtml(hospital.director)} · `:''}CARESTEP 보호자 안내자료</div></div>${qrDataUrl?`<div class="qr-contact"><img src="${qrDataUrl}" alt="병원 QR"><div><span>${contactLine()}<br>${escapeHtml(hospital.license)}</span><small>예약·병원정보 QR</small></div></div>`:`<span>${contactLine()}<br>${escapeHtml(hospital.license)}</span>`}</div>${pdfFooter()}</div>`);
-  $('pdfDocument').dataset.r61Patient=window.crmCurrentPatient?.()?.patientId||'';
-  $('pdfDocument').innerHTML=pages.join('');
+  target.dataset.r61Patient=window.crmCurrentPatient?.()?.patientId||'';
+  target.innerHTML=pages.join('');
+  if(!live)return;
   paginateGuardianDocument();
   $('pdfDocument').classList.remove('hidden'); $('messagePreview').classList.add('hidden'); $('phonePreview').classList.add('hidden');
+}
+function wardBuilderDischargeDraft(){
+  if(!clinicEducationReady())throw Error('이번 진료에 맞는 안내자료를 먼저 선택해주세요.');
+  const template=templates.find(t=>t.id===currentTemplateId),documentHost=document.createElement('div');
+  documentHost.className='pdf-document cx-discharge-document-capture';
+  documentHost.setAttribute('aria-hidden','true');
+  document.body.append(documentHost);
+  try{
+   renderAdvancedPdf(documentHost);
+   const text=[...documentHost.querySelectorAll('.pdf-page')].map(page=>page.innerText.trim()).filter(Boolean).join('\n\n');
+   return {title:('퇴원 안내 · '+templateDisplayTitle(template)).slice(0,120),text};
+  }finally{documentHost.remove();}
 }
 function renderCheckCard(day){
   readCaseInfoFromForm();
@@ -11497,12 +11512,12 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 <script src="clinic-inpatients.js?v=20261212-ward-discharge-assignment"></script>
 <script src="clinic-workflow-state.js?v=20261128-workflow-colors"></script>
 <script src="clinic-record-start.js?v=20261203-record-noop"></script>
-<link rel="stylesheet" href="clinic-connections.css?v=20261212-ward-care-preparation">
+<link rel="stylesheet" href="clinic-connections.css?v=20261212-ward-document-save">
 <script src="record-handoff.js?v=20261128-specialty-select"></script>
 <script src="clinic-care-links.js?v=20261212-ward-care-preparation"></script>
-<script src="clinic-continuity.js?v=20261212-ward-care-preparation"></script>
+<script src="clinic-continuity.js?v=20261212-ward-document-save"></script>
 <script src="clinic-care-handoff.js?v=20261212-ward-care-preparation"></script>
-<script src="clinic-connections.js?v=20261212-ward-care-preparation"></script>
+<script src="clinic-connections.js?v=20261212-ward-document-save"></script>
 <script src="clinic-record-workspace.js?v=20261120-ux-clarity"></script>
 <link rel="stylesheet" href="record-flow-guidance.css?v=20261128-guidance">
 <script src="record-flow-guidance.js?v=20261128-guidance"></script>
@@ -11520,7 +11535,7 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 <script src="clinic-today-ward.js?v=20261212-ward-census"></script>
 <script src="clinic-today-purchases.js?v=20261127-summary"></script>
 <script src="clinic-today-documents.js?v=20261127-view-continuity"></script>
-<script src="practice-clinic.js?v=20261127-view-continuity"></script>
+<script src="practice-clinic.js?v=20261212-ward-document-save"></script>
 <script src="clinic-settings.js?v=20261210-employee-permissions"></script>
 <link rel="stylesheet" href="clinic-followup-tasks.css?v=20261126-followup-preparation">
 <script src="clinic-followup-tasks.js?v=20261203-continuity"></script>

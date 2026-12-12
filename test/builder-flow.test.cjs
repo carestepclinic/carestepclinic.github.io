@@ -6,6 +6,57 @@ after(async()=>{await browser?.close();await new Promise(r=>server.close(r));});
 async function page(t,width=1440){const p=await browser.newPage({viewport:{width,height:960}});p.setDefaultTimeout(8000);t.after(()=>p.close());const errors=[];p.on('pageerror',e=>errors.push(e.message));await p.route('**/*',r=>r.request().url().startsWith(origin)?r.continue():r.abort());await p.goto(origin);await p.evaluate(()=>{document.getElementById('loginView').classList.add('hidden');document.getElementById('appView').classList.remove('hidden');document.querySelectorAll('.view').forEach(n=>n.classList.remove('active-view'));document.getElementById('builder').classList.add('active-view');document.getElementById('viewTitle').textContent='안내자료 작성';hospital.name='검증 병원';clinicSetEducationChoice(currentTemplateId);document.getElementById('patientName').value='검증 환자';document.getElementById('guardianName').value='검증 보호자';readCaseInfoFromForm();renderBuilder();renderBuilderContext();setWizardStep(1);document.getElementById('builderMaterialSearch').open=false;});await p.waitForFunction(()=>document.body.classList.contains('builder-guide-active'));return {p,errors};}
 for(const width of [390,768,1440])test('all steps readable without horizontal overflow '+width,async t=>{const {p,errors}=await page(t,width);for(let step=1;step<=5;step++){await p.evaluate(s=>setWizardStep(s),step);await p.waitForTimeout(80);assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false,'page step '+step);assert.equal(await p.locator('.builder-controls').evaluate(n=>n.scrollWidth>n.clientWidth+1),false,'controls step '+step);assert.equal(await p.locator('#wizardNext').isVisible(),step<5,JSON.stringify(await p.evaluate(()=>({step:currentWizardStep,inline:document.getElementById('wizardNext').style.cssText,visibility:getComputedStyle(document.getElementById('wizardNext')).visibility}))))}assert.deepEqual(errors,[]);await p.evaluate(()=>setWizardStep(1));mkdirSync(resolve(root,'../builder-flow-review'),{recursive:true});await p.screenshot({path:resolve(root,'../builder-flow-review/step1-'+width+'.png'),fullPage:true});});
 test('single patient selection reuses CRM and manual names remain editable',async t=>{const {p}=await page(t);await p.evaluate(()=>{window.patientPick=0;document.getElementById('openPatientCrmPicker').onclick=()=>patientPick++;});assert.equal(await p.locator('.crm-builder-picker').isVisible(),false);await p.locator('#builderPatientChoose').click();assert.equal(await p.evaluate(()=>patientPick),1);await p.evaluate(()=>{document.querySelectorAll('.view').forEach(n=>n.classList.remove('active-view'));document.getElementById('builder').classList.add('active-view');});await p.locator('#builderManualNames summary').click();await p.locator('#patientName').fill('수정 이름');await p.evaluate(()=>readCaseInfoFromForm());await p.locator('#guardianName').fill('보호자 수정');await p.waitForTimeout(100);assert.match(await p.locator('#builderPatientSummary').innerText(),/수정 이름.*보호자 수정/);});
+test('builder discharge save captures the full current guide and only writes the selected admission link',async t=>{
+ const {p,errors}=await page(t,390);
+ await p.evaluate(()=>{
+  const patient={id:'p',name:'검증 환자',species:'dog'},record={id:'ward',kind:'admission',patient_id:'p',patient,revision:1,status:'active',body:{title:'합성 입원',careLinks:{}}};
+  window.wardDocsFixture={record,writes:[],materials:[],patientId:'p'};
+  window.crmCurrentPatient=window.crmMaterialContext=()=>({patientId:wardDocsFixture.patientId,guardianId:'g',patient});
+  ClinicConnections.config({ready:()=>true,identity:()=> 'ward-scope',can:()=>true,access:()=>({allowed:true}),request:async(path,options)=>{
+   const t=wardDocsFixture;
+   if(options?.method==='POST'){
+    const data=JSON.parse(options.body);t.writes.push({path,data});
+    if(path==='/r61/materials'){t.materials.push({...data,id:'new-discharge',revision:1});return {ok:true,id:'new-discharge'};}
+    if(path==='/practice/clinical/cases/ward/events'){
+     if(data.revision!==t.record.revision||data.kind!=='connection.links'||data.data.action!=='document')throw Error('Unexpected event');
+     t.record.body.careLinks.documents={instructions:{id:data.data.materialId,revision:data.data.materialRevision}};
+     t.record.revision++;return {ok:true,id:'ward',revision:t.record.revision};
+    }
+   }
+   if(path.endsWith('/care-materials'))return {patientId:'p',materials:structuredClone(t.materials)};
+   if(path==='/practice/clinical/cases/ward')return {item:structuredClone(t.record)};
+   throw Error('Unexpected request '+path);
+  }});
+  const c=ClinicConnections.context('ward',record);
+  c.dischargeReturn={identity:'ward-scope',ref:{kind:'ward',id:'ward',patientId:'p'}};
+  ClinicConnections.showMaterialReference(c);
+  document.getElementById('caseExtra').value='개별 안내의 전체 내용을 입원기록에 저장합니다.';
+  setWizardStep(5);
+  const rendered=document.getElementById('pdfDocument').innerHTML,output=currentOutput;
+  const capture=wardBuilderDischargeDraft();
+  wardDocsFixture.snapshotIntact=rendered===document.getElementById('pdfDocument').innerHTML&&output===currentOutput;
+  wardDocsFixture.containsPlan=capture.text.includes('개별 안내의 전체 내용을 입원기록에 저장합니다.');
+ });
+ assert.deepEqual(await p.evaluate(()=>[wardDocsFixture.snapshotIntact,wardDocsFixture.containsPlan]),[true,true]);
+ const trigger=p.locator('[data-ward-save-from-builder] button');
+ await p.evaluate(()=>wardDocsFixture.patientId='other');
+ await trigger.click();
+ await p.locator('[data-ward-save-from-builder]').getByText(/작성 중인 환자와 입원기록의 환자를 확인/).waitFor();
+ assert.equal(await p.evaluate(()=>wardDocsFixture.writes.length),0);
+ await p.evaluate(()=>wardDocsFixture.patientId='p');
+ await trigger.click();
+ const dialog=p.getByRole('dialog',{name:'퇴원 안내문 저장·연결'});
+ await dialog.locator('[data-discharge-review]').check();
+ assert.match(await dialog.getByLabel('본문',{exact:true}).inputValue(),/개별 안내의 전체 내용을 입원기록에 저장합니다/);
+ await dialog.getByRole('button',{name:'입원기록에 저장·연결'}).click();
+ await dialog.getByText(/안내문을 저장하고 입원기록에 연결했습니다/).waitFor();
+ const persisted=await p.evaluate(()=>({writes:wardDocsFixture.writes,record:wardDocsFixture.record}));
+ assert.deepEqual(persisted.writes.map(x=>x.path),['/r61/materials','/practice/clinical/cases/ward/events']);
+ assert.equal(persisted.writes[0].data.patientId,'p');assert.equal(persisted.writes[0].data.finalPublicReview,true);
+ assert.deepEqual(persisted.record.body.careLinks.documents.instructions,{id:'new-discharge',revision:1});
+ assert.equal(persisted.record.status,'active');
+ assert.deepEqual(errors,[]);
+});
 test('step previews follow inputs without changing selected delivery documents',async t=>{const {p}=await page(t);await p.evaluate(()=>setWizardStep(2));await p.locator('#caseFeeding').fill('검증 식사 지시');await p.evaluate(()=>{readCaseInfoFromForm();setWizardStep(3);});assert.equal(await p.evaluate(()=>currentOutput),'meds');await p.evaluate(()=>setWizardStep(4));assert.equal(await p.evaluate(()=>currentOutput),'summary');await p.evaluate(()=>setWizardStep(2));assert.equal(await p.locator('#caseFeeding').inputValue(),'검증 식사 지시');assert.deepEqual(await p.evaluate(()=>selectedOutputTypes()),['pdf']);});
 test('material replacement cancel preserves draft and accept clears disease-specific values only',async t=>{const {p}=await page(t);await p.evaluate(()=>{window.beforeTemplate=currentTemplateId;window.otherTemplate=templates.find(t=>t.id!==currentTemplateId).id;document.getElementById('caseFeeding').value='남겨야 할 식사';readCaseInfoFromForm();});await p.evaluate(()=>document.getElementById('builderMaterialSearch').open=true);p.once('dialog',d=>d.dismiss());assert.equal(await p.evaluate(()=>switchCaseTemplate(otherTemplate,{preserveIdentity:true,notify:false})),false);assert.equal(await p.evaluate(()=>currentTemplateId===beforeTemplate),true);assert.equal(await p.locator('#builderMaterialSearch').getAttribute('open'),'');assert.equal(await p.locator('#caseFeeding').inputValue(),'남겨야 할 식사');p.once('dialog',d=>d.accept());assert.equal(await p.evaluate(()=>switchCaseTemplate(otherTemplate,{preserveIdentity:true,notify:false})),true);assert.equal(await p.locator('#caseFeeding').inputValue(),'');assert.equal(await p.locator('#patientName').inputValue(),'검증 환자');});
 test('search opens on request and unknown example cannot bypass selection',async t=>{const {p}=await page(t);await p.locator('#builderMaterialSearch summary').click();await p.locator('#templateSearch').fill('췌장염');await p.waitForTimeout(200);assert.ok(await p.locator('[data-template-search-id]').count()>0);await p.evaluate(()=>{clinicEducationChoice='';setWizardStep(3);});assert.equal(await p.evaluate(()=>currentWizardStep),1);assert.equal(await p.locator('#builderMaterialSearch').getAttribute('open'),'');});

@@ -63,6 +63,7 @@ window.ClinicConnections?.config({
  ready:()=>saasMode==='auth'&&!!saasMe,
  identity:()=>[saasMe?.clinic?.id,saasMe?.user?.id,saasSessionMeta?.id,JSON.stringify(saasMe?.permissions||{}),saasMe?.role].join(':'),
  request:(path,options)=>saasRequest('/saas'+path,options),can:key=>saasPermission(key,true),access:(key,action)=>window.ClinicSettings?.access(key,action)||{allowed:true},
+ canApproveMaterials:()=>saasPermission('materials.edit',['owner','admin'].includes(saasMe?.role)),
  navigate:(target,c,id)=>window.CarestepPractice.connection(target,c,id),notice:message=>toast(message),materials:(c,step)=>window.crmClinicalMaterials(c,step)
 });
 

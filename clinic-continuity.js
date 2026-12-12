@@ -1,12 +1,173 @@
 /* Patient-scoped return visits, reference tests and saved discharge documents. */
 (function(g){'use strict';
  const documentDrafts=new Map();
+ const dischargeDocumentDrafts=new Map();
  const C=()=>g.ClinicConnections, esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),today=()=>new Date(Date.now()+32400000).toISOString().slice(0,10);
  const taskMatch=(a,b)=>a?.caseKey===b?.caseKey&&a?.stageDay===b?.stageDay;
  function documentState(link,m){if(!m)return '연결 문서 확인 필요';if(!link?.deliveredRevision)return '작성됨 · 전달 미확인';return link.deliveredRevision===m.revision?'보호자 전달 확인됨':'전달 확인 후 문서 변경 · 재확인 필요';}
  function testSummary(c){const r=c.record||{};return (g.RecordHandoff?.labs(c)||[]).slice(0,8).map(x=>[x.name,x.value,x.unit].filter(v=>v!==undefined&&v!=='').join(' ')).join(' · ')||r.summary||r.findings||r.diagnosis||'원본에서 상세 검사 내용을 확인하세요.';}
  function button(host,label,run){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=async()=>{b.disabled=true;try{await run();}catch(e){const p=document.createElement('p');p.setAttribute('role','alert');p.textContent=e.message;host.append(p);}finally{if(b.isConnected)b.disabled=false;}};host.append(b);return b;}
  async function persist(v,data){if(!v.s.valid())throw Error('화면이 변경되었습니다.');const r=await v.s.request('/practice/clinical/cases/'+encodeURIComponent(v.c.id)+'/events',{method:'POST',body:JSON.stringify({revision:v.c.revision,requestKey:crypto.randomUUID(),kind:'connection.links',data})});v.c.revision=r.revision;const next=await C().fresh(v.c,v.s.request);if(next.patient.id!==v.c.patient.id)throw Error('환자 연결이 변경되었습니다.');v.c.revision=next.revision;v.c.source.body.careLinks=next.source.body.careLinks;return next;}
+ const canLinkDocument=a=>a.can('materials.read')&&C().canCreate(a,'ward');
+ const canSaveDocument=a=>canLinkDocument(a)&&(a.canApproveMaterials?.()??a.can('materials.edit'));
+ const linkedDocument=(c,slot)=>c.source.body.careLinks?.documents?.[slot];
+ const linkStamp=link=>JSON.stringify([link?.id,link?.revision,link?.deliveredRevision,link?.deliveredAt]);
+ async function admissionDocuments(v){
+  const {s,c}=v,r=await s.request('/practice/clinical/cases/'+encodeURIComponent(c.id)+'/care-materials');
+  if(r.patientId!==c.patient.id||!Array.isArray(r.materials))throw Error('문서의 환자를 다시 확인해주세요.');
+  return r;
+ }
+ async function currentAdmission(v){
+  const {s,c}=v;
+  v.guard?.();
+  const r=await C().fresh(c,s.request);
+  v.guard?.();
+  if(r.id!==c.id||!c.patient.id||r.patient.id!==c.patient.id||r.source.kind!=='admission')throw Error('같은 환자의 입원기록을 확인해주세요.');
+  return r;
+ }
+ async function linkDocument(v,m,slot,expected){
+  const {s,c}=v;
+  if(!canLinkDocument(s.a))throw Error('퇴원 문서 연결 권한을 확인해주세요.');
+  const latest=await currentAdmission(v),link=linkedDocument(latest,slot);
+  if(link?.id===m.id&&link.revision===m.revision)return;
+  if(linkStamp(link)!==expected)throw Error('연결 문서나 전달 상태가 바뀌었습니다. 최신 문서 목록에서 다시 선택해주세요.');
+  c.revision=latest.revision;c.source.body.careLinks=latest.source.body.careLinks;
+  await persist(v,{action:'document',slot,materialId:m.id,materialRevision:m.revision});
+ }
+ async function saveAndLinkDischarge(v,draft,d,expected){
+  const {s,c}=v;
+  if(!s.valid()||!canSaveDocument(s.a))throw Error('안내문 저장 권한을 확인해주세요.');
+  if(!draft.attempt){
+   const latest=await currentAdmission(v);
+   if(linkStamp(linkedDocument(latest,'instructions'))!==expected)throw Error('연결 문서나 전달 상태가 바뀌었습니다. 최신 문서 목록을 확인해주세요.');
+   const before=await admissionDocuments(v);
+   v.guard?.();
+   const attempt={data:d,expected,before:new Set(before.materials.map(m=>m.id)),truncated:before.truncated};
+   draft.attempt=attempt;
+   try{
+    const result=await s.request('/r61/materials',{method:'POST',body:JSON.stringify({...d,kind:'discharge',patientId:c.patient.id,audience:'guardian',approved:true,finalPublicReview:true})});
+    if(!result?.id)throw Error('안내문 저장 응답을 확인하지 못했습니다.');
+    attempt.id=result.id;
+   }catch(e){
+    const status=Number(e.status||e.statusCode);
+    if(status>=400&&status<500&&status!==408){draft.attempt=null;throw e;}
+    throw Error('안내문 저장 결과를 확인해주세요. 확인 중에는 문서를 다시 등록하지 않습니다.');
+   }
+  }
+  const attempt=draft.attempt;
+  if(!attempt.id){
+   const latest=await admissionDocuments(v);
+   const matches=latest.materials.filter(m=>!attempt.before.has(m.id)&&m.kind==='discharge'&&m.revision===1&&m.title===attempt.data.title&&m.text===attempt.data.text);
+   if(attempt.truncated||latest.truncated||matches.length!==1)throw Error('저장 결과를 아직 확정하지 못했습니다. 저장 문서 목록을 확인하거나 다시 조회해주세요.');
+   attempt.id=matches[0].id;
+  }
+  try{await linkDocument(v,{id:attempt.id,revision:1},'instructions',attempt.expected);}
+  catch(e){throw Error('안내문은 저장했습니다. 입원기록 연결을 확인해주세요. '+e.message);}
+ }
+ function dischargeDocumentEditor(v,host,{source='manual',initial,refresh}={}){
+  const {s,c,body}=v;
+  if(!s.valid()||!c.patient.id||!canSaveDocument(s.a))return;
+  const previous=body.querySelector('[data-discharge-editor]');
+  if(previous){previous.scrollIntoView({block:'nearest'});return;}
+  const key=JSON.stringify([s.a.identity(),c.patient.id,c.id,source]);
+  const draft=dischargeDocumentDrafts.get(key)||{title:initial?.title||'퇴원 안내',text:initial?.text||'',attempt:null,expected:linkStamp(linkedDocument(c,'instructions'))};
+  if(!draft.attempt)draft.expected=linkStamp(linkedDocument(c,'instructions'));
+  dischargeDocumentDrafts.set(key,draft);
+  const box=document.createElement('section');box.className='cx-care-editor';box.dataset.dischargeEditor='';
+  box.innerHTML='<h3>퇴원 안내문 작성</h3><p>등록·연결 후 보호자 전달은 별도로 확인합니다.</p><label>제목<input maxlength="120" required></label><label>본문<textarea rows="9" maxlength="20000" required></textarea></label>'+
+   (source==='manual'?'<details data-discharge-templates><summary>병원 공통 서식 불러오기</summary><div></div></details>':'')+
+   '<label class="cx-check"><input type="checkbox" data-discharge-review>보호자 안내용 제목과 본문을 검토하고 등록을 승인합니다.</label><div class="cx-actions" data-discharge-editor-actions></div><p role="status"></p>';
+  host.append(box);
+  const title=box.querySelector('input'),text=box.querySelector('textarea'),review=box.querySelector('[data-discharge-review]'),status=box.querySelector('[role=status]'),templates=box.querySelector('[data-discharge-templates]');
+  const actions=box.querySelector('[data-discharge-editor-actions]');
+  title.value=draft.title;text.value=draft.text;
+  let busy=false;
+  const save=button(actions,'입원기록에 저장·연결',async()=>{
+   if(busy||!s.valid())return;
+   const data={title:title.value.trim(),text:text.value.trim()};
+   if(!draft.attempt&&(!title.reportValidity()||!text.reportValidity()||!data.title||!data.text)){status.textContent='제목과 본문을 입력해주세요.';return;}
+   if(!draft.attempt&&(data.title.length>title.maxLength||data.text.length>text.maxLength)){status.textContent='제목은 120자, 본문은 20,000자까지 저장할 수 있습니다.';return;}
+   if(!draft.attempt&&!review.checked){status.textContent='보호자에게 안내할 내용을 먼저 확인해주세요.';return;}
+   busy=true;status.textContent='안내문 저장·연결 결과 확인 중…';update();
+   try{
+    await saveAndLinkDischarge(v,draft,data,draft.expected);
+    if(!s.valid())return;
+    dischargeDocumentDrafts.delete(key);
+    box.innerHTML='<p role="status">안내문을 저장하고 입원기록에 연결했습니다. 보호자 전달은 별도로 확인합니다.</p>';
+    const closeLabel=source==='builder'?'작성 화면으로 돌아가기':'안내문 작성 닫기';
+    button(box,closeLabel,()=>{if(source==='builder')C().close();else box.remove();});
+    if(refresh)await refresh();
+   }catch(e){if(s.valid())status.textContent=e.message;}
+   finally{busy=false;if(s.valid()&&status.isConnected)update();}
+  });
+  const close=button(actions,'닫기 · 입력 보관',()=>{if(source==='builder')C().close();else box.remove();});
+  let restore;
+  if(initial&&!draft.attempt&&(initial.title!==draft.title||initial.text!==draft.text)){
+   restore=button(actions,'현재 작성 화면의 안내문 불러오기',()=>{
+    if(busy||draft.attempt)return;
+    title.value=initial.title;text.value=initial.text;draft.title=initial.title;draft.text=initial.text;review.checked=false;
+   });
+  }
+  function update(){
+   const locked=busy||!!draft.attempt;
+   title.readOnly=text.readOnly=locked;review.disabled=locked;close.disabled=save.disabled=busy;
+   if(templates)templates.hidden=locked;
+   if(restore)restore.disabled=locked;
+   save.textContent=draft.attempt?'저장·연결 결과 확인':'입원기록에 저장·연결';
+  }
+  box.addEventListener('input',e=>{
+   if(e.target!==title&&e.target!==text)return;
+   draft.title=title.value;draft.text=text.value;review.checked=false;
+  });
+  if(templates){
+   const host=templates.lastElementChild;
+   let requested=false;
+   async function loadTemplates(){
+    host.textContent='병원 공통 서식을 불러오는 중입니다.';
+    try{
+     const data=await s.request('/r61/materials');
+     if(!Array.isArray(data.materials))throw Error('공통 서식을 조회하지 못했습니다.');
+     if(!box.isConnected)return;
+     const rows=data.materials.filter(m=>m.kind==='discharge');
+     host.replaceChildren();
+     if(!rows.length){host.textContent='등록된 병원 공통 퇴원 서식이 없습니다.';return;}
+     const select=document.createElement('select');select.setAttribute('aria-label','병원 공통 퇴원 서식');
+     select.append(new Option('서식 선택',''),...rows.map(m=>new Option(m.title,m.id)));
+     host.append(select);
+     button(host,'선택한 서식 불러오기',()=>{
+      const row=rows.find(m=>m.id===select.value);
+      if(!row||busy||draft.attempt)return;
+      const next=[text.value.trim(),row.text].filter(Boolean).join('\n\n');
+      if(next.length>text.maxLength)throw Error('서식을 추가하면 본문 글자 수 한도를 넘습니다.');
+      if(!text.value.trim()&&title.value==='퇴원 안내')title.value=row.title;
+      text.value=next;draft.title=title.value;draft.text=next;review.checked=false;
+     });
+    }catch(e){if(s.valid()&&box.isConnected){host.textContent=e.message;button(host,'서식 다시 조회',loadTemplates);}}
+   }
+   templates.ontoggle=()=>{if(templates.open&&!requested){requested=true;void loadTemplates();}};
+  }
+  update();box.scrollIntoView({block:'nearest'});
+ }
+ async function builderDischarge(c,capture){
+  const a=C().adapter(),origin=c.dischargeReturn;
+  if(!origin||!a?.ready()||a.identity()!==origin.identity||!canSaveDocument(a))return;
+  const verify=()=>{
+   if(g.crmCurrentPatient?.()?.patientId!==origin.ref.patientId||g.crmMaterialContext?.()?.patientId!==origin.ref.patientId)throw Error('작성 중인 환자와 입원기록의 환자를 확인해주세요.');
+  };
+  verify();
+  const d=C().modal('퇴원 안내문 저장·연결'),s=C().session(d),body=d.querySelector('[data-cx-body]'),out=d.querySelector('[data-cx-message]');
+  d.setAttribute('aria-label','퇴원 안내문 저장·연결');
+  out.textContent='입원기록과 작성한 안내문 확인 중…';
+  try{
+   const v={s,body,c,guard:verify};v.c=await currentAdmission(v);
+   verify();
+   const initial=capture();
+   if(!initial?.text.trim())throw Error('저장할 안내문 내용을 먼저 작성해주세요.');
+   C().addDischargeReturn(d.querySelector('header'),c,true);
+   dischargeDocumentEditor(v,body,{source:'builder',initial});
+   out.textContent='';
+  }catch(e){if(s.valid())out.textContent=e.message;}
+ }
  async function revisit(item){
   const a=C().adapter();if(!a.ready()||!a.can('followup.manage')||!a.can('records.read'))return false;
   const d=C().modal('재검 업무 · 재진 기록'),s=C().session(d),body=d.querySelector('[data-cx-body]'),out=d.querySelector('[data-cx-message]');out.textContent='환자와 재진 기록 확인 중…';
@@ -82,8 +243,7 @@
   if(!s.a.can('materials.read')){documentStatus('보호자 자료 조회 권한이 필요합니다.');await recheckRead;return;}
   documentStatus('저장 문서 확인 중…');
   try{
-   const r=await s.request('/practice/clinical/cases/'+encodeURIComponent(c.id)+'/care-materials');
-   if(r.patientId!==c.patient.id||!Array.isArray(r.materials))throw Error('문서의 환자를 다시 확인해주세요.');
+   const r=await admissionDocuments(v);
    if(!live())return;
    for(const [slot,label] of slots){
     const host=hosts[slot],saved=c.source.body.careLinks?.documents?.[slot];
@@ -93,20 +253,32 @@
     announce(host,saved?documentState(saved,linked):rows.length?'저장된 문서가 있습니다. 이번 퇴원에 사용할 문서를 선택하세요.':'이 환자에게 저장된 문서가 없습니다.');
     if(rows.length){
      const selector=document.createElement('select');selector.setAttribute('aria-label',label+' 선택');
-     selector.append(new Option('저장 문서 선택',''),...rows.map(x=>new Option((x.createdAt||'').slice(0,10)+' · '+x.title,x.id,false,x.id===saved?.id)));
+     selector.append(new Option(slot==='instructions'?'저장한 안내문 불러오기':'저장 문서 선택',''),...rows.map(x=>new Option((x.createdAt||'').slice(0,10)+' · '+x.title,x.id,false,x.id===saved?.id)));
      host.append(selector);
      const chosen=()=>rows.find(x=>x.id===selector.value);
+     const preview=document.createElement('pre');preview.className='cx-discharge-document-preview';preview.hidden=true;
+     preview.setAttribute('aria-label','선택한 안내문 미리보기');
+     if(slot==='instructions')host.append(preview);
      const view=button(host,'문서 보기·수정·출력',()=>viewDocument(v,chosen(),slot,refresh));
-     const link=C().canCreate(s.a,'ward')?button(host,'이 문서 연결',async()=>{
-      const m=chosen();if(!m)return;await persist(v,{action:'document',slot,materialId:m.id,materialRevision:m.revision});await refresh();
+     const link=canLinkDocument(s.a)?button(host,'이 문서 연결',async()=>{
+      const m=chosen();if(!m)return;await linkDocument(v,m,slot,linkStamp(saved));await refresh(true);
      }):null;
      const update=()=>{view.disabled=!chosen();if(link)link.disabled=!chosen()||chosen().id===saved?.id&&chosen().revision===saved?.revision;};
-     selector.onchange=update;update();
+     selector.onchange=()=>{
+      update();
+      const m=chosen();
+      if(slot==='instructions'){preview.hidden=!m;preview.textContent=m?m.title+'\n\n'+m.text:'';}
+     };
+     update();
      if(linked&&link)button(host,saved.deliveredRevision===linked.revision?'전달 확인 취소':'이 내용의 보호자 전달 확인',async()=>{
       await persist(v,{action:'delivery',slot,materialId:linked.id,materialRevision:linked.revision,delivered:saved.deliveredRevision!==linked.revision});await refresh();
      });
     }
-    if(embedded&&s.a.can('materials.edit'))button(host,label+' 새로 작성',()=>v.openResource(slot));
+    if(embedded&&slot==='instructions'&&canSaveDocument(s.a)){
+     const actions=document.createElement('div');actions.className='cx-actions cx-discharge-document-actions';host.append(actions);
+     button(actions,'퇴원 안내문 바로 작성',()=>dischargeDocumentEditor(v,body,{refresh:()=>refresh(true)}));
+     button(actions,'상세 양식으로 작성',()=>v.openResource(slot));
+    }else if(embedded&&slot==='medications'&&s.a.can('materials.edit'))button(host,label+' 새로 작성',()=>v.openResource(slot));
    }
    if(r.truncated)announce(hosts.instructions,'최근 저장 문서만 표시합니다.');
    button(standalone||hosts.instructions,'저장 문서 새로고침',()=>refresh(true));
@@ -196,5 +368,5 @@
    return true;
   }catch(e){if(s.valid()){out.textContent=e.message;button(body,'다시 확인',()=>surgeryLedger(ref));}return false;}
  }
- const api={revisitLinks,taskItem,originalTasks,linkedLedger,surgeryLedger,taskMatch,documentState,testSummary,revisit,created,tests,documents};if(typeof module==='object'&&module.exports)module.exports=api;else g.ClinicContinuity=api;
+ const api={revisitLinks,taskItem,originalTasks,linkedLedger,surgeryLedger,taskMatch,documentState,testSummary,revisit,created,tests,documents,canSaveDocument,builderDischarge};if(typeof module==='object'&&module.exports)module.exports=api;else g.ClinicContinuity=api;
 })(typeof window==='undefined'?globalThis:window);
