@@ -81,6 +81,57 @@ test('scope change discards modal and stale request cannot show previous account
 test('partially saved schedule retry tracks employee and preserves completed dates',async t=>{const f=await fixture(t),p=f.p;await p.locator('[data-plan]').click();await p.locator('[name=employee]').selectOption('staff');await p.locator('[name=from]').fill('2026-12-07');await p.locator('[name=to]').fill('2026-12-08');await p.evaluate(()=>{const original=adapter.request;let n=0;adapter.request=async(path,o={})=>{if(o.method==='POST'&&++n===2)throw Error('일부 저장 실패');return original(path,o);};});await p.locator('dialog [type=submit]').click();await p.locator('[data-error]').filter({hasText:'일부 저장 실패'}).waitFor();assert.equal(f.sqlite.prepare('SELECT count(*) n FROM care_staff_schedules').get().n,1);await p.locator('[name=employee]').selectOption('vet');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));assert.equal(f.sqlite.prepare("SELECT count(*) n FROM care_staff_schedules WHERE user_id='vet'").get().n,2);});
 test('history shows before and after in readable labels without internal identifiers',async t=>{const f=await fixture(t),p=f.p;await f.post(record());await f.post({...record(),revision:1,outAt:'2026-12-07T11:00:00.000Z',reason:'퇴근 정정'});await p.locator('[data-refresh]').click();await p.locator('[data-day="2026-12-07"]').click();await p.locator('[data-history]').click();await p.locator('[data-history-body]').filter({hasText:'변경 전'}).waitFor();const text=await p.locator('[data-history-body]').innerText();assert.match(text,/2026-12-07 19:00/);assert.match(text,/2026-12-07 20:00/);assert.doesNotMatch(text,/note_cipher|enc:|operation_id/);});
 
+for(const [width,role] of [[390,'staff'],[1440,'owner']])test('closed month permits authorized leave detail as read-only '+width,async t=>{
+ const f=await fixture(t,width,role),p=f.p,month='2026-11',date=month+'-20';
+ const owner=(body,query='')=>f.c.staffAttendance(new Request('https://test.invalid/attendance?'+query,body?{method:'POST',body:JSON.stringify({...body,requestKey:crypto.randomUUID()})}:undefined),f.env,f.owner);
+ await owner(schedule(date));
+ await owner({action:'leave.submit',userId:'staff',type:'sick',part:'full',days:[{date,scheduleRevision:1}],reason:'가상 승인 휴가 사유'});
+ const group=(await owner(null,'month='+month)).leaves[0].groupId;
+ const op=()=>owner(null,'settings=operations&month='+month),open=await op();
+ await owner({action:'month.close',month,revision:open.revision,token:open.token,reason:'가상 마감',ackIssues:true});
+ const before=await op();
+ await assert.rejects(f.c.staffAttendance(new Request('https://test.invalid/attendance?leaveGroup='+encodeURIComponent(group)),f.env,f.vet),e=>e.statusCode===403);
+ await p.locator('[data-month]').fill(month);await p.locator('[data-month]').dispatchEvent('change');
+ const panel=p.locator('.att-leave-panel details');await panel.locator('summary').click();
+ const posts=await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length);
+ await panel.getByRole('button',{name:'상세',exact:true}).click();
+ const d=p.locator('dialog');
+ await d.getByRole('heading',{name:'휴가 상세',exact:true}).waitFor();
+ assert.match(await d.locator('[data-leave-detail]').innerText(),/가상 승인 휴가 사유/);
+ assert.match(await d.locator('[data-leave-detail]').innerText(),/2026-11-20 · 마감/);
+ assert.match(await d.locator('[data-leave-review-error]').innerText(),/읽기 전용/);
+ assert.equal(await d.locator('[name=leaveAction]').isVisible(),false);
+ assert.equal(await d.locator('[type=submit]').isVisible(),false);
+ await d.locator('form').dispatchEvent('submit');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),posts);
+ await d.locator('[data-close]').click();await d.waitFor({state:'detached'});
+ assert.deepEqual((await op()).snapshot,before.snapshot);
+});
+
+test('mixed-month leave permits only open dates to be corrected from the open month',async t=>{
+ const f=await fixture(t),p=f.p,month='2026-11',closedDate=month+'-30',openDate='2026-12-01';
+ await f.post(schedule(closedDate));await f.post(schedule(openDate));
+ await f.post({action:'leave.submit',userId:'staff',type:'sick',part:'full',days:[closedDate,openDate].map(date=>({date,scheduleRevision:1}))});
+ const readClosed=()=>f.api('GET',null,'settings=operations&month='+month),closing=await readClosed();
+ await f.post({action:'month.close',month,revision:closing.revision,token:closing.token,reason:'가상 마감',ackIssues:true});
+ const before=(await readClosed()).snapshot;
+ await refreshDay(p,openDate);
+ const panel=p.locator('.att-leave-panel details');await panel.locator('summary').click();
+ await panel.getByRole('button',{name:'상세',exact:true}).click();
+ const d=p.locator('dialog'),options=d.locator('[name=leaveAction] option');
+ await options.waitFor({state:'attached'});
+ assert.deepEqual(await options.evaluateAll(xs=>xs.map(x=>x.value)),['leave.adjust']);
+ assert.equal(await d.locator('[data-adjust-date]').count(),1);
+ assert.match(await d.locator('[data-adjust-dates]').innerText(),/2026-12-01/);
+ await d.locator('[data-adjust-date]').check();
+ await d.locator('[name=leaveDisposition]').selectOption('cancel');
+ await d.locator('[name=decisionReason]').fill('미마감 날짜만 정정');
+ await d.locator('[type=submit]').click();
+ await d.waitFor({state:'detached'});
+ assert.equal((await f.api()).leaves.find(x=>x.date===openDate).status,'cancelled');
+ assert.deepEqual((await readClosed()).snapshot,before);
+});
+
 test('closed attendance rounds display and download their own frozen values on mobile',async t=>{
  const f=await fixture(t,390),p=f.p,month='2026-11',date=month+'-20';
  const read=()=>f.api('GET',null,'month='+month+'&settings=operations');

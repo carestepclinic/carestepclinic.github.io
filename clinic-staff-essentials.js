@@ -203,17 +203,21 @@
    const v=(name,fallback='')=>(departure?departure.drafts.get(departureKey())?.[name]:state.input[name])??fallback;
    let exit=null,loadTicket=0,returnAction=resume?.action;
    function paint(){
-    const records=(a.current()||p).staffRecords||{};
+    const current=a.current()||p,records=current.staffRecords||{};
     const note='<p data-staff-person-state role="status">'+esc(state.note)+'</p>'+(receipt.has(key)?btn('저장된 내역 다시 불러오기','refresh'):'');
     if(kind==='contracts'){
-     const docs=(a.current()||p).documents?.filter(x=>!x.archived)||[];
+     const documents=current.documents||[],docs=documents.filter(x=>!x.archived);
      body.innerHTML=note+'<div class="personnel-grid">'+field('계약 체결·갱신일','signedOn',v('signedOn'),'date','max="'+day()+'"')+field('적용 시작일','start',v('start',p.contractStart),'date')+field('적용 종료일','end',v('end',p.contractEnd),'date')+
       '<label>저장된 계약서<select data-staff-field="documentId"><option value="">문서 선택</option>'+docs.map(doc=>'<option value="'+esc(doc.id)+'" '+(doc.id===v('documentId')?'selected':'')+'>'+esc(doc.name)+'</option>').join('')+'</select></label></div>'+btn('계약 이력 등록','contract')+btn('문서 탭 열기','documents')+
-      (records.contracts||[]).slice().reverse().map(c=>'<article class="personnel-panel" data-contract-record="'+esc(c.id)+'" tabindex="-1"><strong>'+esc(c.signedOn)+' 체결 · '+esc(c.start)+' ~ '+esc(c.end||'종료일 미정')+'</strong>'+((a.current()||p).profile?.left?'<small> · 보존 기한 '+esc(keepThrough((a.current()||p).profile.left))+'</small>':'')+'<p>'+esc((a.current()||p).documents?.find(x=>x.id===c.documentId)?.name||'연결 문서')+'</p>'+
+      (records.contracts||[]).slice().reverse().map(c=>{
+       const linkedDocument=documents.find(x=>x.id===c.documentId);
+       return '<article class="personnel-panel" data-contract-record="'+esc(c.id)+'" tabindex="-1"><strong>'+esc(c.signedOn)+' 체결 · '+esc(c.start)+' ~ '+esc(c.end||'종료일 미정')+'</strong>'+(current.profile?.left?'<small> · 보존 기한 '+esc(keepThrough(current.profile.left))+'</small>':'')+'<p>'+esc(linkedDocument?.name||'연결 문서')+'</p>'+
+       (linkedDocument&&a.downloadDocument?btn('계약서 다운로드','contract-download:'+esc(c.id)):'')+
        (c.deliveries||[]).map(x=>'<p>'+esc(x.date)+' · '+(x.method==='paper'?'종이':'전자문서')+' 교부</p>').join('')+
        '<details><summary>실제 교부 기록</summary>'+field('교부일','delivery-'+c.id,v('delivery-'+c.id),'date','max="'+day()+'"')+
        '<label>교부 방법<select data-staff-field="method-'+esc(c.id)+'"><option value="">선택</option><option value="paper" '+(v('method-'+c.id)==='paper'?'selected':'')+'>종이</option><option value="electronic" '+(v('method-'+c.id)==='electronic'?'selected':'')+'>전자문서</option></select></label>'+
-       btn('교부 기록 저장','deliver:'+c.id)+'</details></article>').join('');
+       btn('교부 기록 저장','deliver:'+c.id)+'</details></article>';
+      }).join('');
     }else if(kind==='exit'){
      if(!exit){body.innerHTML=note+btn('퇴직 자료 조회','read-exit');bind();return;}
      if(!exit.left){body.innerHTML=note+'<p>재직·계약에 실제 퇴사일을 저장하면 이 날짜를 기준으로 마감 업무를 확인할 수 있습니다.</p>'+btn('재직·계약 열기','employment');bind();return;}
@@ -309,6 +313,11 @@
    }
    async function handle(action){
     if(!panel.isConnected||a.busy())return;
+    if(action.startsWith('contract-download:')){
+     const current=a.current(),contract=current?.staffRecords?.contracts?.find(x=>x.id===action.slice('contract-download:'.length));
+     if(current?.id===p.id&&contract&&current.documents?.some(x=>x.id===contract.documentId))await a.downloadDocument?.(p.id,contract.documentId);
+     return;
+    }
     const values=collect();
     if(action==='documents'&&a.openDocuments){
      a.openDocuments(kind,departure?{mode:departure.mode,insurer:departureType()}:null);

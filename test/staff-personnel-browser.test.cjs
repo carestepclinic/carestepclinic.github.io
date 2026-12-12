@@ -1793,6 +1793,34 @@ for(const width of [390,1440])test('personnel back immediately restores the filt
   assert.equal(await p.locator('[data-employee-access]').isChecked(),true);
  });
 
+ for(const width of [390,1440])test('contract history downloads the linked file even when documents share a name '+width,async t=>{
+  const f=await fixture(t,width),p=f.p,id='account:staff',name='가상 계약서.pdf';
+  const read=()=>f.api('GET',null,f.owner,'id='+id);
+  const original=Buffer.from('%PDF-1.4 synthetic signed contract');
+  const other=Buffer.from('%PDF-1.4 synthetic same-name file');
+  const upload=buffer=>f.post({action:'document.add',id,name,dataUrl:'data:application/pdf;base64,'+buffer.toString('base64')});
+  await card(p);await saved(p);
+  await upload(original);
+  const linked=(await read()).card.documents[0];
+  await upload(other);
+  await f.post({action:'contract.record',id,contract:{signedOn:'2026-10-01',start:'2026-10-02',end:'',documentId:linked.id}});
+  if(width===390)await f.post({action:'document.update',id,documentId:linked.id,archived:true,employeeAccess:false});
+  const before=await read();
+  await assert.rejects(f.api('GET',null,f.staff,'id='+id+'&document='+linked.id),e=>e.statusCode===403);
+  await p.reload();await card(p);await p.locator('[data-tab=employment]').click();
+  const contracts=p.locator('[data-staff-person=contracts]');
+  await contracts.locator(':scope > summary').click();
+  const start=contracts.locator('[data-staff-field=start]');
+  await start.fill('2026-11-01');
+  const actions=contracts.locator('[data-contract-record]'),button=actions.getByRole('button',{name:'계약서 다운로드',exact:true});
+  const [download]=await Promise.all([p.waitForEvent('download'),button.click()]);
+  assert.equal(download.suggestedFilename(),name);
+  assert.deepEqual(fs.readFileSync(await download.path()),original);
+  assert.equal(await start.inputValue(),'2026-11-01');
+  assert.equal(await p.locator('[data-tab=employment]').getAttribute('aria-pressed'),'true');
+  assert.deepEqual(await read(),before);
+ });
+
  for(const width of [390,1440])test('contract documents return selects the newly uploaded document and preserves the dates '+width,async t=>{
   const f=await fixture(t,width),p=f.p,id='account:staff',name='가상 같은 이름 계약서.pdf';
   await card(p);await saved(p);
