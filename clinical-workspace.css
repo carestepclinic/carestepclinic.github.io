@@ -316,6 +316,9 @@ body:has(#practice.active-view :is(.cl-workspace:is([data-section=ward],[data-se
 .cl-ward-unassigned li+li{border-top:1px solid #dbe7e3}
 .cl-ward-unassigned li>div:first-child{display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap;min-width:0;overflow-wrap:anywhere}
 .cl-ward-unassigned small{color:#536b72}
+.cl-discharge-tasks ul{list-style:none;padding:0;margin:0 0 10px;max-height:230px;overflow:auto}
+.cl-discharge-tasks li{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;padding:5px 0;overflow-wrap:anywhere}
+.cl-discharge-tasks li+li{border-top:1px solid #dbe7e3}
 /* A single anesthesia record workspace, with forms in the page. */
 .cl-workspace.cl-anesthesia-page .cl-layout{display:block}
 .cl-anesthesia-page .cl-layout>aside{position:static;margin:0 0 12px}

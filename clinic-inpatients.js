@@ -23,6 +23,8 @@
   }
   return patients;
  }
+ function roomAccepts(room,species){return !!room&&['dog','cat'].includes(species)&&(!!room.category||(room.kind==='cat'?'cat':'dog')===species);}
+ function availableRooms(rooms,species){return (rooms||[]).filter(room=>!room.patientCase&&roomAccepts(room,species));}
  function mount(a){
   let epoch=0;
   async function open(){
@@ -49,5 +51,5 @@
   }
   return {open,clear(){epoch++;}};
  }
- const api={patient,occupied,admissions,mount};if(typeof module==='object'&&module.exports)module.exports=api;else g.ClinicInpatients=api;
+ const api={patient,occupied,admissions,availableRooms,roomAccepts,mount};if(typeof module==='object'&&module.exports)module.exports=api;else g.ClinicInpatients=api;
 })(typeof window==='undefined'?globalThis:window);

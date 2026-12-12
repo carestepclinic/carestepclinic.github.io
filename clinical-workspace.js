@@ -253,8 +253,8 @@
   const beforeUnload=e=>{if(createPage&&(dirty||mutating)){e.preventDefault();e.returnValue='';}};
   window.addEventListener('beforeunload',beforeUnload);
   const protocolCache=protocolReadCache();let protocolSource='common',protocolCategoryFilter='all',protocolSpeciesFilter='all',protocolPage=1,protocolStatus='all',protocolPatientsLoaded=false,protocolPatientsPending=false,protocolPatientError='';
-  function clear(){g.WardFluidCare?.clear();protocolPrefScope='';protocolFavorites=[];protocolRecent=[];protocolCache.clear();protocolSource='common';protocolCategoryFilter='all';protocolSpeciesFilter='all';protocolQuery='';protocolPage=1;protocolStatus='all';protocolPatientsLoaded=false;protocolPatientsPending=false;protocolPatientError='';forgetSurgery();calendarRange='now';calendarLiveDate=true;patientDetached=false;referencesPending=null;protocolReferenceCache=null;protocolPending=null;drugPending=null;checkRequests.clear();caseCache.clear();compact?.clear();performerId='';roleView='';quickReturn=null;savedCaseEvent=null;ioFrom='';ioTo='';anesthesiaViews.clear();saveNotice='';wardViews.clear();referenceCache=null;referenceAt=0;drugPresetCache=null;drugPresetAt=0;userId='';boardMode='rooms';boardFilter='all';wardTab='tasks';wardDate=wardDay();wardStaff='';wardFilter='all';backgroundMessage='';loadedAt=0;loadedSection='';seq++;disposed=false;close(true,true);scope='';loading=false;boardReturn=null;rooms=[];roomError='';roomConfigure=false;selectedRoom='';recordsOpen=false;wardList=null;rows=[];protocols=[];commonProtocols=[];commonError='';detail=null;selected='';members=[];training=[];carry=null;checks=null;report=null;error='';closed=false;deleted=false;query='';anesthesiaFilters={status:'',from:'',to:'',vet:''};root.replaceChildren();}
-  function modal(title,html,submit,options={}){if(dialog&&!close())return;dialog=document.createElement(options.page?'section':'dialog');dialog.className='pt cl-dialog'+(options.page?' cl-create-page':'');dialog.innerHTML=`<header><h2>${esc(title)}</h2>${button('close',options.page?'목록으로':'닫기')}</header>${options.page?'<p class="cl-create-status" data-create-status role="status">작성 준비 · 저장 전</p>':''}<div data-cl-discard hidden><p>저장하지 않은 입력이 있습니다.</p>${button('stay','작성 계속')}${button('discard',options.page?'입력 버리고 목록으로':'저장하지 않고 닫기')}</div><form>${html}${recorderField(title,html)}<p role="status" data-cl-error></p><footer><button type="submit" class="pt-primary">저장</button>${options.next?'<button type="submit" data-save-next>저장 후 다음 환자 · '+esc(options.next.name)+'</button>':''}</footer></form>`;const inlineHost=tab==='surgery'?root.querySelector('[data-anesthesia-editor]'):null;if(options.page){createReturnTop=scrollY;createPage=dialog;root.dataset.creatingRecord='true';root.replaceChildren(dialog);dialog.setAttribute('aria-label',title);dialog.querySelector('h2').tabIndex=-1;dialog.querySelector('h2').focus({preventScroll:true});dialog.scrollIntoView({block:'start'});}else if(inlineHost){dialog.classList.add('cl-inline-editor');inlineHost.append(dialog);for(let node=inlineHost;node&&node!==root;node=node.parentElement){for(const sibling of node.parentElement.children){if(sibling!==node&&!sibling.inert){sibling.inert=true;inlineBlocked.push(sibling);}}}dialog.show();dialog.scrollIntoView({block:'nearest'});}else{document.body.append(dialog);dialog.showModal();}const recorderSelect=dialog.querySelector('[name=recordedPersonId]');if(recorderSelect)recorderSelect.required=true;dialog.oncancel=e=>{e.preventDefault();close();};dialog.addEventListener('input',e=>{if(e.target.matches('[data-ward-drug-search],[data-ward-drug-scope]'))return;dirty=true;const status=dialog.querySelector('[data-cl-error]');status.textContent=options.page?'':'저장 전';const state=dialog.querySelector('[data-create-status]');if(state)state.textContent='작성 중 · 저장 전';});dialog.querySelector('[data-cl-action=close]').onclick=()=>close();dialog.querySelector('[data-cl-action=stay]').onclick=()=>dialog.querySelector('[data-cl-discard]').hidden=true;dialog.querySelector('[data-cl-action=discard]').onclick=()=>close(true);const form=dialog.querySelector('form'),context=scope,caseId=active()?.id,section=tab;form.dataset.clRequestKey=crypto.randomUUID();form.addEventListener('invalid',e=>g.ClinicalCompact?.fieldError(form,e.target.name,e.target.validationMessage,form.querySelector('[data-cl-error]')),true);form.onsubmit=async e=>{e.preventDefault();if(mutating)return;if(!current(context)||caseId!==active()?.id||dialog?.querySelector('form')!==form||options.page&&!medical()){form.querySelector('[data-cl-error]').textContent='환자·진료 건이 변경됐습니다. 다시 열어주세요.';return;}mutating=true;if(options.page){form.inert=true;dialog.querySelector('[data-create-status]').textContent='기본정보 저장 중…';}savedCaseEvent=null;let advance=false;const operation=seq,wantsNext=!!e.submitter?.hasAttribute('data-save-next'),buttons=[...form.querySelectorAll('[type=submit]')],labels=buttons.map(b=>b.textContent);buttons.forEach(b=>{b.disabled=true;b.textContent='저장 중…';});form.querySelector('[data-cl-error]').textContent='';try{await submit(form);if(current(context)){const change=savedCaseEvent;dirty=false;close(true);saveNoticeCase=change?.id||caseId||'';saveNotice='저장됨 · '+new Date().toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'});const top=scrollY;if(change&&!['phase','room.move','room.assign','case.delete','case.restore','patient.link'].includes(change.kind)){try{await refreshCase(change.id);advance=true;}catch{saveNotice+=' · 저장은 완료됐으나 최신 화면 조회에 실패했습니다. 새로고침해주세요.';render();}}else{if(tab==='protocols'){protocolReferenceCache=null;protocolCache.invalidate('hospital');protocolPatientsLoaded=false;}await load();advance=!error;}window.scrollTo(0,top);}}catch(err){if(dialog?.contains(form))form.querySelector('[data-cl-error]').textContent='저장 확인 실패 · 입력은 유지됩니다. '+(err.message||'연결을 확인한 뒤 재시도해주세요.');}finally{mutating=false;if(options.page){form.inert=false;const state=form.closest('.cl-create-page')?.querySelector('[data-create-status]');if(state)state.textContent='저장 확인 필요 · 입력 유지';}buttons.forEach((b,i)=>{if(b.isConnected){b.disabled=false;b.textContent=labels[i];}});if(advance&&options.afterSave&&current(context)&&tab===section&&!dialog)await options.afterSave();if(advance&&wantsNext&&current(context)&&tab===section&&seq===operation&&!dialog)await options.next.open();}};if(['투약 지시','주사 처치 지시','기타 처치 지시','처치 지시 추가','급여 지시'].includes(title))form.querySelector('[type=submit]').textContent='처치 등록';const routine={'회진 통합 기록':'측정·관찰 저장','생활 관찰 기록':'관찰 저장','활력징후 기록':'측정값 저장','마취 측정·사건 기록':'기록','처치 모아 기록':'선택한 처치 기록'};if(routine[title])g.ClinicalCompact?.compactForm(dialog,{label:routine[title],confirm:true});else if(/name="(?:actualAt|observedAt)"/.test(html))g.ClinicalCompact?.compactForm(dialog);return dialog;}
+  function clear(){g.WardFluidCare?.clear();protocolPrefScope='';protocolFavorites=[];protocolRecent=[];protocolCache.clear();protocolSource='common';protocolCategoryFilter='all';protocolSpeciesFilter='all';protocolQuery='';protocolPage=1;protocolStatus='all';protocolPatientsLoaded=false;protocolPatientsPending=false;protocolPatientError='';forgetSurgery();calendarRange='now';calendarLiveDate=true;patientDetached=false;referencesPending=null;protocolReferenceCache=null;protocolPending=null;drugPending=null;checkRequests.clear();caseCache.clear();compact?.clear();performerId='';roleView='';quickReturn=null;savedCaseEvent=null;ioFrom='';ioTo='';anesthesiaViews.clear();saveNotice='';wardViews.clear();referenceCache=null;referenceAt=0;drugPresetCache=null;drugPresetAt=0;userId='';boardMode='rooms';boardFilter='all';wardTab='tasks';wardDate=wardDay();wardStaff='';wardFilter='all';backgroundMessage='';loadedAt=0;loadedSection='';seq++;disposed=false;close(true,true);scope='';loading=false;boardReturn=null;rooms=[];roomError='';roomConfigure=false;selectedRoom='';recordsOpen=false;wardList=null;wardCharts.clear();rows=[];protocols=[];commonProtocols=[];commonError='';detail=null;selected='';members=[];training=[];carry=null;checks=null;report=null;error='';closed=false;deleted=false;query='';anesthesiaFilters={status:'',from:'',to:'',vet:''};root.replaceChildren();}
+  function modal(title,html,submit,options={}){if(dialog&&!close())return;dialog=document.createElement(options.page?'section':'dialog');dialog.className='pt cl-dialog'+(options.page?' cl-create-page':'');dialog.innerHTML=`<header><h2>${esc(title)}</h2>${button('close',options.page?'목록으로':'닫기')}</header>${options.page?'<p class="cl-create-status" data-create-status role="status">작성 준비 · 저장 전</p>':''}<div data-cl-discard hidden><p>저장하지 않은 입력이 있습니다.</p>${button('stay','작성 계속')}${button('discard',options.page?'입력 버리고 목록으로':'저장하지 않고 닫기')}</div><form>${html}${recorderField(title,html)}<p role="status" data-cl-error></p><footer><button type="submit" class="pt-primary">저장</button>${options.next?'<button type="submit" data-save-next>저장 후 다음 환자 · '+esc(options.next.name)+'</button>':''}</footer></form>`;const inlineHost=tab==='surgery'?root.querySelector('[data-anesthesia-editor]'):null;if(options.page){createReturnTop=scrollY;createPage=dialog;root.dataset.creatingRecord='true';root.replaceChildren(dialog);dialog.setAttribute('aria-label',title);dialog.querySelector('h2').tabIndex=-1;dialog.querySelector('h2').focus({preventScroll:true});dialog.scrollIntoView({block:'start'});}else if(inlineHost){dialog.classList.add('cl-inline-editor');inlineHost.append(dialog);for(let node=inlineHost;node&&node!==root;node=node.parentElement){for(const sibling of node.parentElement.children){if(sibling!==node&&!sibling.inert){sibling.inert=true;inlineBlocked.push(sibling);}}}dialog.show();dialog.scrollIntoView({block:'nearest'});}else{document.body.append(dialog);dialog.showModal();}const recorderSelect=dialog.querySelector('[name=recordedPersonId]');if(recorderSelect)recorderSelect.required=true;dialog.oncancel=e=>{e.preventDefault();close();};dialog.addEventListener('input',e=>{if(e.target.matches('[data-ward-drug-search],[data-ward-drug-scope]'))return;dirty=true;const status=dialog.querySelector('[data-cl-error]');status.textContent=options.page?'':'저장 전';const state=dialog.querySelector('[data-create-status]');if(state)state.textContent='작성 중 · 저장 전';});dialog.querySelector('[data-cl-action=close]').onclick=()=>close();dialog.querySelector('[data-cl-action=stay]').onclick=()=>dialog.querySelector('[data-cl-discard]').hidden=true;dialog.querySelector('[data-cl-action=discard]').onclick=()=>close(true);const form=dialog.querySelector('form'),context=scope,caseId=active()?.id,section=tab;form.dataset.clRequestKey=crypto.randomUUID();form.addEventListener('invalid',e=>g.ClinicalCompact?.fieldError(form,e.target.name,e.target.validationMessage,form.querySelector('[data-cl-error]')),true);form.onsubmit=async e=>{e.preventDefault();if(mutating||options.canSubmit?.()===false)return;if(!current(context)||caseId!==active()?.id||dialog?.querySelector('form')!==form||options.page&&!medical()){form.querySelector('[data-cl-error]').textContent='환자·진료 건이 변경됐습니다. 다시 열어주세요.';return;}mutating=true;if(options.page){form.inert=true;dialog.querySelector('[data-create-status]').textContent='기본정보 저장 중…';}savedCaseEvent=null;let advance=false;const operation=seq,wantsNext=!!e.submitter?.hasAttribute('data-save-next'),buttons=[...form.querySelectorAll('[type=submit]')],labels=buttons.map(b=>b.textContent);buttons.forEach(b=>{b.disabled=true;b.textContent='저장 중…';});form.querySelector('[data-cl-error]').textContent='';try{await submit(form);if(current(context)){const change=savedCaseEvent;dirty=false;close(true);saveNoticeCase=change?.id||caseId||'';saveNotice='저장됨 · '+new Date().toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit'});const top=scrollY;if(change&&!['phase','room.move','room.assign','case.delete','case.restore','patient.link'].includes(change.kind)){try{await refreshCase(change.id);advance=true;}catch{saveNotice+=' · 저장은 완료됐으나 최신 화면 조회에 실패했습니다. 새로고침해주세요.';render();}}else{if(tab==='protocols'){protocolReferenceCache=null;protocolCache.invalidate('hospital');protocolPatientsLoaded=false;}await load();advance=!error;}window.scrollTo(0,top);}}catch(err){if(dialog?.contains(form))form.querySelector('[data-cl-error]').textContent='저장 확인 실패 · 입력은 유지됩니다. '+(err.message||'연결을 확인한 뒤 재시도해주세요.');}finally{mutating=false;if(options.page){form.inert=false;const state=form.closest('.cl-create-page')?.querySelector('[data-create-status]');if(state)state.textContent='저장 확인 필요 · 입력 유지';}buttons.forEach((b,i)=>{if(b.isConnected){b.disabled=options.canSubmit?.()===false;b.textContent=labels[i];}});if(advance&&options.afterSave&&current(context)&&tab===section&&!dialog)await options.afterSave();if(advance&&wantsNext&&current(context)&&tab===section&&seq===operation&&!dialog)await options.next.open();}};if(['투약 지시','주사 처치 지시','기타 처치 지시','처치 지시 추가','급여 지시'].includes(title))form.querySelector('[type=submit]').textContent='처치 등록';const routine={'회진 통합 기록':'측정·관찰 저장','생활 관찰 기록':'관찰 저장','활력징후 기록':'측정값 저장','마취 측정·사건 기록':'기록','처치 모아 기록':'선택한 처치 기록'};if(routine[title])g.ClinicalCompact?.compactForm(dialog,{label:routine[title],confirm:true});else if(/name="(?:actualAt|observedAt)"/.test(html))g.ClinicalCompact?.compactForm(dialog);return dialog;}
   const formValues=f=>Object.fromEntries(new FormData(f));
   const efficiency=g.ClinicalEfficiency?.create({input,area,select,esc,item:active,members:()=>members,identity:()=>scope,api,modal,canManage:()=>medical(),nextPatient:()=>{if(tab!=='ward')return null;const list=['dog','cat','large_dog'].flatMap(kind=>rooms.filter(r=>r.kind===kind)).filter(r=>r.patientCase&&!r.patientCase.unavailable&&r.patientCase.status!=='closed'&&!r.patientCase.body.deleted),i=list.findIndex(r=>r.patientCase.id===active()?.id),next=i>=0?list[i+1]?.patientCase:null;return next?{name:next.patient.name,open:()=>openWardWork(next.id)}:null;},save:event,canRecord:()=>!!detail?.canRecord&&active()?.status!=='closed'});
   const compact=g.ClinicalCompact?.createWard({identity:()=>scope,api,caseById:id=>active()?.id===id?active():rooms.find(r=>r.patientCase?.id===id)?.patientCase,canRecord:()=>current(scope)&&a.can?.('records.edit')!==false,rounds:()=>boardMode==='rounds'&&!selectedRoom,next:id=>{const forms=[...root.querySelectorAll('[data-cc-vitals]')],i=forms.findIndex(f=>f.dataset.ccVitals===id),next=forms[i+1]||forms[0];next?.scrollIntoView({block:'center'});next?.querySelector('input[type=number]')?.focus({preventScroll:true});},performer:()=>performerId||userId,memberName,busy:v=>mutating=v,reload:refreshCase,render});
@@ -654,6 +654,33 @@
   }
   function roomView(){return rooms.find(r=>r.id===selectedRoom);}
   function wardAdmissions(){return g.ClinicInpatients.admissions(wardList?.items,rooms);}
+  const wardCharts=new Map();
+  function wardChart(item){return item.patient?.chartNumber||item.patient?.externalPatientId||item.body.quickPatient?.chartNumber||wardCharts.get(item.patient_id)?.chart||'';}
+  function wardPatientIdentifier(item){
+   const chart=wardChart(item),species={dog:'개',cat:'고양이'}[item.body.species||item.patient?.species]||'동물종 미입력';
+   return chart?'차트 '+chart:species+' · 입원 '+fmtDate(item.created_at);
+  }
+  function readWardChart(item){
+   const id=item.patient_id;
+   if(!id||wardChart(item)||a.can?.('patients.read')===false)return Promise.resolve();
+   const cached=wardCharts.get(id);
+   if(cached&&Date.now()-cached.at<300000)return cached.pending;
+   const context=scope,entry={at:Date.now(),chart:''};
+   wardCharts.set(id,entry);
+   entry.pending=a.request('/patients/'+encodeURIComponent(id)+'/workspace',{readTimeoutMs:7000}).then(result=>{
+    if(!current(context)||wardCharts.get(id)!==entry||result.patient?.id!==id)return;
+    entry.chart=result.patient.chartNumber||result.efriends?.externalPatientId||result.patient.externalPatientId||'';
+    return entry.chart;
+   }).catch(()=>{if(wardCharts.get(id)===entry)wardCharts.delete(id);});
+   return entry.pending;
+  }
+  function loadWardChartLabels(patients){
+   const items=patients.filter(row=>!row.roomId).map(row=>row.item),names=new Map();
+   for(const item of items){const name=item.patient?.name;if(name)names.set(name,(names.get(name)||0)+1);}
+   for(const item of items)if(names.get(item.patient?.name)>1&&!wardChart(item)){
+    void readWardChart(item).then(chart=>{if(chart&&tab==='ward')refreshWardAdmissions();});
+   }
+  }
   function rememberWardAdmission(item){
    if(!wardList||item.kind!=='admission')return;
    const items=wardList.items.filter(row=>row.id!==item.id);
@@ -672,9 +699,11 @@
    return '<section class="cl-ward-unassigned cl-card" data-ward-unassigned-list aria-label="방 미지정 입원"'+(items.length?'':' hidden')+'><h4>방 미지정 입원 · '+items.length+'마리</h4><ul>'+
     items.map(item=>{
      const name=item.patient?.name||'환자명 확인 필요',at=item.body.lastHandoff?.at;
-     const target='data-id="'+esc(item.id)+'"';
-     return '<li><div><b>'+esc(name)+'</b><small>'+esc(at?'최근 인계 '+fmtDate(at):'인계 기록 없음')+'</small></div><div class="cl-actions">'+
+     const identityId='ward-patient-ident-'+esc(item.id),target='data-id="'+esc(item.id)+'" aria-describedby="'+identityId+'"';
+     const identifier=wardPatientIdentifier(item);
+     return '<li><div><b>'+esc(name)+'</b><small id="'+identityId+'">'+esc(identifier)+'</small><small>'+esc(at?'최근 인계 '+fmtDate(at):'인계 기록 없음')+'</small></div><div class="cl-actions">'+
       button('unassigned-open','기록 열기',target+' aria-label="'+esc(name+' 기록 열기')+'"')+
+      (canManage?button('unassigned-assign','입원실 배정',target+' aria-label="'+esc(name+' 입원실 배정 '+identifier)+'"'):'')+
       (canManage?button('unassigned-discharge','퇴원 처리',target+' aria-label="'+esc(name+' 퇴원 처리')+'"'):'')+'</div></li>';
     }).join('')+'</ul></section>';
   }
@@ -682,6 +711,7 @@
    const count=root.querySelector('[data-ward-admission-count]'),old=root.querySelector('[data-ward-unassigned-list]');
    if(!count||!old)return;
    const patients=wardAdmissions(),text=wardAdmissionCount(patients);
+   loadWardChartLabels(patients);
    if(count.textContent!==text)count.textContent=text;
    const template=document.createElement('template');
    template.innerHTML=wardUnassignedList(patients);
@@ -709,6 +739,7 @@
    const room=roomView(),item=active();
    if(room){return '<label class="cl-mobile-patient">입원실·환자 전환<select data-ward-switch>'+rooms.map(r=>'<option value="'+esc(r.id)+'" '+(r.id===selectedRoom?'selected':'')+'>'+esc(roomDisplayName(r))+' · '+esc(r.patientCase?.patient?.name||'입원 가능')+'</option>').join('')+'</select></label><div class="cl-ward-split"><section class="cl-ward-detail"><div class="cl-toolbar"><div>'+button('rooms-back','← 입원실 목록')+'<h3>'+esc(roomDisplayName(room))+'</h3><span>'+esc(room.category||roomKinds[room.kind])+'</span></div><div class="cl-actions">'+(roomConfigure?button('room-edit','입원실 설정'):'' )+(item&&medical()&&item.status!=='closed'?button('discharge','퇴원 처리'):'' )+'</div></div>'+(room.patientCase?.unavailable?'<p role="alert">연결된 환자 기록을 확인할 수 없습니다. 관리자에게 환자 상태 확인을 요청해주세요.</p>':item?wardPatient():selected?'<section class="cl-room-loading" role="status" aria-busy="'+loading+'">'+(loading?esc(room.patientCase?.patient?.name||'선택한 환자')+' · 환자 기록을 불러오는 중입니다…':'환자 기록을 표시하지 못했습니다. 새로고침해주세요.')+'</section>':emptyRoom(room))+'</section></div>';}
    const patients=wardAdmissions();
+   loadWardChartLabels(patients);
    return '<section class="cl-ward-overview cs-ward-designed"><div class="cl-toolbar"><div><h3>우리 병원 입원실</h3><p data-ward-admission-count>'+wardAdmissionCount(patients)+'</p></div><div class="cl-actions">'+(roomConfigure?button('room-add','입원실 관리'):'')+'</div></div>'+(roomError?'<p role="alert" class="cl-message">'+esc(roomError)+'</p>':'')+'<nav class="cl-tabs" aria-label="입원 보드 보기">'+button('ward-board-mode','입원 현황','data-id="rooms" aria-pressed="'+(boardMode==='rooms')+'"')+button('ward-board-mode','처치표','data-id="timeline" aria-pressed="'+(boardMode==='timeline')+'"')+'</nav><p class="cl-background" role="status">'+esc(backgroundMessage||'최근 갱신 '+fmtDate(loadedAt||null))+'</p>'+wardUnassignedList(patients)+(boardMode!=='timeline'?'<div class="cl-actions">'+button('ward-density',boardCompact?'상세 보기':'간략 보기','aria-pressed="'+(!boardCompact)+'"')+'</div>':'')+'<div data-ward-attention>'+attentionSummary(rooms.filter(r=>r.patientCase&&!r.patientCase.unavailable).map(r=>r.patientCase),true)+'</div>'+(rooms.length?(boardMode==='timeline'?wardHospitalTimeline():'<div class="cs-ward-room-scroll" tabindex="0" aria-label="입원실 카드 목록">'+roomGroups()+'</div>'+nextTreatmentStrip()):'<div class="cl-empty"><p>입원실을 구성하면 방별로 입원 환자와 처치를 확인할 수 있습니다.</p>'+(!roomConfigure&&!roomError?'<p>병원 관리자에게 입원실 설정을 요청해주세요.</p>':'')+'</div>')+'</section>'+wardRecordBrowser()+(item&&!selectedRoom?wardUnassignedRecord(item):'');
   }
   function nextTreatmentStrip(){
@@ -777,30 +808,127 @@
     if(current(context)&&n===seq&&tab==='ward'){error=e.message||'최신 입원기록을 불러오지 못했습니다.';render();}
    }finally{scheduleOpening=false;if(btn.isConnected){btn.disabled=false;btn.textContent=label;}}
   }
+  async function openWardRoomAssignment(id){
+   if(scheduleOpening||dialog||mutating||a.can?.('records.edit')===false)return;
+   const original=active()?.id===id?active():wardAdmissions().find(row=>row.item.id===id&&!row.roomId)?.item;
+   if(!original)return;
+   const context=scope,n=seq,path='/cases/'+encodeURIComponent(id);
+   const read=async()=>{
+    const [response,inventory]=await Promise.all([api(path),api('/rooms')]);
+    const item=response.item;
+    if(!item||item.id!==id||item.patient_id!==original.patient_id||item.kind!=='admission')throw Error('선택한 입원 환자를 다시 확인해주세요.');
+    if(!response.canManage||!response.canRecord||a.can?.('records.edit')===false)throw Error('입원기록 수정 권한이 필요합니다.');
+    if(item.status==='closed'||item.body.deleted||item.room_id)throw Error('입원 상태가 변경되었습니다. 최신 목록을 확인해주세요.');
+    return {item,free:g.ClinicInpatients.availableRooms(inventory.items,item.body.species)};
+   };
+   scheduleOpening=true;
+   try{
+    let {item,free}=await read(),picker,attempt='',ready=true;
+    if(!current(context)||n!==seq||tab!=='ward'||dialog)return;
+    const canSubmit=()=>ready&&!!picker?.value;
+    const d=modal('입원실 배정','<p><b>'+esc(item.patient.name)+'</b> · '+esc(wardPatientIdentifier(item))+'</p>'+select('roomId','빈 입원실',[['','입원실 선택']])+'<p role="status" data-assignment-status></p>',async f=>{
+     const room=free.find(r=>r.id===picker.value);
+     if(!room)throw Error('배정할 빈 입원실을 선택해주세요.');
+     const signature=JSON.stringify([item.revision,room.id,room.revision]);
+     if(attempt&&attempt!==signature)f.dataset.clRequestKey=crypto.randomUUID();
+     attempt=signature;
+     try{
+      await api(path+'/events','POST',{revision:item.revision,requestKey:f.dataset.clRequestKey,kind:'room.assign',data:{roomId:room.id,roomRevision:room.revision}});
+     }catch(e){
+      if((e.status||e.statusCode)===409&&current(context)&&dialog===d){
+       try{({item,free}=await read());if(current(context)&&dialog===d)optionsFor(room.id);}
+       catch(error){ready=false;free=[];if(current(context)&&dialog===d){optionsFor();status.textContent=error.message||'최신 입원실을 확인하지 못했습니다.';}}
+      }
+      throw e;
+     }
+     selected=id;selectedRoom=room.id;
+    },{canSubmit});
+    if(!d)return;
+    picker=d.querySelector('[name=roomId]');
+    const submit=d.querySelector('[type=submit]'),status=d.querySelector('[data-assignment-status]');
+    function optionsFor(picked=''){
+     picker.replaceChildren(new Option('입원실 선택',''),...free.map(room=>new Option(roomDisplayName(room),room.id)));
+     if(free.some(room=>room.id===picked))picker.value=picked;
+     status.textContent=free.length?'':'배정 가능한 빈 입원실이 없습니다.';
+     submit.disabled=!canSubmit();
+    }
+    picker.onchange=()=>{submit.disabled=!canSubmit();};
+    submit.textContent='입원실 배정';
+    optionsFor();
+   }catch(e){
+    if(current(context)&&n===seq&&tab==='ward'){error=e.message||'입원실을 확인하지 못했습니다.';render();}
+   }finally{scheduleOpening=false;}
+  }
   function confirmWardDischarge(item,room,fromList=false){
-   const planNeeded=!room&&handoffTasks(item.body.tasks||[]).length>0;
-   const location=room?roomDisplayName(room):'입원실 미지정';
-   modal('퇴원 처리','<p><b>'+esc(location)+' · '+esc(item.patient.name)+'</b></p><p>정말 퇴원 처리하시겠습니까?</p><p class="cl-muted">'+(room?'입원실은 비워지고 기존 기록은 보관됩니다.':'기존 입원·인계 기록은 보관됩니다.')+'</p>'+(planNeeded?area('note','미완료 처치의 종료·인계 계획'):''),async f=>{
-    const note=planNeeded?f.elements.note.value.trim():'퇴원 처리 확인으로 입원 종료. 미완료 처치를 포함한 기존 기록 보존.';
-    if(!note)throw Error('미완료 처치의 종료·인계 계획을 입력해주세요.');
-    const data={phase:'closed',note,confirm:true};
-    if(fromList){
-     await api('/cases/'+encodeURIComponent(item.id)+'/events','POST',{revision:item.revision,requestKey:f.dataset.clRequestKey,kind:'phase',data});
-     savedCaseEvent={id:item.id,kind:'phase'};
-    }else await event('phase',data);
-    rememberWardAdmission({...item,status:'closed'});
+   const context=scope,id=item.id,patientId=item.patient_id,path='/cases/'+encodeURIComponent(id),requirePlan=!room;
+   let latest=item,location=room,needsLatest=false,reloading=false,blocked=false,attempt='';
+   const canSubmit=()=>!needsLatest&&!reloading&&!blocked;
+   const d=modal('퇴원 처리','<p data-discharge-patient></p><p>정말 퇴원 처리하시겠습니까?</p><p class="cl-muted" data-discharge-records></p><div data-discharge-tasks></div><div data-discharge-plan hidden></div><p role="status" data-discharge-status></p><button type="button" data-discharge-reload hidden>최신 기록 불러오기</button>',async f=>{
+    const note=f.elements.note?.value.trim()||'';
+    if(f.elements.note?.required&&!note)throw Error('미완료 처치의 종료·인계 계획을 입력해주세요.');
+    const data={phase:'closed',note:note||'퇴원 처리 확인으로 입원 종료. 미완료 처치를 포함한 기존 기록 보존.',confirm:true};
+    const signature=JSON.stringify([latest.revision,data]);
+    if(attempt&&attempt!==signature)f.dataset.clRequestKey=crypto.randomUUID();
+    attempt=signature;
+    try{
+     await api(path+'/events','POST',{revision:latest.revision,requestKey:f.dataset.clRequestKey,kind:'phase',data});
+    }catch(e){
+     if((e.status||e.statusCode)===409){needsLatest=true;update();status.textContent='기록이 바뀌었습니다. 작성한 계획을 유지한 채 최신 기록을 확인해주세요.';}
+     throw e;
+    }
+    savedCaseEvent={id,kind:'phase'};
+    rememberWardAdmission({...latest,status:'closed'});
     refreshWardAdmissions();
-    if(!fromList||selected===item.id){selected='';detail=null;carry=null;a.consume?.();}
-   });
-   if(!dialog)return;
-   if(planNeeded)dialog.querySelector('[name=note]').required=true;
-   if(g.ClinicConnections&&item.patient_id){
-    const prep=document.createElement('button');prep.type='button';prep.textContent='퇴원 안내·복약·후속관리 준비';
-    prep.onclick=()=>{if(close())void (g.ClinicCareLinks?.discharge||g.ClinicConnections.open)({kind:'ward',id:item.id,patientId:item.patient_id});};
-    dialog.querySelector('[type=submit]').before(prep);
+    if(!fromList||selected===id){selected='';detail=null;carry=null;a.consume?.();}
+   },{canSubmit});
+   if(!d)return;
+   const plan=d.querySelector('[data-discharge-plan]'),submit=d.querySelector('[type=submit]'),reload=d.querySelector('[data-discharge-reload]'),status=d.querySelector('[data-discharge-status]');
+   const live=()=>current(context)&&dialog===d;
+   const showPatient=()=>{
+    d.querySelector('[data-discharge-patient]').textContent=[location?roomDisplayName(location):'입원실 미지정',latest.patient.name,wardPatientIdentifier(latest)].join(' · ');
+   };
+   function update(){
+    const tasks=handoffTasks(latest.body.tasks||[]);
+    showPatient();
+    d.querySelector('[data-discharge-records]').textContent=location?'입원실은 비워지고 기존 기록은 보관됩니다.':'기존 입원·인계 기록은 보관됩니다.';
+    d.querySelector('[data-discharge-tasks]').innerHTML=tasks.length?'<section class="cl-discharge-tasks"><h4>미완료 처치 · '+tasks.length+'건</h4><ul>'+tasks.map(task=>{
+     const prn=task.medication?.prn&&!task.prnOrderId,status=prn?'필요 시':statusNames[taskState(task)]||'상태 미확인';
+     const when=Number.isFinite(Date.parse(task.plannedAt))?fmtDate(task.plannedAt):'예정 시각 미정';
+     return '<li><b>'+esc(task.title||'처치')+'</b><span>'+esc(when+' · '+status)+'</span></li>';
+    }).join('')+'</ul></section>':'';
+    const required=requirePlan&&tasks.length>0&&!blocked;
+    if(required&&!plan.firstElementChild)plan.innerHTML=area('note','미완료 처치의 종료·인계 계획');
+    const note=plan.querySelector('textarea');
+    if(note){note.required=required;plan.hidden=!required&&!note.value;}
+    reload.hidden=!needsLatest||blocked;reload.disabled=reloading;
+    submit.disabled=!canSubmit();
    }
-   dialog.querySelector('[type=submit]').textContent='퇴원 처리';
-   dialog.querySelector('[data-cl-action=close]').textContent='취소';
+   reload.onclick=async()=>{
+    if(!live()||reloading||mutating)return;
+    reloading=true;update();status.textContent='최신 입원기록을 확인하는 중입니다.';
+    try{
+     const result=await api(path);
+     if(!live())return;
+     const fresh=result.item;
+     if(!fresh||fresh.id!==id||fresh.patient_id!==patientId||fresh.kind!=='admission')throw Error('선택한 입원 환자를 다시 확인해주세요.');
+     latest=fresh;
+     location=fresh.room_id?(rooms.find(r=>r.id===fresh.room_id)||{name:fresh.body.admissionRoomName||fresh.body.location||'배정된 입원실'}):null;
+     blocked=fresh.status==='closed'||!!fresh.body.deleted||!result.canManage||!result.canRecord||a.can?.('records.edit')===false;
+     needsLatest=false;
+     rememberWardAdmission(fresh);refreshWardAdmissions();
+     d.querySelector('[data-cl-error]').textContent='';
+     status.textContent=fresh.status==='closed'?'이미 퇴원 처리된 기록입니다.':fresh.body.deleted?'삭제된 입원기록입니다.':blocked?'입원기록 수정 권한이 필요합니다.':'최신 입원기록을 불러왔습니다. 처치와 계획을 확인한 뒤 퇴원 처리해주세요.';
+    }catch(e){if(live())status.textContent=e.message||'최신 기록을 불러오지 못했습니다. 다시 시도해주세요.';}
+    finally{if(live()){reloading=false;update();}}
+   };
+   if(g.ClinicConnections&&patientId){
+    const prep=document.createElement('button');prep.type='button';prep.textContent='퇴원 안내·복약·후속관리 준비';
+    prep.onclick=()=>{if(close())void (g.ClinicCareLinks?.discharge||g.ClinicConnections.open)({kind:'ward',id,patientId});};
+    submit.before(prep);
+   }
+   submit.textContent='퇴원 처리';d.querySelector('[data-cl-action=close]').textContent='취소';
+   update();
+   void readWardChart(item).then(chart=>{if(chart&&live()){showPatient();refreshWardAdmissions();}});
   }
   async function wardAction(action,btn){const room=roomView(),item=active();if(action.startsWith('ward-')&&!['ward-vitals','ward-monitor','ward-order'].includes(action)){const result=await workflowAction(action,btn);if(result!==false)return;}
    if(action==='rooms-back'){if(!close())return;rememberWard();seq++;loading=false;error='';selectedRoom='';selected='';detail=null;carry=null;checks=null;report=null;a.consume?.();render();restoreBoard();return;}
@@ -816,7 +944,16 @@
    if(action==='room-add'){manageRooms();return;}
    if(action==='rooms-setup'){modal('입원실 구성', '<p>처음 사용할 입원실 수를 지정하세요. 이후 개별 추가·이름 변경·삭제가 가능합니다.</p><div class="cl-form-grid">'+input('dog','강아지 입원실',8,'number')+input('large_dog','대형견 입원실',1,'number')+input('cat','고양이 입원실',2,'number')+'</div>',f=>{const list=[];for(const [kind,label] of Object.entries(roomKinds)){const n=Number(f.elements[kind].value);if(!Number.isInteger(n)||n<0||n>100)throw Error('입원실 수는 0~100 사이의 정수로 입력해주세요.');for(let i=1;i<=n;i++)list.push({name:label+' '+String(i).padStart(2,'0'),kind});}return api('/rooms','POST',{requestKey:f.dataset.clRequestKey,rooms:list});});return;}
    if(action==='room-add'||action==='room-edit'){modal(action==='room-add'?'입원실 추가':'입원실 설정',input('name','입원실 이름',action==='room-edit'?room.name:'')+(room?.category?'<input type=hidden name=kind value="'+esc(room.kind)+'">':select('kind','기본 분류',Object.entries(roomKinds),room?.kind||'dog'))+input('category','분류 이름 · 기본 분류는 비워두세요',room?.category||'')+(action==='room-edit'?'<p>입원 중에는 종류를 바꿀 수 없습니다.</p>'+(!room.patientCase?'<button type="button" data-room-delete class="cl-danger">빈 입원실 삭제</button>':''):''),f=>action==='room-add'?api('/rooms','POST',{requestKey:f.dataset.clRequestKey,rooms:[{name:f.elements.name.value,kind:f.elements.kind.value}]}):api('/rooms/'+room.id,'PUT',{revision:room.revision,name:f.elements.name.value,kind:f.elements.kind.value,category:f.elements.category.value}));dialog?.querySelector('[data-room-delete]')?.addEventListener('click',()=>{if(!close())return;modal('입원실 삭제','<p>'+esc(roomDisplayName(room))+'을 목록에서 제거합니다. 이전 환자 기록은 보관됩니다.</p><label><input name="confirm" type="checkbox" required>빈 입원실 삭제를 확인했습니다.</label>',async f=>{await api('/rooms/'+room.id,'DELETE',{revision:room.revision,confirm:f.elements.confirm.checked});selectedRoom='';selected='';detail=null;});});return;}
-   if(action==='room-assign'||action==='room-attach'){const attaching=action==='room-attach';const candidates=rows.filter(c=>c.kind==='admission'&&c.status!=='closed'&&!c.body.deleted&&!c.room_id&&roomAccepts(room,c.body.species));const free=rooms.filter(r=>!r.patientCase&&roomAccepts(r,item?.body.species));modal('기존 입원 기록 연결',attaching?select('caseId','입원실 미지정 환자',[['','선택'],...candidates.map(c=>[c.id,c.patient.name+' · '+(c.body.quickPatient?.chartNumber||c.id.slice(-6))])]):select('roomId','빈 입원실',[['','선택'],...free.map(r=>[r.id,roomDisplayName(r)])]),async f=>{const c=attaching?candidates.find(c=>c.id===f.elements.caseId.value):item,r=attaching?room:free.find(r=>r.id===f.elements.roomId.value);if(!c||!r)throw Error('연결할 환자와 빈 입원실을 선택해주세요.');await api('/cases/'+c.id+'/events','POST',{revision:c.revision,requestKey:f.dataset.clRequestKey,kind:'room.assign',data:{roomId:r.id,roomRevision:r.revision}});selected=c.id;selectedRoom=r.id;});return;}
+   if(action==='room-assign')return openWardRoomAssignment(item?.id);
+   if(action==='room-attach'){
+    const candidates=rows.filter(c=>c.kind==='admission'&&c.status!=='closed'&&!c.body.deleted&&!c.room_id&&roomAccepts(room,c.body.species));
+    modal('기존 입원 기록 연결',select('caseId','입원실 미지정 환자',[['','선택'],...candidates.map(c=>[c.id,c.patient.name+' · '+wardPatientIdentifier(c)])]),async f=>{
+     const c=candidates.find(c=>c.id===f.elements.caseId.value);
+     if(!c||!room)throw Error('연결할 환자와 빈 입원실을 선택해주세요.');
+     await api('/cases/'+c.id+'/events','POST',{revision:c.revision,requestKey:f.dataset.clRequestKey,kind:'room.assign',data:{roomId:room.id,roomRevision:room.revision}});
+     selected=c.id;selectedRoom=room.id;
+    });return;
+   }
    if(action==='discharge'){
     if(!item||item.kind!=='admission'||item.status==='closed'||item.body.deleted||!medical()||!detail.canRecord)throw Error('퇴원 처리할 입원기록과 수정 권한을 확인해주세요.');
     return confirmWardDischarge(item,room);
@@ -884,7 +1021,7 @@
   function bindProtocolLibrary(){if(tab!=='protocols')return;root.querySelectorAll('[data-protocol-status]').forEach(b=>b.onclick=()=>{protocolStatus=b.dataset.protocolStatus;protocolPage=1;saveProtocolPrefs();paintProtocolList();});root.querySelectorAll('[data-protocol-quick]').forEach(b=>b.onclick=()=>{protocolQuick=b.dataset.protocolQuick;protocolPage=1;saveProtocolPrefs();root.querySelectorAll('[data-protocol-quick]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));paintProtocolList();});root.querySelector('[data-protocol-query]')?.addEventListener('input',e=>{protocolQuery=e.target.value;protocolPage=1;saveProtocolPrefs();paintProtocolList();});root.querySelector('[data-protocol-category]')?.addEventListener('change',e=>{protocolCategoryFilter=e.target.value;protocolPage=1;saveProtocolPrefs();paintProtocolList();});root.querySelector('[data-protocol-species]')?.addEventListener('change',e=>{protocolSpeciesFilter=e.target.value;protocolPage=1;saveProtocolPrefs();paintProtocolList();});root.querySelectorAll('[data-protocol-source]').forEach(b=>b.onclick=()=>{protocolSource=b.dataset.protocolSource;protocolPage=1;saveProtocolPrefs();paintProtocolList();});root.querySelector('.cl-protocol-patient')?.addEventListener('toggle',e=>{if(e.target.open)void protocolPatients();});paintProtocolPatients();paintProtocolList();}
   const vitalLabels={temperature:'체온 · °C',heartRate:'심박수 · 회/분',respiratoryRate:'호흡수 · 회/분',spo2:'SpO₂ · %',etco2:'ETCO₂ · mmHg',systolic:'수축기 혈압 · mmHg',diastolic:'이완기 혈압 · mmHg',meanPressure:'평균 혈압 · mmHg',fluidInML:'수액 투입량 · mL',urineML:'소변량 · mL',foodGrams:'급여량 · g',weightKG:'체중 · kg'};
   function actionFromProtocol(key,id,kind){return action({dataset:{clAction:key,id,kind}});}
-  async function action(btn){if(mutating||loading&&!['rooms-back','room-open'].includes(btn.dataset.clAction))return;try{const action=btn.dataset.clAction,id=btn.dataset.id,p=protocols.find(x=>x.id===id),item=active();if(action==='room-group-jump'){const group=[...root.querySelectorAll('[data-room-kind]')].find(el=>el.dataset.roomKind===id);if(group){if(Number(group.dataset.occupied)===0){const vacant=group.querySelector('.cl-vacant-rooms');if(vacant)vacant.open=true;}group.tabIndex=-1;group.scrollIntoView({block:'nearest',behavior:'auto'});group.focus({preventScroll:true});}return;}if(action==='next-care-expand'||action==='next-care-collapse'){if(action==='next-care-expand'){nextCareExpanded=!nextCareExpanded;nextCareCollapsed=false;}else nextCareCollapsed=!nextCareCollapsed;refreshNextTreatments();root.querySelector('[data-cl-action="'+action+'"]')?.focus({preventScroll:true});return;}if(action.startsWith('eff-')){if(!efficiency||!item||!detail.canRecord||item.status==='closed')throw Error('현재 기록 권한과 진료 상태를 확인해주세요.');if(action==='eff-round')return efficiency.round();if(action==='eff-batch')return efficiency.batch();if(action==='eff-sets'){if(!medical())throw Error('의료진이 지시를 검토해야 합니다.');return await efficiency.sets();}if(action==='eff-ack')return modal('변경 지시 확인','<p>'+esc(item.patient.name)+' · 변경 전·후 지시를 확인했는지 확인해주세요.</p><label><input type="checkbox" required>변경 내용을 확인했습니다.</label>',()=>event('order.ack',{changeId:id,confirm:true}));}if(action==='anesthesia-list'){if(!leave())return;resetSelection();render();return;}if(action==='quick-record')return quickRecord(btn);if(action==='io-range'){const from=root.querySelector('[name=ioFrom]').value,to=root.querySelector('[name=ioTo]').value;if(!from||!to||Date.parse(iso(from))>=Date.parse(iso(to)))throw Error('집계 시작·종료 시각을 확인해주세요.');ioFrom=from;ioTo=to;render();return;}if(action==='io-day'){ioFrom='';ioTo='';render();return;}if(action==='care-team'||action.startsWith('room')||action.startsWith('ward-')||action==='discharge')return await wardAction(action,btn);if(action==='hospital-protocol'){if(!p)return;visitProtocol(id,'hospital');const identity=scope,actions=[];if(p.body.trainingVersionId)actions.push({key:'education',label:'연결 교육자료'});if(p.status==='draft'){if(protocolCan('edit'))actions.push({key:'protocol-edit',label:'수정'});if(protocolCan('approve'))actions.push({key:'protocol-publish',label:'검토 후 공개'});}else if(p.status==='published'){if(protocolCan('edit'))actions.push({key:'protocol-revise',label:protocols.some(x=>(x.family_id||x.id)===(p.family_id||p.id)&&x.status==='draft')?'수정본 이어쓰기':'수정본 만들기'});if(!a.access||a.access('ward','edit').allowed)actions.push({key:'protocol-apply',label:'환자 처치에 적용'});}if(protocolCan('delete'))actions.push({key:'protocol-delete',label:'이 버전 삭제'});return g.ClinicalKnowledge.openHospitalProtocol({guard:()=>current(identity),actions,onAction:(key,kind)=>void actionFromProtocol(key,key==='education'?p.body.trainingVersionId:id,kind)},p);}if(action==='common-protocol'){visitProtocol(id,'common');const identity=scope;return g.ClinicalKnowledge.openProtocol({request:(p,o)=>a.request('/practice'+p,o),guard:()=>current(identity),importProtocol:protocolCan('edit')?async doc=>{const body={...doc.body,steps:doc.body.steps.map(({id,...step})=>step)};await api('/protocols','POST',{requestKey:'common-'+doc.id+'-'+doc.revision,body});protocolCache.invalidate('hospital');protocolSource='hospital';protocolPage=1;await load();}:null},id,false);}if(action==='protocol-retry')return loadProtocols(true,id);if(action==='protocol-patients-retry')return protocolPatients(true);if(action==='unassigned-open'){if(leave()){selectedRoom='';return openCase(id);}return;}if(action==='unassigned-discharge')return prepareWardDischarge(id,btn);if(action==='record-retry')return openCase(selected);if(action==='refresh'){if(tab==='protocols')return loadProtocols(true);protocolReferenceCache=null;referenceCache=null;drugPresetCache=null;return tab==='surgery'&&active()?refreshCase():load();}if(action==='history-more'){btn.disabled=true;const cid=selected,k=scope,r=await api('/cases/'+cid+'?before='+detail.next);if(!current(k)||selected!==cid)return;detail.events.push(...r.events);detail.hasMoreEvents=r.hasMoreEvents;detail.next=r.next;render();root.querySelector('.cl-history').open=true;const archive=root.querySelector('.cl-history-archive,.ar-history-archive');if(archive)archive.open=true;return;}if(action==='patient')return a.navigate('patients');if(action==='calc'){const patient=carry?.patient||selectedPatient();return a.calculator(patient&&item?{...patient,clinicalCaseId:item.id}:patient,btn.dataset.kind||'batch');}if(action==='education')return a.education(id||'');if(action==='calculate-only')return a.calculator(null,'batch');if(action==='materials'){if(!item?.patient_id)throw Error('보호자 자료 연결은 등록 환자와 연결한 뒤 이용해주세요.');return a.materials(selectedPatient());}
+  async function action(btn){if(mutating||loading&&!['rooms-back','room-open'].includes(btn.dataset.clAction))return;try{const action=btn.dataset.clAction,id=btn.dataset.id,p=protocols.find(x=>x.id===id),item=active();if(action==='room-group-jump'){const group=[...root.querySelectorAll('[data-room-kind]')].find(el=>el.dataset.roomKind===id);if(group){if(Number(group.dataset.occupied)===0){const vacant=group.querySelector('.cl-vacant-rooms');if(vacant)vacant.open=true;}group.tabIndex=-1;group.scrollIntoView({block:'nearest',behavior:'auto'});group.focus({preventScroll:true});}return;}if(action==='next-care-expand'||action==='next-care-collapse'){if(action==='next-care-expand'){nextCareExpanded=!nextCareExpanded;nextCareCollapsed=false;}else nextCareCollapsed=!nextCareCollapsed;refreshNextTreatments();root.querySelector('[data-cl-action="'+action+'"]')?.focus({preventScroll:true});return;}if(action.startsWith('eff-')){if(!efficiency||!item||!detail.canRecord||item.status==='closed')throw Error('현재 기록 권한과 진료 상태를 확인해주세요.');if(action==='eff-round')return efficiency.round();if(action==='eff-batch')return efficiency.batch();if(action==='eff-sets'){if(!medical())throw Error('의료진이 지시를 검토해야 합니다.');return await efficiency.sets();}if(action==='eff-ack')return modal('변경 지시 확인','<p>'+esc(item.patient.name)+' · 변경 전·후 지시를 확인했는지 확인해주세요.</p><label><input type="checkbox" required>변경 내용을 확인했습니다.</label>',()=>event('order.ack',{changeId:id,confirm:true}));}if(action==='anesthesia-list'){if(!leave())return;resetSelection();render();return;}if(action==='quick-record')return quickRecord(btn);if(action==='io-range'){const from=root.querySelector('[name=ioFrom]').value,to=root.querySelector('[name=ioTo]').value;if(!from||!to||Date.parse(iso(from))>=Date.parse(iso(to)))throw Error('집계 시작·종료 시각을 확인해주세요.');ioFrom=from;ioTo=to;render();return;}if(action==='io-day'){ioFrom='';ioTo='';render();return;}if(action==='care-team'||action.startsWith('room')||action.startsWith('ward-')||action==='discharge')return await wardAction(action,btn);if(action==='hospital-protocol'){if(!p)return;visitProtocol(id,'hospital');const identity=scope,actions=[];if(p.body.trainingVersionId)actions.push({key:'education',label:'연결 교육자료'});if(p.status==='draft'){if(protocolCan('edit'))actions.push({key:'protocol-edit',label:'수정'});if(protocolCan('approve'))actions.push({key:'protocol-publish',label:'검토 후 공개'});}else if(p.status==='published'){if(protocolCan('edit'))actions.push({key:'protocol-revise',label:protocols.some(x=>(x.family_id||x.id)===(p.family_id||p.id)&&x.status==='draft')?'수정본 이어쓰기':'수정본 만들기'});if(!a.access||a.access('ward','edit').allowed)actions.push({key:'protocol-apply',label:'환자 처치에 적용'});}if(protocolCan('delete'))actions.push({key:'protocol-delete',label:'이 버전 삭제'});return g.ClinicalKnowledge.openHospitalProtocol({guard:()=>current(identity),actions,onAction:(key,kind)=>void actionFromProtocol(key,key==='education'?p.body.trainingVersionId:id,kind)},p);}if(action==='common-protocol'){visitProtocol(id,'common');const identity=scope;return g.ClinicalKnowledge.openProtocol({request:(p,o)=>a.request('/practice'+p,o),guard:()=>current(identity),importProtocol:protocolCan('edit')?async doc=>{const body={...doc.body,steps:doc.body.steps.map(({id,...step})=>step)};await api('/protocols','POST',{requestKey:'common-'+doc.id+'-'+doc.revision,body});protocolCache.invalidate('hospital');protocolSource='hospital';protocolPage=1;await load();}:null},id,false);}if(action==='protocol-retry')return loadProtocols(true,id);if(action==='protocol-patients-retry')return protocolPatients(true);if(action==='unassigned-open'){if(leave()){selectedRoom='';return openCase(id);}return;}if(action==='unassigned-discharge')return prepareWardDischarge(id,btn);if(action==='unassigned-assign')return openWardRoomAssignment(id);if(action==='record-retry')return openCase(selected);if(action==='refresh'){if(tab==='protocols')return loadProtocols(true);protocolReferenceCache=null;referenceCache=null;drugPresetCache=null;return tab==='surgery'&&active()?refreshCase():load();}if(action==='history-more'){btn.disabled=true;const cid=selected,k=scope,r=await api('/cases/'+cid+'?before='+detail.next);if(!current(k)||selected!==cid)return;detail.events.push(...r.events);detail.hasMoreEvents=r.hasMoreEvents;detail.next=r.next;render();root.querySelector('.cl-history').open=true;const archive=root.querySelector('.cl-history-archive,.ar-history-archive');if(archive)archive.open=true;return;}if(action==='patient')return a.navigate('patients');if(action==='calc'){const patient=carry?.patient||selectedPatient();return a.calculator(patient&&item?{...patient,clinicalCaseId:item.id}:patient,btn.dataset.kind||'batch');}if(action==='education')return a.education(id||'');if(action==='calculate-only')return a.calculator(null,'batch');if(action==='materials'){if(!item?.patient_id)throw Error('보호자 자료 연결은 등록 환자와 연결한 뒤 이용해주세요.');return a.materials(selectedPatient());}
    if(action==='surgery-check-toggle')return await toggleSurgeryCheck(btn);if(action==='surgery-recovery'||action==='surgery-close'){if(!medical()||!detail.canRecord||item.status==='closed')throw Error('현재 기록 권한과 진료 상태를 확인해주세요.');const closing=action==='surgery-close';modal(closing?'기록 마감':'회복 상태 기록','<p>'+esc(item.patient.name)+(closing?' · 기록 마감 후에는 정정 기록만 추가할 수 있습니다.':' · 저장하면 회복 기록 단계로 표시됩니다.')+'</p>'+area('note',closing?'최종 상태·미완료 처치 인계':'회복 상태·관찰·인계 내용')+(closing?'<p>미완료 처치 '+handoffTasks(item.body.tasks||[]).length+'개</p><label><input type="checkbox" name="confirm" required>최종 상태와 인계 내용을 확인했습니다.</label>':''),f=>event('phase',{phase:closing?'closed':'recovery',note:f.elements.note.value,confirm:closing?f.elements.confirm.checked:true}));dialog.querySelector('[name=note]').required=!closing||handoffTasks(item.body.tasks||[]).length>0;dialog.querySelector('[type=submit]').textContent=closing?'기록 마감':'회복 기록 저장';return;}if(action==='surgery-view'){surgeryView=id;render();return;}if(action==='new')return startCase();
    if(action==='protocol-starter')return protocolEditor(null,structuredClone(g.ClinicalProtocolStarters.find(x=>x.id===id).body));if(action==='protocol-new'||action==='protocol-edit')return protocolEditor(p);
    if(action==='protocol-delete'){if(!protocolCan('delete')||!p)throw Error('현재 병원의 자료 삭제 권한을 확인해주세요.');modal('병원 프로토콜 삭제','<p><b>'+esc(p.title)+' · v'+esc(p.version)+'</b></p><p>이 버전을 삭제할까요? 원본·다른 버전과 이미 환자에게 적용한 처치 기록은 유지됩니다.</p>',async()=>{await api('/protocols/'+id,'DELETE',{revision:p.revision});const key='hospital:'+id;protocolFavorites=protocolFavorites.filter(x=>x!==key);protocolRecent=protocolRecent.filter(x=>x!==key);saveProtocolPrefs();});const submit=dialog.querySelector('[type=submit]');submit.textContent='삭제';submit.classList.add('cl-danger');return;}
