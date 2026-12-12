@@ -823,7 +823,9 @@
    const protectedLabels={maternity:'출산전후휴가',partner:'배우자 출산전후휴가',parental:'육아휴직',family:'가족돌봄휴가',reducedAm:'근로시간 단축 · 늦게 출근',reducedPm:'근로시간 단축 · 일찍 퇴근'};
    const leaveKind=()=>el('leaveKind').value,category=()=>leaveKind().startsWith('reduced')?'reduced':(Object.hasOwn(protectedLabels,leaveKind())?leaveKind():''),hourly=()=>leaveKind().startsWith('hour');
    const d=show(manager?'휴가 등록':'휴가 신청','<div class="att-form-grid"><label>직원<select name="employee">'+data.members.filter(m=>m.status==='active').map(m=>'<option value="'+esc(m.id)+'" '+(m.id===initialUser?'selected':'')+'>'+esc(m.name)+'</option>').join('')+'</select></label><label>종류<select name="leaveKind"><option value="annual">연차</option><option value="am">오전 반차</option><option value="pm">오후 반차</option><option value="sick">병가</option><option value="other">기타 휴가</option><option value="hourAm">시간 연차 · 늦게 출근</option><option value="hourPm">시간 연차 · 일찍 퇴근</option>'+Object.entries(protectedLabels).map(([id,label])=>'<option value="'+id+'">'+label+'</option>').join('')+'</select></label>'+input('시작 날짜','from',selected,'date','required')+input('종료 날짜','to',selected,'date','required')+'</div><div data-leave-half hidden class="att-form-grid">'+input('실제 근무 시작','remainStart','','time')+input('실제 근무 종료','remainEnd','','time')+input('실제 근무할 구간의 예정 휴게(분)','remainRest',0,'number','min="0" max="2160"')+'<label data-leave-day-offset hidden>입력 시각의 날짜<select name="remainDay"><option value="auto">기존 근무시간 기준</option><option value="0">근무 시작일</option><option value="1">다음 날</option><option value="2">이틀 뒤</option></select></label></div><p data-leave-half-help hidden>남은 근무시간을 입력하세요. 실제 근무와 겹치는 시간에는 휴가를 등록할 수 없습니다.</p><label data-leave-paid hidden>급여 구분<select name="leavePaid"><option value="review">급여 정산에서 확인</option><option value="paid">유급</option><option value="unpaid">무급</option></select></label><label data-leave-return hidden>복귀 예정일 · 선택<input name="leaveReturnOn" type="date"></label><label data-hourly-confirm hidden><input type="checkbox" name="hourlyConfirmed"> 병원에서 적용하는 시간 단위 연차 기준을 확인했습니다</label><label>휴가 사유 · 선택 입력<textarea name="leaveReason" maxlength="1000"></textarea></label><small>사유는 본인과 관리자만 확인합니다. '+(manager?'저장하면 선택한 날짜에 바로 반영됩니다.':'관리자 승인 후 근무표에 반영됩니다.')+'</small><div data-leave-balance role="status"></div><div data-leave-preview></div><p data-leave-load-error role="status"></p>'+button('다시 조회','data-leave-refresh'),async()=>{const days=selectedDates().sort().map(proposed);await send({action:'leave.submit',userId:el('employee').value,type:category()?'other':part()==='full'?leaveKind():'annual',category:category(),paid:category()?el('leavePaid').value:'',returnOn:category()?el('leaveReturnOn').value:'',hourly:hourly(),hoursConfirmed:el('hourlyConfirmed').checked,part:part(),days,reason:el('leaveReason').value});});
-   if(!d)return;d.classList.add('att-leave-dialog');const el=n=>d.querySelector('[name="'+n+'"]'),k=epoch;let source=null,pending=false,serial=0,loadedKey='',chosen=new Set(),lastPreview=null,touched=false;d.addEventListener('input',()=>touched=true);d.addEventListener('change',()=>touched=true);
+   if(!d)return;d.classList.add('att-leave-dialog');const el=n=>d.querySelector('[name="'+n+'"]'),k=epoch;
+   const previews=new Map();let source=null,preview=null,pending=false,serial=0,loadedKey='',touched=false;
+   d.addEventListener('input',()=>touched=true);d.addEventListener('change',()=>touched=true);
    const part=()=>({am:'am',pm:'pm',hourAm:'am',hourPm:'pm',reducedAm:'am',reducedPm:'pm'}[leaveKind()]||'full'),key=()=>[el('employee').value,el('from').value,el('to').value].join('|');
    function boundary(date,plan,clock){
     const offset=local(plan.end_at).slice(0,10)===date?'auto':el('remainDay').value;
@@ -859,10 +861,20 @@
     }
     return leaveWorkConflict(source,date,p,q,half);
    }
-   const selectedDates=()=>[...chosen].filter(date=>!problem(date));
-   const planVersion=p=>JSON.stringify([p.id,p.revision,p.kind,p.start_at,p.end_at,p.break_minutes]);
-   function draw(){if(!source)return;const dates=[];for(let date=el('from').value;date<=el('to').value;date=add(date,1))dates.push(date);d.querySelector('[data-leave-preview]').innerHTML='<div class="att-toolbar"><b>반영할 날짜 선택</b><div>'+button('가능한 날짜 전체 선택','data-leave-all')+button('전체 해제','data-leave-none')+'</div></div><div class="att-leave-dates">'+dates.map(date=>{const p=source.plans.find(x=>x.work_date===date),bad=problem(date),q=proposed(date);return '<label class="att-leave-date"><input type="checkbox" name="leaveDate" data-leave-day="'+date+'" '+(!bad&&chosen.has(date)?'checked ':'')+(bad?'disabled':'')+'><span><b>'+date+'</b><small>'+esc(bad||(part()==='full'?'종일 휴가':leaveRange(date,q.startAt,q.endAt)+' 근무 · 예정 휴게 '+q.breakMinutes+'분'))+'</small><small>기존 '+(p?.kind==='work'?leaveRange(date,p.start_at,p.end_at):p?'휴무':'미등록')+'</small>'+(!bad&&source.recordedDates.includes(date)?'<small>저장된 출퇴근 기록 유지</small>':'')+'</span></label>';}).join('')+'</div><small>등록된 근무일 중 선택한 날짜만 반영합니다. 한 번에 최대 31일입니다.</small>';
-    d.querySelector('[data-leave-all]').onclick=()=>{for(const date of dates)if(!problem(date))chosen.add(date);draw();d.refresh();};d.querySelector('[data-leave-none]').onclick=()=>{chosen.clear();draw();d.refresh();};d.querySelectorAll('[data-leave-day]').forEach(c=>c.onchange=()=>{c.checked?chosen.add(c.dataset.leaveDay):chosen.delete(c.dataset.leaveDay);d.refresh();});}
+   const selectedDates=()=>[...(preview?.dates||[])].filter(date=>preview.days.get(date).chosen&&!problem(date));
+   const planVersion=p=>p?JSON.stringify([p.id,p.revision,p.kind,p.start_at,p.end_at,p.break_minutes]):'';
+   function draw(){
+    if(!preview)return;
+    const {dates,days}=preview,box=d.querySelector('[data-leave-preview]');
+    box.innerHTML='<div class="att-toolbar"><b>반영할 날짜 선택</b><div>'+button('가능한 날짜 전체 선택','data-leave-all')+button('전체 해제','data-leave-none')+'</div></div><div class="att-leave-dates">'+[...dates].map(date=>{
+     const p=source.plans.find(x=>x.work_date===date),bad=problem(date),q=proposed(date),entry=days.get(date);
+     const notice=entry.notice?'<small data-leave-date-change="'+entry.notice+'"><strong>'+(entry.notice==='changed'?'근무표 변경':'기간에 추가')+'</strong></small>':'';
+     return '<label class="att-leave-date"><input type="checkbox" name="leaveDate" data-leave-day="'+date+'" '+(!bad&&entry.chosen?'checked ':'')+(bad?'disabled':'')+'><span><b>'+date+'</b>'+notice+'<small>'+esc(bad||(part()==='full'?'종일 휴가':leaveRange(date,q.startAt,q.endAt)+' 근무 · 예정 휴게 '+q.breakMinutes+'분'))+'</small><small>기존 '+(p?.kind==='work'?leaveRange(date,p.start_at,p.end_at):p?'휴무':'미등록')+'</small>'+(!bad&&source.recordedDates.includes(date)?'<small>저장된 출퇴근 기록 유지</small>':'')+'</span></label>';
+    }).join('')+'</div><small>등록된 근무일 중 선택한 날짜만 반영합니다. 한 번에 최대 31일입니다.</small>';
+    box.querySelector('[data-leave-all]').onclick=()=>{for(const date of dates)if(!problem(date))days.get(date).chosen=true;draw();d.refresh();};
+    box.querySelector('[data-leave-none]').onclick=()=>{for(const date of dates)days.get(date).chosen=false;draw();d.refresh();};
+    box.querySelectorAll('[data-leave-day]').forEach(c=>c.onchange=()=>{days.get(c.dataset.leaveDay).chosen=c.checked;d.refresh();});
+   }
    d.canSave=()=>{
     if(pending||loadedKey!==key()||hourly()&&!el('hourlyConfirmed').checked)return false;
     const count=selectedDates().length;
@@ -873,18 +885,29 @@
     d.querySelector('[data-leave-day-offset]').hidden=half==='full'||!plans.some(p=>local(p.end_at).slice(0,10)!==p.work_date);
     el('remainDay').querySelector('[value="2"]').hidden=!plans.some(p=>local(p.end_at).slice(0,10)>add(p.work_date,1));
     d.querySelector('[data-leave-refresh]').disabled=pending||busy;};
-   async function loadPreview(){const q=key(),seq=++serial;
-    if(source&&loadedKey)lastPreview={key:loadedKey,selected:new Map(source.plans.filter(p=>chosen.has(p.work_date)).map(p=>[p.work_date,planVersion(p)]))};
-    const previous=lastPreview?.key===q?lastPreview.selected:null;
-    pending=true;source=null;loadedKey='';chosen.clear();d.querySelector('[data-leave-preview]').textContent='근무표를 확인하고 있습니다.';d.querySelector('[data-leave-load-error]').textContent='';d.refresh();
-    try{const from=el('from').value,to=el('to').value;if(!from||!to||to<from||(Date.parse(to)-Date.parse(from))/86400000>92)throw Error('시작·종료 날짜를 확인해주세요. 최대 93일 범위에서 선택할 수 있습니다.');const result=await readAttendance('/attendance?leavePreview=1&userId='+encodeURIComponent(el('employee').value)+'&from='+from+'&to='+to);if(!valid(k)||dialog!==d||seq!==serial)return;source=result;loadedKey=q;
-     for(const p of source.plans){
-      const date=p.work_date;
-      const keep=previous?previous.get(date)===planVersion(p)&&!scheduleProblem(date,p):!problem(date);
-      if(keep)chosen.add(date);
+   async function loadPreview(){
+    const q=key(),seq=++serial,employee=el('employee').value,from=el('from').value,to=el('to').value,previous=previews.get(employee);
+    pending=true;source=preview=null;loadedKey='';d.querySelector('[data-leave-preview]').textContent='근무표를 확인하고 있습니다.';d.querySelector('[data-leave-load-error]').textContent='';d.refresh();
+    try{
+     if(!from||!to||to<from||(Date.parse(to)-Date.parse(from))/86400000>92)throw Error('시작·종료 날짜를 확인해주세요. 최대 93일 범위에서 선택할 수 있습니다.');
+     const result=await readAttendance('/attendance?leavePreview=1&userId='+encodeURIComponent(employee)+'&from='+from+'&to='+to);
+     if(!valid(k)||dialog!==d||seq!==serial||q!==key())return;
+     source=result;loadedKey=q;
+     const dates=new Set(),days=previous?.days||new Map(),plans=new Map(source.plans.map(p=>[p.work_date,p]));
+     let needsReselection=false;
+     for(let date=from;date<=to;date=add(date,1)){
+      dates.add(date);
+      const plan=plans.get(date),version=planVersion(plan),old=days.get(date);
+      const changed=!!old&&old.version!==version;
+      const chosen=old?old.chosen&&!changed&&!scheduleProblem(date,plan):!problem(date);
+      const notice=changed?'changed':previous&&!previous.dates.has(date)?'added':old?.notice;
+      if(changed||old?.chosen&&!chosen)needsReselection=true;
+      days.set(date,{version,chosen,notice});
      }
+     preview={days,dates};previews.set(employee,preview);
      draw();if(!touched)d.resetDirty();
-     if(previous)d.querySelector('[data-leave-load-error]').textContent=previous.size>chosen.size?'최신 상태를 불러왔습니다. 변경된 날짜는 다시 선택해주세요.':'최신 상태를 불러왔습니다.';}
+     if(previous)d.querySelector('[data-leave-load-error]').textContent=needsReselection?'최신 상태를 불러왔습니다. 변경된 날짜는 다시 선택해주세요.':'최신 상태를 불러왔습니다.';
+    }
     catch(e){if(valid(k)&&dialog===d&&seq===serial){source=null;d.querySelector('[data-leave-preview]').textContent='';d.querySelector('[data-leave-load-error]').textContent=e.message||'근무표를 불러오지 못했습니다.';}}
     finally{if(valid(k)&&dialog===d&&seq===serial){pending=false;d.refresh();}}
    }

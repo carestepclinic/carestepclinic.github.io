@@ -1531,6 +1531,47 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
   assert.equal(adjusted.in_at,original.inAt);
  });
 
+ for(const [width,role] of [[390,'staff'],[1440,'owner']])test('leave range keeps excluded dates and marks added and changed days '+width,async t=>{
+  const f=await fixture(t,width,role),p=f.p,first='2026-12-07',excluded='2026-12-08',changed='2026-12-09',added='2026-12-10';
+  const ownerSave=body=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({...body,requestKey:crypto.randomUUID()})}),f.env,f.owner);
+  for(const date of [first,excluded,changed,added])await ownerSave(schedule(date));
+  await refreshDay(p,first);
+  await p.locator('[data-leave-new]').click();
+  const d=p.locator('dialog'),check=date=>d.locator('[data-leave-day="'+date+'"]'),label=date=>check(date).locator('..');
+  if(role==='owner')await d.locator('[name=employee]').selectOption('staff');
+  const setEnd=async date=>{
+   const end=d.locator('[name=to]');await end.fill(date);await end.dispatchEvent('change');
+   await check(date).waitFor();
+  };
+  await setEnd(changed);
+  await check(excluded).uncheck();
+  await d.locator('[name=leaveReason]').fill('유지할 가상 휴가 사유');
+  await ownerSave({...schedule(changed),revision:1,breakMinutes:30});
+  const before=scheduleRows(f);
+  await setEnd(added);
+  assert.equal(await check(first).isChecked(),true);
+  assert.equal(await check(excluded).isChecked(),false);
+  assert.equal(await check(changed).isChecked(),false);
+  assert.equal(await label(changed).locator('[data-leave-date-change=changed]').innerText(),'근무표 변경');
+  assert.equal(await check(added).isChecked(),true);
+  assert.equal(await label(added).locator('[data-leave-date-change=added]').innerText(),'기간에 추가');
+  await check(added).uncheck();
+  await setEnd(first);
+  await setEnd(added);
+  assert.equal(await check(excluded).isChecked(),false);
+  assert.equal(await check(changed).isChecked(),false);
+  assert.equal(await check(added).isChecked(),false);
+  assert.equal(await d.locator('[name=leaveReason]').inputValue(),'유지할 가상 휴가 사유');
+  assert.deepEqual(scheduleRows(f),before);
+  assert.equal((await f.api()).leaves.length,0);
+  await d.locator('[type=submit]').click();
+  await d.waitFor({state:'detached'});
+  const r=await f.api();
+  assert.deepEqual(Array.from(r.leaves,x=>[x.date,x.status]),[[first,role==='staff'?'pending':'approved']]);
+  assert.deepEqual(scheduleRows(f).filter(x=>x.work_date!==first),before.filter(x=>x.work_date!==first));
+  if(role==='staff')assert.deepEqual(scheduleRows(f),before);
+ });
+
  for(const width of [390,1440])test('leave preview after a failed read preserves exclusions and requires reselection only for changed plans '+width,async t=>{
   const f=await fixture(t,width),p=f.p,unchanged='2026-12-10',changed='2026-12-11',excluded='2026-12-12';
   for(const date of [unchanged,changed,excluded])await f.post(schedule(date));

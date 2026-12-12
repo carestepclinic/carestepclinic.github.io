@@ -476,6 +476,32 @@ for(const width of [390,1440]){
   }
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  });
+ test('personnel agreement start and renewal expiry open the matching signed contract '+width,async t=>{
+  const f=await fixture(t,width),p=f.p,id='account:staff';
+  const date=n=>new Date(Date.now()+32400000+n*86400000).toISOString().slice(0,10);
+  const name='가상 갱신 계약서.pdf',read=()=>f.api('GET',null,f.owner,'id='+id);
+  await card(p);await saved(p);
+  await f.post({action:'document.add',id,name,dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 synthetic renewal').toString('base64')});
+  const doc=(await read()).card.documents[0];
+  const add=(start,end)=>f.post({action:'contract.record',id,contract:{signedOn:date(0),start:date(start),end:date(end),documentId:doc.id}});
+  await add(1,20);await add(3,20);
+  const target=(await read()).card.staffRecords.contracts[0].id;
+  await p.locator('[data-back]').click();
+  const deadline=p.locator('[data-deadline=contractEnd]'),history=p.locator('[data-staff-person=contracts]'),record=history.locator('[data-contract-record="'+target+'"]');
+  const checkTarget=async label=>{
+   await deadline.filter({hasText:label+' '+(label==='계약 시작'?date(1):date(20))}).click();
+   await record.waitFor();
+   assert.equal(await record.evaluate(el=>el===document.activeElement),true);
+   assert.match(await record.innerText(),/가상 갱신 계약서/);
+   assert.equal(await p.locator('[name=contractEnd]').isVisible(),false);
+  };
+  await checkTarget('계약 시작');
+  await add(-10,0);
+  const before=(await read()).card.staffRecords.contracts;
+  await p.locator('[data-back]').click();
+  await checkTarget('계약 종료');
+  assert.deepEqual((await read()).card.staffRecords.contracts,before);
+ });
  test('human readable HR checks and payroll month history preserve edits '+width,async t=>{
   const f=await fixture(t,width),p=f.p,id='account:staff',month='2026-09';await card(p);await saved(p);
   async function hr(task,done,note){await f.post({id,action:'hr.check.save',task,done,note});}

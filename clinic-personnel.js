@@ -93,20 +93,56 @@
   const changeNames={job:'직무',position:'직책',employmentType:'고용 형태',leave:'휴직',return:'복직',retire:'퇴직'};
   function upcoming(p){
    const out=[],day=today(),to=new Date(Date.parse(day)+30*86400000).toISOString().slice(0,10);
-   const add=(date,label,field,name='')=>{if(date&&date<=to)out.push({date,label,field,name});};
+   const add=(date,label,field,name='',contractStart=false)=>{if(date&&date<=to)out.push({date,label,field,name,contractStart});};
    for(const due of p.contractDeadlines??(p.contractEnd?[{date:p.contractEnd}]:[])){
     const label=due.upcoming?'계약 시작':due.nextStart?'계약 종료 · 공백 '+due.gapFrom+' ~ '+new Date(Date.parse(due.nextStart+'T00:00:00Z')-86400000).toISOString().slice(0,10):'계약 종료';
-    add(due.date,label,'contractEnd');
+    add(due.date,label,'contractEnd','',!!due.upcoming);
    }
    for(const [k,l] of [['probationEnd','수습 종료'],['reviewOn','연차 확인']])add(p[k],l,k);
    for(const q of p.qualificationDates||[])add(q.expires,q.name+' 유효기한','expires',q.name);
    for(const change of p.pendingChanges||[])add(change.effective,(changeNames[change.kind]||'인사 변동')+' 반영 대기','hrChange',change.id);
-   return out.sort((a,b)=>a.date.localeCompare(b.date)).map(x=>'<button type="button" data-deadline="'+x.field+'" data-employee="'+esc(p.id)+'" data-due="'+esc(x.date)+'" data-qualification-name="'+esc(x.name)+'">'+esc(x.label+' '+x.date+(x.date<day&&x.field!=='hrChange'?' · 날짜 지남':''))+'</button>').join(' ')||'—';
+   return out.sort((a,b)=>a.date.localeCompare(b.date)).map(x=>'<button type="button" data-deadline="'+x.field+'" data-employee="'+esc(p.id)+'" data-due="'+esc(x.date)+'" data-qualification-name="'+esc(x.name)+'" '+(x.contractStart?'data-contract-start':'')+'>'+esc(x.label+' '+x.date+(x.date<day&&x.field!=='hrChange'?' · 날짜 지남':''))+'</button>').join(' ')||'—';
+  }
+  function contractDeadlineTarget(person,due){
+   const day=today(),records=[...(person.staffRecords?.contracts||[])].sort((a,b)=>a.start.localeCompare(b.start));
+   // Match the deadline displayed by the roster against the current card.
+   const next=records.find(x=>x.start>day);
+   if(due.contractStart)return next?.start===due.date?next:null;
+   const active=records.findLast(x=>x.start<=day);
+   const legacy=person.contractEnd&&(!records.length||!active&&(person.contractStart||'')<=day)?{end:person.contractEnd}:null;
+   const current=active||legacy;
+   const nextDay=current?.end?new Date(Date.parse(current.end+'T00:00:00Z')+86400000).toISOString().slice(0,10):'';
+   const target=next&&next.start<=nextDay?next:current;
+   return target?.end===due.date?target:null;
+  }
+  function focusContractDeadline(due){
+   const target=contractDeadlineTarget(card.card,due),panel=root.querySelector('[data-staff-person=contracts]');
+   if(target&&!target.id)return root.querySelector('[name=contractEnd]');
+   if(!panel)return null;
+   panel.open=true;
+   const row=[...panel.querySelectorAll('[data-contract-record]')].find(el=>el.dataset.contractRecord===target?.id);
+   if(!row)tell('알림과 일치하는 계약을 찾지 못했습니다. 최신 계약 이력을 확인해주세요.');
+   return row||panel.querySelector('summary');
+  }
+  function focusDeadline(due){
+   let el;
+   if(registerBack)el=root.querySelector('[data-profile="'+due.field+'"],[name="'+due.field+'"]');
+   else if(due.field==='hrChange')el=[...root.querySelectorAll('[data-hr-change]')].find(row=>row.dataset.hrChange===due.name);
+   else if(due.field==='expires'){
+    const i=draft.qualifications.findIndex(q=>q.name===due.name&&q.expires===due.date);
+    if(i>=0)el=root.querySelector('[data-q="'+i+'"][data-field="expires"]');
+   }else if(due.field==='reviewOn')el=root.querySelector('[data-profile="reviewOn"]');
+   else if(due.field==='contractEnd')el=focusContractDeadline(due);
+   else if(due.field==='probationEnd')el=root.querySelector('[name=probationEnd]');
+   if(!el)return;
+   const details=el.closest('details');
+   if(details)details.open=true;
+   el.focus();
   }
   function render(){if(!list)return;if(card){renderCard();return;}root.innerHTML='<header class="personnel-bar"><div><h2>직원 명단</h2><p class="personnel-muted">'+(manager()?'인사정보와 근태·교육을 한곳에서 확인합니다.':'이름·직무는 공용 명단으로, 인사정보는 본인 카드에서 확인합니다.')+'</p></div><div>'+ (manager()?'<button class="primary" data-new>직원 등록</button>':'')+' <button data-refresh>새로고침</button></div></header><div class="personnel-bar"><label>이름·직무 검색<input type="search" data-query value="'+esc(query)+'"></label><label>재직 상태<select data-filter>'+[['active','재직'],['leave','휴직'],['retired','퇴직'],['all','전체'],...(manager()?[['pending','인사 변동 반영 대기 · '+list.items.filter(p=>p.pendingChanges?.length).length+'명']]:[])].map(([v,l])=>'<option value="'+v+'" '+(v===filter?'selected':'')+'>'+l+'</option>').join('')+'</select></label></div><p data-personnel-status role="status">'+esc(message)+'</p><div data-people></div>';
    root.querySelector('[data-new]')?.addEventListener('click',()=>{registerBack=false;exitReturn=exitResume=documentFlow=documentResume=null;historyView=null;card={card:{},revision:list.revision,manager:true,members:list.members};draft=blank();baseline=clone(draft);salaryYear=today().slice(0,4);tab='basic';render();});root.querySelector('[data-refresh]').onclick=loadList;root.querySelector('[data-query]').oninput=e=>{query=e.target.value;renderRows();};root.querySelector('[data-filter]').onchange=e=>{filter=e.target.value;renderRows();};renderRows();if(manager()){const reports=document.createElement('section');root.querySelector('[data-people]').before(reports);essentials?.exports(reports,'register');essentials?.exports(reports,'ledger');}
   }
-  function renderRows(){const rows=list.items.filter(p=>(filter==='all'||p.status===filter||filter==='pending'&&p.pendingChanges?.length)&&[p.name,p.job,p.position].join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));root.querySelector('[data-people]').innerHTML=rows.length?'<div class="personnel-table"><table><thead><tr><th>직원</th><th>직무·직책</th><th>상태</th>'+(manager()?'<th>확인할 일정</th>':'')+'<th>인사카드</th></tr></thead><tbody>'+rows.map(p=>'<tr><th>'+esc(p.name)+'</th><td>'+esc([p.job,p.position].filter(Boolean).join(' · ')||'미등록')+'</td><td>'+esc(states[p.status])+(manager()?'<small>'+esc(p.accountStatus==='unlinked'?'계정 미연결':p.accountStatus!=='active'?'계정 이용 중지':'')+'</small>':'')+'</td>'+(manager()?'<td>'+upcoming(p)+'</td>':'')+'<td>'+(p.canOpen?'<button data-person="'+esc(p.id)+'">'+(p.userId===list.selfId?'내 인사카드':'열기')+'</button>':'본인·관리자만 조회')+'</td></tr>').join('')+'</tbody></table></div>':'<p class="personnel-empty">조건에 맞는 직원이 없습니다.</p>';for(const b of root.querySelectorAll('[data-person]'))b.onclick=()=>readCard(b.dataset.person);for(const b of root.querySelectorAll('[data-deadline]'))b.onclick=()=>readCard(b.dataset.employee,{field:b.dataset.deadline,date:b.dataset.due,name:b.dataset.qualificationName});}
+  function renderRows(){const rows=list.items.filter(p=>(filter==='all'||p.status===filter||filter==='pending'&&p.pendingChanges?.length)&&[p.name,p.job,p.position].join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));root.querySelector('[data-people]').innerHTML=rows.length?'<div class="personnel-table"><table><thead><tr><th>직원</th><th>직무·직책</th><th>상태</th>'+(manager()?'<th>확인할 일정</th>':'')+'<th>인사카드</th></tr></thead><tbody>'+rows.map(p=>'<tr><th>'+esc(p.name)+'</th><td>'+esc([p.job,p.position].filter(Boolean).join(' · ')||'미등록')+'</td><td>'+esc(states[p.status])+(manager()?'<small>'+esc(p.accountStatus==='unlinked'?'계정 미연결':p.accountStatus!=='active'?'계정 이용 중지':'')+'</small>':'')+'</td>'+(manager()?'<td>'+upcoming(p)+'</td>':'')+'<td>'+(p.canOpen?'<button data-person="'+esc(p.id)+'">'+(p.userId===list.selfId?'내 인사카드':'열기')+'</button>':'본인·관리자만 조회')+'</td></tr>').join('')+'</tbody></table></div>':'<p class="personnel-empty">조건에 맞는 직원이 없습니다.</p>';for(const b of root.querySelectorAll('[data-person]'))b.onclick=()=>readCard(b.dataset.person);for(const b of root.querySelectorAll('[data-deadline]'))b.onclick=()=>readCard(b.dataset.employee,{field:b.dataset.deadline,date:b.dataset.due,name:b.dataset.qualificationName,contractStart:b.hasAttribute("data-contract-start")});}
   async function readCard(id,due,payrollMonth){if(loading||busy)return;const n=generation;loading=true;tell('인사카드를 불러오는 중입니다…');try{const r=await a.request('/personnel?id='+encodeURIComponent(id));if(!valid(n))return;
    if(payrollMonth&&card?.card.id&&draft&&(profileReason||comparable(draft)!==comparable(baseline)||!same(draft.profile,baseline.profile))){
     staffDrafts.set(card.card.id,{card,draft,baseline,profileReason,salaryYear,salaryOpen});
@@ -117,7 +153,10 @@
    baseline=cached?.baseline||clone(draft);profileReason=cached?.profileReason||'';
    salaryYear=cached?.salaryYear||today().slice(0,4);salaryOpen=!!cached?.salaryOpen;
    registerBack=manager()&&!!due?.fromRegister;exitReturn=exitResume=documentFlow=documentResume=null;
-   tab=payrollMonth?'payroll':registerBack?due.tab:manager()&&due?(due.field==='hrChange'?'hr':due.field==='expires'?'qualifications':'employment'):'basic';message='';if(historyView?.id!==id)historyView=null;renderCard(payrollMonth,!!payrollMonth,payrollMonth?r:null);if(manager()&&due){let el;if(registerBack)el=root.querySelector('[data-profile="'+due.field+'"],[name="'+due.field+'"]');else if(due.field==='hrChange')el=[...root.querySelectorAll('[data-hr-change]')].find(row=>row.dataset.hrChange===due.name);else if(due.field==='expires'){const i=draft.qualifications.findIndex(q=>q.name===due.name&&q.expires===due.date);if(i>=0)el=root.querySelector('[data-q="'+i+'"][data-field="expires"]');}else if(due.field==='reviewOn')el=root.querySelector('[data-profile="reviewOn"]');else if(['contractEnd','probationEnd'].includes(due.field))el=root.querySelector('[name="'+due.field+'"]');if(el){const details=el.closest('details');if(details)details.open=true;el.focus();}}}catch(e){if(valid(n))tell(e.message||'인사카드를 불러오지 못했습니다. 다시 열어주세요.');}finally{loading=false;}}
+   tab=payrollMonth?'payroll':registerBack?due.tab:manager()&&due?(due.field==='hrChange'?'hr':due.field==='expires'?'qualifications':'employment'):'basic';
+   message='';if(historyView?.id!==id)historyView=null;renderCard(payrollMonth,!!payrollMonth,payrollMonth?r:null);
+   if(manager()&&due)focusDeadline(due);
+  }catch(e){if(valid(n))tell(e.message||'인사카드를 불러오지 못했습니다. 다시 열어주세요.');}finally{loading=false;}}
   function input(k,type='text',extra=''){return '<label>'+esc(labels[k]||k)+'<input name="'+k+'" type="'+type+'" value="'+esc(draft[k])+'" '+extra+' '+(!manager()?'readonly':'')+'></label>';}
   function select(k,opts){return '<label>'+esc(labels[k]||k)+'<select name="'+k+'" '+(!manager()?'disabled':'')+'>'+opts.map(([v,l])=>'<option value="'+esc(v)+'" '+(draft[k]===v?'selected':'')+'>'+esc(l)+'</option>').join('')+'</select></label>';}
   function textarea(k){return '<label class="wide">'+esc(labels[k])+'<textarea name="'+k+'" rows="3" '+(!manager()?'readonly':'')+'>'+esc(draft[k])+'</textarea></label>';}
