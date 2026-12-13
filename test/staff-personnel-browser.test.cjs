@@ -2136,6 +2136,7 @@ for(const width of [390,1440])test('document selectors distinguish same names an
  for(const [mime,bytes] of [['application/pdf',pdf],['image/png',png]]){
   await f.post({action:'document.add',id,name,dataUrl:'data:'+mime+';base64,'+bytes.toString('base64')});
  }
+ await f.post({action:'document.add',id,name:'다른 보험 증빙.pdf',dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 other evidence').toString('base64')});
  const before=await f.api('GET',null,f.owner,'id='+id);
  const docs=before.card.documents.filter(doc=>doc.name===name);
  assert.equal(docs.length,2);
@@ -2169,11 +2170,23 @@ for(const width of [390,1440])test('document selectors distinguish same names an
  await start.fill('2026-11-26');
  const openDocs=contracts.getByRole('button',{name:'문서 탭 열기',exact:true});
  await openDocs.click();
+ const search=p.getByRole('searchbox',{name:'파일명 검색'}),files=p.locator('[data-docs] article');
+ assert.equal(await files.count(),3);
+ await search.fill('일치하지 않는 문서');
+ assert.equal(await files.count(),0);
+ assert.equal(await p.locator('[data-doc-query-empty]').isVisible(),true);
+ await search.fill('문서.PDF');
+ assert.equal(await files.count(),2);
+ assert.equal(await p.locator('[data-doc-query-empty]').isVisible(),false);
  const candidate=p.locator('[data-pick-preview="'+pngId+'"]');
  await candidate.click();
  await preview.getByRole('img',{name}).waitFor();
  await preview.getByRole('button',{name:'닫기',exact:true}).click();
  assert.equal(await candidate.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await search.inputValue(),'문서.PDF');
+ assert.equal(await files.count(),2);
+ await search.clear();
+ assert.equal(await files.count(),3);
  await p.locator('[data-contract-return]').click();
  assert.equal(await contractField.inputValue(),pdfId);
  assert.equal(await signed.inputValue(),'2026-11-25');
@@ -2204,10 +2217,14 @@ for(const width of [390,1440])test('document selectors distinguish same names an
  assert.equal(await description.inputValue(),'입력 유지');
  await eventOn.fill('2026-11-27');
  await departure.getByRole('button',{name:'문서 탭 열기',exact:true}).click();
+ await search.fill('가상 문서');
+ assert.equal(await files.count(),2);
  await p.locator('[data-pick-preview="'+pdfId+'"]').click();
  await preview.locator('iframe').waitFor();
  assert.equal(await download.evaluate(async link=>await (await fetch(link.href)).text()),pdf.toString());
  await preview.getByRole('button',{name:'닫기',exact:true}).click();
+ assert.equal(await search.inputValue(),'가상 문서');
+ assert.equal(await files.count(),2);
  await p.locator('[data-use-document="'+pdfId+'"]').click();
  assert.equal(await evidence.inputValue(),pdfId);
  assert.equal(await description.inputValue(),'입력 유지');

@@ -1122,6 +1122,65 @@ for(const width of [390,1440])test('inbox read failure resumes the selected revi
   assert.equal(await employee.p.locator('[data-issue-confirm]').count(),0);
  }
 });
+
+for(const width of [390,1440])test('inbox checks keep calendar context and update the task list after saving '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,reviewDate='2026-12-07',calendarDate='2026-12-08';
+ await f.post(schedule(reviewDate));
+ await f.post(record(reviewDate));
+ await refreshDay(p,calendarDate);
+ const user=p.locator('[data-user]'),roster=p.locator('[data-roster-filter]');
+ await user.selectOption('staff');
+ await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ await roster.selectOption('holiday');
+ const inbox=p.locator('.att-work-inbox').first(),summary=inbox.locator('summary');
+ await summary.click();
+ const action=inbox.getByRole('button',{name:'근무시간 확인',exact:true}),dialog=p.locator('dialog');
+ const checkCalendar=async()=>{
+  assert.equal(await p.locator('[data-day][aria-pressed=true]').getAttribute('data-day'),calendarDate);
+  assert.equal(await user.inputValue(),'staff');
+  assert.equal(await roster.inputValue(),'holiday');
+  assert.equal(await inbox.evaluate(el=>el.open),true);
+ };
+ await action.click();
+ await dialog.getByRole('heading',{name:'근무시간 확인',exact:true}).waitFor();
+ assert.match(await dialog.innerText(),/시험 직원 · 2026-12-07/);
+ if(width===390)await p.keyboard.press('Escape');
+ else await dialog.locator('[data-close]').click();
+ await dialog.waitFor({state:'detached'});
+ await checkCalendar();
+ assert.equal(await summary.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ const before=(await f.api()).items[0];
+ if(width===1440)await p.evaluate(()=>{
+  const original=adapter.request;
+  let fail=false;
+  adapter.request=async(path,options={})=>{
+   if(fail&&path==='/attendance?month=2026-12&userId=staff'){fail=false;throw Error('가상 저장 후 조회 실패');}
+   const result=await original(path,options);
+   if(options.method==='POST'&&JSON.parse(options.body).action==='record.review')fail=true;
+   return result;
+  };
+ });
+ await action.click();
+ await dialog.locator('[type=submit]').click();
+ await dialog.waitFor({state:'detached'});
+ const result=inbox.locator('[data-inbox-result]');
+ if(width===1440){
+  await result.filter({hasText:'최신 업무 목록만 다시 불러와 주세요.'}).waitFor();
+  assert.equal(await action.isDisabled(),true);
+  await checkCalendar();
+  await p.locator('[data-month-retry]').click();
+ }
+ await result.filter({hasText:'근무시간 확인 완료'}).waitFor();
+ assert.equal(await action.count(),0);
+ await checkCalendar();
+ const after=(await f.api()).items[0];
+ assert.equal(after.calculation.confirmed,true);
+ assert.equal(after.in_at,before.in_at);
+ assert.equal(after.out_at,before.out_at);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
+});
+
 test('inbox missing schedule routes to schedule input without approving record',async t=>{
  const f=await fixture(t),p=f.p;await f.post(record());await refreshDay(p);await p.locator('.att-work-inbox summary').click();await p.locator('.att-issue-list>div').filter({hasText:'근무시간 확인'}).getByRole('button',{name:'근무시간 확인',exact:true}).click();await p.locator('dialog [name=start]').waitFor();assert.equal(await p.locator('[name=employee]').inputValue(),'staff');assert.equal((await f.api()).items[0].calculation.confirmed,false);
 });

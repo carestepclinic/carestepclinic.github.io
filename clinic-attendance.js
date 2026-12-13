@@ -12,7 +12,7 @@
  const holidayBadge=date=>holidayName(date)?'<small class="att-public-holiday">'+esc(holidayName(date))+'</small>':'';
  function mount(root,a){
   root.classList.add('att');let scope='',epoch=0,seq=0,data=null,month=day().slice(0,7),selected=day(),user='',rosterFilter='',inboxOpen=false,priorInboxOpen=false,loading=false,dialog=null,busy=false,disposed=false,error='',retry=null,selfToday=null,selfDate='',selfClock=null,clockChoice='';
-  let priorReturn=null,pendingIssue=null,ownReturn=null,clockRecovery=false,clockStatus='';
+  let priorReturn=null,pendingIssue=null,ownReturn=null,processedIssue=null,clockRecovery=false,clockStatus='';
   let dataUser='',clockSeq=0,clockLoading=false,clockError='';
   const calendarDates=new Map(),leavePanelStates=new Map(),pendingLeaveViews=new Set();let leavePanelView=null,processedLeave=null;
   const leavePanelKey=()=>month+'|'+user;
@@ -38,7 +38,7 @@
    return {kind:'empty',label:'기록 없음'};
   }
   function visibleStats(t){const opened=data.items.filter(r=>r.user_id===t.userId&&!r.out_at),running=opened.filter(r=>attendanceStatus(r,plan(r.user_id,r.work_date),r.work_date).kind==='running').length;return {...t,running,pending:Math.max(0,t.pending-opened.length),needsCheck:t.missing+opened.length-running};}
-  function dispose(){priorReturn=pendingIssue=ownReturn=null;personnelLink=null;disposed=true;epoch++;seq++;pendingReads.clear();calendarDates.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;dialog?.remove();dialog=null;data=null;retry=null;root.replaceChildren();}
+  function dispose(){priorReturn=pendingIssue=ownReturn=processedIssue=null;personnelLink=null;disposed=true;epoch++;seq++;pendingReads.clear();calendarDates.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;dialog?.remove();dialog=null;data=null;retry=null;root.replaceChildren();}
   function close(force=false){if(busy&&!force)return false;if(dialog){dialog.remove();dialog=null;}return true;}
   function leave(resume){if(busy)return false;if(dialog?.dataset.dirty==='true')return g.ClinicDialog.gate(dialog,'작성한 근태 정보가 아직 저장되지 않았습니다.',()=>{priorReturn=pendingIssue=ownReturn=null;personnelLink=null;close(true);resume?.();},{valid:()=>valid(epoch)});priorReturn=pendingIssue=ownReturn=null;personnelLink=null;close();return true;}
   const pendingReads=new Map();
@@ -113,7 +113,7 @@
   const clockBlocked=()=>!selfClock||clockLoading||busy||!!clockError||clockRecovery;
   async function open(targetDate,targetUser,options={}){
    if(scope!==a.identity()){
-    epoch++;priorReturn=pendingIssue=ownReturn=null;pendingReads.clear();scope=a.identity();data=null;dataUser='';
+    epoch++;priorReturn=pendingIssue=ownReturn=processedIssue=null;pendingReads.clear();scope=a.identity();data=null;dataUser='';
     selfToday=null;selfDate='';selfClock=null;clockChoice='';clockRecovery=false;clockStatus='';clockError='';clockLoading=false;
     retry=null;user='';rosterFilter='';inboxOpen=false;priorInboxOpen=false;calendarDates.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;month=day().slice(0,7);selected=day();close(true);
    }
@@ -178,6 +178,7 @@
   function render(){
    if(disposed)return;
    if(pendingIssue&&(pendingIssue.month!==month||pendingIssue.user!==user||pendingIssue.selected!==selected))pendingIssue=null;
+   if(processedIssue&&(processedIssue.month!==month||processedIssue.user!==user))processedIssue=null;
    rememberLeavePanel();leavePanelView=null;
    if(processedLeave&&processedLeave.key!==leavePanelKey())processedLeave=null;
    const manager=data?.manager;
@@ -696,9 +697,18 @@
      '<span class="att-issue-actions">'+open+absence+confirm+'</span></div>';
    }).join('');
    return '<details class="att-work-inbox" '+(inboxOpen?'open':'')+'><summary>확인할 근태 업무 · '+list.length+'건'+
-    (data.monthClosed?' · 마감됨':'')+'</summary><div class="att-issue-list">'+
+    (data.monthClosed?' · 마감됨':'')+'</summary>'+inboxResult()+'<div class="att-issue-list">'+
     (rows||'<p>조회 월에 확인할 근태 업무가 없습니다.</p>')+'</div></details>';
   }
+  function inboxResult(){
+   if(!processedIssue)return '';
+   const {issue}=processedIssue;
+   const result=loading?'처리가 끝났습니다. 최신 업무 목록을 불러오고 있습니다.':
+    error?'처리는 끝났습니다. 최신 업무 목록만 다시 불러와 주세요.':
+    issueOutcome(issue)||'처리 결과를 반영했습니다.';
+   return '<p role="status" data-inbox-result>'+esc(name(issue.userId)+' · '+issue.date+' · '+result)+'</p>';
+  }
+  function focusInbox(){root.querySelector('.att-work-inbox summary')?.focus({preventScroll:true});}
   function bindIssues(){const inbox=root.querySelector('.att-work-inbox');if(inbox)inbox.ontoggle=()=>{if(inbox.isConnected)inboxOpen=inbox.open;};const list=(data?.issues||[]).filter(x=>!user||x.userId===user);root.querySelectorAll('[data-issue-absence]').forEach(b=>b.onclick=()=>confirmIssue(list[Number(b.dataset.issueAbsence)],true));root.querySelectorAll('[data-issue-confirm]').forEach(b=>b.onclick=()=>confirmIssue(list[Number(b.dataset.issueConfirm)]));root.querySelectorAll('[data-issue]').forEach(b=>b.onclick=()=>{const x=list[Number(b.dataset.issue)];if(x.type==='schedule_overlap')return compareScheduleIssue(x);if(x.type==='absence_overlap')return reviewAbsenceOverlap(x);if(x.type==='difference'&&data.manager&&!data.monthClosed)return differenceDialog(x.id);if(x.type==='leave')return leaveReview(x.id);if(x.type==='request')return data.manager?requestDialog(x.id):requestView(x.id);if(x.type==='profile')return operationsDialog('profiles','','',x);if(x.type==='leave_period_conflict'&&x.recordDate&&!x.recordDate.startsWith(month))return void open(x.recordDate,x.userId);selected=x.recordDate||x.date;rosterFilter='';render();root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});});}
   function priorIssues(){
    return (data?.priorIssues||[]).filter(issue=>!data.issues?.some(row=>row.type===issue.type&&row.id===issue.id));
@@ -813,23 +823,30 @@
   }
   function confirmIssue(issue,absence=false){
    if(!issue||loading||busy||dialog||!data?.manager||data.monthClosed)return;
+   processedIssue=null;
    pendingIssue={issue,absence,month,user,selected};
    void load();
   }
   function openCurrentIssue(current,absence){
-   if(current.type==='profile')return operationsDialog('profiles','','',current);
-   selected=current.date;rosterFilter='';render();
-   if(current.type==='difference')return differenceDialog(current.id);
-   if(['review','open','rest'].includes(current.type))return openTimeIssue(current);
-   if(current.type==='request')return requestDialog(current.id);
-   if(current.type==='leave')return leaveReview(current.id);
-   if(current.type==='leave_overlap')return reviewLeaveOverlap(current);
-   if(current.type==='leave_period_conflict'){
-    if(current.recordDate&&!current.recordDate.startsWith(month))return void open(current.recordDate,current.userId);
-    selected=current.recordDate||current.date;render();root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});return;
+   const {id,date,userId,type}=current;
+   switch(type){
+    case 'profile': operationsDialog('profiles','','',current); break;
+    case 'difference': differenceDialog(id); break;
+    case 'review': case 'open': case 'rest': openTimeIssue(current); break;
+    case 'request': requestDialog(id); break;
+    case 'leave': leaveReview(id); break;
+    case 'leave_overlap': reviewLeaveOverlap(current); break;
+    case 'leave_period_conflict':
+     if(current.recordDate&&!current.recordDate.startsWith(month))return void open(current.recordDate,userId);
+     selected=current.recordDate||date;rosterFilter='';render();
+     root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});
+     return;
+    case 'missing':
+     if(absence)absenceDialog(userId,date);
+     else editDialog(userId,date);
+     break;
    }
-   if(absence&&current.type==='missing')return absenceDialog(current.userId,current.date);
-   if(current.type==='missing')return editDialog(current.userId,current.date);
+   if(dialog)dialog.inboxContext={issue:current,month,user};
   }
   function neighboringWorkTable(conflicts){
    if(!conflicts.length)return '';
@@ -1347,11 +1364,19 @@
    const snapshot=()=>JSON.stringify([...d.querySelectorAll('[name]:not([data-dirty-ignore])')].filter(x=>!x.closest('[data-conflict]')).map(x=>[x.name,x.type==='checkbox'?x.checked:x.value]));
    let initial=snapshot();d.resetDirty=()=>{initial=snapshot();d.refresh();};
    d.refresh=()=>{d.dataset.dirty=String(snapshot()!==initial);d.querySelector('[type=submit]').disabled=busy||!!d.conflicted||(d.canSave?!d.canSave():false);d.updateFields?.();};
-   d.querySelector('[data-close]').onclick=()=>{if(d.dataset.dirty==='true'){void g.ClinicDialog.confirm({message:'작성한 내용을 닫을까요?',confirmLabel:'입력 닫기',valid:()=>valid(k)}).then(ok=>{if(ok)close();});}else close();};d.oncancel=e=>{e.preventDefault();d.querySelector('[data-close]').click();};
+   function dismiss(){
+    if(dialog===d&&close()&&d.inboxContext)focusInbox();
+   }
+   d.querySelector('[data-close]').onclick=()=>{if(d.dataset.dirty==='true'){void g.ClinicDialog.confirm({message:'작성한 내용을 닫을까요?',confirmLabel:'입력 닫기',valid:()=>valid(k)}).then(ok=>{if(ok)dismiss();});}else dismiss();};d.oncancel=e=>{e.preventDefault();d.querySelector('[data-close]').click();};
    d.addEventListener('input',()=>d.refresh());d.addEventListener('change',()=>d.refresh());
    d.querySelector('form').onsubmit=async e=>{
     e.preventDefault();if(busy||!valid(k)||d.conflicted||(d.canSave&&!d.canSave())||d.beforeSubmit&&d.beforeSubmit()===false)return;busy=true;d.querySelectorAll('button,input,select,textarea').forEach(x=>x.disabled=true);d.querySelector('[data-error]').textContent='저장 중…';
-    try{await onSubmit(d);if(!valid(k))return;busy=false;if(d.afterSave){await load();if(valid(k)&&dialog===d)await d.afterSave();}else{close(true);await load();}}
+    try{
+     await onSubmit(d);if(!valid(k))return;busy=false;
+     if(d.inboxContext)processedIssue=d.inboxContext;
+     if(d.afterSave){await load();if(valid(k)&&dialog===d)await d.afterSave();}
+     else{close(true);await load();if(valid(k)&&!dialog&&d.inboxContext&&d.inboxContext===processedIssue)focusInbox();}
+    }
     catch(err){if(valid(k)&&d.isConnected){d.querySelector('[data-error]').textContent=err.message||'저장하지 못했습니다. 입력을 유지했습니다.';if((err.status===409||err.statusCode===409)&&d.onConflict){d.conflicted=true;await d.onConflict(err);}}}
     finally{busy=false;if(d.isConnected){d.querySelectorAll('button,input,select,textarea').forEach(x=>x.disabled=false);d.refresh();}}
    };d.refresh();return d;
