@@ -291,6 +291,25 @@
     const save=body.querySelector('[data-staff-action=exit]');
     if(save)save.disabled=!canSaveExit(collect());
    }
+   function syncContractSave(values){
+    const save=body.querySelector('[data-staff-action=contract]');
+    if(!save)return false;
+    const missing=[];
+    if(!values.signedOn)missing.push('체결일');
+    if(!values.start)missing.push('적용 시작일');
+    if(!(a.current()||p).documents?.some(doc=>doc.id===values.documentId&&!doc.archived))missing.push('계약서');
+    const end=body.querySelector('[data-staff-field=end]');
+    const issue=missing.length?missing.join(' · ')+' 항목을 확인해주세요.':
+     values.signedOn.length!==10||values.signedOn>day()?'오늘까지의 체결일을 입력해주세요.':
+     values.start.length!==10?'적용 시작일을 확인해주세요.':
+     end.validity.badInput||values.end&&values.end.length!==10?'적용 종료일을 확인해주세요.':
+     values.end&&values.end<values.start?'적용 종료일은 시작일과 같거나 이후여야 합니다.':'';
+    const status=body.querySelector('[data-contract-validation]');
+    if(status.textContent!==issue)status.textContent=issue;
+    status.hidden=!issue;
+    save.disabled=!!issue||!!state.deliveryResult&&receipt.has(key);
+    return !save.disabled;
+   }
    function paint(){
     const current=a.current()||p,records=current.staffRecords||{};
     const delivery=state.deliveryResult,deliveryPending=!!delivery&&receipt.has(key);
@@ -298,7 +317,7 @@
     if(kind==='contracts'){
      const documents=current.documents||[],docs=documents.filter(x=>!x.archived);
      body.innerHTML=note+'<div class="personnel-grid">'+field('계약 체결·갱신일','signedOn',v('signedOn'),'date','max="'+day()+'"')+field('적용 시작일','start',v('start',p.contractStart),'date')+field('적용 종료일','end',v('end',p.contractEnd),'date')+
-      '<label>저장된 계약서<select data-staff-field="documentId"><option value="">문서 선택</option>'+docs.map(doc=>documentOption(doc,v('documentId'))).join('')+'</select></label></div>'+btn('계약 이력 등록','contract')+btn('문서 탭 열기','documents')+btn('선택 파일 열기','preview-document')+
+      '<label>저장된 계약서<select data-staff-field="documentId"><option value="">문서 선택</option>'+docs.map(doc=>documentOption(doc,v('documentId'))).join('')+'</select></label></div><p data-contract-validation role="status" hidden></p>'+btn('계약 이력 등록','contract')+btn('문서 탭 열기','documents')+btn('선택 파일 열기','preview-document')+
       (records.contracts||[]).slice().reverse().map(c=>{
        const linkedDocument=documents.find(x=>x.id===c.documentId),result=delivery?.id===c.id?delivery:null;
        const saved=result&&c.deliveries?.some(x=>x.date===result.date&&x.method===result.method);
@@ -484,8 +503,10 @@
       if(departure)retainDeparture(collect());
       else if(kind==='exit'&&exit?.left){state.exitDrafts.set(exit.left,collect());state.changed=true;syncExitSave();}
       else {if(kind==='contracts')state.input[field]=input.value;else state.input=collect();state.changed=true;}
+      if(kind==='contracts'&&contractFields.includes(field))syncContractSave(collect());
      };
     }
+    if(kind==='contracts')syncContractSave(collect());
     syncExitSave();
     for(const control of body.querySelectorAll('[data-staff-action]'))control.onclick=()=>void handle(control.dataset.staffAction);
    }
@@ -595,7 +616,10 @@
      paint();return;
     }
     let payload;
-    if(action==='contract')payload={action:'contract.record',contract:{signedOn:values.signedOn,start:values.start,end:values.end,documentId:values.documentId}};
+    if(action==='contract'){
+     if(!syncContractSave(values))return;
+     payload={action:'contract.record',contract:{signedOn:values.signedOn,start:values.start,end:values.end,documentId:values.documentId}};
+    }
     else if(action.startsWith('deliver:')){
      const id=action.slice(8);payload={action:'contract.deliver',contractId:id,date:values['delivery-'+id],method:values['method-'+id]};
     }else if(action==='exit'&&canSaveExit(values))payload={action:'exit.review',left:exit.left,review:values};

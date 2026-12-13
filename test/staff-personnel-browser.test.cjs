@@ -3392,3 +3392,38 @@ for(const width of [390,1440])test('contract document picker preserves its searc
  assert.equal(await p.locator('[data-docs] article:visible').count(),2);
  assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
 });
+
+for(const width of [390,1440])test('contract register validates missing fields and dates before saving '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ const read=()=>f.api('GET',null,f.owner,'id='+id);
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await f.post({action:'document.add',id,name:'서명한 가상 계약서.pdf',dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 synthetic contract').toString('base64')});
+ const document=(await read()).card.documents[0];
+ await card(p);await p.locator('[data-tab=employment]').click();
+ const panel=p.locator('[data-staff-person=contracts]');
+ await panel.locator(':scope > summary').click();
+ const field=name=>panel.locator('[data-staff-field="'+name+'"]'),status=panel.locator('[data-contract-validation]');
+ const register=panel.getByRole('button',{name:'계약 이력 등록',exact:true});
+ assert.equal(await register.isDisabled(),true);
+ assert.match(await status.innerText(),/체결일.*적용 시작일.*계약서/);
+ await field('signedOn').fill('2026-11-25');await field('start').fill('2027-01-01');
+ assert.equal(await register.isDisabled(),true);
+ assert.match(await status.innerText(),/계약서/);
+ await register.dispatchEvent('click');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
+ await field('documentId').selectOption(document.id);
+ await field('end').fill('2026-12-31');
+ assert.equal(await register.isDisabled(),true);
+ assert.match(await status.innerText(),/종료일.*시작일/);
+ await field('end').fill('');
+ assert.equal(await register.isEnabled(),true);
+ await register.click();
+ await panel.locator('[data-contract-record]').getByText(/2027-01-01 ~ 종료일 미정/).waitFor();
+ const contracts=(await read()).card.staffRecords.contracts;
+ assert.equal(contracts.length,1);
+ assert.equal(contracts[0].signedOn,'2026-11-25');
+ assert.equal(contracts[0].start,'2027-01-01');
+ assert.equal(contracts[0].end,'');
+ assert.equal(contracts[0].documentId,document.id);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),1);
+});

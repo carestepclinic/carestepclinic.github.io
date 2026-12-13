@@ -3173,3 +3173,31 @@ for(const width of [390,1440])test('attendance history restores its date and emp
  assert.equal(await date.inputValue(),'2026-12-08');
  assert.equal(await target.inputValue(),'');
 });
+
+for(const width of [390,1440])for(const drafted of [false,true])test('leave refresh close warning follows local edits '+width+' '+drafted,async t=>{
+ const f=await leaveStateFixture(t,width),p=f.p,d=p.locator('dialog.att-dialog');
+ await p.waitForFunction(()=>document.querySelector('dialog.att-dialog')?.dataset.dirty==='false'&&!document.querySelector('[data-leave-review-retry]').disabled);
+ assert.equal(await d.locator('[name=decisionReason]').inputValue(),'');
+ if(drafted){
+  await d.locator('[name=leaveAction]').selectOption('leave.reject');
+  await d.locator('[name=decisionReason]').fill('가상 작성 중 반려 사유');
+ }
+ await f.process('leave.reject');
+ await d.locator('[data-leave-review-retry]').click();
+ await d.locator('[data-leave-review-error]').filter({hasText:'이미 처리된 휴가'}).waitFor();
+ assert.equal(await d.locator('[type=submit]').isVisible(),false);
+ assert.match(await d.locator('[data-leave-detail]').innerText(),/다른 관리자 처리/);
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call.o.method==='POST').length),0);
+ await d.locator('[data-close]').click();
+ const confirmation=p.locator('.cs-action-dialog').getByRole('button',{name:'입력 닫기',exact:true});
+ if(drafted){
+  await confirmation.waitFor();
+  await p.locator('.cs-action-dialog').getByRole('button',{name:'취소',exact:true}).click();
+  assert.equal(await d.locator('[name=decisionReason]').inputValue(),'가상 작성 중 반려 사유');
+  await d.locator('[data-close]').click();
+  await confirmation.click();
+ }
+ await d.waitFor({state:'detached'});
+ assert.equal(await confirmation.count(),0);
+ assert.equal((await f.api()).leaves[0].status,'rejected');
+});
