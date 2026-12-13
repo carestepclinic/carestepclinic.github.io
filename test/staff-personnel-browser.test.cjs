@@ -2432,6 +2432,72 @@ for(const width of [390,1440])test('retirement period retry keeps selected scope
 });
 
 
+
+for(const width of [390,1440])test('insurance follow-up opens its archived evidence and returns with the draft after restoration '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',filename='가상 건강보험 접수증.pdf';
+ const read=()=>f.api('GET',null,f.owner,'id='+id);
+ await card(p);await saved(p);
+ for(const copy of ['original','other'])await f.post({action:'document.add',id,name:filename,dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 synthetic '+copy).toString('base64'),employeeAccess:false});
+ const [doc,other]=(await read()).card.documents;
+ const entry={kind:'enroll',type:'health',status:'submitted',eventOn:'2026-10-02',submittedOn:'2026-10-03',reference:'가상 접수번호',evidenceId:doc.id};
+ await f.post({action:'staff.departure',id,entry});
+ for(const evidence of [doc,other])await f.post({action:'document.update',id,documentId:evidence.id,employeeAccess:false,archived:true});
+ await p.reload();await card(p);await p.locator('[data-tab=hr]').click();
+ const panel=p.locator('[data-staff-person=departure]');
+ await panel.locator(':scope > summary').click();
+ await panel.getByRole('button',{name:'후속 기록 작성',exact:true}).click();
+ const status=panel.locator('[data-followup-status]'),date=panel.locator('[data-followup-completed]'),save=panel.getByRole('button',{name:'후속 기록 저장',exact:true});
+ await status.selectOption('completed');await date.fill('2026-10-04');
+ assert.equal(await save.isDisabled(),true);
+ const open=panel.getByRole('button',{name:'보관 증빙 보기',exact:true});
+ const archive=p.locator('[data-doc-archive]'),restore=archive.locator('[data-archive="'+doc.id+'"]');
+ if(width===390){
+  await open.click();
+  await p.getByRole('button',{name:'후속 기록으로 돌아가기',exact:true}).click();
+  assert.equal(await status.inputValue(),'completed');assert.equal(await date.inputValue(),'2026-10-04');
+  assert.equal(await save.isDisabled(),true);
+ }
+ await open.click();
+ await restore.waitFor();
+ assert.equal(await archive.evaluate(el=>el.open),true);
+ assert.equal(await restore.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await p.locator('[data-use-document]').count(),0);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
+ if(width===1440)await p.evaluate(()=>{
+  const original=adapter.request;
+  adapter.request=async(path,options={})=>{
+   const r=await original(path,options);
+   if(options.method==='POST'&&JSON.parse(options.body).action==='document.update')failGet=true;
+   return r;
+  };
+ });
+ await restore.click();
+ if(width===1440){
+  await p.locator('[data-doc-retry]').waitFor();
+  assert.equal(await restore.isDisabled(),true);
+  await p.locator('[data-doc-retry]').click();
+ }
+ await status.waitFor();
+ assert.equal(await status.inputValue(),'completed');
+ assert.equal(await date.inputValue(),'2026-10-04');
+ assert.equal(await status.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await save.isEnabled(),true);
+ assert.match(await p.locator('[data-personnel-status]').innerText(),/증빙을 복원했습니다/);
+ const fresh=(await read()).card;
+ assert.equal(fresh.documents.find(x=>x.id===doc.id).archived,false);
+ assert.equal(fresh.documents.find(x=>x.id===doc.id).employeeAccess,false);
+ assert.equal(fresh.documents.find(x=>x.id===other.id).archived,true);
+ assert.equal(fresh.staffRecords.departure.length,1);
+ assert.equal(fresh.staffRecords.departure[0].evidenceId,doc.id);
+ assert.equal(fresh.staffRecords.departure[0].status,'submitted');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),1);
+ await save.click();
+ await panel.getByRole('cell',{name:'2026-10-04',exact:true}).waitFor();
+ const entries=(await read()).card.staffRecords.departure;
+ assert.equal(entries.length,2);
+ assert.equal(entries.find(x=>x.status==='completed').evidenceId,doc.id);
+});
+
 for(const width of [390,1440])test('insurance follow-up copies saved evidence and keeps history and other drafts '+width,async t=>{
  const f=await fixture(t,width),p=f.p,id='account:staff',filename='가상 건강보험 신고 접수증.pdf';
  const read=()=>f.api('GET',null,f.owner,'id='+id);

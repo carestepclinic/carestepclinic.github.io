@@ -1206,6 +1206,43 @@ test('partial leave after punches shows conflicts and keeps completed work on mo
  assert.deepEqual(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all(),original);
 });
 
+
+for(const width of [390,1440])test('leave registration for an inactive employee requires choosing a different employee '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-10';
+ for(const userId of ['staff','owner','vet'])await f.post({...schedule(date),userId});
+ f.sqlite.prepare("UPDATE clinic_members SET status='suspended' WHERE user_id='staff'").run();
+ await refreshDay(p,date);
+ const filter=p.locator('[data-user]');
+ await filter.selectOption('staff');
+ await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ await p.evaluate(()=>calls.length=0);
+ await p.locator('[data-leave-new]').click();
+ const dialog=p.locator('dialog'),employee=dialog.locator('[name=employee]'),save=dialog.locator('[type=submit]');
+ assert.equal(await employee.inputValue(),'');
+ assert.equal(await employee.locator('option[value=staff]').count(),0);
+ assert.match(await dialog.locator('[data-leave-employee-limit]').innerText(),/시험 직원.*비활성 직원.*직접 선택/);
+ assert.equal(await dialog.locator('[name=from]').inputValue(),date);
+ assert.equal(await dialog.locator('[name=to]').inputValue(),date);
+ assert.equal(await save.isDisabled(),true);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.p.includes('leavePreview=1')).length),0);
+ await employee.selectOption('vet');
+ await dialog.locator('[name=leaveKind]').selectOption('sick');
+ await p.waitForFunction(()=>document.querySelector('dialog [type=submit]').disabled===false);
+ assert.ok(await p.evaluate(()=>calls.some(x=>x.p.includes('leavePreview=1&userId=vet'))));
+ await employee.selectOption('');
+ assert.equal(await save.isDisabled(),true);
+ assert.equal(await dialog.locator('[data-leave-day]').count(),0);
+ await employee.selectOption('vet');
+ await dialog.locator('[data-leave-day="'+date+'"]:checked').waitFor();
+ await save.click();
+ await dialog.waitFor({state:'detached'});
+ const leaves=(await f.api()).leaves;
+ assert.equal(leaves.length,1);assert.equal(leaves[0].userId,'vet');
+ assert.equal(await filter.inputValue(),'staff');
+ const posted=await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').map(x=>JSON.parse(x.o.body)));
+ assert.equal(posted.length,1);assert.equal(posted[0].userId,'vet');
+});
+
 test('workforce close weekly summary separates decided days and inactive employee can be corrected historically',async t=>{
  const f=await fixture(t,390),p=f.p;await f.post(schedule());
  await f.post({action:'profile.save',revision:0,reason:'가상 퇴직일 기록',profile:{userId:'staff',kind:'employee',joined:'2026-01-01',left:'2026-12-08',weeklyHours:40,weeklyHoliday:0}});

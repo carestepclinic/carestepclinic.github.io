@@ -220,6 +220,11 @@
     state.open=true;
     if(p.documents?.some(d=>d.id===resume.documentId&&!d.archived)){state.input.documentId=resume.documentId;state.changed=true;}
    }
+   if(departure&&resume?.archivedEvidence){
+    state.open=true;
+    const {followup}=resume.archivedEvidence;
+    if(departure.followups.has(followup))departure.activeFollowup=followup;
+   }
    if(departure&&resume?.departure){
     const {mode,insurer}=resume.departure;
     state.open=true;departure.mode=mode;
@@ -352,7 +357,7 @@
      table([['항목','기존 신고 정보'],['업무',departureKinds[entry.kind]+' · '+departureTypes[entry.type]],
       ['기준일',entry.eventOn],['전달·신고일',entry.submittedOn],['현재 상태',departureStates[entry.status]],
       ['접수번호·증빙 설명',entry.reference||'미입력'],['증빙',doc?.name||(evidenceBlocked?'문서 확인 필요':'등록된 증빙 없음')]])+
-     (doc&&!doc.archived?btn('증빙 파일 열기','departure-followup-preview'):'')+
+     (doc?doc.archived?btn('보관 증빙 보기','departure-followup-archive'):btn('증빙 파일 열기','departure-followup-preview'):'')+
      '<div class="personnel-grid"><label>새 처리 상태<select data-followup-status><option value="">선택</option>'+
      Object.entries(departureStates).filter(([status])=>status!==entry.status).map(([status,label])=>
       '<option value="'+status+'">'+label+'</option>').join('')+
@@ -366,7 +371,7 @@
      draft.status=status.value;draft.completedOn=date.value;state.changed=hasDepartureDrafts();
      const completed=draft.status==='completed';
      date.disabled=!completed;date.required=completed;
-     const warning=evidenceBlocked?'문서 탭에서 연결된 증빙을 확인한 뒤 저장해주세요.':
+     const warning=evidenceBlocked?(doc?'증빙이 보관 중입니다. 복원한 뒤 후속 기록을 저장할 수 있습니다.':'연결된 증빙을 확인한 뒤 저장해주세요.'):
       completed&&!entry.reference&&!doc?'기존 신고에 접수번호나 증빙이 필요합니다.':
       draft.status==='notApplicable'&&!entry.reference?'해당 없음으로 기록하려면 신고 화면에서 사유를 입력해주세요.':'';
      message.textContent=warning;
@@ -484,6 +489,13 @@
       await a.previewDocument?.(p.id,doc.id);
      return;
     }
+    if(departure&&action==='departure-followup-archive'){
+     const current=a.current(),followup=departure.activeFollowup;
+     const entry=current?.staffRecords?.departure?.findLast(item=>departureVersion(item)===followup);
+     const doc=current?.documents?.find(item=>item.id===entry?.evidenceId&&item.archived);
+     if(current?.id===p.id&&doc&&departure.followups.has(followup))a.openDocuments?.('departure',null,{id:doc.id,followup});
+     return;
+    }
     if(departure&&action==='departure-followup-preview'){
      const draft=departure.followups.get(departure.activeFollowup);
      const entry=a.current()?.staffRecords?.departure?.findLast(item=>departureCase(item)===draft?.group);
@@ -576,7 +588,7 @@
    paint();
    if(panel.open&&kind==='exit')void readExit();
    if(kind==='contracts'&&resume)body.querySelector('[data-staff-field=documentId]')?.focus();
-   if(departure&&resume)body.querySelector('[data-staff-field=evidenceId]')?.focus();
+   if(departure&&resume)body.querySelector(resume.archivedEvidence?'[data-followup-status]':'[data-staff-field=evidenceId]')?.focus();
   }
   function dirty(){return [...forms.values()].some(x=>x.changed);}
   function reset(){forms.clear();receipt.clear();registerOpen=false;ledgerOpen=false;ledgerMonth=day().slice(0,7);payrollLedgerMonth=null;}

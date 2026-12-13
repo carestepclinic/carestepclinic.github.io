@@ -547,10 +547,16 @@
    return '<article class="personnel-doc"><div><strong>'+esc(doc.name)+'</strong><small>'+Math.ceil(doc.bytes/1024)+'KB · '+
     esc(documentAddedDate(doc)+' · '+access)+'</small></div>'+select+download+permission+archive+'</article>';
   }
-  function openStaffDocuments(kind,departure=null){
+  function openStaffDocuments(kind,departure=null,archivedEvidence=null){
    if(!manager()||!card?.card.id||busy||loading)return;
-   documentFlow={id:card.card.id,kind,departure,documentId:'',needsSelection:false,query:''};
+   if(archivedEvidence&&!card.card.documents?.some(doc=>doc.id===archivedEvidence.id&&doc.archived))return;
+   documentFlow={id:card.card.id,kind,departure,archivedEvidence,documentId:'',needsSelection:false,query:''};
+   if(archivedEvidence)openDocumentArchives.add(card.card.id);
    tab='documents';message='';render();
+   if(archivedEvidence){
+    const restore=[...root.querySelectorAll('[data-doc-archive] [data-archive]')].find(button=>button.dataset.archive===archivedEvidence.id);
+    restore?.focus();
+   }
   }
   function takeDocumentResume(id,kind){
    if(documentResume?.id!==id||documentResume.kind!==kind)return null;
@@ -568,13 +574,14 @@
    const current=docs.filter(doc=>!doc.archived&&(canManage||doc.employeeAccess));
    const archived=canManage?docs.filter(doc=>doc.archived):[];
    const flow=canManage&&documentFlow?.id===p.id?documentFlow:null,pending=documentRefresh.get(p.id);
+   const archivedEvidence=flow?.archivedEvidence,picker=flow&&!archivedEvidence;
    body.innerHTML='<p class="personnel-muted">PDF·JPG·PNG, 파일당 5MB까지. 관리자만 조회가 기본이며 문서별로 본인 조회를 허용할 수 있습니다.</p>'+
     (canManage?'<fieldset><legend>문서 등록</legend><label>파일<input type="file" data-file accept=".pdf,.jpg,.jpeg,.png" '+(!card.stored?'disabled':'')+
      '></label><label><input type="checkbox" data-employee-access> 해당 직원 본인도 조회 허용</label><button type="button" data-upload disabled>문서 등록</button> '+
      '<button type="button" data-clear-file hidden>파일 선택 취소</button>'+(!card.stored?'<p>인사카드를 먼저 저장해주세요.</p>':'')+'</fieldset>':'')+
     '<div data-doc-match></div><div data-doc-refresh role="status"></div>'+
-    (flow&&current.length?'<div class="personnel-bar"><label>파일명 검색<input type="search" data-doc-query value="'+esc(flow.query)+'"></label></div><p data-doc-query-empty role="status" hidden>검색어와 일치하는 문서가 없습니다.</p>':'')+'<div data-docs>'+
-    (current.map(doc=>documentRow(doc,canManage,!!flow&&!pending)).join('')||(archived.length?'<p>사용 중인 문서가 없습니다.</p>':'<p>등록된 문서가 없습니다.</p>'))+'</div>'+
+    (picker&&current.length?'<div class="personnel-bar"><label>파일명 검색<input type="search" data-doc-query value="'+esc(flow.query)+'"></label></div><p data-doc-query-empty role="status" hidden>검색어와 일치하는 문서가 없습니다.</p>':'')+'<div data-docs>'+
+    (current.map(doc=>documentRow(doc,canManage,!!picker&&!pending)).join('')||(archived.length?'<p>사용 중인 문서가 없습니다.</p>':'<p>등록된 문서가 없습니다.</p>'))+'</div>'+
     (archived.length?'<details class="personnel-panel" data-doc-archive '+(openDocumentArchives.has(p.id)?'open':'')+'><summary>보관 문서 · '+archived.length+'건</summary><p class="personnel-muted">보관 중에는 관리자만 조회할 수 있습니다.</p>'+
      archived.map(doc=>documentRow(doc,true)).join('')+'</details>':'');
    let filterDocuments;
@@ -582,7 +589,7 @@
     const doc=current.find(x=>x.id===flow.documentId);
     const contract=flow.kind==='contracts';
     body.insertAdjacentHTML('afterbegin','<div class="personnel-bar"><button type="button" '+(contract?'data-contract-return':'data-departure-return')+' '+(pending?'disabled':'')+
-     '>'+(contract?'계약 이력으로 돌아가기':'신고 내역 작성으로 돌아가기')+'</button>'+(doc?'<span>'+(contract?'선택할 계약서 · ':'선택할 증빙 · ')+esc(doc.name)+'</span>':'')+'</div>');
+     '>'+(contract?'계약 이력으로 돌아가기':archivedEvidence?'후속 기록으로 돌아가기':'신고 내역 작성으로 돌아가기')+'</button>'+(doc?'<span>'+(contract?'선택할 계약서 · ':'선택할 증빙 · ')+esc(doc.name)+'</span>':'')+'</div>');
     body.querySelector(contract?'[data-contract-return]':'[data-departure-return]').onclick=()=>{
      if(busy||loading||documentRefresh.has(p.id)||documentFlow!==flow)return;
      returnToStaffForm(flow,doc?.id||'');
@@ -614,7 +621,7 @@
    }
    const archive=body.querySelector('[data-doc-archive]');
    if(archive)archive.ontoggle=()=>{if(!archive.isConnected)return;if(archive.open)openDocumentArchives.add(p.id);else openDocumentArchives.delete(p.id);};
-   const file=body.querySelector('[data-file]');if(file){file.onchange=()=>{if(file.files.length)documentChoice().file=file.files[0];documentMatches.delete(p.id);body.querySelector('[data-doc-match]').replaceChildren();syncDocumentChoice();};body.querySelector('[data-employee-access]').onchange=e=>{documentChoice().employeeAccess=e.target.checked;};body.querySelector('[data-clear-file]').onclick=()=>{documentChoices.delete(p.id);syncDocumentChoice();};syncDocumentChoice();}body.querySelector('[data-upload]')?.addEventListener('click',()=>operation(async n=>{const f=documentChoice().file;if(!f||f.size>5*1024*1024)throw Error('5MB 이하 문서를 선택해주세요.');const dataUrl=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('파일을 읽지 못했습니다.'));r.readAsDataURL(f);});const previousIds=(p.documents||[]).map(d=>d.id);const result=await post({action:'document.add',id:p.id,revision:card.revision,name:f.name,dataUrl,employeeAccess:documentChoice().employeeAccess});if(!valid(n))return;documentChoices.delete(p.id);const attachment=documentFlow?.id===p.id?{flow:documentFlow,previousIds,revision:result.revision,duplicateId:result.duplicate?.id}:null;if(result.duplicate){documentMatches.set(p.id,result.duplicate);await refreshMeta(n,card.revision,'동일한 문서가 이미 등록되어 있습니다.',attachment);}else{documentMatches.delete(p.id);await refreshMeta(n,result.revision||card.revision+1,'문서를 등록했습니다.',attachment);}}));
+   const file=body.querySelector('[data-file]');if(file){file.onchange=()=>{if(file.files.length)documentChoice().file=file.files[0];documentMatches.delete(p.id);body.querySelector('[data-doc-match]').replaceChildren();syncDocumentChoice();};body.querySelector('[data-employee-access]').onchange=e=>{documentChoice().employeeAccess=e.target.checked;};body.querySelector('[data-clear-file]').onclick=()=>{documentChoices.delete(p.id);syncDocumentChoice();};syncDocumentChoice();}body.querySelector('[data-upload]')?.addEventListener('click',()=>operation(async n=>{const f=documentChoice().file;if(!f||f.size>5*1024*1024)throw Error('5MB 이하 문서를 선택해주세요.');const dataUrl=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('파일을 읽지 못했습니다.'));r.readAsDataURL(f);});const previousIds=(p.documents||[]).map(d=>d.id);const result=await post({action:'document.add',id:p.id,revision:card.revision,name:f.name,dataUrl,employeeAccess:documentChoice().employeeAccess});if(!valid(n))return;documentChoices.delete(p.id);const attachment=picker&&documentFlow===flow?{flow,previousIds,revision:result.revision,duplicateId:result.duplicate?.id}:null;if(result.duplicate){documentMatches.set(p.id,result.duplicate);await refreshMeta(n,card.revision,'동일한 문서가 이미 등록되어 있습니다.',attachment);}else{documentMatches.delete(p.id);await refreshMeta(n,result.revision||card.revision+1,'문서를 등록했습니다.',attachment);}}));
    for(const b of body.querySelectorAll('[data-download]'))b.onclick=()=>downloadPersonnelDocument(p.id,b.dataset.download);
    const matched=documentMatches.get(p.id);
    if(manager()&&matched){
@@ -624,7 +631,14 @@
     notice.innerHTML='<strong>이미 등록된 문서</strong><p>'+esc(doc.name)+' · '+esc(documentAddedDate(doc))+' · '+esc(documentAccessLabel(doc))+'</p><button type="button" data-duplicate-download>기존 문서 다운로드</button>';
     notice.querySelector('button').onclick=()=>downloadPersonnelDocument(p.id,doc.id);
    }
-   for(const b of body.querySelectorAll('[data-access],[data-archive]'))b.onclick=()=>operation(async n=>{const d=p.documents.find(x=>x.id===(b.dataset.access||b.dataset.archive));if(!d||d.archived&&b.dataset.access)return;if(d.archived)openDocumentArchives.add(p.id);const result=await post({action:'document.update',id:p.id,revision:card.revision,documentId:d.id,employeeAccess:b.dataset.access?!d.employeeAccess:d.employeeAccess,archived:b.dataset.archive?!d.archived:d.archived});await refreshMeta(n,result.revision||card.revision+1,'문서 설정을 저장했습니다.');});
+   for(const b of body.querySelectorAll('[data-access],[data-archive]'))b.onclick=()=>operation(async n=>{
+    const doc=p.documents.find(x=>x.id===(b.dataset.access||b.dataset.archive));
+    if(!doc||doc.archived&&b.dataset.access)return;
+    if(doc.archived)openDocumentArchives.add(p.id);
+    const attachment=b.dataset.archive&&doc.archived&&archivedEvidence?.id===doc.id?{flow,restoredId:doc.id}:null;
+    const result=await post({action:'document.update',id:p.id,revision:card.revision,documentId:doc.id,employeeAccess:b.dataset.access?!doc.employeeAccess:doc.employeeAccess,archived:b.dataset.archive?!doc.archived:doc.archived});
+    await refreshMeta(n,result.revision||card.revision+1,'문서 설정을 저장했습니다.',attachment);
+   });
    if(flow?.query)filterDocuments?.();
    if(pending){const notice=body.querySelector('[data-doc-refresh]');notice.innerHTML='<p>'+esc(pending.done)+' 문서 목록을 불러오지 못했습니다. 다시 등록하지 않고 목록만 새로 확인할 수 있습니다.</p><button type="button" data-doc-retry>문서 목록 다시 불러오기</button>';notice.querySelector('button').onclick=()=>operation(n=>refreshMeta(n,pending.revision,pending.done,pending.attachment));for(const b of body.querySelectorAll('[data-access],[data-archive]'))b.disabled=true;}
   }
@@ -633,17 +647,22 @@
    try{const fresh=await a.request('/personnel?id='+encodeURIComponent(id));if(!valid(n)||card.card.id!==id)return;
     // Refresh document metadata only. Keep the editable baseline/revision so a later save still detects concurrent changes.
     card.card.documents=clone(fresh.card.documents||[]);
-    let returnToEditor=false;
-    if(attachment&&attachment.flow===documentFlow&&documentFlow?.id===id){
+    const flow=attachment?.flow===documentFlow&&documentFlow?.id===id?documentFlow:null;
+    let returnToEditor=false,restored=false;
+    if(flow&&attachment.restoredId){
+     restored=tab==='documents'&&card.card.documents.some(doc=>doc.id===attachment.restoredId&&!doc.archived);
+     if(restored)card.card.staffRecords=clone(fresh.card.staffRecords||{});
+    }else if(flow){
      const docs=card.card.documents;
      const candidates=attachment.duplicateId?docs.filter(d=>d.id===attachment.duplicateId):
       fresh.revision===attachment.revision?docs.filter(d=>!attachment.previousIds.includes(d.id)):[];
      const candidate=candidates.length===1&&!candidates[0].archived?candidates[0]:null;
-     documentFlow.documentId=candidate?.id||'';documentFlow.needsSelection=!candidate;
+     flow.documentId=candidate?.id||'';flow.needsSelection=!candidate;
      returnToEditor=!!candidate&&tab==='documents';
     }
     list.revision=fresh.revision;documentRefresh.delete(id);
-    if(returnToEditor)returnToStaffForm(documentFlow,documentFlow.documentId);
+    if(restored){returnToStaffForm(flow,'');message='증빙을 복원했습니다.';}
+    else if(returnToEditor)returnToStaffForm(flow,flow.documentId);
     else message=done;
     render();
    }catch(e){if(!valid(n)||card.card.id!==id)return;message=done+' 문서 목록 조회에 실패했습니다.';render();}
