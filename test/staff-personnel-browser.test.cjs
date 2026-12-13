@@ -4,6 +4,53 @@ before(async()=>{({fixture:base}=await import(pathToFileURL(path.join(apiRoot,'t
 after(async()=>{await browser?.close();await new Promise(r=>server.close(r));});
 async function fixture(t,width=1440,role='owner',shell=false){const f=base(t),id=String(++serial);f.actor=f[role];sessions.set(id,f);t.after(()=>sessions.delete(id));const p=await browser.newPage({viewport:{width,height:960}});p.setDefaultTimeout(6500);const errors=[];p.on('pageerror',e=>errors.push(e.message));await p.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());await p.goto(url+'/?id='+id+(shell?'&shell=1':''));await p.locator('[data-people]').waitFor();t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});return {...f,p};}
 async function card(p,id='account:staff'){await p.locator('[data-person="'+id+'"]').click();await p.locator('[name=name]').waitFor();}
+for(const width of [390,1440])for(const role of ['owner','staff'])test('personnel document tab searches and previews only files the viewer can read '+role+' '+width,async t=>{
+ const f=await fixture(t,width,role),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ const shared='열람 허용 계약서.pdf',privateFile='관리자 증빙.pdf',archived='보관 계약서.pdf';
+ for(const [name,employeeAccess] of [[shared,true],[privateFile,false],[archived,true]]){
+  await f.post({action:'document.add',id,name,employeeAccess,dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 '+name).toString('base64')});
+ }
+ const read=()=>f.api('GET',null,f.owner,'id='+id),docs=(await read()).card.documents;
+ await f.post({action:'document.update',id,documentId:docs.find(doc=>doc.name===archived).id,employeeAccess:true,archived:true});
+ const before=(await read()).revision;
+ await p.reload();await card(p);
+ if(role==='owner')await p.locator('[name=phone]').fill('작성 중 연락처');
+ await p.locator('[data-tab=documents]').click();
+ const search=p.getByRole('searchbox',{name:'파일명 검색'});
+ if(role==='staff'){
+  assert.equal(await p.getByText(privateFile,{exact:true}).count(),0);
+  assert.equal(await p.locator('[data-doc-archive]').count(),0);
+  await search.fill('증빙');
+  assert.equal(await p.locator('[data-doc-query-empty]').isVisible(),true);
+ }else{
+  await search.fill('보관 계약서');
+  const archive=p.locator('[data-doc-archive]');
+  assert.equal(await archive.evaluate(el=>el.open),true);
+  await archive.getByRole('button',{name:'미리보기',exact:true}).click();
+  await p.locator('dialog [data-preview-name]').filter({hasText:archived}).waitFor();
+  await p.locator('dialog iframe').waitFor();
+  await p.locator('[data-preview-close]').click();
+  assert.equal(await search.inputValue(),'보관 계약서');
+  await search.clear();
+  assert.equal(await archive.evaluate(el=>el.open),false);
+ }
+ await search.fill('허용 계약서.PDF');
+ const docsPanel=p.locator('[data-docs]'),previewButton=docsPanel.getByRole('button',{name:'미리보기',exact:true});
+ assert.equal(await docsPanel.locator('article').count(),1);
+ await previewButton.click();
+ await p.locator('dialog [data-preview-name]').filter({hasText:shared}).waitFor();
+ await p.locator('dialog iframe').waitFor();
+ await p.locator('[data-preview-close]').click();
+ assert.equal(await previewButton.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await search.inputValue(),'허용 계약서.PDF');
+ assert.equal(await p.locator('[data-use-document]').count(),0);
+ await p.locator('[data-tab=basic]').click();
+ if(role==='owner')assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중 연락처');
+ await p.locator('[data-tab=documents]').click();
+ assert.equal(await search.inputValue(),'허용 계약서.PDF');
+ assert.equal((await read()).revision,before);
+});
 for(const width of [390,1440])test('personnel departure keeps separate drafts by operation and insurer and clears only the saved draft '+width,async t=>{
  const f=await fixture(t,width),p=f.p,id='account:staff';
  await card(p);await saved(p);

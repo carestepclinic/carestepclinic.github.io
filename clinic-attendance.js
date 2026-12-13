@@ -2009,6 +2009,10 @@
    d.refresh();void read();
   }
 
+  function hoursForDate(hours,date){
+   const weekday=new Date(date+'T00:00:00Z').getUTCDay();
+   return hours?.exceptions?.find(entry=>entry.date===date)||hours?.week?.[weekday];
+  }
   function bulkScheduleDialog(fillOnly=false){
    const k=epoch,initial=fillOnly?month+'-01':selected,basePlans=new Map(data.plans.map(p=>[p.user_id+'|'+p.work_date,p])),loaded=new Set(fillOnly||user?[]:[month]),records=new Map(data.items.map(r=>[r.user_id+'|'+r.work_date,r])),choices=new Map(),selectionBase=new Map(),finished=new Set(),picked=new Set([initial]);
    let ready=false,reading=false,ticket=0,timer=null,prepared='',rows=[],conflict=null,shiftOptions=[],preset='',previousFrom=initial,previousWeeks=1,hours=null,hoursReading=false,registeredMonths=null,targetMonths=[],hoursInitialized=false,hoursEdited=false,reusedPattern='',reusedKey='';
@@ -2079,7 +2083,7 @@
      for(const date of all){const dow=new Date(date+'T00:00:00Z').getUTCDay(),chosen=c.method==='fill'||c.method==='copy'||(c.method==='dates'?picked.has(date):c.week.includes(dow)&&(c.interval!=='2'||((Math.floor((num(date)-monday)/7)%2)+2)%2===0));
       if(!chosen&&!c.fillRest)continue;
       for(const uid of c.users){if(c.method==='fill'&&(basePlans.has(uid+'|'+date)||records.has(uid+'|'+date))){kept++;continue;}let p=c,reason='';if(c.method==='fill'){p={kind:'holiday'};reason='미등록 날짜 · 휴무 채우기';}else if(!chosen){p={kind:'holiday'};reason='선택한 근무일 외 휴무';}else if(c.method==='copy'){const sourceDate=add(c.sourceFrom,(num(date)-num(c.from))%(Number(c.sourceWeeks)*7)),sourceUid=c.sourceEmployee==='each'?uid:c.sourceEmployee;p=basePlans.get(sourceUid+'|'+sourceDate);if(p?.leave||p?.kind==='leave'){missing++;continue;}if(!p){if(!c.fillRest){missing++;continue;}p={kind:'holiday'};reason='원본 미등록 날짜 · 휴무 채우기';}}
-       else if(c.timeSource==='hospital'){p=hours?.exceptions.find(x=>x.date===date)||hours?.week[dow];if(!p||p.kind==='unset')throw Error(date+' 병원 진료시간이 미설정입니다. 병원 진료시간을 등록하거나 직접 입력을 선택해주세요.');reason=p.date?(p.label||'날짜별 설정'):'병원 '+['일','월','화','수','목','금','토'][dow]+'요일 설정';}
+       else if(c.timeSource==='hospital'){p=hoursForDate(hours,date);if(!p||p.kind==='unset')throw Error(date+' 병원 진료시간이 미설정입니다. 병원 진료시간을 등록하거나 직접 입력을 선택해주세요.');reason=p.date?(p.label||'날짜별 설정'):'병원 '+['일','월','화','수','목','금','토'][dow]+'요일 설정';}
        const next=shift(date,p),key=uid+'|'+date,old=basePlans.get(key),record=records.get(key),fingerprint=JSON.stringify([key,next,old?.revision||0,record?.revision||0]);const row={uid,date,key,next,old,fingerprint,same:same(old,next),reason:reason+(!old&&outsideEmployment(uid,date)?' · 재직 기간 밖 · 생성 제외':'')+(record?' · 출퇴근 기록 있음':'')};rows.push(row);if(!choices.has(fingerprint))choices.set(fingerprint,(!old&&!record)||(!record&&el('replace').checked));
       }
      }
@@ -2281,11 +2285,62 @@
    function body(date){const next=new Date(date+'T00:00:00Z');if(el('overnight').checked)next.setUTCDate(next.getUTCDate()+1);const uid=value('employee'),kind=value('kind');return {action:'schedule.save',userId:uid,date,revision:bases.get(uid+'|'+date)?.revision||0,kind,startAt:kind==='work'?utc(date+'T'+value('start')):'',endAt:kind==='work'?utc(next.toISOString().slice(0,10)+'T'+value('end')):'',breakMinutes:kind==='work'?Number(value('rest')):0};}
    function same(p,b){return p&&p.kind===b.kind&&(p.start_at||'')===b.startAt&&(p.end_at||'')===b.endAt&&Number(p.break_minutes)===b.breakMinutes;}
    function collect(includeExisting=false){const from=value('from'),to=value('to');if(!value('employee')||from.slice(0,7)!==month||to.slice(0,7)!==month||to<from||!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to))return [];if(value('kind')==='work'&&(!value('start')||!value('end')))return [];const week=[...d.querySelectorAll('[name=weekday]:checked')].map(x=>Number(x.value)),targets=[];for(let at=new Date(from+'T00:00:00Z'),i=0;at.toISOString().slice(0,10)<=to&&i<31;at.setUTCDate(at.getUTCDate()+1),i++){const date=at.toISOString().slice(0,10),p=bases.get(value('employee')+'|'+date);if(!excluded.has(value('employee')+'|'+date)&&week.includes(at.getUTCDay())&&(!p||single||includeExisting||el('replace').checked)){const b=body(date);if(!same(p,b))targets.push(b);}}return targets;}
+   prefill();d.resetDirty();
    const updateWeekly=weeklySchedulePreview(d);
-   d.canSave=()=>{const changes=collect();return changes.length>0&&updateWeekly.canSave(changes);};
-   d.updateFields=()=>{void updateWeekly(collect());d.querySelectorAll('[name]').forEach(x=>x.disabled=busy||!!d.conflicted||(single&&['employee','from','to','weekday','replace'].includes(x.name)));['start','end','rest','overnight'].forEach(n=>{el(n).disabled=busy||!!d.conflicted||value('kind')==='holiday';el(n).closest('label').hidden=value('kind')==='holiday';});const count=collect().length;d.querySelector('[data-targets]').textContent=single?(count?'선택한 하루의 근무표를 수정합니다.':value('kind')==='work'&&(!value('start')||!value('end'))?'예정 출근·퇴근 시간을 입력해주세요.':'변경한 내용이 없습니다.'):count?count+'일 변경 예정':collect(true).length?'기존 근무표를 유지하고 있습니다. 변경하려면 ‘기존 근무표도 변경’을 선택해주세요.':'저장할 변경이 없습니다. 날짜·요일 또는 근무표 내용을 확인해주세요.';};
-   if(single){d.querySelector('[data-prefill]').hidden=true;['employee','from','to','replace'].forEach(n=>el(n).closest('label').hidden=true);d.querySelector('fieldset').hidden=true;}
-   el('employee').onchange=prefill;el('from').onchange=()=>{if(value('to')===previousFrom)el('to').value=value('from');previousFrom=value('from');prefill();};prefill();d.resetDirty();
+   let hoursReading=false,hoursEdited=false;
+   d.canSave=()=>{const changes=collect();return (!hoursReading||hoursEdited)&&changes.length>0&&updateWeekly.canSave(changes);};
+   d.updateFields=()=>{
+    const changes=hoursReading&&!hoursEdited?[]:collect();
+    void updateWeekly(changes);
+    d.querySelectorAll('[name]').forEach(x=>x.disabled=busy||!!d.conflicted||['employee','from','to','weekday','replace'].includes(x.name));
+    for(const field of ['start','end','rest','overnight']){
+     el(field).disabled=busy||!!d.conflicted||value('kind')==='holiday';
+     el(field).closest('label').hidden=value('kind')==='holiday';
+    }
+    d.querySelector('[data-targets]').textContent=hoursReading&&!hoursEdited?'':changes.length
+     ?(bases.get(initialUser+'|'+initialDate)?'선택한 하루의 근무표를 수정합니다.':'선택한 하루의 근무표를 등록합니다.')
+     :value('kind')==='work'&&(!value('start')||!value('end'))?'예정 출근·퇴근 시간을 입력해주세요.':'변경한 내용이 없습니다.';
+   };
+   ['employee','from','to','replace'].forEach(n=>el(n).closest('label').hidden=true);
+   d.querySelector('fieldset').hidden=true;
+   el('employee').onchange=prefill;el('from').onchange=()=>{if(value('to')===previousFrom)el('to').value=value('from');previousFrom=value('from');prefill();};
+   if(data.hoursEnabled&&!bases.has(initialUser+'|'+initialDate)){
+    const k=epoch,notice=d.querySelector('[data-prefill]'),shiftFields=['kind','start','end','rest','overnight'];
+    notice.setAttribute('role','status');
+    const noteEdit=e=>{if(shiftFields.includes(e.target.name))hoursEdited=true;};
+    d.addEventListener('input',noteEdit,true);
+    d.addEventListener('change',noteEdit,true);
+    async function readHours(){
+     if(hoursReading||busy||d.conflicted||!valid(k)||dialog!==d)return;
+     hoursReading=true;
+     notice.textContent='병원 진료시간을 불러오는 중입니다.';
+     d.refresh();
+     try{
+      const result=await a.request('/attendance?settings=hours');
+      if(!valid(k)||dialog!==d)return;
+      if(hoursEdited){
+       notice.textContent='직접 입력한 근무시간을 유지했습니다.';
+      }else{
+       const hours=hoursForDate(result.hours,initialDate);
+       if(hours&&hours.kind!=='unset'){
+        el('kind').value=hours.kind;
+        if(hours.kind==='work'){
+         el('start').value=hours.start;el('end').value=hours.end;el('rest').value=hours.rest;el('overnight').checked=hours.overnight;
+        }
+        notice.textContent=(hours.date?(hours.label||'날짜별 설정'):'병원 요일별 설정')+' · '+(hours.kind==='holiday'?'휴진일을 휴무로 불러왔습니다.':'진료시간을 불러왔습니다.');
+        d.resetDirty();
+       }else notice.textContent='이 날짜의 병원 진료시간이 설정되지 않았습니다. 근무시간을 확인해주세요.';
+      }
+     }catch{
+      if(!valid(k)||dialog!==d)return;
+      notice.innerHTML='병원 진료시간을 불러오지 못했습니다. 직접 입력할 수 있습니다. '+button('진료시간 다시 조회','data-day-hours-retry');
+      notice.querySelector('button').onclick=()=>void readHours();
+     }finally{
+      if(valid(k)&&dialog===d){hoursReading=false;d.refresh();}
+     }
+    }
+    void readHours();
+   }else d.refresh();
    d.onConflict=()=>{void updateWeekly.reload();const b=conflict;return conflictLoad(d,()=>a.request('/attendance?month='+b.date.slice(0,7)+'&userId='+encodeURIComponent(b.userId)),(result,box)=>{
     const latest=result.plans.find(p=>p.user_id===b.userId&&p.work_date===b.date),proposed={kind:b.kind,start_at:b.startAt,end_at:b.endAt,break_minutes:b.breakMinutes};box.innerHTML='<h4>'+esc(name(b.userId))+' · '+b.date+' 근무표 변경 확인</h4>'+comparison([['근무표',historyText(latest),historyText(proposed)]],'최신 저장 내용','저장하려던 내용')+button('최신 근무표 유지','data-keep-plan')+button('작성 내용으로 다시 저장','data-retry-plan');
     const resolve=keep=>{if(busy)return;bases.set(b.userId+'|'+b.date,latest);if(keep){if(value('employee')===b.userId&&value('from')===b.date&&value('to')===b.date)fill(latest);else {excluded.add(b.userId+'|'+b.date);}}d.conflicted=false;box.replaceChildren();d.querySelector('[data-error]').textContent=keep?'최신 근무표를 유지했습니다.':'최신 근무표를 확인했습니다.';d.refresh();if(!keep&&d.canSave())d.querySelector('form').requestSubmit();};box.querySelector('[data-keep-plan]').onclick=()=>resolve(true);box.querySelector('[data-retry-plan]').onclick=()=>resolve(false);

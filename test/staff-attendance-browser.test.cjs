@@ -460,6 +460,73 @@ test('account change during batch stops remaining writes',async t=>{
 });
 
 const hospitalHours=()=>({week:Array.from({length:7},()=>({kind:'work',start:'09:00',end:'18:00',rest:60,overnight:false})),exceptions:[]});
+for(const width of [390,1440])test('single day schedule uses dated clinic hours and retains existing shifts '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,hours=hospitalHours();
+ hours.week[3]={kind:'holiday'};
+ hours.exceptions=[
+  {date:'2026-12-07',label:'임시 휴진',kind:'holiday'},
+  {date:'2026-12-16',label:'오후 진료',kind:'work',start:'13:00',end:'17:00',rest:30,overnight:false},
+  {date:'2026-12-11',label:'임시 휴진',kind:'holiday'}
+ ];
+ await putHours(f,hours);
+ await f.post({...schedule(),startAt:'2026-12-07T01:00:00.000Z'});
+ await f.post(record());
+ const original=scheduleRows(f)[0],punches=f.sqlite.prepare('SELECT * FROM care_staff_attendance').all();
+ await p.locator('[data-user]').selectOption('staff');
+ await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ const dialog=p.locator('dialog'),save=dialog.locator('[type=submit]');
+ const openDay=async date=>{
+  await p.locator('[data-day="'+date+'"]').click();
+  await p.locator('[data-plan-edit="staff"]').click();
+ };
+ for(const [date,kind,label] of [['2026-12-09','holiday','휴진일'],['2026-12-11','holiday','임시 휴진'],['2026-12-16','work','오후 진료']]){
+  await openDay(date);
+  await dialog.locator('[data-prefill]').filter({hasText:label}).waitFor();
+  assert.equal(await dialog.locator('[name=kind]').inputValue(),kind);
+  assert.equal(await dialog.getAttribute('data-dirty'),'false');
+  if(kind==='work'){
+   assert.equal(await dialog.locator('[name=start]').inputValue(),'13:00');
+   assert.equal(await dialog.locator('[name=end]').inputValue(),'17:00');
+   assert.equal(await dialog.locator('[name=rest]').inputValue(),'30');
+  }
+  await save.click();
+  await dialog.waitFor({state:'detached'});
+  await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ }
+ const reads=await p.evaluate(()=>calls.filter(x=>x.p==='/attendance?settings=hours').length);
+ await openDay('2026-12-07');
+ assert.equal(await dialog.locator('[name=kind]').inputValue(),'work');
+ assert.equal(await dialog.locator('[name=start]').inputValue(),'10:00');
+ assert.equal(await save.isDisabled(),true);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.p==='/attendance?settings=hours').length),reads);
+ const rows=scheduleRows(f);
+ assert.deepEqual(rows.find(row=>row.work_date==='2026-12-07'),original);
+ assert.equal(rows.find(row=>row.work_date==='2026-12-09').kind,'holiday');
+ assert.equal(rows.find(row=>row.work_date==='2026-12-11').kind,'holiday');
+ assert.equal(rows.find(row=>row.work_date==='2026-12-16').start_at,'2026-12-16T04:00:00.000Z');
+ assert.deepEqual(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all(),punches);
+});
+test('single day schedule hours retry preserves manual entries',async t=>{
+ const f=await fixture(t),p=f.p,hours=hospitalHours();
+ hours.exceptions=[{date:'2026-12-10',kind:'holiday',label:'임시 휴진'}];
+ await putHours(f,hours);
+ await refreshDay(p,'2026-12-10');
+ await holdPlanHours(p,true);
+ await p.locator('[data-plan-edit="owner"]').click();
+ const retry=p.locator('[data-day-hours-retry]'),start=p.locator('dialog [name=start]');
+ await retry.waitFor();
+ await start.fill('10:45');
+ await retry.click();
+ await p.waitForFunction(()=>typeof releasePlanHours==='function');
+ await p.evaluate(()=>releasePlanHours());
+ await p.locator('[data-prefill]').filter({hasText:'직접 입력한 근무시간을 유지했습니다.'}).waitFor();
+ assert.equal(await p.locator('dialog [name=kind]').inputValue(),'work');
+ assert.equal(await start.inputValue(),'10:45');
+ assert.equal(await p.locator('dialog').getAttribute('data-dirty'),'true');
+ await p.locator('dialog [type=submit]').click();
+ await p.locator('dialog').waitFor({state:'detached'});
+ assert.equal(scheduleRows(f)[0].start_at,'2026-12-10T01:45:00.000Z');
+});
 async function putHours(f,hours,revision=0){return f.post({action:'hours.save',revision,hours});}
 test('remaining days fill holidays but existing plan and recorded date require individual selection',async t=>{
  const f=await fixture(t),p=f.p;await f.post({...schedule('2026-12-05'),userId:'owner'});await f.post({...record('2026-12-06'),userId:'owner'});const original=JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all());await refreshDay(p,'2026-12-01');await p.locator('[data-plan]').click();await p.locator('[name=to]').fill('2026-12-07');await p.locator('[name=weekday][value="0"]').uncheck();await p.locator('[name=weekday][value="6"]').uncheck();await planReady(p);assert.equal(await p.locator('[data-row="4"]').isChecked(),false);assert.equal(await p.locator('[data-row="5"]').isChecked(),false);await p.locator('[name=replace]').check();assert.equal(await p.locator('[data-row="5"]').isChecked(),false);await savePlan(p);const rows=scheduleRows(f);assert.equal(rows.find(x=>x.work_date==='2026-12-05').kind,'holiday');assert.equal(rows.some(x=>x.work_date==='2026-12-06'),false);assert.equal(JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all()),original);
