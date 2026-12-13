@@ -900,6 +900,48 @@ test('operations profile concurrent edits preserve typed input and offer latest 
 test('operations bulk plans exclude dates outside employment without erasing existing plans',async t=>{const f=await fixture(t),p=f.p;await f.post({action:'profile.save',revision:0,reason:'재직 확인',profile:{userId:'owner',kind:'owner',joined:'2026-12-09',left:'2026-12-10',weeklyHours:0,weeklyHoliday:-1,reviewOn:'',note:''}});await refreshDay(p,'2026-12-08');await p.locator('[data-plan]').click();await p.locator('[name=to]').fill('2026-12-11');await planReady(p);assert.equal(await p.locator('[data-row]').count(),2);assert.match(await p.locator('[data-plan-preview]').innerText(),/재직 기간 제외/);await savePlan(p);assert.deepEqual(scheduleRows(f).map(x=>x.work_date),['2026-12-09','2026-12-10']);});
 
 for(const width of [390,1440])test('continuity difference acknowledgment is one step, survives reload, and preserves records '+width,async t=>{const f=await fixture(t,width),p=f.p;await f.post(schedule());await f.post({...record(),inAt:'2026-12-07T01:00:00.000Z'});await refreshDay(p);const original=JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all());await p.locator('.att-work-inbox summary').click();await p.locator('.att-issue-list>div').filter({hasText:'예정 출퇴근과 차이'}).getByRole('button',{name:'차이 사유 확인',exact:true}).click();await p.locator('[name=differenceReason]').fill('확인한 개인 일정');await p.evaluate(()=>failPost=true);await p.locator('dialog [type=submit]').click();await p.locator('[data-error]').filter({hasText:'시험 연결 실패'}).waitFor();assert.equal(await p.locator('[name=differenceReason]').inputValue(),'확인한 개인 일정');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));await refreshDay(p);assert.equal(await p.locator('.att-issue-list>div').filter({hasText:'예정 출퇴근과 차이'}).count(),0);assert.match(await p.locator('[data-day-details]').innerText(),/근태 차이 확인 완료/);assert.equal(JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all()),original);});
+
+for(const width of [390,1440])test('weekly summary retains results only for retryable refresh failures '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07';
+ await f.post(schedule(date));await f.post(record(date));
+ await refreshDay(p,date);
+ await p.locator('[data-user]').selectOption('staff');
+ await p.waitForFunction(()=>!document.querySelector('[data-weekly]').disabled);
+ await p.locator('[data-weekly]').click();
+ const dialog=p.locator('dialog'),body=dialog.locator('[data-weekly-body]'),state=dialog.locator('[data-weekly-state]');
+ const all=dialog.getByRole('button',{name:'전체 주',exact:true}),retry=dialog.locator('[data-weekly-retry]');
+ await body.locator('tbody tr').first().waitFor();
+ await all.click();
+ const allWeeks=await body.innerText();
+ await p.evaluate(()=>{
+  const original=adapter.request;window.weeklyFailure=503;
+  adapter.request=(path,options)=>{
+   if(window.weeklyFailure&&path.includes('settings=weekly'))throw Object.assign(Error('가상 연결 오류'),{status:window.weeklyFailure});
+   return original(path,options);
+  };
+ });
+ await retry.click();
+ await state.getByText(/이전 조회 결과입니다/).waitFor();
+ assert.equal(await body.innerText(),allWeeks);
+ assert.equal(await all.getAttribute('aria-pressed'),'true');
+ assert.equal(await retry.isEnabled(),true);
+ await p.evaluate(()=>window.weeklyFailure=0);
+ await retry.click();
+ await p.waitForFunction(()=>document.querySelector('[data-weekly-state]').textContent==='');
+ assert.equal(await body.innerText(),allWeeks);
+ await p.evaluate(status=>window.weeklyFailure=status,width===390?401:403);
+ await retry.click();
+ await state.getByText('주간 기록을 조회할 권한이 없습니다.',{exact:true}).waitFor();
+ assert.equal(await body.locator('table').count(),0);
+ await dialog.getByRole('button',{name:'선택한 주',exact:true}).click();
+ assert.equal(await body.locator('table').count(),0);
+ await p.evaluate(()=>window.weeklyFailure=0);
+ await retry.click();
+ await body.locator('tbody tr').first().waitFor();
+ assert.equal(await p.locator('[data-user]').inputValue(),'staff');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+});
+
 for(const width of [390,1440])test('continuity weekly summary retries inline and includes previous month without changing filters '+width,async t=>{const f=await fixture(t,width),p=f.p;await f.post(record('2026-11-30'));await f.post(schedule());await f.post(schedule('2026-12-17'));await refreshDay(p);await p.evaluate(()=>{const original=adapter.request;let once=true;adapter.request=async(q,o)=>{if(q.includes('settings=weekly')&&once){once=false;throw Error('주간 조회 실패');}return original(q,o);};});await p.locator('[data-weekly]').click();await p.locator('[data-weekly-state]').filter({hasText:'주간 조회 실패'}).waitFor();await p.locator('[data-weekly-retry]').click();await p.locator('[data-weekly-body] tbody tr').first().waitFor();
  const weekly=p.locator('[data-weekly-body]'),selected=p.getByRole('button',{name:'선택한 주',exact:true}),all=p.getByRole('button',{name:'전체 주',exact:true});
  assert.equal(await selected.getAttribute('aria-pressed'),'true');

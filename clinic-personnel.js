@@ -55,7 +55,7 @@
    if(!card?.card.userId||!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))return;
    related('practice',{practiceTab:'attendance',attendanceUser:card.card.userId,attendanceMonth:month,...(date?{attendanceDate:date}:{}),personnelReturn:settlement?'payroll':'attendance'});
   }
-  function extraNavigate(next){
+  function extraNavigate(next,payrollMonth){
    if(extra?.busy())return;
    if(next==='account'){openTeam();return;}
    if(next==='contracts'){
@@ -65,7 +65,9 @@
     root.querySelector('[data-staff-person=contracts] [data-staff-field=signedOn]')?.focus();
     return;
    }
-   tab=next;render();
+   tab=next;
+   if(next==='payroll'&&payrollMonth)renderCard(payrollMonth);
+   else render();
   }
   function returnToContractChecklist(){
    if(!contractReturn||card?.card.id!==contractReturn.id||busy||loading||extra?.busy())return;

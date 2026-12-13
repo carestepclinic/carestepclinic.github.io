@@ -660,13 +660,20 @@
    }
    async function read(){
     if(reading)return;
-    reading=true;weeks=null;body.replaceChildren();d.refresh();status.textContent='주간 기록을 확인하고 있습니다.';
+    reading=true;d.refresh();status.textContent='주간 기록을 확인하고 있습니다.';
     try{
      const result=await a.request(query);
      if(!valid(k)||dialog!==d)return;
      weeks=result.weeks;status.textContent='';draw();
     }catch(error){
-     if(valid(k)&&dialog===d)status.textContent=error.message||'주간 기록을 불러오지 못했습니다.';
+     if(!valid(k)||dialog!==d)return;
+     const responseStatus=Number(error?.status||error?.statusCode);
+     if([401,403,404].includes(responseStatus)){
+      weeks=null;body.replaceChildren();
+      status.textContent=responseStatus===404?'주간 기록을 찾을 수 없습니다.':'주간 기록을 조회할 권한이 없습니다.';
+     }else{
+      status.textContent=(error?.message||'주간 기록을 불러오지 못했습니다.')+(weeks?' 이전 조회 결과입니다.':'');
+     }
     }finally{
      if(valid(k)&&dialog===d){reading=false;d.refresh();}
     }

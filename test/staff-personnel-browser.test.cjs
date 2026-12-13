@@ -210,6 +210,49 @@ for(const width of [390,1440]){
   const f=await fixture(t,width),p=f.p,id='account:staff',month='2027-01';await card(p);await saved(p);await f.post({action:'salary.term.save',id,term:{effective:month+'-01',reason:'가상 기준',lines:[{name:'기본급',amount:2600000,calculation:'월 고정액'},{name:'식대',amount:200000,calculation:'월 식대'}]}});const prep=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);await f.post({action:'payroll.save',id,month,payrollRevision:prep.revision,sourceToken:prep.preparation.token,draft:{employer:'가상 병원',payDate:month+'-25',earnings:[{name:'세전 월급 · 구성 확인 필요',amount:2800000,calculation:'이전 총액'},{name:'특별수당',amount:30000,calculation:'별도 약정'}],deductions:[{name:'건강보험',amount:12000,calculation:'확인 금액'}],note:'보존할 안내'}});await p.locator('[data-tab=payroll]').click();await p.locator('[data-pay-start]').waitFor();await p.locator('[data-extra=month]').fill(month);await p.locator('[data-basis-review]').waitFor();assert.equal(await p.locator('[data-basis-choice]').count(),1);assert.equal(await p.locator('[data-basis-apply]').isDisabled(),true);await p.locator('[data-basis-choice]').check();await p.locator('[data-basis-apply]').click();assert.deepEqual(await payrollNames(p,'earn'),['기본급','식대','특별수당']);assert.equal(await p.locator('[data-extra=deductAmount0]').inputValue(),'12000');assert.equal(await p.locator('[data-extra=note]').inputValue(),'보존할 안내');assert.match(await p.locator('[data-pay-total]').innerText(),/2,830,000원/);await p.locator('[data-pay-save]').click();await p.locator('[data-extra-status]').filter({hasText:'저장했습니다.'}).waitFor();const result=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);assert.equal(result.draft.gross,2830000);assert.equal(result.draft.payDate,month+'-25');assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  });
 }
+
+for(const width of [390,1440])test('salary editor returns to the originating payroll month without losing either draft '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',month='2027-01';
+ await card(p);await saved(p);
+ await p.locator('[data-tab=payroll]').click();
+ await p.locator('[data-pay-start]').waitFor();
+ await p.locator('[data-extra=month]').fill(month);
+ await p.locator('[data-pay-start]').click();
+ await p.locator('[data-extra=earnAmount0]').fill('2412300');
+ await p.locator('[data-extra=note]').fill('유지할 급여 비고');
+ await p.locator('[data-tab=salary]').click();
+ const back=p.locator('[data-term-payroll-return]');
+ assert.equal(await back.count(),0);
+ await p.locator('[data-extra=effective]').fill(month+'-01');
+ await p.locator('[data-extra=termAmount0]').fill('2600000');
+ await p.locator('[data-extra=termCalculation0]').fill('가상 계산 근거');
+ await p.locator('[data-tab=payroll]').click();
+ const continueTerm=p.locator('[data-term-continue]');
+ await continueTerm.click();
+ assert.equal(await back.innerText(),month+' 급여로 돌아가기');
+ assert.equal(await p.locator('[data-extra=termAmount0]').inputValue(),'2600000');
+ if(width===390){
+  await back.click();
+  await continueTerm.waitFor();
+  assert.equal(await p.locator('[data-extra=month]').inputValue(),month);
+  assert.equal(await p.locator('[data-extra=note]').inputValue(),'유지할 급여 비고');
+  await continueTerm.click();
+  assert.equal(await p.locator('[data-extra=termAmount0]').inputValue(),'2600000');
+ }
+ await p.locator('[data-extra=reason]').fill('가상 약정 기록');
+ await p.locator('[data-term-save]').click();
+ await p.locator('[data-extra-status]').getByText('저장했습니다.',{exact:true}).waitFor();
+ await back.click();
+ await p.locator('[data-basis-review]').waitFor();
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),month);
+ assert.equal(await p.locator('[data-extra=earnAmount0]').inputValue(),'2412300');
+ assert.equal(await p.locator('[data-extra=note]').inputValue(),'유지할 급여 비고');
+ assert.equal(await p.locator('[data-pay-finalize]').isDisabled(),true);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),2);
+ assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.salaryTerms.length,1);
+ assert.equal((await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month)).versions.length,0);
+});
+
 async function changeSalaryBasis(f,lines){const state=await f.api('GET',null,f.owner,'id=account:staff'),term=state.card.salaryTerms.find(x=>!x.withdrawn);await f.post({action:'salary.term.save',id:'account:staff',termId:term?.id||'',expectedTerm:term||null,term:{effective:'2020-01-01',reason:'가상 기준 변경',lines}});}
 test('payroll comparison protects edits made after selection and supports explicit removal addition and keep',async t=>{
  const f=await fixture(t),p=f.p;await card(p);await saved(p);await changeSalaryBasis(f,[{name:'기본급',amount:2500000,calculation:'약정'},{name:'식대',amount:100000,calculation:'기존 식대'}]);await openMonthlyDraft(p);await changeSalaryBasis(f,[{name:'기본급',amount:2700000,calculation:'인상'},{name:'교통비',amount:50000,calculation:'신설'}]);await p.locator('[data-pay-month]').click();await p.locator('[data-basis-review]').waitFor();await p.locator('[data-basis-choice="0"]').check();await p.locator('[data-extra=earnAmount0]').fill('2600000');await p.locator('[data-basis-apply]').click();await p.locator('[data-extra-status]').filter({hasText:'작성 내용이 변경되었습니다.'}).waitFor();assert.equal(await p.locator('[data-extra=earnAmount0]').inputValue(),'2600000');assert.equal(await p.locator('[data-basis-apply]').isDisabled(),true);await p.locator('[data-basis-choice="1"]').check();await p.locator('[data-basis-choice="2"]').check();await p.locator('[data-basis-apply]').click();assert.deepEqual(await payrollNames(p,'earn'),['기본급','교통비']);assert.equal(await p.locator('[data-extra=earnAmount0]').inputValue(),'2600000');assert.equal(await p.locator('[data-extra=earnAmount1]').inputValue(),'50000');await changeSalaryBasis(f,[{name:'기본급',amount:2800000,calculation:'재인상'}]);await p.locator('[data-pay-month]').click();await p.locator('[data-basis-keep]').click();assert.equal(await p.locator('[data-basis-review]').count(),0);assert.equal(await p.locator('[data-extra=earnAmount0]').inputValue(),'2600000');assert.deepEqual(await payrollNames(p,'earn'),['기본급','교통비']);await p.locator('[data-pay-month]').click();await p.waitForFunction(()=>!document.querySelector('[data-extra-reload]').disabled);assert.equal(await p.locator('[data-basis-review]').count(),0);
