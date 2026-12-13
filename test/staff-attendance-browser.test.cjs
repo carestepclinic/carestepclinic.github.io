@@ -303,6 +303,41 @@ test('rehire grant requires the selected previous balance and manager confirmati
 });
 
 async function refreshDay(p,date='2026-12-07'){await p.locator('[data-refresh]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);await p.locator('[data-day="'+date+'"]').click();}
+for(const width of [390,1440])test('monthly attendance removes denied employee results and opens own attendance on the selected date '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,note='가상 동료만 보는 근태 메모',date='2026-12-07';
+ await f.post({...record(),userId:'vet',note});await f.post({...record(),userId:'owner'});
+ await refreshDay(p,date);
+ await p.locator('[data-user]').selectOption('vet');
+ await p.locator('[data-day-details]').getByText(note,{exact:true}).waitFor();
+ for(const session of sessions.values())if(session.sqlite===f.sqlite)session.actor={...session.staff,user_id:session.owner.user_id};
+ await p.locator('[data-refresh]').click();
+ const own=p.getByRole('button',{name:'내 근태 보기',exact:true});
+ await own.waitFor();
+ assert.equal(await p.getByText(note,{exact:true}).count(),0);
+ assert.equal(await p.locator('[data-day-details]').count(),0);
+ assert.doesNotMatch(await p.locator('.att-status').innerText(),/이전 조회 결과/);
+ await own.click();
+ await p.locator('[data-day-details] h4').filter({hasText:date+' · 내 출퇴근 상세'}).waitFor();
+ assert.equal(await p.locator('[data-month]').inputValue(),'2026-12');
+ assert.equal(await p.locator('[data-user]').count(),0);
+ assert.equal(await p.getByText(note,{exact:true}).count(),0);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+});
+test('monthly attendance retains previously authorized results on a temporary connection failure',async t=>{
+ const f=await fixture(t),p=f.p,note='가상 근태 메모';
+ await f.post({...record(),userId:'vet',note});await refreshDay(p);
+ await p.locator('[data-user]').selectOption('vet');
+ await p.locator('[data-day-details]').getByText(note,{exact:true}).waitFor();
+ await p.evaluate(()=>{
+  const request=adapter.request;
+  adapter.request=(path,options)=>path.includes('&userId=vet')?Promise.reject(Error('가상 연결 실패')):request(path,options);
+ });
+ await p.locator('[data-refresh]').click();
+ await p.locator('.att-status').filter({hasText:'이전 조회 결과입니다.'}).waitFor();
+ assert.equal(await p.locator('[data-day-details]').getByText(note,{exact:true}).isVisible(),true);
+ assert.equal(await p.locator('[data-month-retry]').isVisible(),true);
+ assert.equal(await p.locator('[data-own-after-denial]').count(),0);
+});
 for(const width of [390,1440])test('work time review refreshes changed times in the same dialog and waits for manager confirmation '+width,async t=>{
  const f=await fixture(t,width),p=f.p;
  await f.post(schedule());await f.post(record());await refreshDay(p);
@@ -443,6 +478,43 @@ for(const width of [390,1440])test('correction review shows old and new hours, b
 });
 
 
+for(const width of [390,1440])test('checkout proposes editable 13 to 14 lunch and saves only the confirmed times '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-08';
+ await f.post({action:'clock.in'});
+ f.setClock(date+'T10:00:00.000Z');
+ await refreshDay(p,date);
+ await p.locator('[data-clock]').click();
+ const d=p.locator('dialog'),start=d.locator('[data-break-start]'),end=d.locator('[data-break-end]');
+ await start.waitFor();
+ assert.equal(await start.inputValue(),date+'T13:00');
+ assert.equal(await end.inputValue(),date+'T14:00');
+ assert.equal(await d.locator('[name=breakMinutes]').inputValue(),'60');
+ assert.equal((await f.api()).items[0].out_at,'');
+ if(width===390)await end.fill(date+'T13:45');
+ else await d.locator('[data-break-remove]').click();
+ await d.locator('[type=submit]').click();
+ await d.waitFor({state:'detached'});
+ const row=(await f.api()).items[0];
+ assert.equal(row.reviewed_revision,0);
+ assert.equal(row.break_minutes,width===390?45:0);
+ if(width===390)assert.equal(row.breaks[0].end,date+'T04:45:00.000Z');
+ else assert.equal(row.breaks?.length||0,0);
+});
+test('checkout leaves a shorter shift and an explicit zero-minute schedule without a lunch proposal',async t=>{
+ const f=await fixture(t),p=f.p,date='2026-12-08';
+ await f.post({...schedule(date),userId:'owner',breakMinutes:0});
+ await f.post({action:'clock.in'});
+ f.setClock(date+'T04:30:00.000Z');await refreshDay(p,date);
+ await p.locator('[data-clock]').click();
+ await p.waitForFunction(()=>!document.querySelector('[name=breakMinutes]').disabled);
+ assert.equal(await p.locator('[data-break-start]').count(),0);
+ await p.locator('[data-close]').click();
+ f.setClock(date+'T09:00:00.000Z');await refreshDay(p,date);
+ await p.locator('[data-clock]').click();
+ await p.waitForFunction(()=>!document.querySelector('[name=breakMinutes]').disabled);
+ assert.equal(await p.locator('[name=breakMinutes]').inputValue(),'0');
+ assert.equal(await p.locator('[data-break-start]').count(),0);
+});
 for(const width of [390,1440])test('checkout uses own plan despite staff filter and preserves actual rest '+width,async t=>{
  const f=await fixture(t,width),p=f.p;await f.post({...schedule('2026-12-08'),userId:'owner'});await f.post({action:'clock.in'});f.setClock('2026-12-08T10:00:00.000Z');await p.locator('[data-user]').selectOption('staff');await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);await p.locator('[data-clock]').click();await p.waitForFunction(()=>document.querySelector('[name=breakMinutes]').value==='60');await p.locator('[name=breakMinutes]').fill('45');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));await p.getByRole('button',{name:'내 기록 보기',exact:true}).waitFor();const row=(await f.api()).items[0];assert.equal(row.break_minutes,45);assert.equal(row.reviewed_revision,0);const before=await p.evaluate(()=>calls.filter(c=>c.o.method==='POST').length);await p.locator('[data-clock]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);assert.equal(await p.locator('[data-user]').inputValue(),'owner');assert.match(await p.locator('[data-day-details]').innerText(),/실제 휴게 45분/);assert.equal(await p.evaluate(()=>calls.filter(c=>c.o.method==='POST').length),before);
 });
@@ -1145,7 +1217,7 @@ for(const width of [390,1440])test('usability difference conflict preserves reas
 test('usability difference reload failure retries in same dialog and preserves reason',async t=>{const f=await fixture(t),p=f.p;await f.post(schedule());await f.post({...record(),inAt:'2026-12-07T01:00:00.000Z'});await refreshDay(p);await p.locator('.att-work-inbox summary').click();await p.locator('.att-issue-list>div').filter({hasText:'예정 출퇴근과 차이'}).getByRole('button',{name:'차이 사유 확인',exact:true}).click();await p.locator('[name=differenceReason]').fill('사유 유지');await f.post({...schedule(),revision:1,breakMinutes:30});await p.evaluate(()=>{const real=adapter.request;let fail=true;adapter.request=(q,o)=>{if(fail&&q.includes('/attendance?month=')){fail=false;throw Error('최신 조회 연결 실패');}return real(q,o);};});await p.locator('dialog [type=submit]').click();await p.locator('[data-reload]').waitFor();assert.equal(await p.locator('[name=differenceReason]').inputValue(),'사유 유지');await p.locator('[data-reload]').click();await p.locator('[data-difference-rebase]').click();await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));assert.equal((await f.api()).differenceReviews.length,1);});
 for(const width of [390,1440])test('usability break validation catches overlap and bounds before save and retains values '+width,async t=>{const f=await fixture(t,width),p=f.p;await f.post(record());await refreshDay(p);await p.locator('[data-edit="staff"]').click();await p.locator('.att-break-editor summary').click();for(let i=0;i<2;i++){await p.locator('[data-break-add]').click();await p.locator('[data-break-start]').nth(i).fill('2026-12-07T12:00');await p.locator('[data-break-end]').nth(i).fill('2026-12-07T13:00');}await p.locator('[name=reason]').fill('휴게 시각 입력');assert.equal(await p.locator('[name=breakMinutes]').inputValue(),'60');assert.equal(await p.locator('dialog [type=submit]').isEnabled(),false);assert.match(await p.locator('[data-break-error]').first().innerText(),/겹칩니다/);assert.equal(f.sqlite.prepare('SELECT break_minutes FROM care_staff_attendance').get().break_minutes,60);await p.locator('[data-break-start]').nth(1).fill('2026-12-07T13:00');await p.locator('[data-break-end]').nth(1).fill('2026-12-07T13:30');assert.equal(await p.locator('[name=breakMinutes]').inputValue(),'90');assert.equal(await p.locator('dialog [type=submit]').isEnabled(),true);await p.locator('[name=inAt]').fill('2026-12-07T12:30');assert.equal(await p.locator('dialog [type=submit]').isEnabled(),false);assert.match(await p.locator('[data-break-error]').first().innerText(),/근무시간/);await p.locator('[name=inAt]').fill('2026-12-07T09:00');await p.locator('[name=outAt]').fill('2026-12-07T13:15');assert.equal(await p.locator('dialog [type=submit]').isEnabled(),false);await p.locator('[name=outAt]').fill('2026-12-07T18:00');assert.equal(await p.locator('dialog [type=submit]').isEnabled(),true);await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));assert.equal((await f.api()).items[0].break_minutes,90);assert.equal((await f.api()).items[0].breaks.length,2);});
 test('usability notice refresh preserves open history focus scroll and new unread notices',async t=>{const f=await fixture(t),p=f.p;await p.addScriptTag({url:url+'/clinic-attendance-notices.js'});await p.evaluate(async()=>{const box=document.createElement('div');box.id='notice-review';box.style='height:160px;overflow:auto';document.body.append(box);window.noticeRows=Array.from({length:15},(_,i)=>({id:'test-notice'+i,date:'2026-12-07',dates:['2026-12-07'],label:'확인한 알림 '+i,read:true}));window.noticeRenders=0;window.notices=ClinicAttendanceNotices.mount({identity:()=>identity,request:async()=>({items:structuredClone(noticeRows)}),onChange:()=>{noticeRenders++;box.replaceChildren();notices.render(box);}});await notices.refresh();});await p.locator('#notice-review summary').click();await p.locator('[data-att-notice="test-notice5"]').focus();const before=await p.evaluate(()=>({scroll:document.querySelector('#notice-review').scrollTop,renders:noticeRenders}));await p.evaluate(()=>notices.refresh());assert.equal(await p.locator('#notice-review details').evaluate(x=>x.open),true);assert.equal(await p.evaluate(()=>noticeRenders),before.renders);assert.equal(await p.evaluate(()=>document.activeElement.dataset.attNotice),'test-notice5');await p.evaluate(()=>{noticeRows.unshift({id:'new',date:'2026-12-08',dates:['2026-12-08'],label:'새 알림',read:false});return notices.refresh();});assert.equal(await p.evaluate(()=>notices.unread()),1);assert.equal(await p.locator('#notice-review details').evaluate(x=>x.open),true);assert.equal(await p.evaluate(()=>document.activeElement.dataset.attNotice),'test-notice5');assert.equal(await p.locator('#notice-review').evaluate(x=>x.scrollTop),before.scroll);await p.locator('#notice-review summary').click();await p.evaluate(()=>notices.refresh());assert.equal(await p.locator('#notice-review details').evaluate(x=>x.open),false);await p.evaluate(()=>notices.destroy());});
-test('usability checkout validates breaks against server time and preserves actual rest',async t=>{const f=await fixture(t),p=f.p;f.setClock('2026-12-08T00:00:00.000Z');await f.post({action:'clock.in'});f.setClock('2026-12-08T10:00:00.000Z');await refreshDay(p,'2026-12-08');await p.locator('[data-clock]').click();await p.waitForFunction(()=>!document.querySelector('[name=breakMinutes]').disabled);await p.locator('.att-break-editor summary').click();await p.locator('[data-break-add]').click();await p.locator('[data-break-start]').fill('2026-12-08T18:00');await p.locator('[data-break-end]').fill('2026-12-08T20:00');assert.equal(await p.locator('dialog [type=submit]').isEnabled(),false);assert.match(await p.locator('[data-break-error]').innerText(),/근무시간/);await p.locator('[data-break-end]').fill('2026-12-08T19:00');assert.equal(await p.locator('dialog [type=submit]').isEnabled(),true);assert.equal(await p.locator('[name=breakMinutes]').inputValue(),'60');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));const r=(await f.api()).items[0];assert.equal(r.break_minutes,60);assert.equal(r.breaks.length,1);assert.equal(r.reviewed_revision,0);});
+test('usability checkout validates breaks against server time and preserves actual rest',async t=>{const f=await fixture(t),p=f.p;f.setClock('2026-12-08T00:00:00.000Z');await f.post({action:'clock.in'});f.setClock('2026-12-08T10:00:00.000Z');await refreshDay(p,'2026-12-08');await p.locator('[data-clock]').click();await p.waitForFunction(()=>!document.querySelector('[name=breakMinutes]').disabled);assert.equal(await p.locator('[data-break-start]').inputValue(),'2026-12-08T13:00');await p.locator('[data-break-start]').fill('2026-12-08T18:00');await p.locator('[data-break-end]').fill('2026-12-08T20:00');assert.equal(await p.locator('dialog [type=submit]').isEnabled(),false);assert.match(await p.locator('[data-break-error]').innerText(),/근무시간/);await p.locator('[data-break-end]').fill('2026-12-08T19:00');assert.equal(await p.locator('dialog [type=submit]').isEnabled(),true);assert.equal(await p.locator('[name=breakMinutes]').inputValue(),'60');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));const r=(await f.api()).items[0];assert.equal(r.break_minutes,60);assert.equal(r.breaks.length,1);assert.equal(r.reviewed_revision,0);});
 for(const width of [390,1440])test('swapflow preserves custom annual period but updates untouched defaults '+width,async t=>{const f=await fixture(t,width),p=f.p;await allowanceOpen(p);await p.locator('[data-allowance-new]').click();await p.locator('[name=grantFrom]').fill('2027-04-01');await p.locator('[name=grantTo]').fill('2028-03-31');await p.locator('[name=grantYear]').fill('2027');await p.locator('[name=grantYear]').dispatchEvent('change');assert.equal(await p.locator('[name=grantFrom]').inputValue(),'2027-04-01');assert.equal(await p.locator('[name=grantTo]').inputValue(),'2028-03-31');await p.locator('[name=grantFrom]').fill('2027-01-01');await p.locator('[name=grantYear]').fill('2028');await p.locator('[name=grantYear]').dispatchEvent('change');assert.equal(await p.locator('[name=grantFrom]').inputValue(),'2028-01-01');assert.equal(await p.locator('[name=grantTo]').inputValue(),'2028-03-31');});
 for(const width of [390,1440])test('swapflow operations returns to list without confirmation when clean and stays open after save '+width,async t=>{const f=await fixture(t,width),p=f.p;await p.locator('[data-operations]').click();await p.locator('dialog summary').filter({hasText:'직원 재직·근무 기준'}).click();await p.locator('[data-ops-profile="staff"]').click();await p.locator('[data-ops-back]').click();assert.equal(await p.locator('[data-ops-summary]').isVisible(),true);await p.locator('[data-ops-profile="staff"]').click();await p.locator('[name=weeklyHours]').fill('40');await p.locator('[name=opsReason]').fill('확인');await p.locator('dialog [type=submit]').click();await p.locator('[data-ops-profile="vet"]').waitFor();assert.equal(await p.locator('dialog').count(),1);assert.match(await p.locator('[data-ops-summary]').innerText(),/주 40시간/);await p.locator('[data-ops-profile="vet"]').click();assert.equal(await p.locator('[name=weeklyHours]').inputValue(),'0');});
 async function prepareSwap(f,p,twoDates=true){

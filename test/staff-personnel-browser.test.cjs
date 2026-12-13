@@ -4,6 +4,36 @@ before(async()=>{({fixture:base}=await import(pathToFileURL(path.join(apiRoot,'t
 after(async()=>{await browser?.close();await new Promise(r=>server.close(r));});
 async function fixture(t,width=1440,role='owner',shell=false){const f=base(t),id=String(++serial);f.actor=f[role];sessions.set(id,f);t.after(()=>sessions.delete(id));const p=await browser.newPage({viewport:{width,height:960}});p.setDefaultTimeout(6500);const errors=[];p.on('pageerror',e=>errors.push(e.message));await p.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());await p.goto(url+'/?id='+id+(shell?'&shell=1':''));await p.locator('[data-people]').waitFor();t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});return {...f,p};}
 async function card(p,id='account:staff'){await p.locator('[data-person="'+id+'"]').click();await p.locator('[name=name]').waitFor();}
+for(const width of [390,1440])test('account relinking preserves the other employee draft parked via the wage ledger '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',other='account:vet',month='2026-11';
+ const draftPhone='돌아올 때 유지할 가상 연락처';
+ await f.post({action:'save',id,person:{name:'가상 직원 A',phone:'저장된 연락처'}});
+ await f.post({action:'save',id:other,person:{name:'가상 직원 B'}});
+ await p.reload();await card(p);
+ await p.locator('[name=phone]').fill(draftPhone);
+ await p.locator('[data-tab=payroll]').click();await p.locator('[data-pay-start]').waitFor();
+ const ledger=p.locator('[data-staff-export=ledger]');
+ await ledger.locator('summary').click();
+ await ledger.locator('[data-staff-field=ledgerMonth]').fill(month);
+ await ledger.locator('[data-ledger-payroll="account:vet"]').click();
+ await p.locator('[data-pay-start]').waitFor();
+ await p.locator('[data-tab=basic]').click();
+ assert.equal(await p.locator('[name=name]').inputValue(),'가상 직원 B');
+ await p.getByText('계정 연결·권한 관리',{exact:true}).click();
+ await p.locator('[data-link]').click();
+ await p.locator('dialog [data-user]').selectOption('');
+ await p.locator('dialog [data-reason]').fill('가상 계정 연결 변경 사유');
+ await p.locator('[data-link-save]').click();
+ await p.locator('[data-personnel-status]').filter({hasText:'계정 연결을 해제했습니다.'}).waitFor();
+ await p.getByRole('button',{name:'임금대장으로 돌아가기',exact:true}).click();
+ await ledger.locator('[data-ledger-payroll="account:staff"]').waitFor();
+ assert.equal(await ledger.locator('[data-staff-field=ledgerMonth]').inputValue(),month);
+ await p.locator('[data-tab=basic]').click();
+ assert.equal(await p.locator('[name=name]').inputValue(),'가상 직원 A');
+ assert.equal(await p.locator('[name=phone]').inputValue(),draftPhone);
+ assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.phone,'저장된 연락처');
+ assert.equal((await f.api('GET',null,f.owner,'id='+other)).card.userId,'');
+});
 for(const width of [390,1440])test('personnel card read retry stays in the employee row with search and filter '+width,async t=>{
  const f=await fixture(t,width),p=f.p,id='account:staff';
  const info=(await f.api('GET',null,f.owner,'id='+id)).card;
