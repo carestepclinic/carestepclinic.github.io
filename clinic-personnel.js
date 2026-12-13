@@ -604,7 +604,9 @@
      message=listRefreshed?'최신 문서 목록을 불러왔습니다.':'문서 조회 권한이 변경되었습니다.';
      render();
      (root.querySelector('[data-doc-query]')||root.querySelector('[data-tab="'+tab+'"]'))?.focus({preventScroll:true});
-    }else if(valid(n)&&trigger?.isConnected)trigger.focus({preventScroll:true});
+    }else if(valid(n)&&trigger?.isConnected&&[document.body,document.documentElement].includes(document.activeElement)){
+     trigger.focus({preventScroll:true});
+    }
    };
    closeDocumentPreview=cleanup;dialogs.add(d);document.body.append(d);
    close.onclick=()=>d.close();d.onclose=cleanup;d.showModal();

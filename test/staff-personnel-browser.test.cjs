@@ -2602,6 +2602,8 @@ for(const width of [390,1440])test('document selectors distinguish same names an
  await preview.locator('iframe').waitFor();
  assert.equal(await download.evaluate(async link=>await (await fetch(link.href)).text()),pdf.toString());
  await preview.getByRole('button',{name:'닫기',exact:true}).click();
+ await preview.waitFor({state:'detached'});
+ assert.equal(await openContract.evaluate(el=>el===document.activeElement),true);
  assert.equal(await contractField.inputValue(),pdfId);
  const signed=contracts.locator('[data-staff-field=signedOn]');
  assert.equal(await signed.inputValue(),'2026-11-25');
@@ -2620,8 +2622,14 @@ for(const width of [390,1440])test('document selectors distinguish same names an
  const candidate=p.locator('[data-pick-preview="'+pngId+'"]');
  await candidate.click();
  await preview.getByRole('img',{name}).waitFor();
- await preview.getByRole('button',{name:'닫기',exact:true}).click();
- assert.equal(await candidate.evaluate(el=>el===document.activeElement),true);
+ const movedToSearch=await search.evaluate(el=>{
+  document.querySelector('[data-preview-close]').click();
+  el.focus();
+  return el===document.activeElement;
+ });
+ assert.equal(movedToSearch,true);
+ await preview.waitFor({state:'detached'});
+ assert.equal(await search.evaluate(el=>el===document.activeElement),true);
  assert.equal(await search.inputValue(),'문서.PDF');
  assert.equal(await files.count(),2);
  await search.clear();
@@ -2673,6 +2681,7 @@ for(const width of [390,1440])test('document selectors distinguish same names an
  assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
  const after=await f.api('GET',null,f.owner,'id='+id);
  assert.deepEqual(after.card.staffRecords,before.card.staffRecords);
+ assert.deepEqual(after.card.documents,before.card.documents);
 });
 
 
