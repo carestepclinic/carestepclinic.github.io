@@ -2261,6 +2261,42 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
  });
 
 
+
+for(const width of [390,1440])test('monthly attendance CSV names the loaded month and authorized employee scope '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07',previous='2026-11-30';
+ await f.post(record(date));await f.post({...record(date),userId:'vet'});await f.post(record(previous));
+ await refreshDay(p,date);
+ const csv=p.locator('[data-csv]');
+ const download=async page=>{
+  const [file]=await Promise.all([page.waitForEvent('download'),page.locator('[data-csv]').click()]);
+  return [file.suggestedFilename(),fs.readFileSync(await file.path(),'utf8')];
+ };
+ const [allName,allText]=await download(p);
+ assert.equal(allName,'직원근태-2026-12-전체직원.csv');
+ assert.match(allText,/시험 직원/);assert.match(allText,/시험 수의사/);
+ await p.locator('[data-user]').selectOption('staff');
+ await p.waitForFunction(()=>document.querySelector('[data-csv]')?.disabled===false);
+ const [staffName,staffText]=await download(p);
+ assert.equal(staffName,'직원근태-2026-12-시험 직원.csv');
+ assert.match(staffText,/시험 직원/);assert.doesNotMatch(staffText,/시험 수의사|2026-11-30/);
+ await p.locator('[data-month]').fill('2026-11');
+ await p.locator('[data-month]').dispatchEvent('change');
+ await p.waitForFunction(()=>document.querySelector('[data-csv]')?.disabled===false);
+ const [olderName,olderText]=await download(p);
+ assert.equal(olderName,'직원근태-2026-11-시험 직원.csv');
+ assert.match(olderText,/2026-11-30/);assert.doesNotMatch(olderText,/2026-12-07/);
+ assert.equal(await csv.isEnabled(),true);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ if(width===390){
+  for(const session of sessions.values())if(session.sqlite===f.sqlite)session.actor=session.staff;
+  await p.reload();await refreshDay(p,date);
+  assert.equal(await p.locator('[data-user]').count(),0);
+  const [ownName,ownText]=await download(p);
+  assert.equal(ownName,'직원근태-2026-12-시험 직원.csv');
+  assert.match(ownText,/시험 직원/);assert.doesNotMatch(ownText,/시험 수의사/);
+ }
+});
+
 for(const width of [390,1440])test('calendar remembers each month and today keeps both filters '+width,async t=>{
  const f=await fixture(t,width),p=f.p;
  await p.clock.setFixedTime(new Date('2026-12-12T02:00:00Z'));

@@ -2305,7 +2305,11 @@
    if(filter)filter.onchange=()=>void read();
    void read();
   }
-  function exportCsv(){const cell=v=>'"'+String(v??'').replace(/^[=+@-]/,"'$&").replace(/"/g,'""')+'"',lines=[['직원','출근일','출근','퇴근','휴게(분)','실제 근무(분)','계획 초과(분)','휴무일 근무(분)','확인 상태'],...data.items.map(r=>[name(r.user_id),r.work_date,local(r.in_at),local(r.out_at),r.break_minutes,r.calculation.net,r.calculation.overtime,r.calculation.holiday,labels[r.calculation.state]])],blob=new Blob(['\ufeff'+lines.map(x=>x.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),href=URL.createObjectURL(blob),link=document.createElement('a');link.href=href;link.download='직원근태-'+month+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(href),1000);}
+  function exportCsv(){
+   if(loading||error||!data||data.month!==month||dataUser!==user)return;
+   const employee=data.manager?user:data.userId;
+   const target=employee?name(employee).replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').trim()||'직원':'전체직원';
+   const cell=v=>'"'+String(v??'').replace(/^[=+@-]/,"'$&").replace(/"/g,'""')+'"',lines=[['직원','출근일','출근','퇴근','휴게(분)','실제 근무(분)','계획 초과(분)','휴무일 근무(분)','확인 상태'],...data.items.map(r=>[name(r.user_id),r.work_date,local(r.in_at),local(r.out_at),r.break_minutes,r.calculation.net,r.calculation.overtime,r.calculation.holiday,labels[r.calculation.state]])],blob=new Blob(['\ufeff'+lines.map(x=>x.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),href=URL.createObjectURL(blob),link=document.createElement('a');link.href=href;link.download='직원근태-'+data.month+'-'+target+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(href),1000);}
   return {open,leave,dispose};
  }
  g.ClinicAttendance={mount};

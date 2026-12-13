@@ -27,6 +27,7 @@
  const certificateLabels={service:'재직 기간',job:'업무',position:'직책',salary:'임금'};
  const issuedCertificateFacts=c=>Object.entries(c.facts||{}).filter(([key])=>Object.hasOwn(certificateLabels,key)).map(([key,value])=>[certificateLabels[key],value]);
  const select=(title,key,options,current)=>'<label>'+title+'<select data-staff-field="'+key+'">'+Object.entries(options).map(([id,label])=>'<option value="'+id+'" '+(current===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label>';
+ const contractFields=['signedOn','start','end','documentId'];
  const deliveryWays={paper:'종이',electronic:'전자문서',portal:'직원 본인 공개'};
  const statusLabel={active:'재직',leave:'휴직',retired:'퇴직'};
  const payLabel={unpaid:'지급 전',paid:'지급 완료',balance:'정산 차액 있음',review:'지급 내역 확인 필요'};
@@ -214,6 +215,7 @@
     state.exitDrafts??=new Map();
     if(resume){state.open=true;state.exitLeft=resume.left;}
    }
+   if(kind==='contracts')state.openDeliveries??=new Set();
    if(kind==='contracts'&&resume){
     state.open=true;
     if(p.documents?.some(d=>d.id===resume.documentId&&!d.archived)){state.input.documentId=resume.documentId;state.changed=true;}
@@ -236,17 +238,21 @@
    const v=(name,fallback='')=>formInput()?.[name]??fallback;
    function paint(){
     const current=a.current()||p,records=current.staffRecords||{};
-    const note='<p data-staff-person-state role="status">'+esc(state.note)+'</p>'+(receipt.has(key)?btn('저장된 내역 다시 불러오기','refresh'):'');
+    const delivery=state.deliveryResult,deliveryPending=!!delivery&&receipt.has(key);
+    const note='<p data-staff-person-state role="status">'+esc(state.note)+'</p>'+(receipt.has(key)&&!deliveryPending?btn('저장된 내역 다시 불러오기','refresh'):'');
     if(kind==='contracts'){
      const documents=current.documents||[],docs=documents.filter(x=>!x.archived);
      body.innerHTML=note+'<div class="personnel-grid">'+field('계약 체결·갱신일','signedOn',v('signedOn'),'date','max="'+day()+'"')+field('적용 시작일','start',v('start',p.contractStart),'date')+field('적용 종료일','end',v('end',p.contractEnd),'date')+
       '<label>저장된 계약서<select data-staff-field="documentId"><option value="">문서 선택</option>'+docs.map(doc=>documentOption(doc,v('documentId'))).join('')+'</select></label></div>'+btn('계약 이력 등록','contract')+btn('문서 탭 열기','documents')+btn('선택 파일 열기','preview-document')+
       (records.contracts||[]).slice().reverse().map(c=>{
-       const linkedDocument=documents.find(x=>x.id===c.documentId);
+       const linkedDocument=documents.find(x=>x.id===c.documentId),result=delivery?.id===c.id?delivery:null;
+       const saved=result&&c.deliveries?.some(x=>x.date===result.date&&x.method===result.method);
+       const notice=!result?'':saved?'<p data-delivery-result role="status">교부 기록을 저장했습니다.</p>':
+        '<p data-delivery-result role="status">저장은 완료됐습니다. 최신 교부 기록을 확인해주세요.</p>'+btn('저장된 내역 다시 불러오기','refresh');
        return '<article class="personnel-panel" data-contract-record="'+esc(c.id)+'" tabindex="-1"><strong>'+esc(c.signedOn)+' 체결 · '+esc(c.start)+' ~ '+esc(c.end||'종료일 미정')+'</strong>'+(current.profile?.left?'<small> · 보존 기한 '+esc(keepThrough(current.profile.left))+'</small>':'')+'<p>'+esc(linkedDocument?.name||'연결 문서')+'</p>'+
        (linkedDocument&&a.downloadDocument?btn('계약서 다운로드','contract-download:'+esc(c.id)):'')+
-       (c.deliveries||[]).map(x=>'<p>'+esc(x.date)+' · '+(x.method==='paper'?'종이':'전자문서')+' 교부</p>').join('')+
-       '<details><summary>실제 교부 기록</summary>'+field('교부일','delivery-'+c.id,v('delivery-'+c.id),'date','max="'+day()+'"')+
+       notice+(c.deliveries||[]).map(x=>'<p>'+esc(x.date)+' · '+(x.method==='paper'?'종이':'전자문서')+' 교부</p>').join('')+
+       '<details '+(state.openDeliveries.has(c.id)?'open':'')+'><summary>실제 교부 기록</summary>'+field('교부일','delivery-'+c.id,v('delivery-'+c.id),'date','max="'+day()+'"')+
        '<label>교부 방법<select data-staff-field="method-'+esc(c.id)+'"><option value="">선택</option><option value="paper" '+(v('method-'+c.id)==='paper'?'selected':'')+'>종이</option><option value="electronic" '+(v('method-'+c.id)==='electronic'?'selected':'')+'>전자문서</option></select></label>'+
        btn('교부 기록 저장','deliver:'+c.id)+'</details></article>';
       }).join('');
@@ -386,6 +392,22 @@
     state.changed=true;
    }
    function bind(){
+    if(kind==='contracts'){
+     const rows=[...body.querySelectorAll('[data-contract-record]')],delivery=state.deliveryResult;
+     for(const row of rows){
+      const details=row.querySelector('details'),id=row.dataset.contractRecord;
+      details.ontoggle=()=>{
+       if(!details.isConnected)return;
+       if(details.open)state.openDeliveries.add(id);
+       else state.openDeliveries.delete(id);
+      };
+     }
+     if(delivery&&receipt.has(key))body.querySelectorAll('[data-staff-action="contract"],[data-staff-action^="deliver:"]').forEach(control=>control.disabled=true);
+     if(delivery?.focus){
+      const row=rows.find(el=>el.dataset.contractRecord===delivery.id);
+      if(row&&panel.open){row.focus();delivery.focus=false;}
+     }
+    }
     const preview=body.querySelector('[data-staff-action=preview-document]');
     if(preview){
      const selection=body.querySelector(departure?'[data-staff-field=evidenceId]':'[data-staff-field=documentId]');
@@ -406,7 +428,7 @@
      }else input.oninput=()=>{
       if(departure)retainDeparture(collect());
       else if(kind==='exit'&&exit?.left){state.exitDrafts.set(exit.left,collect());state.changed=true;}
-      else {state.input=collect();state.changed=true;}
+      else {if(kind==='contracts')state.input[field]=input.value;else state.input=collect();state.changed=true;}
      };
     }
     for(const control of body.querySelectorAll('[data-staff-action]'))control.onclick=()=>void handle(control.dataset.staffAction);
@@ -500,7 +522,15 @@
     }
     if(action==='exit-print'){if(exit?.finalStatement)a.printStatement?.(exit.finalStatement);return;}
     if(action==='read-exit'){await readExit();return;}
-    if(action==='refresh'){if(await a.refresh(kind==='rehire')){receipt.delete(key);state.note='저장된 내역을 확인했습니다.';if(kind==='exit'){await readExit();return;}}paint();return;}
+    if(action==='refresh'){
+     if(await a.refresh(kind==='rehire')){
+      receipt.delete(key);
+      if(state.deliveryResult)state.deliveryResult.focus=true;
+      else state.note='저장된 내역을 확인했습니다.';
+      if(kind==='exit'){await readExit();return;}
+     }
+     paint();return;
+    }
     let payload;
     if(action==='contract')payload={action:'contract.record',contract:{signedOn:values.signedOn,start:values.start,end:values.end,documentId:values.documentId}};
     else if(action.startsWith('deliver:')){
@@ -522,16 +552,24 @@
     }
     if(!payload)return;
     const savedDeparture=departure?departureKey():null,savedExit=kind==='exit'?exit.left:null;
-    if(departure)retainDeparture(values);else if(savedExit)state.exitDrafts.set(savedExit,values);else state.input=values;
+    const deliveryId=payload.contractId;
+    if(kind==='contracts'&&state.deliveryResult&&receipt.has(key))return;
+    if(departure)retainDeparture(values);else if(savedExit)state.exitDrafts.set(savedExit,values);else if(kind!=='contracts')state.input=values;
     const ack=await a.save(payload,()=>{
      if(departure){departure.drafts.delete(savedDeparture);state.changed=hasDepartureDrafts();}
      else if(savedExit){state.exitDrafts.delete(savedExit);state.changed=state.exitDrafts.size>0;}
-     else {state.changed=false;state.input={};}
-     state.note='저장했습니다.';receipt.delete(key);
+     else if(kind==='contracts'){
+      const savedFields=deliveryId?['delivery-'+deliveryId,'method-'+deliveryId]:contractFields;
+      for(const field of savedFields)delete state.input[field];
+      state.changed=Object.keys(state.input).length>0;
+      state.deliveryResult=deliveryId?{id:deliveryId,date:payload.date,method:payload.method,focus:true}:null;
+      if(deliveryId)state.openDeliveries.add(deliveryId);
+     }else{state.changed=false;state.input={};}
+     state.note=deliveryId?'':'저장했습니다.';receipt.delete(key);
     });
     if(!panel.isConnected)return;
     if(!ack)return;
-    if(ack.pending){state.note='저장은 완료됐습니다. 최신 내역만 다시 불러오세요.';receipt.set(key,true);paint();return;}
+    if(ack.pending){if(!deliveryId)state.note='저장은 완료됐습니다. 최신 내역만 다시 불러오세요.';receipt.set(key,true);paint();return;}
     if(kind==='exit')await readExit();else paint();
    }
    panel.ontoggle=()=>{state.open=panel.open;if(panel.open&&kind==='exit')void readExit();};

@@ -1060,6 +1060,64 @@ test('manager register exports the saved roster with missing fields and never ex
  const {p:staff}=await fixture(t,390,'staff');
  assert.equal(await staff.locator('[data-staff-export]').count(),0);
 });
+
+for(const width of [390,1440])test('contract delivery keeps other drafts and shows its result on the saved contract '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ await card(p);await saved(p);
+ await f.post({action:'document.add',id,name:'가상 계약.pdf',dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 synthetic file').toString('base64'),employeeAccess:false});
+ const doc=(await f.api('GET',null,f.owner,'id='+id)).card.documents[0];
+ const oldContract=(signedOn,end)=>f.post({action:'contract.record',id,contract:{signedOn,start:signedOn,end,documentId:doc.id}});
+ await oldContract('2026-09-01','2026-09-30');await oldContract('2026-10-05','2026-12-31');
+ await p.reload();await card(p);await p.locator('[data-tab=employment]').click();
+ const contracts=p.locator('[data-staff-person=contracts]');
+ await contracts.locator(':scope > summary').click();
+ const field=name=>contracts.locator('[data-staff-field='+name+']');
+ await field('signedOn').fill('2026-11-25');await field('start').fill('2027-01-01');await field('end').fill('2027-12-31');await field('documentId').selectOption(doc.id);
+ const rows=contracts.locator('[data-contract-record]');
+ const current=rows.filter({hasText:'2026-10-05 체결'}),other=rows.filter({hasText:'2026-09-01 체결'});
+ for(const row of [other,current])await row.getByText('실제 교부 기록',{exact:true}).click();
+ await other.locator('[data-staff-field^=delivery-]').fill('2026-09-03');
+ await other.locator('[data-staff-field^=method-]').selectOption('electronic');
+ await current.locator('[data-staff-field^=delivery-]').fill('2026-10-06');
+ await current.locator('[data-staff-field^=method-]').selectOption('paper');
+ if(width===1440)await p.evaluate(()=>{
+  const original=adapter.request;
+  adapter.request=async(path,options={})=>{
+   const response=await original(path,options);
+   if(options.method==='POST'&&JSON.parse(options.body).action==='contract.deliver')failGet=true;
+   return response;
+  };
+ });
+ const saveDelivery=current.getByRole('button',{name:'교부 기록 저장',exact:true});
+ const receipt=current.locator('[data-delivery-result]');
+ await saveDelivery.click();
+ if(width===1440){
+  await receipt.filter({hasText:'저장은 완료됐습니다.'}).waitFor();
+  assert.equal(await saveDelivery.isDisabled(),true);
+  assert.equal(await field('signedOn').inputValue(),'2026-11-25');
+  await current.getByRole('button',{name:'저장된 내역 다시 불러오기',exact:true}).click();
+ }
+ await receipt.filter({hasText:'교부 기록을 저장했습니다.'}).waitFor();
+ assert.equal(await current.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await current.locator('details').evaluate(el=>el.open),true);
+ assert.equal(await other.locator('details').evaluate(el=>el.open),true);
+ assert.equal(await other.locator('[data-delivery-result]').count(),0);
+ assert.equal(await current.locator('[data-staff-field^=delivery-]').inputValue(),'');
+ assert.equal(await current.locator('[data-staff-field^=method-]').inputValue(),'');
+ assert.equal(await other.locator('[data-staff-field^=delivery-]').inputValue(),'2026-09-03');
+ assert.equal(await other.locator('[data-staff-field^=method-]').inputValue(),'electronic');
+ assert.equal(await field('signedOn').inputValue(),'2026-11-25');
+ assert.equal(await field('start').inputValue(),'2027-01-01');
+ assert.equal(await field('end').inputValue(),'2027-12-31');
+ assert.equal(await field('documentId').inputValue(),doc.id);
+ assert.match(await current.innerText(),/2026-10-06 · 종이 교부/);
+ const {card:{staffRecords}}=await f.api('GET',null,f.owner,'id='+id);
+ assert.equal(staffRecords.contracts.length,2);
+ assert.equal(staffRecords.contracts.find(c=>c.start==='2026-09-01').deliveries.length,0);
+ assert.equal(staffRecords.contracts.find(c=>c.start==='2026-10-05').deliveries.length,1);
+ assert.equal(await p.evaluate(()=>calls.filter(c=>c[1]==='POST').length),1);
+});
+
 test('personnel adds contract delivery, wage ledger and exit document controls without replacing pending edits',async t=>{
  const f=await fixture(t,1440),p=f.p,id='account:staff';await card(p);await saved(p);
  await f.post({action:'document.add',id,name:'가상 계약.pdf',dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 synthetic file').toString('base64'),employeeAccess:false});
