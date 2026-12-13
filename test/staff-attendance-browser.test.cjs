@@ -653,6 +653,38 @@ test('attendance arriving after preview can be kept and remaining dates saved wi
 test('hospital hours history uses readable weekday labels',async t=>{const f=await fixture(t),p=f.p;await putHours(f,hospitalHours());await refreshDay(p,'2026-12-08');await p.locator('[data-history]').click();await p.locator('[data-history-body]').filter({hasText:'병원 진료시간 설정'}).waitFor();const text=await p.locator('[data-history-body]').innerText();assert.match(text,/09:00–18:00/);assert.doesNotMatch(text,/hours.save|attendance-hours|enc:/);});
 
 async function seedRoster(f){await f.post({...schedule(),userId:'owner'});await f.post({...schedule(),userId:'vet',kind:'holiday'});await f.post({...record(),userId:'owner',note:'동료에게 비공개 메모'});}
+for(const width of [390,1440])test('unregistered roster employee opens one-day schedule directly with the current date '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07';
+ await seedRoster(f);
+ const hours=hospitalHours();
+ hours.exceptions=[{date,kind:'work',label:'가상 예외 운영',start:'12:00',end:'18:00',rest:30,overnight:false}];
+ await putHours(f,hours);await refreshDay(p,date);
+ const before=scheduleRows(f),punches=f.sqlite.prepare('SELECT * FROM care_staff_attendance').all();
+ assert.equal(await p.locator('[data-roster-plan]').count(),1);
+ const open=p.locator('[data-roster-plan="staff"]');
+ await open.click();
+ const dialog=p.locator('dialog');
+ await dialog.getByText(/가상 예외 운영/).waitFor();
+ assert.match(await dialog.innerText(),/시험 직원.*2026-12-07/s);
+ assert.equal(await dialog.locator('[name=start]').inputValue(),'12:00');
+ assert.equal(await p.locator('[data-user]').inputValue(),'');
+ assert.deepEqual(scheduleRows(f),before);
+ await dialog.locator('[type=submit]').click();
+ await dialog.waitFor({state:'detached'});
+ await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ assert.equal(await open.count(),0);
+ assert.equal(await p.locator('[data-day][aria-pressed=true]').getAttribute('data-day'),date);
+ assert.deepEqual(scheduleRows(f).filter(row=>row.user_id!=='staff'),before);
+ assert.equal(scheduleRows(f).find(row=>row.user_id==='staff').start_at,'2026-12-07T03:00:00.000Z');
+ assert.deepEqual(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all(),punches);
+});
+test('unregistered roster actions are unavailable to staff without schedule permissions',async t=>{
+ const f=await fixture(t,390),p=f.p;
+ await seedRoster(f);
+ for(const current of sessions.values())if(current.sqlite===f.sqlite)current.actor=current.staff;
+ await refreshDay(p);
+ assert.equal(await p.locator('[data-roster-plan]').count(),0);
+});
 for(const width of [390,1440])test('staff roster shows colleagues and filters without exposing private records '+width,async t=>{
  const f=await fixture(t,width),p=f.p;await seedRoster(f);// Switch the authenticated synthetic session to the employee.
  for(const x of sessions.values())if(x.sqlite===f.sqlite)x.actor=x.staff;

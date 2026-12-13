@@ -192,11 +192,11 @@
     (error&&!returning?button('선택한 달 다시 불러오기','data-month-retry '+(loading||busy?'disabled':'')):'')+
     (!visible&&ownReturn?button('이전 조회로 돌아가기','data-own-return '+(loading||busy?'disabled':'')):'')+
     (!visible?'': '<div class="att-summary">'+[['근태 기록',sum('days')+'건'],['실제 근무',minutes(sum('minutes'))],['확인된 계획 초과',minutes(sum('overtime'))],['확인된 휴무일 근무',minutes(sum('holiday'))],['확인 대기',sum('pending')+'건'],['기록 확인 필요',sum('needsCheck')+'건']].map(([l,v])=>'<div><small>'+l+'</small><b>'+v+'</b>'+(l==='기록 확인 필요'&&sum('running')?'<small class="att-running-note">근무 중 '+sum('running')+'건</small>':'')+'</div>').join('')+'</div>'+issuePanel()+priorIssuePanel()+calendar()+rosterPanel()+details()+leavePanel()+statistics()+leaveStatistics());
-   if(data?.monthClosed)root.querySelectorAll('[data-plan-edit],[data-manual],[data-edit],[data-absence-edit],[data-issue-absence],[data-segment-edit],[data-review],[data-request]').forEach(b=>{b.disabled=true;b.title='마감된 달입니다. 정산·월 마감에서 해제 후 수정할 수 있습니다.';});
+   if(data?.monthClosed)root.querySelectorAll('[data-plan-edit],[data-roster-plan],[data-manual],[data-edit],[data-absence-edit],[data-issue-absence],[data-segment-edit],[data-review],[data-request]').forEach(b=>{b.disabled=true;b.title='마감된 달입니다. 정산·월 마감에서 해제 후 수정할 수 있습니다.';});
    root.querySelector('[data-swap]')?.addEventListener('click',swapDialog);
    root.querySelector('[data-prior-return]')?.addEventListener('click',returnToPriorIssues);
    root.querySelector('[data-personnel-return]')?.addEventListener('click',returnPersonnel);root.querySelector('[data-operations]')?.addEventListener('click',()=>operationsDialog('summary',personnelLink?.tab==='payroll'&&personnelLink.user===user&&personnelLink.month===month?user:'',user));bindIssues();bindPriorIssues();root.querySelector('[data-weekly]')?.addEventListener('click',weeklyDialog);
-   if(loading||error||busy)root.querySelectorAll('[data-swap],[data-weekly],[data-operations],[data-issue],[data-prior-issue],[data-issue-confirm],[data-allowance],[data-leave-new],[data-long-leave],[data-leave-group],[data-fill-holidays],[data-plan],[data-plan-edit],[data-manual],[data-edit],[data-reassign],[data-att-void],[data-att-restore],[data-absence-edit],[data-issue-absence],[data-segment-edit],[data-review],[data-request],[data-request-view],[data-csv]').forEach(b=>b.disabled=true);
+   if(loading||error||busy)root.querySelectorAll('[data-swap],[data-weekly],[data-operations],[data-issue],[data-prior-issue],[data-issue-confirm],[data-allowance],[data-leave-new],[data-long-leave],[data-leave-group],[data-fill-holidays],[data-plan],[data-plan-edit],[data-roster-plan],[data-manual],[data-edit],[data-reassign],[data-att-void],[data-att-restore],[data-absence-edit],[data-issue-absence],[data-segment-edit],[data-review],[data-request],[data-request-view],[data-csv]').forEach(b=>b.disabled=true);
    root.querySelector('[data-allowance]')?.addEventListener('click',allowanceDialog);root.querySelector('[data-leave-new]')?.addEventListener('click',leaveDialog);root.querySelector('[data-long-leave]')?.addEventListener('click',longLeaveDialog);root.querySelectorAll('[data-leave-group]').forEach(b=>b.onclick=()=>leaveReview(b.dataset.leaveGroup));
    const leaveList=root.querySelector('.att-leave-panel details');
    if(leaveList){
@@ -246,6 +246,10 @@
     }
     root.querySelector(data.roster?'[data-roster]':'[data-day-details]')?.scrollIntoView({block:'nearest'});
    });
+   root.querySelectorAll('[data-roster-plan]').forEach(b=>b.onclick=()=>{
+    const id=b.dataset.rosterPlan;
+    if(!loading&&!error&&!busy&&!data.monthClosed&&canRegisterRosterPlan(id,selected))scheduleDialog(id,selected);
+   });
    root.querySelectorAll('[data-plan-edit]').forEach(b=>b.onclick=()=>scheduleDialog(b.dataset.planEdit,selected));root.querySelectorAll('[data-request-view]').forEach(b=>b.onclick=()=>requestView(b.dataset.requestView));
    root.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>editDialog(b.dataset.edit,selected));root.querySelectorAll('[data-reassign]').forEach(b=>b.onclick=()=>reassignDialog(b.dataset.reassign));
    root.querySelectorAll('[data-att-void]').forEach(b=>b.onclick=()=>voidOrRestoreDialog(b.dataset.attVoid,false));
@@ -267,9 +271,14 @@
   }
   const matchesRoster=(id,date)=>!rosterFilter||(rosterFilter==='leave'?!!sharedLeave(id,date)||!!ownLeave(id,date):rosterKind(id,date)===rosterFilter);
   function rosterKind(id,date){return data.roster?.days.find(x=>x.userId===id&&x.date===date)?.kind||plan(id,date)?.kind||'unregistered';}
+  function canRegisterRosterPlan(id,date){
+   return data.manager&&data.members.some(m=>m.id===id&&m.status==='active')&&rosterKind(id,date)==='unregistered'&&
+    !sharedLeave(id,date)&&!ownLeave(id,date)&&!longLeaveFor(id,date)&&!!employmentAt(data.employmentProfiles?.find(x=>x.userId===id),date);
+  }
   function rosterPanel(){
    if(!data.roster)return '';const labels={work:'근무',holiday:'휴무',leave:'휴가',unregistered:'근무표 미등록'},members=data.roster.members.filter(m=>!user||m.id===user).slice().sort((a,b)=>a.name.localeCompare(b.name,'ko')||a.id.localeCompare(b.id)),items=members.map(m=>({...m,kind:rosterKind(m.id,selected),attendance:data.roster.days.find(x=>x.userId===m.id&&x.date===selected)?.attendance||'none'})),shown=items.filter(m=>matchesRoster(m.id,selected));
-   return '<section data-roster class="att-roster"><div class="att-toolbar"><h4>'+selected+' · 직원 명단</h4><small>근무표 기준 · 근무 '+items.filter(x=>x.kind==='work').length+'명 · 휴무 '+items.filter(x=>x.kind==='holiday').length+'명 · 휴가 '+items.filter(x=>sharedLeave(x.id,selected)||ownLeave(x.id,selected)).length+'명 · 미등록 '+items.filter(x=>x.kind==='unregistered').length+'명</small></div><div class="att-roster-list">'+shown.map(m=>'<div class="att-roster-person '+m.kind+'"><b>'+esc(m.name)+'</b><span>'+(sharedLeave(m.id,selected)||ownLeave(m.id,selected)?leaveLabel(m.id,selected):labels[m.kind])+'</span>'+rosterTimes(m)+'</div>').join('')+'</div>'+(!shown.length?'<p>이 조건에 해당하는 직원이 없습니다.</p>':'')+'<small>미등록은 휴무가 아닙니다. 근무표와 실제 출근 기록을 구분해 표시합니다.</small></section>';
+   return '<section data-roster class="att-roster"><div class="att-toolbar"><h4>'+selected+' · 직원 명단</h4><small>근무표 기준 · 근무 '+items.filter(x=>x.kind==='work').length+'명 · 휴무 '+items.filter(x=>x.kind==='holiday').length+'명 · 휴가 '+items.filter(x=>sharedLeave(x.id,selected)||ownLeave(x.id,selected)).length+'명 · 미등록 '+items.filter(x=>x.kind==='unregistered').length+'명</small></div><div class="att-roster-list">'+shown.map(m=>'<div class="att-roster-person '+m.kind+'"><b>'+esc(m.name)+'</b><span>'+(sharedLeave(m.id,selected)||ownLeave(m.id,selected)?leaveLabel(m.id,selected):labels[m.kind])+'</span>'+rosterTimes(m)+
+    (canRegisterRosterPlan(m.id,selected)?button('근무표 등록','data-roster-plan="'+esc(m.id)+'" aria-label="'+esc(m.name+' · '+selected+' 근무표 등록')+'"'):'')+'</div>').join('')+'</div>'+(!shown.length?'<p>이 조건에 해당하는 직원이 없습니다.</p>':'')+'<small>미등록은 휴무가 아닙니다. 근무표와 실제 출근 기록을 구분해 표시합니다.</small></section>';
   }
   function rosterTimes(m){const r=record(m.id,selected),p=plan(m.id,selected),shared=sharedLeave(m.id,selected);return (!p&&shared?.part!=='full'&&shared?.startAt?'<small>근무 '+time(shared.startAt)+'–'+time(shared.endAt)+'</small>':'')+ (p?.kind==='work'?'<small>예정 '+(day(p.start_at)!==selected?leaveRange(selected,p.start_at,p.end_at):time(p.start_at)+'–'+time(p.end_at)+(local(p.end_at).slice(0,10)!==selected?' (다음 날)':''))+'</small>':'')+(r?'<small>출근 '+time(r.in_at)+(r.out_at?' · 퇴근 '+time(r.out_at):' · '+attendanceStatus(r,p,selected).label)+'</small>':m.attendance==='in'?'<small>출근 기록 있음 · 퇴근 전</small>':m.attendance==='out'?'<small>출퇴근 기록 있음</small>':'');}
   function calendar(){
