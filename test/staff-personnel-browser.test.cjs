@@ -3363,3 +3363,32 @@ for(const width of [390,1440])test('saved work basis lookup retries in place wit
   assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.profile.workTerms.find(item=>item.effectiveOn===date).weeklyHours,remoteHours);
  }
 });
+
+for(const width of [390,1440])test('contract document picker preserves its search separately from the document tab '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ for(const name of ['가상 예방 교육.pdf','2027 서명한 근로계약서.pdf']){
+  await f.post({action:'document.add',id,name,dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 '+name).toString('base64')});
+ }
+ const before=await f.api('GET',null,f.owner,'id='+id),chosen=before.card.documents.find(d=>d.name.startsWith('2027'));
+ await card(p);await p.locator('[data-tab=employment]').click();
+ const contracts=p.locator('[data-staff-person=contracts]'),open=contracts.getByRole('button',{name:'문서 탭 열기',exact:true});
+ await contracts.locator(':scope > summary').click();
+ const signed=contracts.locator('[data-staff-field=signedOn]'),start=contracts.locator('[data-staff-field=start]'),documentField=contracts.locator('[data-staff-field=documentId]');
+ await signed.fill('2026-11-25');await start.fill('2027-01-01');await documentField.selectOption(chosen.id);
+ await open.click();const search=p.getByRole('searchbox',{name:'파일명 검색'});
+ await search.fill('2027');assert.equal(await p.locator('[data-docs] article:visible').count(),1);
+ await p.getByRole('button',{name:'계약 이력으로 돌아가기',exact:true}).click();
+ assert.equal(await signed.inputValue(),'2026-11-25');assert.equal(await start.inputValue(),'2027-01-01');
+ assert.equal(await documentField.inputValue(),chosen.id);
+ await open.click();
+ const actual={query:await search.inputValue(),visible:await p.locator('[data-docs] article:visible').count()};
+ const after=await f.api('GET',null,f.owner,'id='+id);
+ assert.deepEqual(after.card.staffRecords,before.card.staffRecords);
+ assert.deepEqual(actual,{query:'2027',visible:1});
+ await p.getByRole('button',{name:'계약 이력으로 돌아가기',exact:true}).click();
+ await p.locator('[data-tab=documents]').click();
+ assert.equal(await search.inputValue(),'');
+ assert.equal(await p.locator('[data-docs] article:visible').count(),2);
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
+});
