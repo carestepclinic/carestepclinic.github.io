@@ -14,7 +14,7 @@
   root.classList.add('att');let scope='',epoch=0,seq=0,data=null,month=day().slice(0,7),selected=day(),user='',rosterFilter='',inboxOpen=false,priorInboxOpen=false,loading=false,dialog=null,busy=false,disposed=false,error='',retry=null,selfToday=null,selfDate='',selfClock=null,clockChoice='';
   let priorReturn=null,pendingIssue=null,ownReturn=null,processedIssue=null,clockRecovery=false,clockStatus='';
   let dataUser='',clockSeq=0,clockLoading=false,clockError='',ownAfterDenial='';
-  const calendarDates=new Map(),leavePanelStates=new Map(),pendingLeaveViews=new Set();let leavePanelView=null,processedLeave=null;
+  const calendarDates=new Map(),leavePanelStates=new Map(),pendingLeaveViews=new Set(),settlementFiltersByScope=new Map();let leavePanelView=null,processedLeave=null;
   const leavePanelKey=()=>month+'|'+user;
   function rememberLeavePanel(force=false){
    if(!leavePanelView?.el.isConnected)return;
@@ -38,7 +38,7 @@
    return {kind:'empty',label:'기록 없음'};
   }
   function visibleStats(t){const opened=data.items.filter(r=>r.user_id===t.userId&&!r.out_at),running=opened.filter(r=>attendanceStatus(r,plan(r.user_id,r.work_date),r.work_date).kind==='running').length;return {...t,running,pending:Math.max(0,t.pending-opened.length),needsCheck:t.missing+opened.length-running};}
-  function dispose(){priorReturn=pendingIssue=ownReturn=processedIssue=null;personnelLink=null;disposed=true;epoch++;seq++;pendingReads.clear();calendarDates.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;dialog?.remove();dialog=null;data=null;retry=null;root.replaceChildren();}
+  function dispose(){priorReturn=pendingIssue=ownReturn=processedIssue=null;personnelLink=null;disposed=true;epoch++;seq++;pendingReads.clear();calendarDates.clear();settlementFiltersByScope.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;dialog?.remove();dialog=null;data=null;retry=null;root.replaceChildren();}
   function close(force=false){if(busy&&!force)return false;if(dialog){dialog.remove();dialog=null;}return true;}
   function restoreDialogFocus(d){
    if(![document.body,document.documentElement].includes(document.activeElement))return;
@@ -138,7 +138,7 @@
    if(scope!==a.identity()){
     epoch++;priorReturn=pendingIssue=ownReturn=processedIssue=null;pendingReads.clear();scope=a.identity();data=null;dataUser=ownAfterDenial='';
     selfToday=null;selfDate='';selfClock=null;clockChoice='';clockRecovery=false;clockStatus='';clockError='';clockLoading=false;
-    retry=null;user='';rosterFilter='';inboxOpen=false;priorInboxOpen=false;calendarDates.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;month=day().slice(0,7);selected=day();close(true);
+    retry=null;user='';rosterFilter='';inboxOpen=false;priorInboxOpen=false;calendarDates.clear();settlementFiltersByScope.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;month=day().slice(0,7);selected=day();close(true);
    }
    disposed=false;if(dialog)return;
    const hasDate=/^\d{4}-\d{2}-\d{2}$/.test(targetDate||'');
@@ -1023,7 +1023,9 @@
    }).reverse().join('')+'</details>';
   }
   function operationsDialog(initial='summary',employee='',initialEmployee='',profileAlert=null){
-   let employeeFilter=employee||initialEmployee,pendingOnly=false,settlementItems=[];
+   const filterScope=JSON.stringify([month,employee,initialEmployee]),previousFilters=settlementFiltersByScope.get(filterScope);
+   let employeeFilter=previousFilters?.employeeFilter??(employee||initialEmployee),pendingOnly=previousFilters?.pendingOnly??false,settlementItems=[];
+   const rememberFilters=()=>settlementFiltersByScope.set(filterScope,{employeeFilter,pendingOnly});
    let state=null,mode='',target='',reading=false,latest=null,listScroll=0,profilesOpen=initial==='profiles',archivesOpen=false;const d=show(employee?'직원 근태 정산':'근태 정산·마감 및 직원 기준',(employee?button(returnLabel(),'data-linked-return'):'')+'<p>'+month+' · '+(employee?esc(name(employee)):data.manager?'전체 직원':'내 기록')+'</p><div data-ops-state role="status"></div><div data-ops-summary></div><div data-ops-editor></div>'+button('최신 내용 조회','data-ops-retry'),async()=>{await send(payload());});if(!d)return;d.classList.add('att-ops-dialog');const k=epoch,el=n=>d.querySelector('[name="'+n+'"]'),value=n=>el(n)?.value||'',content=d.querySelector('[data-ops-summary]'),editor=d.querySelector('[data-ops-editor]');d.querySelector('[data-linked-return]')?.addEventListener('click',returnPersonnel);
    const basisControls={profileKind:'kind',weeklyHours:'weeklyHours',weeklyHoliday:'weeklyHoliday'};
    const readBasis=()=>({profileKind:value('profileKind'),weeklyHours:value('weeklyHours'),weeklyHoliday:value('weeklyHoliday')});
@@ -1065,13 +1067,16 @@
     if(archiveList)archiveList.ontoggle=()=>{if(archiveList.isConnected)archivesOpen=archiveList.open;};
     content.querySelectorAll('[data-ops-archive]').forEach(b=>b.onclick=()=>{const i=Number(b.dataset.opsArchive);exportOperations(archives[i],'마감 '+(i+1)+'차');});
     content.querySelector('[data-ops-export]')?.addEventListener('click',()=>exportOperations(state.closed?state.snapshot:state,state.closed?'마감':'현재'));content.querySelector('[data-ops-close]')?.addEventListener('click',()=>edit(state.closed?'month.reopen':'month.close'));content.querySelectorAll('[data-ops-profile]').forEach(b=>b.onclick=()=>edit('profile.save',b.dataset.opsProfile));const employeeSelect=content.querySelector('[data-ops-employee]'),pendingCheck=content.querySelector('[data-ops-pending-only]');
-    if(employeeSelect)employeeSelect.onchange=()=>{employeeFilter=employeeSelect.value;drawSettlementRows();};
-    if(pendingCheck)pendingCheck.onchange=()=>{pendingOnly=pendingCheck.checked;drawSettlementRows();};
+    if(employeeSelect)employeeSelect.onchange=()=>{employeeFilter=employeeSelect.value;rememberFilters();drawSettlementRows();};
+    if(pendingCheck)pendingCheck.onchange=()=>{pendingOnly=pendingCheck.checked;rememberFilters();drawSettlementRows();};
     drawSettlementRows();
    }
    function settlementFilters(members){
-    if(!state.manager){pendingOnly=false;return '';}
-    if(!employee&&!members.some(m=>m.id===employeeFilter))employeeFilter='';
+    if(!state.manager){settlementFiltersByScope.clear();employeeFilter=employee||initialEmployee;pendingOnly=false;return '';}
+    if(!employee&&employeeFilter&&!members.some(m=>m.id===employeeFilter)){
+     employeeFilter=members.some(m=>m.id===initialEmployee)?initialEmployee:'';
+     rememberFilters();
+    }
     return '<div class="att-actions att-ops-filters">'+
      (!employee?'<label>정산 목록 직원<select data-ops-employee><option value="">전체 직원</option>'+
       members.map(m=>'<option value="'+esc(m.id)+'" '+(m.id===employeeFilter?'selected':'')+'>'+esc(m.name)+'</option>').join('')+'</select></label>':'')+
@@ -1114,7 +1119,10 @@
        el('reviewOn').focus();
       }
      }
-    }catch(e){if(valid(k)&&dialog===d)status.textContent=e.message||'불러오지 못했습니다. 같은 창에서 다시 조회해주세요.';}
+    }catch(e){if(valid(k)&&dialog===d){
+     if([401,403].includes(e.status||e.statusCode)){settlementFiltersByScope.clear();employeeFilter=employee||initialEmployee;pendingOnly=false;}
+     status.textContent=e.message||'불러오지 못했습니다. 같은 창에서 다시 조회해주세요.';
+    }}
     finally{if(dialog===d){reading=false;d.refresh();}}
    }
    d.querySelector('[data-ops-retry]').onclick=()=>void read();

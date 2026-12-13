@@ -759,7 +759,7 @@
    const done=(label,event)=>'<span class="personnel-muted">'+label+' · '+esc(event.date)+(event.type==='payroll.delivered'?' · '+(deliveryLabels[event.method]||'방법 미기록'):'')+'</span>';
    const canUsePortal=p.publishedVersion===last.version&&active.person.userId&&last.employeeUserId===active.person.userId&&ctx.accountActive!==false;
    const record=(event,key,dateLabel,actionLabel,doneLabel)=>event?done(doneLabel,event):busyDraft?'':field(dateLabel,key+'Date',editing[key],'date','max="'+today()+'"')+(key==='delivered'?deliveryMethod('deliveredMethod',editing.deliveredMethod,canUsePortal):'')+button(actionLabel,'data-pay-'+key);
-   const again=delivered&&!busyDraft?'<details data-redeliver-panel '+(active.focusDelivery===active.month?'open':'')+'><summary>명세서 재교부 기록</summary>'+field('실제 재교부일','redeliveredDate',editing.redelivered,'date','max="'+today()+'"')+deliveryMethod('redeliveredMethod',editing.redeliveredMethod,canUsePortal)+field('재교부 사유','redeliveryReason',editing.redeliveryReason,'text','maxlength="500"')+button('재교부 기록 저장','data-pay-redeliver')+'</details>':'';
+   const again=delivered&&!busyDraft?'<details data-redeliver-panel '+(editing.redeliveryOpen||active.focusDelivery===active.month?'open':'')+'><summary>명세서 재교부 기록</summary>'+field('실제 재교부일','redeliveredDate',editing.redelivered,'date','max="'+today()+'"')+deliveryMethod('redeliveredMethod',editing.redeliveredMethod,canUsePortal)+field('재교부 사유','redeliveryReason',editing.redeliveryReason,'text','maxlength="500"')+button('재교부 기록 저장','data-pay-redeliver')+'</details>':'';
    const settlementInfo=paymentStatus(settlement,record,editing,busyDraft,last.net,p.events.some(event=>event.type==='payroll.adjusted'));
    const focusDelivery=active.focusDelivery===active.month;
    const dateForm=(active.dateCorrections??={})[active.month];
@@ -790,6 +790,8 @@
    }
    const transferPanel=el.querySelector('[data-pay-transfer-panel]');
    if(transferPanel)transferPanel.ontoggle=()=>{if(transferPanel.isConnected)editing.transferOpen=transferPanel.open;};
+   const redeliveryPanel=el.querySelector('[data-redeliver-panel]');
+   if(redeliveryPanel)redeliveryPanel.ontoggle=()=>{if(redeliveryPanel.isConnected)editing.redeliveryOpen=redeliveryPanel.open;};
    for(const key of ['paid','delivered','redelivered','adjusted','reconciled']){
     const date=el.querySelector('[data-extra="'+key+'Date"]'),control=el.querySelector('[data-pay-'+(key==='redelivered'?'redeliver':key)+']')||(key==='adjusted'?el.querySelector('[data-pay-transfer]'):null);
     if(!date||!control)continue;
@@ -818,7 +820,9 @@
       values.transferKind=direction.value;
       values.expectedRemaining=settlement.remaining;
      }
+     if(key==='redelivered')editing.redeliveryOpen=true;
      sendAction(key,values,()=>{
+      if(key==='redelivered')editing.redeliveryOpen=false;
       editing[key]='';if(method)editing[key+'Method']='';if(reason)editing[reason.dataset.extra]='';if(amountField)delete editing[amountField.dataset.extra];
       if(direction){delete editing.adjustedDirection;if(transferPanel)editing.transferOpen=true;}
      });

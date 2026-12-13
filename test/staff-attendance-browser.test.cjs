@@ -2843,8 +2843,15 @@ for(const width of [390,1440])test('settlement list begins on the selected emplo
  await employee.selectOption('');
  assert.match(await rows.innerText(),/시험 수의사/);
  assert.doesNotMatch(await rows.innerText(),/시험 직원/);
+ await employee.selectOption('vet');
+ await dialog.getByRole('button',{name:'닫기',exact:true}).click();
+ await p.locator('[data-operations]').click();
+ await employee.waitFor();
+ assert.equal(await employee.inputValue(),'vet');
+ assert.equal(await pending.isChecked(),true);
  const second=await downloadList();
  assert.match(second,/시험 수의사/);assert.doesNotMatch(second,/시험 직원/);
+ await employee.selectOption('');
  await pending.uncheck();
  assert.match(await rows.innerText(),/시험 직원/);
  await employee.selectOption('staff');
