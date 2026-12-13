@@ -3201,3 +3201,47 @@ for(const width of [390,1440])for(const drafted of [false,true])test('leave refr
  assert.equal(await confirmation.count(),0);
  assert.equal((await f.api()).leaves[0].status,'rejected');
 });
+
+for(const width of [390,1440])for(const closeAfterPreview of [false,true])test('bulk schedule excludes closed dates and preserves open rows '+width+' '+closeAfterPreview,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-11',closedDate=month+'-30',openDate='2026-12-01';
+ await f.post(schedule(month+'-29'));
+ const readClose=()=>f.api('GET',null,'settings=operations&month='+month);
+ const closeMonth=async()=>{
+  const ops=await readClose();
+  await f.post({action:'month.close',month,revision:ops.revision,token:ops.token,reason:'가상 월 마감',ackIssues:true});
+  return (await readClose()).snapshot;
+ };
+ let archive=closeAfterPreview?null:await closeMonth();
+ await refreshDay(p,openDate);
+ await p.locator('[data-plan]').click();
+ const d=p.locator('dialog.att-dialog');
+ await d.locator('[name=from]').fill(closedDate);
+ await d.locator('[name=to]').fill(openDate);
+ await d.locator('[name=kind]').selectOption('holiday');
+ await planReady(p);
+ const rowFor=date=>d.locator('[data-plan-preview] tbody tr').filter({hasText:date});
+ if(closeAfterPreview){
+  assert.equal(await rowFor(closedDate).locator('input').isChecked(),true);
+  archive=await closeMonth();
+  await d.locator('[type=submit]').click();
+ }
+ await rowFor(closedDate).getByText('마감 · 변경 불가',{exact:true}).waitFor();
+ assert.equal(await rowFor(closedDate).locator('input').count(),0);
+ assert.equal(await rowFor(openDate).locator('input').isChecked(),true);
+ assert.match(await d.locator('[data-targets]').innerText(),/마감 1일 제외/);
+ assert.equal(await d.locator('[name=from]').inputValue(),closedDate);
+ assert.equal(await d.locator('[name=to]').inputValue(),openDate);
+ if(!closeAfterPreview){
+  await d.locator('[name=to]').fill(closedDate);
+  await planReady(p);
+  assert.equal(await d.locator('[type=submit]').isDisabled(),true);
+  await d.locator('[name=to]').fill(openDate);
+  await planReady(p);
+  assert.equal(await rowFor(openDate).locator('input').isChecked(),true);
+ }
+ await savePlan(p);
+ assert.deepEqual(scheduleRows(f).map(row=>[row.work_date,row.kind]).sort((a,b)=>a[0].localeCompare(b[0])),[[month+'-29','work'],[openDate,'holiday']]);
+ assert.deepEqual((await readClose()).snapshot,archive);
+ const writes=await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').map(x=>JSON.parse(x.o.body).date));
+ assert.deepEqual(writes,closeAfterPreview?[closedDate,openDate]:[openDate]);
+});

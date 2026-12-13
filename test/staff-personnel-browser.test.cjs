@@ -3427,3 +3427,30 @@ for(const width of [390,1440])test('contract register validates missing fields a
  assert.equal(contracts[0].documentId,document.id);
  assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),1);
 });
+
+for(const width of [390,1440])test('payroll term edit and copy move focus to the loaded editor '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ for(const effective of ['2026-01-01','2026-02-01','2026-03-01','2026-04-01']){
+  await f.post({action:'salary.term.save',id,term:{effective,reason:'가상 급여 기준',lines:[{name:'기본급',amount:2400000,calculation:'월 고정액'}]}});
+ }
+ const read=()=>f.api('GET',null,f.owner,'id='+id),before=await read();
+ await card(p);await p.locator('[data-tab=salary]').click();
+ const effective=p.locator('[data-extra=effective]'),list=p.locator('[data-term-list]');
+ await p.locator('[data-tab=basic]').click();
+ await p.locator('[name=phone]').fill('가상 작성 중인 연락처');
+ await p.locator('[data-tab=salary]').click();
+ for(const action of ['edit','copy']){
+  await list.locator('[data-term-'+action+']').last().press('Enter');
+  assert.equal(await p.locator('[data-extra=termAmount0]').inputValue(),'2400000');
+  assert.equal(await effective.evaluate(el=>el===document.activeElement),true);
+  assert.equal(await effective.evaluate(el=>el.getBoundingClientRect().top>=0&&el.getBoundingClientRect().bottom<=innerHeight),true);
+ }
+ assert.deepEqual((await read()).card.salaryTerms,before.card.salaryTerms);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
+ await p.locator('[data-extra=reason]').fill('가상 작성 중인 기준 사유');
+ await list.locator('[data-term-edit]').first().click();
+ assert.equal(await p.locator('[data-extra=reason]').inputValue(),'가상 작성 중인 기준 사유');
+ await p.locator('[data-tab=basic]').click();
+ assert.equal(await p.locator('[name=phone]').inputValue(),'가상 작성 중인 연락처');
+});
