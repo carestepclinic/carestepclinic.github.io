@@ -702,15 +702,49 @@
    for(const button of body.querySelectorAll('[data-pick-preview],[data-document-preview]')){
     button.onclick=()=>previewPersonnelDocument(p.id,button.dataset.pickPreview||button.dataset.documentPreview);
    }
-   const file=body.querySelector('[data-file]');if(file){file.onchange=()=>{if(file.files.length)documentChoice().file=file.files[0];documentMatches.delete(p.id);body.querySelector('[data-doc-match]').replaceChildren();syncDocumentChoice();};body.querySelector('[data-employee-access]').onchange=e=>{documentChoice().employeeAccess=e.target.checked;};body.querySelector('[data-clear-file]').onclick=()=>{documentChoices.delete(p.id);syncDocumentChoice();};syncDocumentChoice();}body.querySelector('[data-upload]')?.addEventListener('click',()=>operation(async n=>{const f=documentChoice().file;if(!f||f.size>5*1024*1024)throw Error('5MB 이하 문서를 선택해주세요.');const dataUrl=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('파일을 읽지 못했습니다.'));r.readAsDataURL(f);});const previousIds=(p.documents||[]).map(d=>d.id);const result=await post({action:'document.add',id:p.id,revision:card.revision,name:f.name,dataUrl,employeeAccess:documentChoice().employeeAccess});if(!valid(n))return;documentChoices.delete(p.id);const attachment=picker&&documentFlow===flow?{flow,previousIds,revision:result.revision,duplicateId:result.duplicate?.id}:null;if(result.duplicate){documentMatches.set(p.id,result.duplicate);await refreshMeta(n,card.revision,'동일한 문서가 이미 등록되어 있습니다.',attachment);}else{documentMatches.delete(p.id);await refreshMeta(n,result.revision||card.revision+1,'문서를 등록했습니다.',attachment);}}));
+   const file=body.querySelector('[data-file]');
+   if(file){
+    file.onchange=()=>{
+     if(file.files.length)documentChoice().file=file.files[0];
+     documentMatches.delete(p.id);body.querySelector('[data-doc-match]').replaceChildren();syncDocumentChoice();
+    };
+    body.querySelector('[data-employee-access]').onchange=e=>{documentChoice().employeeAccess=e.target.checked;};
+    body.querySelector('[data-clear-file]').onclick=()=>{documentChoices.delete(p.id);syncDocumentChoice();};
+    syncDocumentChoice();
+   }
+   body.querySelector('[data-upload]')?.addEventListener('click',()=>operation(async n=>{
+    const f=documentChoice().file;
+    if(!f||f.size>5*1024*1024)throw Error('5MB 이하 문서를 선택해주세요.');
+    const dataUrl=await new Promise((resolve,reject)=>{
+     const reader=new FileReader();
+     reader.onload=()=>resolve(reader.result);
+     reader.onerror=()=>reject(Error('파일을 읽지 못했습니다.'));
+     reader.readAsDataURL(f);
+    });
+    const previousIds=(p.documents||[]).map(doc=>doc.id);
+    const result=await post({action:'document.add',id:p.id,revision:card.revision,name:f.name,dataUrl,employeeAccess:documentChoice().employeeAccess});
+    if(!valid(n)||card?.card.id!==p.id)return;
+    documentChoices.delete(p.id);
+    const attachment={flow:picker&&documentFlow===flow?flow:null,previousIds,revision:result.revision,duplicateId:result.duplicate?.id,filename:f.name,bytes:f.size};
+    const receipt=result.duplicate
+     ?{id:result.duplicate.id,name:result.duplicate.name,duplicate:result.duplicate}
+     :{name:f.name};
+    documentMatches.set(p.id,receipt);
+    if(result.duplicate)await refreshMeta(n,card.revision,'동일한 문서가 이미 등록되어 있습니다.',attachment);
+    else await refreshMeta(n,result.revision||card.revision+1,'문서를 등록했습니다.',attachment);
+   }));
    for(const b of body.querySelectorAll('[data-download]'))b.onclick=()=>downloadPersonnelDocument(p.id,b.dataset.download);
-   const matched=documentMatches.get(p.id);
-   if(manager()&&matched){
-    const doc=(p.documents||[]).find(row=>row.id===matched.id)||matched;
+   const receipt=documentMatches.get(p.id);
+   if(canManage&&receipt){
+    const doc=docs.find(row=>row.id===receipt.id),meta=doc||receipt.duplicate;
     const notice=body.querySelector('[data-doc-match]');
     notice.className='personnel-panel';
-    notice.innerHTML='<strong>이미 등록된 문서</strong><p>'+esc(doc.name)+' · '+esc(documentAddedDate(doc))+' · '+esc(documentAccessLabel(doc))+'</p><button type="button" data-duplicate-download>기존 문서 다운로드</button>';
-    notice.querySelector('button').onclick=()=>downloadPersonnelDocument(p.id,doc.id);
+    notice.innerHTML='<p role="status"><strong>'+(receipt.duplicate?'이미 등록된 문서':'등록한 문서')+'</strong> · '+esc(meta?.name||receipt.name)+
+     (receipt.duplicate?' · '+esc(documentAddedDate(meta)+' · '+documentAccessLabel(meta)):'')+'</p>'+
+     (doc?'<button type="button" data-receipt-preview>미리보기</button>':'')+
+     (receipt.duplicate?'<button type="button" data-duplicate-download>기존 문서 다운로드</button>':'');
+    notice.querySelector('[data-receipt-preview]')?.addEventListener('click',()=>previewPersonnelDocument(p.id,doc.id));
+    notice.querySelector('[data-duplicate-download]')?.addEventListener('click',()=>downloadPersonnelDocument(p.id,receipt.id));
    }
    for(const b of body.querySelectorAll('[data-access],[data-archive]'))b.onclick=()=>operation(async n=>{
     const doc=p.documents.find(x=>x.id===(b.dataset.access||b.dataset.archive));
@@ -750,18 +784,25 @@
    try{const fresh=await a.request('/personnel?id='+encodeURIComponent(id));if(!valid(n)||card.card.id!==id)return;
     // Refresh document metadata only. Keep the editable baseline/revision so a later save still detects concurrent changes.
     card.card.documents=clone(fresh.card.documents||[]);
+    const docs=card.card.documents;
+    let uploaded=null,pickerCandidate=null;
+    if(attachment?.previousIds){
+     const newDocs=docs.filter(doc=>!attachment.previousIds.includes(doc.id));
+     const exactRevision=fresh.revision===attachment.revision;
+     const candidates=attachment.duplicateId?docs.filter(doc=>doc.id===attachment.duplicateId):
+      exactRevision&&newDocs.length===1?newDocs:newDocs.filter(doc=>doc.name===attachment.filename.trim().slice(0,160)&&doc.bytes===attachment.bytes);
+     if(candidates.length===1)uploaded=candidates[0];
+     if(uploaded&&!uploaded.archived&&(attachment.duplicateId||exactRevision&&newDocs.length===1))pickerCandidate=uploaded;
+     if(!attachment.duplicateId)documentMatches.set(id,{name:uploaded?.name||attachment.filename,id:uploaded?.id});
+    }
     const flow=attachment?.flow===documentFlow&&documentFlow?.id===id?documentFlow:null;
     let returnToEditor=false,restored=false;
     if(flow&&attachment.restoredId){
      restored=tab==='documents'&&card.card.documents.some(doc=>doc.id===attachment.restoredId&&!doc.archived);
      if(restored)card.card.staffRecords=clone(fresh.card.staffRecords||{});
     }else if(flow){
-     const docs=card.card.documents;
-     const candidates=attachment.duplicateId?docs.filter(d=>d.id===attachment.duplicateId):
-      fresh.revision===attachment.revision?docs.filter(d=>!attachment.previousIds.includes(d.id)):[];
-     const candidate=candidates.length===1&&!candidates[0].archived?candidates[0]:null;
-     flow.documentId=candidate?.id||'';flow.needsSelection=!candidate;
-     returnToEditor=!!candidate&&tab==='documents';
+     flow.documentId=pickerCandidate?.id||'';flow.needsSelection=!pickerCandidate;
+     returnToEditor=!!pickerCandidate&&tab==='documents';
     }
     list.revision=fresh.revision;documentRefresh.delete(id);
     if(restored){returnToStaffForm(flow,'');message='증빙을 복원했습니다.';}

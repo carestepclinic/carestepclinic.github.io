@@ -491,7 +491,7 @@ for(const width of [390,1440])test('checkout proposes editable 13 to 14 lunch an
  assert.equal(await d.locator('[name=breakMinutes]').inputValue(),'60');
  assert.equal((await f.api()).items[0].out_at,'');
  if(width===390)await end.fill(date+'T13:45');
- else await d.locator('[data-break-remove]').click();
+ else await d.getByRole('button',{name:'휴게 없음(0분)',exact:true}).click();
  await d.locator('[type=submit]').click();
  await d.waitFor({state:'detached'});
  const row=(await f.api()).items[0];
@@ -499,6 +499,28 @@ for(const width of [390,1440])test('checkout proposes editable 13 to 14 lunch an
  assert.equal(row.break_minutes,width===390?45:0);
  if(width===390)assert.equal(row.breaks[0].end,date+'T04:45:00.000Z');
  else assert.equal(row.breaks?.length||0,0);
+});
+for(const width of [390,1440])test('checkout distinguishes clearing an edited lunch time from setting zero rest '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-08';
+ await f.post({action:'clock.in'});
+ f.setClock(date+'T10:00:00.000Z');await refreshDay(p,date);
+ await p.locator('[data-clock]').click();
+ const d=p.locator('dialog'),rest=d.locator('[name=breakMinutes]'),end=d.locator('[data-break-end]');
+ await end.fill(date+'T13:45');
+ await d.getByRole('button',{name:'시각만 지우기',exact:true}).click();
+ assert.equal(await end.count(),0);
+ assert.equal(await rest.inputValue(),'45');
+ assert.equal(await rest.evaluate(el=>el===document.activeElement),true);
+ if(width===1440)await d.getByRole('button',{name:'휴게 없음(0분)',exact:true}).click();
+ const expected=width===390?45:0;
+ assert.equal(await rest.inputValue(),String(expected));
+ assert.equal((await f.api()).items[0].out_at,'');
+ await d.locator('[type=submit]').click();
+ await d.waitFor({state:'detached'});
+ const saved=(await f.api()).items[0];
+ assert.equal(saved.break_minutes,expected);
+ assert.equal(saved.breaks?.length||0,0);
+ assert.equal(saved.reviewed_revision,0);
 });
 test('checkout leaves a shorter shift and an explicit zero-minute schedule without a lunch proposal',async t=>{
  const f=await fixture(t),p=f.p,date='2026-12-08';

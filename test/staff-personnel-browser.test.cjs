@@ -4,6 +4,49 @@ before(async()=>{({fixture:base}=await import(pathToFileURL(path.join(apiRoot,'t
 after(async()=>{await browser?.close();await new Promise(r=>server.close(r));});
 async function fixture(t,width=1440,role='owner',shell=false){const f=base(t),id=String(++serial);f.actor=f[role];sessions.set(id,f);t.after(()=>sessions.delete(id));const p=await browser.newPage({viewport:{width,height:960}});p.setDefaultTimeout(6500);const errors=[];p.on('pageerror',e=>errors.push(e.message));await p.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());await p.goto(url+'/?id='+id+(shell?'&shell=1':''));await p.locator('[data-people]').waitFor();t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});return {...f,p};}
 async function card(p,id='account:staff'){await p.locator('[data-person="'+id+'"]').click();await p.locator('[name=name]').waitFor();}
+for(const width of [390,1440])test('document upload receipt previews the saved file with the current search and other drafts intact '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',filename='가상 보험증빙.pdf',content='%PDF-1.4 synthetic new evidence';
+ await f.post({action:'save',id,person:{name:'가상 직원',phone:'저장된 연락처'}});
+ await f.post({action:'document.add',id,name:'가상 계약서.pdf',dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 synthetic contract').toString('base64')});
+ await f.post({action:'document.add',id,name:filename,dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 previous same name').toString('base64')});
+ await p.reload();await card(p);await p.locator('[name=phone]').fill('작성 중인 가상 연락처');
+ await p.locator('[data-tab=documents]').click();
+ const search=p.getByRole('searchbox',{name:'파일명 검색'}),receipt=p.locator('[data-doc-match]');
+ await search.fill('계약서');
+ if(width===1440)await p.evaluate(()=>{
+  const original=adapter.request;
+  adapter.request=async(path,options={})=>{
+   const result=await original(path,options);
+   if(options.method==='POST'&&JSON.parse(options.body).action==='document.add')failGet=true;
+   return result;
+  };
+ });
+ await p.locator('[data-file]').setInputFiles({name:filename,mimeType:'application/pdf',buffer:Buffer.from(content)});
+ await p.locator('[data-upload]').click();
+ if(width===1440){
+  const retry=p.locator('[data-doc-retry]');
+  await retry.waitFor();
+  assert.match(await receipt.innerText(),/가상 보험증빙/);
+  assert.equal(await receipt.getByRole('button',{name:'미리보기',exact:true}).count(),0);
+  await retry.click();
+ }
+ const preview=receipt.getByRole('button',{name:'미리보기',exact:true});
+ await preview.waitFor();
+ assert.match(await receipt.innerText(),/가상 보험증빙/);
+ assert.equal(await search.inputValue(),'계약서');
+ assert.equal(await p.locator('[data-docs]').getByText(filename,{exact:true}).count(),0);
+ await preview.click();
+ const dialog=p.getByRole('dialog',{name:'선택 파일 미리보기'});
+ const link=dialog.getByRole('link',{name:'다운로드'});
+ await link.waitFor();
+ assert.equal(await link.evaluate(async el=>await (await fetch(el.href)).text()),content);
+ await dialog.getByRole('button',{name:'닫기',exact:true}).click();
+ assert.equal(await search.inputValue(),'계약서');
+ assert.equal(await preview.evaluate(el=>el===document.activeElement),true);
+ await p.locator('[data-tab=basic]').click();
+ assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중인 가상 연락처');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),1);
+});
 for(const width of [390,1440])test('account relinking preserves the other employee draft parked via the wage ledger '+width,async t=>{
  const f=await fixture(t,width),p=f.p,id='account:staff',other='account:vet',month='2026-11';
  const draftPhone='돌아올 때 유지할 가상 연락처';

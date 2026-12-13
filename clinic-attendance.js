@@ -555,7 +555,7 @@
   }
   function breakSummary(list){return (list||[]).map(b=>local(b.start).replace('T',' ')+' ~ '+local(b.end).replace('T',' ')).join('\n')||'구간 미등록';}
   function breakEditor(d,initial=[],bounds=()=>({start:utc(d.querySelector('[name=inAt]')?.value),end:utc(d.querySelector('[name=outAt]')?.value)}),prefix=''){
-   const rest=d.querySelector('[name=breakMinutes]'),section=document.createElement('details');section.className='att-break-editor';section.open=initial.length>0;section.innerHTML='<summary>휴게 시작·종료 시각 · 선택 입력</summary><p>시각을 입력하면 합계가 실제 휴게시간에 반영됩니다. 구간 없이 총 시간만 입력해도 됩니다.</p><input type="hidden" name="breaks"><div data-break-rows></div>'+button('휴게 구간 추가','data-break-add')+'<small data-break-total></small>';rest.closest('label').after(section);const hidden=section.querySelector('[name=breaks]'),rows=section.querySelector('[data-break-rows]');let serial=0,proposedLunch=false;
+   const rest=d.querySelector('[name=breakMinutes]'),section=document.createElement('details');section.className='att-break-editor';section.open=initial.length>0;section.innerHTML='<summary>휴게 시작·종료 시각 · 선택 입력</summary><p>시각을 입력하면 총 휴게시간이 계산됩니다. 마지막 구간의 시각만 지우면 총 시간은 유지됩니다.</p><input type="hidden" name="breaks"><div data-break-rows></div>'+ '<div class="att-actions">'+button('휴게 구간 추가','data-break-add')+button('휴게 없음(0분)','data-break-none')+'</div><small data-break-total></small>';rest.closest('label').after(section);const hidden=section.querySelector('[name=breaks]'),rows=section.querySelector('[data-break-rows]');let serial=0,proposedLunch=false;
    function read(){return [...rows.children].map(r=>({start:utc(r.querySelector('[data-break-start]').value),end:utc(r.querySelector('[data-break-end]').value)}));}
    function sync(){const list=read(),limit=bounds(),errors=list.map(b=>!b.start||!b.end?'시작·종료 시각을 입력해주세요.':b.end<=b.start?'종료 시각은 시작보다 뒤여야 합니다.':!limit.end?'퇴근 시각을 입력한 뒤 휴게 구간을 확인해주세요.':limit.start&&b.start<limit.start||limit.end&&b.end>limit.end?'실제 근무시간 안의 휴게 구간을 입력해주세요.':'');
     for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++)if(list[i].start&&list[i].end&&list[j].start&&list[j].end&&list[i].start<list[j].end&&list[j].start<list[i].end){errors[i]='다른 휴게 구간과 시간이 겹칩니다.';errors[j]=errors[i];}
@@ -563,7 +563,7 @@
     [...rows.children].forEach((row,i)=>{row.querySelector('[data-break-error]').textContent=errors[i];row.querySelectorAll('[data-break-start],[data-break-end]').forEach(x=>{x.setAttribute('aria-invalid',String(!!errors[i]));x.setCustomValidity(errors[i]);});});
     section.querySelector('[data-break-total]').textContent=list.length?(valid?'휴게 구간 합계 '+rest.value+'분':'표시된 휴게 구간을 수정해주세요. 합계는 유효한 구간으로만 갱신됩니다.'):'총 휴게시간 입력값을 유지합니다.';rest.readOnly=list.length>0&&!proposedLunch;return valid;
    }
-   function append(b){const r=document.createElement('div'),id=prefix+'-'+(++serial);r.className='att-break-row';r.innerHTML=input('휴게 시작','breakStart'+id,local(b.start),'datetime-local','data-break-start required')+input('휴게 종료','breakEnd'+id,local(b.end),'datetime-local','data-break-end required')+button('삭제','data-break-remove')+'<small data-break-error role="status" id="att-break-error-'+id+'"></small>';rows.append(r);r.querySelectorAll('input').forEach(x=>x.setAttribute('aria-describedby','att-break-error-'+id));r.querySelector('[data-break-remove]').onclick=()=>{if(proposedLunch)rest.value='0';proposedLunch=false;r.remove();sync();d.refresh();};}
+   function append(b){const r=document.createElement('div'),id=prefix+'-'+(++serial);r.className='att-break-row';r.innerHTML=input('휴게 시작','breakStart'+id,local(b.start),'datetime-local','data-break-start required')+input('휴게 종료','breakEnd'+id,local(b.end),'datetime-local','data-break-end required')+button('시각만 지우기','data-break-remove')+'<small data-break-error role="status" id="att-break-error-'+id+'"></small>';rows.append(r);r.querySelectorAll('input').forEach(x=>x.setAttribute('aria-describedby','att-break-error-'+id));r.querySelector('[data-break-remove]').onclick=()=>{proposedLunch=false;r.remove();sync();d.refresh();if(!rows.children.length)rest.focus();};}
    function restore(list,suggestLunch=false){proposedLunch=suggestLunch;rows.replaceChildren();for(const b of list)append(b);sync();}
    restore(initial);
    rest.addEventListener('input',()=>{if(proposedLunch)restore([]);});
@@ -572,6 +572,7 @@
     const suggested=!rows.children.length&&[0,60].includes(Number(rest.value))?lunchBreak(bounds()):null;
     proposedLunch=false;append(suggested||{});sync();section.open=true;d.refresh();
    };
+   section.querySelector('[data-break-none]').onclick=()=>{rest.value='0';restore([]);d.refresh();rest.focus();};
    section.addEventListener('input',()=>{proposedLunch=false;sync();d.refresh();});
    const canSave=d.canSave;d.canSave=()=>sync()&&(!canSave||canSave());
    d.breaks=()=>JSON.parse(hidden.value);d.restoreBreaks=(list,suggestLunch)=>{restore(list,suggestLunch);if(list.length)section.open=true;};const update=d.updateFields;d.updateFields=()=>{update?.();section.querySelectorAll('input,button').forEach(x=>x.disabled=busy||!!d.conflicted||rest.disabled);section.querySelector('[data-break-add]').disabled=busy||!!d.conflicted||rest.disabled||rows.children.length>=12;};d.resetDirty();
@@ -1656,7 +1657,7 @@
      }
      d.querySelector('[data-clock-context]').textContent=current.work_date+' 근무표 · '+local(activeSegment(current)?.inAt||current.in_at).replace('T',' ')+(segment?' 다시 출근':' 출근');
      d.querySelector('[data-rest-guide]').textContent=touched?'직접 입력한 휴게시간을 유지했습니다. 실제 쉰 시간을 확인해주세요.':segment?'이번 근무 구간에서 쉰 시간만 입력해주세요. 쉬지 않았다면 0분을 입력해주세요.':current.break_minutes>0?'기록에 입력된 휴게시간입니다. 실제 쉰 시간을 확인해주세요.':p?.kind==='work'?'근무표의 휴게시간을 제안합니다. 실제 쉰 시간으로 수정해주세요.':'등록된 휴게시간이 없습니다. 실제 쉰 시간을 입력해주세요. 쉬지 않았다면 0분을 입력해주세요.';
-     if(suggested)d.querySelector('[data-rest-guide]').textContent='기본 점심시간 오후 1시~2시입니다. 실제 쉰 시간에 맞게 바꾸거나 삭제할 수 있습니다.';
+     if(suggested)d.querySelector('[data-rest-guide]').textContent='기본 점심시간은 오후 1시~2시입니다. 실제 쉰 시간에 맞게 수정하고, 쉬지 않았다면 ‘휴게 없음(0분)’을 선택하세요.';
      if(current.breakRequest?.state==='requested')d.querySelector('[data-rest-guide]').textContent+=' · 본인이 남긴 휴게 미사용 요청은 실제 근로가 4시간인 경우에만 적용됩니다.';
      ready=true;recovering=false;d.conflicted=false;errorText.textContent=checking?'아직 퇴근 기록이 없습니다. 입력한 휴게시간을 유지했습니다.':'';if(!touched)d.resetDirty();
     }catch(e){
@@ -1671,7 +1672,7 @@
     }
     finally{fetching=false;if(valid(k)&&dialog===d)d.refresh();}
    }
-   d.onConflict=async()=>{d.conflicted=false;await read();};breakEditor(d,segment?.breaks||(!segment?r.breaks:[])||[],checkoutBounds);d.addEventListener('input',()=>touched=true);d.addEventListener('click',e=>{if(e.target.closest('[data-break-add],[data-break-remove]'))touched=true;});void read();
+   d.onConflict=async()=>{d.conflicted=false;await read();};breakEditor(d,segment?.breaks||(!segment?r.breaks:[])||[],checkoutBounds);d.addEventListener('input',()=>touched=true);d.addEventListener('click',e=>{if(e.target.closest('[data-break-add],[data-break-remove],[data-break-none]'))touched=true;});void read();
   }
   function scheduledAttendanceReference(scheduled,date){
    if(scheduled?.kind!=='work'||!scheduled.start_at||!scheduled.end_at)return '';
