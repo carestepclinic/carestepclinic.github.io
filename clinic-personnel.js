@@ -588,16 +588,23 @@
    d.className='personnel personnel-dialog';d.setAttribute('aria-label','선택 파일 미리보기');
    d.innerHTML='<div class="personnel-bar"><h2>선택 파일 미리보기</h2><button type="button" data-preview-close>닫기</button></div>'+
     '<p data-preview-name style="overflow-wrap:anywhere"></p><p data-preview-status role="status">파일을 불러오고 있습니다.</p><div data-preview-content></div>'+
-    '<div class="personnel-bar"><a data-preview-download hidden>다운로드</a><button type="button" data-preview-retry hidden>다시 불러오기</button></div>';
+    '<div class="personnel-bar"><a data-preview-download hidden>다운로드</a><button type="button" data-preview-retry hidden>다시 불러오기</button>'+
+    '<button type="button" data-preview-list hidden>최신 문서 목록 열기</button></div>';
    d.querySelector('[data-preview-name]').textContent=doc.name;
    const status=d.querySelector('[data-preview-status]'),retry=d.querySelector('[data-preview-retry]'),close=d.querySelector('[data-preview-close]');
-   const download=d.querySelector('[data-preview-download]'),content=d.querySelector('[data-preview-content]');
-   let objectUrl='';
+   const download=d.querySelector('[data-preview-download]'),content=d.querySelector('[data-preview-content]'),latestList=d.querySelector('[data-preview-list]');
+   let objectUrl='',accessDenied=false,listRefreshed=false;
+   const currentCard=()=>valid(n)&&card?.card.id===personId;
    const cleanup=()=>{
     if(objectUrl)URL.revokeObjectURL(objectUrl);
     objectUrl='';dialogs.delete(d);d.remove();
     if(closeDocumentPreview===cleanup)closeDocumentPreview=null;
-    if(valid(n)&&trigger?.isConnected)trigger.focus({preventScroll:true});
+    if(accessDenied&&currentCard()){
+     if(listRefreshed)tab='documents';
+     message=listRefreshed?'최신 문서 목록을 불러왔습니다.':'문서 조회 권한이 변경되었습니다.';
+     render();
+     (root.querySelector('[data-doc-query]')||root.querySelector('[data-tab="'+tab+'"]'))?.focus({preventScroll:true});
+    }else if(valid(n)&&trigger?.isConnected)trigger.focus({preventScroll:true});
    };
    closeDocumentPreview=cleanup;dialogs.add(d);document.body.append(d);
    close.onclick=()=>d.close();d.onclose=cleanup;d.showModal();
@@ -617,12 +624,42 @@
      viewer.src=objectUrl;content.replaceChildren(viewer);
      status.textContent=pdf?'PDF가 보이지 않으면 다운로드해 확인하세요.':'';
     }catch(error){
-     if(!d.open||!d.isConnected||!valid(n))return;
+     if(!d.open||!d.isConnected||!currentCard())return;
+     const code=Number(error.status||error.statusCode||0);
+     if(code===401||code===403){
+      accessDenied=true;
+      card.card.documents=card.card.documents.filter(item=>item.id!==documentId);
+      if(documentMatches.get(personId)?.id===documentId)documentMatches.delete(personId);
+      status.textContent='문서 조회 권한이 변경되었습니다. 최신 문서 목록을 확인해주세요.';
+      latestList.hidden=false;
+      return;
+     }
      status.textContent=error.message||'파일을 불러오지 못했습니다.';
-     retry.hidden=false;
+     retry.hidden=!!code&&code!==408&&code!==429&&code<500;
     }
    }
    retry.onclick=()=>void read();
+   latestList.onclick=async()=>{
+    latestList.disabled=true;status.textContent='최신 문서 목록을 불러오고 있습니다.';
+    try{
+     const fresh=await a.request('/personnel?id='+encodeURIComponent(personId));
+     if(!d.open||!currentCard())return;
+     card.card.documents=clone(fresh.card.documents||[]);
+     listRefreshed=true;
+     d.close();
+    }catch(error){
+     if(!d.open||!currentCard())return;
+     if([401,403,404].includes(Number(error.status||error.statusCode))){
+      card.card.documents=[];
+      documentMatches.delete(personId);
+      status.textContent='현재 이 직원의 문서 목록을 조회할 수 없습니다.';
+      latestList.hidden=true;
+     }else{
+      status.textContent='최신 문서 목록을 불러오지 못했습니다. 다시 시도해주세요.';
+      latestList.disabled=false;
+     }
+    }
+   };
    await read();
   }
   function documentRow(doc,canManage,canPick=false){
@@ -670,7 +707,7 @@
      '></label><label><input type="checkbox" data-employee-access> 해당 직원 본인도 조회 허용</label><button type="button" data-upload disabled>문서 등록</button> '+
      '<button type="button" data-clear-file hidden>파일 선택 취소</button>'+(!card.stored?'<p>인사카드를 먼저 저장해주세요.</p>':'')+'</fieldset>':'')+
     '<div data-doc-match></div><div data-doc-refresh role="status"></div>'+
-    ((picker&&current.length||searchArchive&&(current.length||archived.length))?'<div class="personnel-bar"><label>파일명 검색<input type="search" data-doc-query value="'+esc(searchText)+'"></label></div><p data-doc-query-empty role="status" hidden>검색어와 일치하는 문서가 없습니다.</p>':'')+'<div data-docs>'+
+    ((searchText||picker&&current.length||searchArchive&&(current.length||archived.length))?'<div class="personnel-bar"><label>파일명 검색<input type="search" data-doc-query value="'+esc(searchText)+'"></label></div><p data-doc-query-empty role="status" hidden>검색어와 일치하는 문서가 없습니다.</p>':'')+'<div data-docs>'+
     (current.map(doc=>documentRow(doc,canManage,!!picker&&!pending)).join('')||(archived.length?'<p>사용 중인 문서가 없습니다.</p>':'<p>등록된 문서가 없습니다.</p>'))+'</div>'+
     (archived.length?'<details class="personnel-panel" data-doc-archive '+(openDocumentArchives.has(p.id)?'open':'')+'><summary>보관 문서 · '+archived.length+'건</summary><p class="personnel-muted">보관 중에는 관리자만 조회할 수 있습니다.</p><div data-archived-docs>'+
      archived.map(doc=>documentRow(doc,true)).join('')+'</div></details>':'');
@@ -773,7 +810,7 @@
        archive.open=query?matches.length>0:openDocumentArchives.has(p.id);
       }
      }
-     empty.hidden=count>0;
+     empty.hidden=!groups.length||count>0;
     };
     if(searchText)search.oninput();
    }

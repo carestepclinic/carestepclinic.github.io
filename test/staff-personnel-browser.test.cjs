@@ -47,6 +47,46 @@ for(const width of [390,1440])test('document upload receipt previews the saved f
  assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중인 가상 연락처');
  assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),1);
 });
+for(const width of [390,1440])test('document preview retries connection errors and refreshes permissions without clearing the search '+width,async t=>{
+ const f=await fixture(t,width,'staff'),p=f.p,id='account:staff',name='가상 계약서.pdf';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ const attach=(name,content)=>f.post({action:'document.add',id,name,employeeAccess:true,
+  dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 '+content).toString('base64')});
+ await attach(name,'synthetic shared contract');
+ const doc=(await f.api('GET',null,f.owner,'id='+id)).card.documents[0];
+ await p.reload();await card(p);await p.locator('[data-tab=documents]').click();
+ const search=p.getByRole('searchbox',{name:'파일명 검색'});
+ await search.fill('계약서');
+ const preview=p.locator('[data-document-preview]'),dialog=p.getByRole('dialog',{name:'선택 파일 미리보기'});
+ const retry=dialog.getByRole('button',{name:'다시 불러오기'}),latest=dialog.getByRole('button',{name:'최신 문서 목록 열기'});
+ const download=dialog.getByRole('link',{name:'다운로드'}),close=dialog.getByRole('button',{name:'닫기',exact:true});
+ await p.evaluate(()=>failGet=true);
+ await preview.click();
+ await retry.waitFor();
+ assert.equal(await latest.count(),0);
+ await retry.click();
+ await download.waitFor();
+ await close.click();
+ await f.post({action:'document.update',id,documentId:doc.id,employeeAccess:false,archived:false});
+ if(width===1440)await attach('가상 새 계약서.pdf','synthetic new shared contract');
+ await preview.click();
+ await latest.waitFor();
+ assert.match(await dialog.getByRole('status').innerText(),/문서 조회 권한이 변경되었습니다/);
+ assert.equal(await retry.count(),0);
+ assert.equal(await download.count(),0);
+ assert.equal(await dialog.locator('iframe,img').count(),0);
+ await p.evaluate(()=>failGet=true);
+ await latest.click();
+ await dialog.getByRole('status').filter({hasText:'최신 문서 목록을 불러오지 못했습니다.'}).waitFor();
+ await latest.click();
+ await dialog.waitFor({state:'detached'});
+ assert.equal(await search.inputValue(),'계약서');
+ assert.equal(await search.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await p.locator('[data-docs]').getByText(name,{exact:true}).count(),0);
+ if(width===1440)assert.match(await p.locator('[data-docs]').innerText(),/가상 새 계약서.pdf/);
+ else assert.match(await p.locator('[data-docs]').innerText(),/등록된 문서가 없습니다/);
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
+});
 for(const width of [390,1440])test('account relinking preserves the other employee draft parked via the wage ledger '+width,async t=>{
  const f=await fixture(t,width),p=f.p,id='account:staff',other='account:vet',month='2026-11';
  const draftPhone='돌아올 때 유지할 가상 연락처';

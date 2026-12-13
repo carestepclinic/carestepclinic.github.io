@@ -1617,7 +1617,8 @@
    if(clockBlocked())return;
    let current=r,ready=false,fetching=false,touched=false,recovering=false,serverTime=selfClock.serverNow,observedAt=performance.now();const k=epoch,segment=activeSegment(r);
    const checkoutBounds=()=>({start:activeSegment(current)?.inAt||current.in_at,end:new Date(Date.parse(serverTime)+performance.now()-observedAt).toISOString()});
-   const d=show('퇴근 기록','<p data-clock-context>'+esc(r.work_date)+' 근무표 · '+local(segment?.inAt||r.in_at).replace('T',' ')+' 출근</p>'+input('실제 휴게시간(분)','breakMinutes','','number','min="0" max="2160" required')+'<small data-rest-guide>본인의 근무표를 확인하고 있습니다.</small><div data-clock-retry></div>',async d=>{
+   const elapsedMinutes=()=>{const {start,end}=checkoutBounds();return Math.max(0,Math.floor((Date.parse(end)-Date.parse(start))/60000));};
+   const d=show('퇴근 기록','<p data-clock-context>'+esc(r.work_date)+' 근무표 · '+local(segment?.inAt||r.in_at).replace('T',' ')+' 출근</p>'+input('실제 휴게시간(분)','breakMinutes','','number','min="0" max="2160" required aria-describedby="att-checkout-break-guide att-checkout-break-limit"')+'<small data-rest-guide id="att-checkout-break-guide">본인의 근무표를 확인하고 있습니다.</small><div id="att-checkout-break-limit" role="status"></div><div data-clock-retry></div>',async d=>{
     try{
      await send({action:'clock.out',id:current.id,revision:current.revision,breakMinutes:Number(field.value),breaks:d.breaks?.()});
     }catch(e){
@@ -1629,9 +1630,16 @@
     }
    });
    if(!d)return;
-   const field=d.querySelector('[name=breakMinutes]'),errorText=d.querySelector('[data-error]'),retryArea=d.querySelector('[data-clock-retry]');
-   field.addEventListener('input',()=>touched=true);d.canSave=()=>ready&&!fetching&&!recovering;
-   d.updateFields=()=>{field.disabled=busy||fetching||!ready;const again=retryArea.querySelector('button');if(again)again.disabled=busy||fetching;};
+   const field=d.querySelector('[name=breakMinutes]'),errorText=d.querySelector('[data-error]'),retryArea=d.querySelector('[data-clock-retry]'),limit=d.querySelector('#att-checkout-break-limit');
+   field.addEventListener('input',()=>touched=true);
+   d.canSave=()=>ready&&!fetching&&!recovering&&field.value!==''&&field.validity.valid&&Number(field.value)<=elapsedMinutes();
+   d.updateFields=()=>{field.disabled=busy||fetching||!ready;const again=retryArea.querySelector('button');if(again)again.disabled=busy||fetching;showRestLimit();};
+   function showRestLimit(){
+    const max=ready?elapsedMinutes():0,tooLong=ready&&Number(field.value)>max;
+    const notice=tooLong?'휴게시간은 실제 근무시간('+max+'분) 이내로 입력해주세요.':'';
+    if(limit.textContent!==notice)limit.textContent=notice;
+    field.setAttribute('aria-invalid',String(tooLong));
+   }
    function finishRecovered(){
     if(!valid(k)||dialog!==d)return;
     close(true);clockStatus='퇴근 기록이 저장된 것을 확인했습니다.';render();
@@ -1649,14 +1657,17 @@
      const active=activeSegment(current),savedBreaks=(active?active.breaks:current.breaks)||[];
      const savedMinutes=active?active.breakMinutes:current.break_minutes;
      const plannedMinutes=p?.kind==='work'?p.break_minutes:null;
+     const restDefault=savedMinutes>0?savedMinutes:active?null:plannedMinutes;
+     const max=elapsedMinutes(),outsideShift=restDefault!==null&&restDefault>max;
      const suggested=!touched&&!active&&!savedBreaks.length&&!savedMinutes&&(!p||p.kind==='work'&&plannedMinutes===60)&&current.breakRequest?.state!=='requested'
       ?lunchBreak(checkoutBounds()):null;
      if(!touched){
-      field.value=savedMinutes>0?savedMinutes:active?'':plannedMinutes??'';
+      field.value=outsideShift?'':restDefault??'';
       d.restoreBreaks(suggested?[suggested]:savedBreaks,!!suggested);
      }
      d.querySelector('[data-clock-context]').textContent=current.work_date+' 근무표 · '+local(activeSegment(current)?.inAt||current.in_at).replace('T',' ')+(segment?' 다시 출근':' 출근');
      d.querySelector('[data-rest-guide]').textContent=touched?'직접 입력한 휴게시간을 유지했습니다. 실제 쉰 시간을 확인해주세요.':segment?'이번 근무 구간에서 쉰 시간만 입력해주세요. 쉬지 않았다면 0분을 입력해주세요.':current.break_minutes>0?'기록에 입력된 휴게시간입니다. 실제 쉰 시간을 확인해주세요.':p?.kind==='work'?'근무표의 휴게시간을 제안합니다. 실제 쉰 시간으로 수정해주세요.':'등록된 휴게시간이 없습니다. 실제 쉰 시간을 입력해주세요. 쉬지 않았다면 0분을 입력해주세요.';
+     if(outsideShift&&!touched)d.querySelector('[data-rest-guide]').textContent=(savedMinutes>0?'기록된':'근무표의')+' 휴게시간 '+restDefault+'분이 현재 근무시간('+max+'분)보다 깁니다. 실제 쉰 시간을 입력해주세요. 쉬지 않았다면 0분을 입력해주세요.';
      if(suggested)d.querySelector('[data-rest-guide]').textContent='기본 점심시간은 오후 1시~2시입니다. 실제 쉰 시간에 맞게 수정하고, 쉬지 않았다면 ‘휴게 없음(0분)’을 선택하세요.';
      if(current.breakRequest?.state==='requested')d.querySelector('[data-rest-guide]').textContent+=' · 본인이 남긴 휴게 미사용 요청은 실제 근로가 4시간인 경우에만 적용됩니다.';
      ready=true;recovering=false;d.conflicted=false;errorText.textContent=checking?'아직 퇴근 기록이 없습니다. 입력한 휴게시간을 유지했습니다.':'';if(!touched)d.resetDirty();
