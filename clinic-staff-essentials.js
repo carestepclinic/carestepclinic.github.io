@@ -626,7 +626,7 @@
    if(kind==='contracts'&&resume)body.querySelector('[data-staff-field=documentId]')?.focus();
    if(departure&&resume)body.querySelector(resume.archivedEvidence?'[data-followup-status]':'[data-staff-field=evidenceId]')?.focus();
   }
-  function dirty(){return [...forms.values()].some(x=>x.changed);}
+  function dirty(person){return [...forms].some(([key,state])=>(!person||key.startsWith(person.id+'|'))&&state.changed);}
   function reset(){forms.clear();receipt.clear();registerOpen=false;ledgerOpen=false;ledgerMonth=day().slice(0,7);payrollLedgerMonth=null;}
   function resumeLedger(month,fromPayroll){
    ledgerOpen=true;

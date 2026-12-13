@@ -2943,3 +2943,157 @@ for(const width of [390,1440])test('insurance follow-up copies saved evidence an
  for(const key of ['kind','type','eventOn','submittedOn','reference','evidenceId'])assert.equal(stored[1][key],entry[key]);
  assert.equal(stored[1].status,'completed');assert.equal(stored[1].completedOn,'2026-10-04');
 });
+
+for(const width of [390,1440])test('personnel directory resumes each stored staff draft over fresh records '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',other='account:vet';
+ const latest=async personId=>(await f.api('GET',null,f.owner,'id='+personId)).card;
+ await f.post({action:'save',id,person:{name:'가상 직원 A',phone:'저장 연락처'}});
+ await f.post({action:'save',id:other,person:{name:'가상 직원 B'}});
+ if(width===390)await f.post({action:'document.add',id,name:'가상 계약서.pdf',dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 synthetic contract').toString('base64')});
+ await p.reload();await card(p,id);
+ await p.locator('[name=phone]').fill('작성 중 A 연락처');
+ await p.locator('[data-tab=employment]').click();
+ await p.locator('[data-profile=note]').fill('작성 중 근무 메모');
+ await p.locator('[data-profile-reason]').fill('작성 중 근무 사유');
+ const contract=p.locator('[data-staff-person=contracts]');
+ await contract.locator('summary').first().click();
+ await contract.locator('[data-staff-field=signedOn]').fill('2026-12-01');
+ if(width===390){
+  await contract.getByRole('button',{name:'문서 탭 열기',exact:true}).click();
+  await p.getByRole('searchbox',{name:'파일명 검색'}).fill('계약서');
+ }
+ await p.locator('[data-back]').click();
+ await p.locator('[data-person="'+id+'"]').locator('..').getByText('작성 중인 내용 있음').waitFor();
+ assert.equal(await p.locator('.cs-action-dialog').count(),0);
+ await card(p,other);
+ await p.locator('[name=phone]').fill('작성 중 B 연락처');
+ await p.locator('[data-back]').click();
+ await p.locator('[data-new]').click();
+ await p.locator('[name=name]').fill('저장하지 않을 새 직원');
+ await p.locator('[data-back]').click();
+ await p.getByRole('button',{name:'입력 버리고 이동',exact:true}).click();
+ await p.locator('[data-person="'+id+'"]').waitFor();
+ await f.post({action:'save',id,person:{...await latest(id),job:'다른 관리자 최신 직무'}});
+ await p.route(u=>u.searchParams.get('id')===id&&u.pathname.endsWith('/personnel'),route=>route.fulfill({status:503,json:{error:'시험 조회 실패'}}),{times:1});
+ const row=p.locator('[data-person="'+id+'"]');
+ await row.click();
+ await row.getByText('다시 열기',{exact:true}).waitFor();
+ await row.click();
+ if(width===390){
+  await p.locator('[data-tab=documents][aria-pressed=true]').waitFor();
+  assert.equal(await p.getByRole('searchbox',{name:'파일명 검색'}).inputValue(),'계약서');
+  await p.locator('[data-contract-return]').click();
+ }
+ await p.locator('[data-tab=employment][aria-pressed=true]').waitFor();
+ assert.equal(await p.locator('[data-profile=note]').inputValue(),'작성 중 근무 메모');
+ assert.equal(await p.locator('[data-profile-reason]').inputValue(),'작성 중 근무 사유');
+ assert.equal(await contract.locator('[data-staff-field=signedOn]').inputValue(),'2026-12-01');
+ await p.locator('[data-tab=basic]').click();
+ assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중 A 연락처');
+ assert.equal(await p.locator('[name=job]').inputValue(),'다른 관리자 최신 직무');
+ await p.locator('[data-back]').click();
+ await card(p,other);
+ assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중 B 연락처');
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
+ assert.equal((await latest(id)).phone,'저장 연락처');
+});
+
+test('resumed personnel edits compare only the remote conflict before saving',async t=>{
+ const f=await fixture(t),p=f.p,id='account:staff';
+ const latest=async()=>(await f.api('GET',null,f.owner,'id='+id)).card;
+ await f.post({action:'save',id,person:{name:'가상 직원',phone:'저장 연락처'}});
+ await p.reload();await card(p);
+ await p.locator('[name=phone]').fill('작성 중 연락처');
+ await p.locator('[name=position]').fill('작성 중 직책');
+ await p.locator('[data-back]').click();
+ await f.post({action:'save',id,person:{...await latest(),phone:'최신 연락처',job:'최신 직무'}});
+ await card(p);
+ assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중 연락처');
+ assert.equal(await p.locator('[name=job]').inputValue(),'최신 직무');
+ await p.locator('[data-save]').click();
+ const compare=p.getByRole('dialog').filter({hasText:'최신 인사정보와 비교'});
+ await compare.waitFor();
+ assert.deepEqual(await compare.locator('[data-keep]').evaluateAll(fields=>fields.map(field=>field.dataset.keep)),['phone']);
+ assert.equal((await latest()).phone,'최신 연락처');
+ await compare.locator('[data-keep=phone]').uncheck();
+ await compare.locator('[data-merge]').click();
+ await compare.waitFor({state:'detached'});
+ await saved(p);
+ const result=await latest();
+ assert.equal(result.phone,'최신 연락처');
+ assert.equal(result.job,'최신 직무');
+ assert.equal(result.position,'작성 중 직책');
+});
+
+test('a fresh personnel access denial keeps the parked draft hidden until authorized retry',async t=>{
+ const f=await fixture(t),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 직원',managerNote:'가상 관리자 기록'}});
+ await p.reload();await card(p);
+ await p.locator('[name=managerNote]').fill('가상 미저장 관리자 메모');
+ await p.locator('[data-back]').click();
+ await p.route(u=>u.searchParams.get('id')===id&&u.pathname.endsWith('/personnel'),route=>route.fulfill({status:403,json:{error:'조회 권한 없음'}}),{times:1});
+ const row=p.locator('[data-person="'+id+'"]');
+ await row.click();
+ await row.locator('..').getByText('조회 권한을 확인해주세요.').waitFor();
+ assert.equal(await p.locator('[name=managerNote]').count(),0);
+ assert.doesNotMatch(await p.locator('#root').innerText(),/가상 미저장 관리자 메모/);
+ await p.locator('[data-refresh]').click();
+ await p.waitForFunction(()=>document.querySelector('[data-person="account:staff"]')?.getAttribute('aria-disabled')==='false');
+ await card(p);
+ assert.equal(await p.locator('[name=managerNote]').inputValue(),'가상 미저장 관리자 메모');
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
+});
+
+test('reopening a personnel draft after an access downgrade shows the fresh read-only card',async t=>{
+ const f=await fixture(t),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 직원',phone:'저장 연락처',managerNote:'관리자 전용 기존 기록'}});
+ await p.reload();await card(p);
+ await p.locator('[name=phone]').fill('임시 연락처');
+ await p.locator('[name=managerNote]').fill('관리자 전용 초안');
+ await p.locator('[data-back]').click();
+ const session=[...sessions.values()].find(state=>state.sqlite===f.sqlite);
+ session.actor=f.staff;
+ await card(p);
+ assert.equal(await p.locator('[name=phone]').inputValue(),'저장 연락처');
+ assert.equal(await p.locator('[name=phone]').getAttribute('readonly'),'');
+ assert.equal(await p.locator('[name=managerNote],[data-tab=salary]').count(),0);
+ assert.equal(await p.locator('[data-save]').isHidden(),true);
+ await p.locator('[data-back]').click();
+ session.actor=f.owner;
+ await p.locator('[data-refresh]').click();
+ await p.locator('[data-new]').waitFor();
+ await card(p);
+ assert.equal(await p.locator('[name=managerNote]').inputValue(),'관리자 전용 초안');
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
+});
+
+test('a resumed work-basis draft preserves the reason and compares the changed basis before saving',async t=>{
+ const f=await fixture(t),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await remoteProfile(f,'staff',{weeklyHours:30});
+ await p.reload();await card(p);
+ await p.locator('[data-tab=employment]').click();
+ await p.locator('[data-profile=weeklyHours]').fill('35');
+ await p.locator('[data-profile-reason]').fill('작성한 변경 사유');
+ await p.locator('[data-back]').click();
+ await remoteProfile(f,'staff',{weeklyHours:32,note:'최신 근무 메모'},1);
+ await p.locator('[data-person="'+id+'"]').click();
+ await p.locator('[data-tab=employment][aria-pressed=true]').waitFor();
+ const reason=p.locator('[data-profile-reason]'),hours=p.locator('[data-profile=weeklyHours]');
+ assert.equal(await hours.inputValue(),'35');
+ assert.equal(await reason.inputValue(),'작성한 변경 사유');
+ assert.equal(await p.locator('[data-profile=note]').inputValue(),'최신 근무 메모');
+ await p.locator('[data-save]').click();
+ const compare=p.getByRole('dialog').filter({hasText:'변경된 근무 기준 비교'});
+ await compare.waitFor();
+ assert.match(await compare.innerText(),/32/);
+ assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.profile.weeklyHours,32);
+ await compare.getByRole('button',{name:'충돌 항목은 작성한 기준 유지'}).click();
+ await compare.waitFor({state:'detached'});
+ assert.equal(await reason.inputValue(),'작성한 변경 사유');
+ await p.locator('[data-save]').click();
+ await p.locator('[data-personnel-status]').filter({hasText:'근무 기준을 저장했습니다.'}).waitFor();
+ const fresh=(await f.api('GET',null,f.owner,'id='+id)).card.profile;
+ assert.equal(fresh.weeklyHours,35);
+ assert.equal(fresh.note,'최신 근무 메모');
+});

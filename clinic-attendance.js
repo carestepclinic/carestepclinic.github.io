@@ -40,6 +40,20 @@
   function visibleStats(t){const opened=data.items.filter(r=>r.user_id===t.userId&&!r.out_at),running=opened.filter(r=>attendanceStatus(r,plan(r.user_id,r.work_date),r.work_date).kind==='running').length;return {...t,running,pending:Math.max(0,t.pending-opened.length),needsCheck:t.missing+opened.length-running};}
   function dispose(){priorReturn=pendingIssue=ownReturn=processedIssue=null;personnelLink=null;disposed=true;epoch++;seq++;pendingReads.clear();calendarDates.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;dialog?.remove();dialog=null;data=null;retry=null;root.replaceChildren();}
   function close(force=false){if(busy&&!force)return false;if(dialog){dialog.remove();dialog=null;}return true;}
+  function restoreDialogFocus(d){
+   if(![document.body,document.documentElement].includes(document.activeElement))return;
+   let trigger=d.trigger?.isConnected?d.trigger:d.triggerSelector?root.querySelector(d.triggerSelector):null;
+   // An inbox action refreshes the month before opening the dialog, replacing its original button.
+   if(!trigger&&d.inboxContext){
+    const {issue,absence}=d.inboxContext;
+    const index=(data?.issues||[]).filter(row=>!user||row.userId===user).findIndex(row=>
+     row.id===issue.id&&row.type===issue.type&&row.date===issue.date&&row.userId===issue.userId);
+    if(index>=0)trigger=root.querySelector('['+(absence?'data-issue-absence':'data-issue-confirm')+'="'+index+'"]');
+   }
+   if(trigger&&!trigger.disabled&&trigger.getClientRects().length){trigger.focus({preventScroll:true});return;}
+   if(d.inboxContext)focusInbox();
+   else (root.querySelector('[data-prior-return]:not(:disabled)')||root.querySelector('[data-day-heading]'))?.focus({preventScroll:true});
+  }
   function leave(resume){if(busy)return false;if(dialog?.dataset.dirty==='true')return g.ClinicDialog.gate(dialog,'작성한 근태 정보가 아직 저장되지 않았습니다.',()=>{priorReturn=pendingIssue=ownReturn=null;personnelLink=null;close(true);resume?.();},{valid:()=>valid(epoch)});priorReturn=pendingIssue=ownReturn=null;personnelLink=null;close();return true;}
   const pendingReads=new Map();
   function readAttendance(path){const key=epoch+'|'+path;if(pendingReads.has(key))return pendingReads.get(key);const request=Promise.resolve().then(()=>a.request(path));pendingReads.set(key,request);const cleanup=()=>{if(pendingReads.get(key)===request)pendingReads.delete(key);};request.then(cleanup,cleanup);return request;}
@@ -876,6 +890,7 @@
   }
   function confirmIssue(issue,absence=false){
    if(!issue||loading||busy||dialog||!data?.manager||data.monthClosed)return;
+   inboxOpen=root.querySelector('.att-work-inbox')?.open??inboxOpen;
    processedIssue=null;
    pendingIssue={issue,absence,month,user,selected};
    void load();
@@ -899,7 +914,7 @@
      else editDialog(userId,date);
      break;
    }
-   if(dialog)dialog.inboxContext={issue:current,month,user};
+   if(dialog)dialog.inboxContext={issue:current,month,user,absence};
   }
   function neighboringWorkTable(conflicts){
    if(!conflicts.length)return '';
@@ -1421,12 +1436,20 @@
   }
 
   function show(title,html,onSubmit){
-   if(dialog||busy)return;const d=document.createElement('dialog');dialog=d;d.className='att-dialog';d.style.fontFamily=getComputedStyle(root).fontFamily;d.innerHTML='<form><h3>'+esc(title)+'</h3>'+html+'<div data-conflict></div><p role="status" data-error></p><div class="att-actions"><button type="button" data-close>닫기</button><button class="att-primary" type="submit">저장</button></div></form>';document.body.append(d);d.showModal();const k=epoch;
+   if(dialog||busy)return;const d=document.createElement('dialog');dialog=d;
+   const active=document.activeElement,trigger=root.contains(active)&&active.closest('button');
+   if(trigger){
+    d.trigger=trigger;
+    const keys=trigger.getAttributeNames().filter(name=>name.startsWith('data-'));
+    const selector='button'+keys.map(name=>'['+CSS.escape(name)+'="'+CSS.escape(trigger.getAttribute(name))+'"]').join('');
+    if(keys.length&&root.querySelectorAll(selector).length===1)d.triggerSelector=selector;
+   }
+   d.className='att-dialog';d.style.fontFamily=getComputedStyle(root).fontFamily;d.innerHTML='<form><h3>'+esc(title)+'</h3>'+html+'<div data-conflict></div><p role="status" data-error></p><div class="att-actions"><button type="button" data-close>닫기</button><button class="att-primary" type="submit">저장</button></div></form>';document.body.append(d);d.showModal();const k=epoch;
    const snapshot=()=>JSON.stringify([...d.querySelectorAll('[name]:not([data-dirty-ignore])')].filter(x=>!x.closest('[data-conflict]')).map(x=>[x.name,x.type==='checkbox'?x.checked:x.value]));
    let initial=snapshot();d.resetDirty=()=>{initial=snapshot();d.refresh();};
    d.refresh=()=>{d.dataset.dirty=String(snapshot()!==initial);d.querySelector('[type=submit]').disabled=busy||!!d.conflicted||(d.canSave?!d.canSave():false);d.updateFields?.();};
    function dismiss(){
-    if(dialog===d&&close()&&d.inboxContext)focusInbox();
+    if(valid(k)&&dialog===d&&close())restoreDialogFocus(d);
    }
    d.querySelector('[data-close]').onclick=()=>{if(d.dataset.dirty==='true'){void g.ClinicDialog.confirm({message:'작성한 내용을 닫을까요?',confirmLabel:'입력 닫기',valid:()=>valid(k)}).then(ok=>{if(ok)dismiss();});}else dismiss();};d.oncancel=e=>{e.preventDefault();d.querySelector('[data-close]').click();};
    d.addEventListener('input',()=>d.refresh());d.addEventListener('change',()=>d.refresh());
@@ -1436,7 +1459,7 @@
      await onSubmit(d);if(!valid(k))return;busy=false;
      if(d.inboxContext)processedIssue=d.inboxContext;
      if(d.afterSave){await load();if(valid(k)&&dialog===d)await d.afterSave();}
-     else{close(true);await load();if(valid(k)&&!dialog&&d.inboxContext&&d.inboxContext===processedIssue)focusInbox();}
+     else{close(true);await load();if(valid(k)&&!dialog){if(d.inboxContext&&d.inboxContext===processedIssue)focusInbox();else restoreDialogFocus(d);}}
     }
     catch(err){if(valid(k)&&d.isConnected){d.querySelector('[data-error]').textContent=err.message||'저장하지 못했습니다. 입력을 유지했습니다.';if((err.status===409||err.statusCode===409)&&d.onConflict){d.conflicted=true;await d.onConflict(err);}}}
     finally{busy=false;if(d.isConnected){d.querySelectorAll('button,input,select,textarea').forEach(x=>x.disabled=false);d.refresh();}}
@@ -1829,7 +1852,7 @@
    select.onchange=()=>{
     const id=select.value;
     if(!valid(k)||dialog!==d||!eligible.some(member=>member.id===id))return;
-    close();editDialog(id,date);
+    close();restoreDialogFocus(d);editDialog(id,date);
    };
    select.focus();
   }

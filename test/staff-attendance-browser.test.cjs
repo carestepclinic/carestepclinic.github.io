@@ -2958,3 +2958,38 @@ for(const width of [390,1440])test('manual attendance picks a target in the dial
  assert.match(await dialog.innerText(),/시험 직원/);
  assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
 });
+
+for(const width of [390,1440])test('closing attendance dialogs restores their launch buttons and keeps the date and employee '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-08';
+ await f.post(schedule());await f.post(record());
+ await refreshDay(p,date);
+ await p.locator('[data-user]').selectOption('staff');
+ await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ const plan=p.locator('[data-plan]'),history=p.locator('[data-history]'),dialog=p.locator('.att-dialog');
+ await plan.press('Enter');
+ await planReady(p);
+ await dialog.locator('[name=to]').fill('2026-12-09');
+ await p.keyboard.press('Escape');
+ const confirm=p.locator('.cs-action-dialog');
+ await confirm.getByRole('button',{name:'취소',exact:true}).click();
+ assert.equal(await dialog.locator('[name=to]').inputValue(),'2026-12-09');
+ await dialog.locator('[data-close]').click();
+ await confirm.getByRole('button',{name:'입력 닫기',exact:true}).click();
+ await dialog.waitFor({state:'detached'});
+ assert.equal(await plan.evaluate(el=>el===document.activeElement),true);
+ await history.press('Enter');
+ await dialog.locator('[data-history-body]').waitFor();
+ await p.keyboard.press('Escape');
+ await dialog.waitFor({state:'detached'});
+ assert.equal(await history.evaluate(el=>el===document.activeElement),true);
+ await p.locator('.att-work-inbox summary').click();
+ const review=p.locator('.att-issue-list').getByRole('button',{name:'근무시간 확인',exact:true});
+ await review.press('Enter');
+ await dialog.waitFor();
+ await p.keyboard.press('Escape');
+ await dialog.waitFor({state:'detached'});
+ assert.equal(await review.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await p.locator('[data-user]').inputValue(),'staff');
+ assert.match(await p.locator('[data-day-heading]').innerText(),/2026-12-08/);
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call.o.method==='POST').length),0);
+});

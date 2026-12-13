@@ -11,8 +11,9 @@
   let states=new Map(),active=null,body=null,ctx=null,working=false,identity=a.identity(),serial=0;
   const rosterFiltersByMonth=new Map();
   const freshForms=()=>({term:{effective:today(),reason:'',lines:defaultEarnings.map(name=>line(name))},change:{effective:today(),kind:'job',value:'',reason:''},checkNotes:{},reason:'',correctionReason:''});
-  function state(c){if(!states.has(c.person.id))states.set(c.person.id,{person:copy(c.person),revision:c.revision,forms:freshForms(),baseline:null,month:today().slice(0,7),payroll:null,payDraft:null,payBase:null,payRevision:null,messages:{salary:'',hr:'',payroll:''},pending:false,cache:null});const s=states.get(c.person.id);if(!s.baseline)s.baseline=copy(s.forms);return s;}
-  function dirty(){return [...states.values()].some(s=>!same(s.forms,s.baseline)||payNavigationDirty(s)||!!s.termWithdrawal?.reason.trim());}
+  const stateKey=(id,manager)=>JSON.stringify([id,!!manager]);
+  function state(c){const key=stateKey(c.person.id,c.manager);if(!states.has(key))states.set(key,{person:copy(c.person),revision:c.revision,forms:freshForms(),baseline:null,month:today().slice(0,7),payroll:null,payDraft:null,payBase:null,payRevision:null,messages:{salary:'',hr:'',payroll:''},pending:false,cache:null});const s=states.get(key);if(!s.baseline)s.baseline=copy(s.forms);return s;}
+  function dirty(person){const drafts=person?[states.get(stateKey(person.id,true))]:[...states.values()];return drafts.some(s=>s&&(!same(s.forms,s.baseline)||payNavigationDirty(s)||!!s.termWithdrawal?.reason.trim()));}
   const basisContent=b=>b?{at:b.at?{effective:b.at.effective,lines:cleanLines(b.at.lines)}:null,legacy:b.legacy??null,changes:(b.changes||[]).map(t=>({effective:t.effective,lines:cleanLines(t.lines)}))}:null;
   const basisLines=b=>b?.at?copy(b.at.lines):b?.legacy!=null?[line('세전 월급 · 구성 확인 필요',b.legacy,'')]:[];
   const payContent=d=>d?{month:d.month,employer:(d.employer||'').trim(),payDate:d.payDate||'',earnings:cleanLines(d.earnings),deductions:cleanLines(d.deductions),estimateActive:estimateMode(d),pendingDeductions:pendingNames(d),note:(d.note||'').trim()}:null;
@@ -604,7 +605,7 @@
      // The status list and each employee's payroll are read separately.
      select.onchange=()=>{
       clearSwitch();
-      const id=select.value,person=rows.find(row=>row.id===id),target=states.get(id);
+      const id=select.value,person=rows.find(row=>row.id===id),target=states.get(stateKey(id,true));
       if(!current()||working||state.pending||!person||id===state.person.id)return;
       const differentDraft=target&&target.month!==month&&(target.pending||payNavigationDirty(target)||target.forms.reason!==target.baseline.reason||target.forms.correctionReason!==target.baseline.correctionReason);
       if(differentDraft){
