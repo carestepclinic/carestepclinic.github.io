@@ -3274,3 +3274,37 @@ for(const width of [390,1440])test('saved salary calculation details open inline
  assert.equal(await p.evaluate(()=>calls.length),requests);
  assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.salaryTerms[0].lines[0].amount,3100000);
 });
+
+for(const width of [390,1440])test('payroll attendance comparison opens a specific workday and returns with review reason '+width,async t=>{
+ const f=await fixture(t,width,'owner',true),p=f.p,id='account:staff',month='2026-11',date='2026-11-20',query='id='+id+'&payroll=1&month='+month;
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ const before=await f.api('GET',null,f.owner,query);
+ await f.post({action:'payroll.finalize',id,month,payrollRevision:before.revision,sourceToken:before.preparation.token,confirmed:true,reason:'가상 확인',draft:{employer:'가상 병원',payDate:'2026-11-25',earnings:[{name:'기본급',amount:2400000,calculation:'가상 기준'}],deductions:[]}});
+ const finalized=await f.api('GET',null,f.owner,query);
+ await f.c.staffAttendance(new Request('https://test.invalid/saas/attendance',{method:'POST',body:JSON.stringify({action:'record.save',requestKey:'ui-synthetic-attendance-day-review',userId:f.staff.user_id,date,revision:0,inAt:date+'T00:00:00.000Z',outAt:date+'T09:00:00.000Z',breakMinutes:60,reason:'가상 근태 보완'})}),f.env,f.owner);
+ await p.reload();await card(p);await p.addScriptTag({url:url+'/clinic-attendance.js'});
+ await p.evaluate(()=>{adapter.navigate=(name,opts)=>{if(name==='practice'&&view.prepareTab(opts.practiceTab))void view.open(opts);};});
+ await p.locator('[name=phone]').fill('작성 중 가상 연락처');
+ await p.locator('.personnel [data-tab=payroll]').click();await p.locator('[data-extra=month]').fill(month);
+ const comparison=p.locator('[data-pay-attendance-review]'),row=comparison.locator('[data-pay-day-change]').filter({hasText:date});
+ await row.waitFor();
+ const reason=comparison.locator('[data-extra=attendanceReviewReason]');
+ await reason.fill('작성 중 가상 급여 재확인 사유');
+ await row.getByRole('button',{name:date+' 출퇴근 근태 열기',exact:true}).click();
+ await p.locator('[data-day="'+date+'"][aria-pressed=true]').waitFor();
+ await p.locator('[data-day-details]').getByText(/퇴근 2026-11-20 18:00/).waitFor();
+ assert.equal(await p.locator('[data-user]').inputValue(),'staff');
+ assert.equal(await p.locator('.att-ops-dialog').count(),0);
+ await p.getByRole('button',{name:'월별 급여로 돌아가기',exact:true}).click();
+ await p.waitForFunction(()=>document.activeElement===document.querySelector('[data-pay-attendance-review] > summary'));
+ assert.equal(await comparison.evaluate(el=>el.open),true);
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),month);
+ assert.equal(await reason.inputValue(),'작성 중 가상 급여 재확인 사유');
+ assert.equal(await comparison.locator('[data-pay-attendance-ack]').isEnabled(),true);
+ const result=await f.api('GET',null,f.owner,query);
+ assert.deepEqual(result.versions,finalized.versions);
+ assert.equal(result.attendanceReview.required,true);
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
+ await p.locator('.personnel [data-tab=basic]').click();
+ assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중 가상 연락처');
+});

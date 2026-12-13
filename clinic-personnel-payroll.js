@@ -713,18 +713,20 @@
     const [kind,start,end,rest]=value;
     return kind==='work'?times(start,end)+' · 예정 휴게 '+rest+'분':kind==='holiday'?'휴무':kind==='leave'?'휴가':'근무 배정 없음';
    };
+   const canOpenDay=ctx.attendanceManager!==false&&!!active.person.userId;
+   const dayLink=(date,kind)=>canOpenDay?'<br>'+button('근태 열기','data-pay-attendance-date="'+esc(date)+'" aria-label="'+esc(date+' '+kind+' 근태 열기')+'"'):'';
    for(const [changes,description,format] of [[review.workdayChanges,'출퇴근',workLabel],[review.scheduleChanges,'근무표',scheduleLabel]]){
-    for(const x of changes||[])rows.push('<tr data-pay-day-change><th scope="row">'+esc(x.date)+' · '+description+'</th><td>'+esc(format(x.before))+'</td><td>'+esc(format(x.after))+'</td></tr>');
+    for(const x of changes||[])rows.push('<tr data-pay-day-change><th scope="row">'+esc(x.date)+' · '+description+dayLink(x.date,description)+'</th><td>'+esc(format(x.before))+'</td><td>'+esc(format(x.after))+'</td></tr>');
    }
    const nightLabel=minutes=>minutes==null?'휴게 시각 확인 필요':minutes+'분';
-   for(const x of review.nightChanges||[])rows.push('<tr data-pay-night-change><th scope="row">'+esc(x.date)+' · 휴게 반영 야간근무</th><td>'+esc(nightLabel(x.before))+'</td><td>'+esc(nightLabel(x.after))+'</td></tr>');
+   for(const x of review.nightChanges||[])rows.push('<tr data-pay-night-change><th scope="row">'+esc(x.date)+' · 휴게 반영 야간근무'+dayLink(x.date,'야간근무')+'</th><td>'+esc(nightLabel(x.before))+'</td><td>'+esc(nightLabel(x.after))+'</td></tr>');
    for(const x of review.criteriaChanges||[])rows.push('<tr data-pay-criteria="'+esc(x.kind)+'"><th scope="row">'+(x.kind==='pay'?'급여 기준':'근무 기준')+'</th><td>'+criterionDetails(x.kind,x.before)+'</td><td>'+criterionDetails(x.kind,x.after)+'</td></tr>');
    const describeAbsence=x=>x?[absenceKindLabels[x.kind],absencePayLabels[x.payTreatment],remainingWorkLabel(x.remainingWork)].filter(Boolean).join(' · '):'미출근 처리 기록 없음';
-   for(const x of review.absenceChanges||[])rows.push('<tr><th scope="row">'+esc(x.date)+' 미출근 처리</th><td>'+esc(describeAbsence(x.before))+'</td><td>'+esc(describeAbsence(x.after))+'</td></tr>');
+   for(const x of review.absenceChanges||[])rows.push('<tr><th scope="row">'+esc(x.date)+' 미출근 처리'+dayLink(x.date,'미출근 처리')+'</th><td>'+esc(describeAbsence(x.before))+'</td><td>'+esc(describeAbsence(x.after))+'</td></tr>');
    const overlapText=x=>x?x.records.map(r=>r.date+' · '+kst(r.inAt)+(r.outAt?' ~ '+kst(r.outAt):' · 퇴근 전')+' · 겹침 '+r.overlapMinutes+'분').join('\n'):'겹친 출퇴근 기록 없음';
-   for(const x of review.absenceOverlapChanges||[])rows.push('<tr data-pay-absence-overlap><th scope="row">'+esc(x.date)+' · 미출근 재확인</th><td>'+esc(overlapText(x.before)).replaceAll('\n','<br>')+'</td><td>'+esc(overlapText(x.after)).replaceAll('\n','<br>')+'</td></tr>');
+   for(const x of review.absenceOverlapChanges||[])rows.push('<tr data-pay-absence-overlap><th scope="row">'+esc(x.date)+' · 미출근 재확인'+dayLink(x.date,'미출근 재확인')+'</th><td>'+esc(overlapText(x.before)).replaceAll('\n','<br>')+'</td><td>'+esc(overlapText(x.after)).replaceAll('\n','<br>')+'</td></tr>');
    const describeLeave=x=>x?[payLeaveName(x),absencePayLabels[x.paid]].filter(Boolean).join(' · '):'해당 휴가 없음';
-   for(const x of review.leaveChanges||[])rows.push('<tr><th scope="row">'+esc(x.date)+' 휴가</th><td>'+esc(describeLeave(x.before))+'</td><td>'+esc(describeLeave(x.after))+'</td></tr>');
+   for(const x of review.leaveChanges||[])rows.push('<tr><th scope="row">'+esc(x.date)+' 휴가'+dayLink(x.date,'휴가')+'</th><td>'+esc(describeLeave(x.before))+'</td><td>'+esc(describeLeave(x.after))+'</td></tr>');
    const panel=document.createElement('details');panel.className='personnel-panel';panel.dataset.payAttendanceReview='';panel.open=review.required;
    const criterionChanged=!!review.criteriaChanges?.length,nightChanged=!!review.nightChanges?.length;
    const subject=criterionChanged?'급여 기준':nightChanged?'야간근무 시간':'근태';
@@ -734,6 +736,12 @@
     (review.acknowledged?'<p>'+esc(review.reason)+'</p>':busyDraft?'<p>정정 초안에서 이 달 급여를 다시 확인할 수 있습니다.</p>':
     '<p>급여 금액이나 산출 근거에 영향이 있으면 정정 초안을 만드세요. 기존 명세서로 처리할 경우 사유를 남길 수 있습니다.</p>'+field('기존 명세서 유지 사유','attendanceReviewReason',editing.attendanceReviewReason,'text','maxlength="500"')+button('비교 확인·명세서 유지','data-pay-attendance-ack'));
    el.querySelector('[data-slip-print]').closest('section').prepend(panel);
+   panel.querySelectorAll('[data-pay-attendance-date]').forEach(control=>control.onclick=()=>{
+    if(working||active.pending||active.payStale)return;
+    active.focusPayrollReview=active.month;
+    active.payStale=true;
+    a.openAttendance(active.month,true,control.dataset.payAttendanceDate);
+   });
    const reason=panel.querySelector('[data-extra=attendanceReviewReason]'),save=panel.querySelector('[data-pay-attendance-ack]');
    if(!save)return;
    const sync=()=>{editing.attendanceReviewReason=reason.value;save.disabled=active.payStale||!reason.value.trim();};

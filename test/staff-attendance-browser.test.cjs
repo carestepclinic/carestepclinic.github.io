@@ -3067,3 +3067,28 @@ for(const width of [390,1440])test('absence confirmation compares a changed sche
  assert.equal(result.absences[0].payTreatment,'unpaid');
  assert.equal(result.absences[0].reason,'가상 미출근 확인');
 });
+
+for(const width of [390,1440])test('overnight leave overlap opens the stored record date and employee across months '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,leaveDate='2026-12-01',recordDate='2026-11-30';
+ await f.post({...schedule(leaveDate),startAt:recordDate+'T20:00:00.000Z',endAt:leaveDate+'T03:00:00.000Z',breakMinutes:0});
+ await f.post({action:'leave.submit',userId:'staff',type:'annual',part:'full',days:[{date:leaveDate,scheduleRevision:1}]});
+ await f.post({...record(recordDate),inAt:recordDate+'T12:00:00.000Z',outAt:recordDate+'T22:00:00.000Z',breakMinutes:0});
+ const before=JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all());
+ await refreshDay(p,leaveDate);
+ await p.locator('.att-work-inbox summary').click();
+ await p.locator('.att-issue-list > div').filter({hasText:'휴가와 실제 근무 겹침 · 120분'}).getByRole('button',{name:'확인',exact:true}).click();
+ const dialog=p.getByRole('dialog');
+ await dialog.getByText('출퇴근 기록일 '+recordDate,{exact:true}).waitFor();
+ assert.match(await dialog.innerText(),/2026-12-01 07:00/);
+ assert.equal(await dialog.locator('[type=submit]').isVisible(),false);
+ await dialog.getByRole('button',{name:recordDate+' 출퇴근 기록 열기',exact:true}).click();
+ await p.locator('[data-day="'+recordDate+'"][aria-pressed=true]').waitFor();
+ const details=p.locator('[data-day-details]');
+ await details.getByText(/퇴근 2026-12-01 07:00/).waitFor();
+ assert.equal(await p.locator('[data-month]').inputValue(),'2026-11');
+ assert.equal(await p.locator('[data-user]').inputValue(),'staff');
+ assert.equal(await details.locator('article').count(),1);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ assert.equal(JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all()),before);
+ assert.equal((await f.api('GET',null,'month=2026-12&userId=staff')).leaves[0].status,'approved');
+});

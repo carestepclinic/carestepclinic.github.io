@@ -56,7 +56,7 @@
   function related(view,options){if(busy||loading||extra?.busy()||dialogs.size||!valid(generation))return;relatedHop=true;try{a.navigate(view,options);}finally{relatedHop=false;}}
   function openAttendance(month,settlement=false,date=''){
    if(!card?.card.userId||!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))return;
-   related('practice',{practiceTab:'attendance',attendanceUser:card.card.userId,attendanceMonth:month,...(date?{attendanceDate:date}:{}),personnelReturn:settlement?'payroll':'attendance'});
+   related('practice',{practiceTab:'attendance',attendanceUser:card.card.userId,attendanceMonth:date?date.slice(0,7):month,...(date?{attendanceDate:date}:{}),personnelReturn:settlement?'payroll':'attendance'});
   }
   function extraNavigate(next,payrollMonth){
    if(extra?.busy())return;

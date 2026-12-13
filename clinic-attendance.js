@@ -149,7 +149,7 @@
    if(['attendance','payroll'].includes(options.personnelReturn)&&targetUser&&/^\d{4}-(0[1-9]|1[0-2])$/.test(options.attendanceMonth)){
     month=options.attendanceMonth;
     if(!hasDate||targetDate.slice(0,7)!==month)selected=month===day().slice(0,7)?day():month+'-01';
-    rosterFilter='';personnelLink={user:targetUser,month,tab:options.personnelReturn,epoch,pending:options.personnelReturn==='payroll'};
+    rosterFilter='';personnelLink={user:targetUser,month,tab:options.personnelReturn,epoch,pending:options.personnelReturn==='payroll'&&!hasDate};
    }
    pendingIssue=options.priorIssue?{issue:options.priorIssue,prior:true,month,user,selected}:null;
    await load('both',hasDate?targetDate:'');
@@ -988,11 +988,19 @@
    return '<div class="att-issue-list"><strong>휴가·휴직과 근무가 겹친 기록</strong>'+rows.map(x=>'<p>'+esc([x.date,members.find(m=>m.id===x.userId)?.name,x.label].filter(Boolean).join(' · '))+'</p>').join('')+'</div>';
   }
   function reviewLeaveOverlap(issue){
-   const html='<p>'+esc(name(issue.userId)+' · '+issue.date+' · '+issue.label)+'</p><p>출퇴근 시각과 승인한 휴가를 비교하고, 필요한 기록만 정정해주세요.</p><div class="att-toolbar">'+button('해당 날짜 근태 보기','data-overlap-day')+button('승인 휴가 보기','data-overlap-leave')+'</div>';
+   const records=issue.records||[];
+   const html='<p>'+esc(name(issue.userId))+' · 휴가 '+esc(issue.date)+' · '+esc(issue.label)+'</p>'+
+    (records.length?'<ul>'+records.map(row=>'<li><strong>출퇴근 기록일 '+esc(row.date)+'</strong> · '+esc(local(row.inAt).replace('T',' ')+(row.outAt?' ~ '+local(row.outAt).replace('T',' '):' · 퇴근 전')+' · 겹침 '+row.overlapMinutes+'분')+' '+
+     button('출퇴근 기록 열기','data-overlap-day="'+esc(row.date)+'" aria-label="'+esc(row.date+' 출퇴근 기록 열기')+'"')+'</li>').join('')+'</ul>':'<p>겹친 출퇴근 기록을 보려면 근태 목록을 새로고침해주세요.</p>')+
+    '<div class="att-toolbar">'+button('승인 휴가 보기','data-overlap-leave')+'</div>';
    const d=show('휴가와 실제 근무 확인',html,()=>{});
    if(!d)return;
    d.canSave=()=>false;d.refresh();d.querySelector('[type=submit]').hidden=true;
-   d.querySelector('[data-overlap-day]').onclick=()=>{close();selected=issue.date;rosterFilter='';render();root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});};
+   d.querySelectorAll('[data-overlap-day]').forEach(control=>control.onclick=()=>{
+    const date=control.dataset.overlapDay;
+    const back=personnelLink?.user===issue.userId?{personnelReturn:personnelLink.tab,attendanceMonth:date.slice(0,7)}:{};
+    close();void open(date,issue.userId,back);
+   });
    d.querySelector('[data-overlap-leave]').onclick=()=>{close();leaveReview(issue.id);};
   }
   function periodsSummary(periods,members,employee=''){
