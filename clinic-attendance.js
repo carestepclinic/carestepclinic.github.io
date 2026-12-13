@@ -1350,18 +1350,28 @@
    const d=show('장기 휴직·복귀','<label>직원<select name="periodUser">'+data.members.filter(m=>m.status==='active'||m.id===user).map(m=>'<option value="'+esc(m.id)+'" '+(m.id===(user||data.userId)?'selected':'')+'>'+esc(m.name)+'</option>').join('')+'</select></label><div data-period-list></div><p role="status" data-period-status></p><div data-period-editor></div>',async()=>{
     const previous=selectedPeriod(),mode=field('periodMode')?.value;
     await send({action:'leave.period.save',revision:state.profileRevision,period:{id:previous?.id||'',userId:field('periodUser').value,from:mode==='cancel'?previous.from:field('periodFrom').value,returnOn:mode==='cancel'?previous.returnOn:field('periodReturn').value,category:mode==='cancel'?previous.category:field('periodCategory').value,paid:mode==='cancel'?previous.paid:field('periodPay').value,cancel:mode==='cancel'},reason:field('periodReason').value.trim()});
+    d.afterSave=drafts.size?async()=>{
+     closeEditor();drawList();
+     await read(null,'장기 휴직을 저장했습니다. 다른 직원의 작성 내용은 보관 중입니다.');
+    }:null;
    });
    if(!d)return;
    const field=n=>d.querySelector('[name="'+n+'"]'),list=d.querySelector('[data-period-list]'),editor=d.querySelector('[data-period-editor]'),status=d.querySelector('[data-period-status]'),key=epoch;
-   let state=null,periodId='',loadingPeriods=false;
-   const selectedPeriod=()=>state?.staffLeavePeriods?.find(p=>p.id===periodId);
+   let state=null,periodId='',loadingPeriods=false,editingUser='',editorPeriod=null,editorBaseline=null;
+   const drafts=new Map(),employee=field('periodUser'),employeeLabels=new Map([...employee.options].map(option=>[option.value,option.textContent]));
+   const selectedPeriod=()=>state?.staffLeavePeriods?.find(p=>p.id===periodId&&p.userId===editingUser);
+   d.hasDraft=()=>drafts.size>0;
    const periodFields=[
     ['periodFrom','from','휴직 시작일'],['periodReturn','returnOn','복귀 예정일'],
     ['periodCategory','category','휴직 유형',periodLeaveTypes],['periodPay','paid','급여 구분',noWorkPay]
    ];
    const conflictBox=d.querySelector('[data-conflict]');
+   const editorNames=[...periodFields.map(([name])=>name),'periodReason','periodMode'];
+   const editorValues=()=>Object.fromEntries(editorNames.filter(name=>field(name)).map(name=>[name,field(name).value]));
+   const editorDirty=()=>editorBaseline!==null&&!fieldEqual(editorValues(),editorBaseline);
    const choices=(options,selected)=>Object.entries(options).map(([v,l])=>'<option value="'+v+'" '+(v===selected?'selected':'')+'>'+l+'</option>').join('');
    function drawList(){
+    for(const option of employee.options)option.textContent=employeeLabels.get(option.value)+(drafts.has(option.value)?' · 작성 중':'');
     const periods=(state?.staffLeavePeriods||[]).filter(p=>p.userId===field('periodUser').value).sort((a,b)=>b.from.localeCompare(a.from));
     list.innerHTML=periods.map(p=>'<p>'+esc(periodLeaveTypes[p.category]+' · '+p.from+' ~ '+p.to+' · 복귀 '+p.returnOn+' · '+noWorkPay[p.paid])+' '+button('수정','data-period-edit="'+esc(p.id)+'"')+'</p>').join('')||'<p>등록한 장기 휴직이 없습니다.</p>';
     list.insertAdjacentHTML('beforeend',button('장기 휴직 등록','data-period-new')+' '+button('최신 목록 조회','data-period-retry'));
@@ -1369,20 +1379,29 @@
     list.querySelector('[data-period-new]').onclick=()=>begin('');
     list.querySelector('[data-period-retry]').onclick=()=>void read();
    }
-   function begin(id){
-    periodId=id;const p=selectedPeriod(),canCancel=!!p;
+   function closeEditor(){
+    editor.replaceChildren();periodId=editingUser='';editorPeriod=editorBaseline=null;
+    conflictBox.replaceChildren();d.conflicted=false;d.querySelector('[data-error]').textContent='';d.resetDirty();
+   }
+   function begin(id,saved=null){
+    periodId=id;editingUser=employee.value;editorPeriod=saved?saved.prior:selectedPeriod();
+    const p=editorPeriod,canCancel=!!p;
     editor.innerHTML='<div class="att-form-grid">'+input('휴직 시작일','periodFrom',p?.from||initialFrom,'date','required')+input('복귀 예정일','periodReturn',p?.returnOn||'','date','required')+
      '<label>휴직 유형<select name="periodCategory">'+choices(periodLeaveTypes,p?.category)+'</select></label><label>급여 구분<select name="periodPay">'+choices(noWorkPay,p?.paid)+'</select></label></div>'+
      (canCancel?'<label>처리<select name="periodMode"><option value="update">기간·구분 수정</option><option value="cancel">이 휴직 기간 취소</option></select></label>':'')+
      '<p>기간과 겹치는 기존 근무표와 출퇴근 기록은 확인할 근태 업무에 표시됩니다.</p><label>등록·변경 사유<textarea name="periodReason" maxlength="1000" required></textarea></label>'+button('입력 닫기','data-period-back');
     editor.querySelector('[data-period-back]').onclick=async()=>{
-     if(d.dataset.dirty==='true'&&!await g.ClinicDialog.confirm({message:'작성 중인 휴직 입력을 닫을까요?',confirmLabel:'입력 닫기',valid:()=>valid(key)&&dialog===d}))return;
-     if(dialog===d){const needsRefresh=d.conflicted;editor.replaceChildren();periodId='';conflictBox.replaceChildren();d.conflicted=false;d.querySelector('[data-error]').textContent='';if(needsRefresh)void read();d.resetDirty();}
+     if(editorDirty()&&!await g.ClinicDialog.confirm({message:'작성 중인 휴직 입력을 닫을까요?',confirmLabel:'입력 닫기',valid:()=>valid(key)&&dialog===d}))return;
+     if(dialog===d){const needsRefresh=d.conflicted;closeEditor();drawList();if(needsRefresh)void read();}
     };
-    d.resetDirty();
+    editorBaseline=editorValues();d.resetDirty();
+    if(saved){
+     for(const [name,value] of Object.entries(saved.values))if(field(name))field(name).value=value;
+     d.refresh();
+    }
    }
    function adopt(next,message='',error=''){
-    state=next;d.conflicted=false;conflictBox.replaceChildren();
+    state=next;editor.hidden=false;d.conflicted=false;conflictBox.replaceChildren();
     status.textContent=message;d.querySelector('[data-error]').textContent=error;drawList();
    }
    function comparePeriod(next,prior,latest){
@@ -1410,31 +1429,49 @@
      if(busy||loadingPeriods||incomplete())return;
      const choices=new Map(controls.map(c=>[c.dataset.periodChoice,c.value]));
      for(const x of values)field(x.input).value=cancel||x.mine===x.was||choices.get(x.key)==='latest'?x.latest:x.mine;
+     editorPeriod=latest;
      adopt(next,'최신 기록을 반영했습니다. 입력한 사유를 확인한 뒤 저장해주세요.');
      d.refresh();
     };
    }
-   async function read(conflictError=null){
+   async function read(conflictError=null,successMessage=''){
     if(loadingPeriods)return;
-    const prior=selectedPeriod(),oldRevision=state?.profileRevision;
+    const prior=editorPeriod,oldRevision=state?.profileRevision;
     loadingPeriods=true;status.textContent='휴직 내역을 불러오고 있습니다.';d.refresh();
     try{
      const next=await a.request('/attendance?settings=operations&month='+month);
      if(!valid(key)||dialog!==d)return;
-     const latest=next.staffLeavePeriods?.find(p=>p.id===periodId&&p.userId===field('periodUser').value);
+     const latest=next.staffLeavePeriods?.find(p=>p.id===periodId&&p.userId===editingUser);
      if(!next.manager||periodId&&!latest){
-      state=next;d.conflicted=true;conflictBox.replaceChildren();drawList();
+      state=next;editor.hidden=!next.manager;d.conflicted=true;conflictBox.replaceChildren();drawList();
       status.textContent=next.manager?'이 휴직은 이미 취소되어 수정할 수 없습니다. 작성한 사유를 확인할 수 있습니다.':'휴직을 수정할 권한이 변경되었습니다.';return;
      }
      if(prior&&latest&&periodFields.some(([,key])=>prior[key]!==latest[key])){comparePeriod(next,prior,latest);return;}
-     adopt(next,conflictError&&oldRevision!==next.profileRevision?'최신 관리 내역을 확인했습니다. 작성 내용은 유지됩니다.':'',conflictError&&oldRevision===next.profileRevision?conflictError.message:'');
+     editorPeriod=latest||null;
+     adopt(next,successMessage||(conflictError&&oldRevision!==next.profileRevision?'최신 관리 내역을 확인했습니다. 작성 내용은 유지됩니다.':''),conflictError&&oldRevision===next.profileRevision?conflictError.message:'');
     }catch(e){
-     if(dialog===d){status.textContent=e.message||'휴직 내역을 불러오지 못했습니다.';if(!state){list.innerHTML=button('다시 불러오기','data-period-retry');list.firstElementChild.onclick=()=>void read();}}
+     if(!valid(key)||dialog!==d)return;
+     if([401,403].includes(e.status||e.statusCode)){state=null;editor.hidden=true;d.conflicted=true;conflictBox.replaceChildren();}
+     status.textContent=e.message||'휴직 내역을 불러오지 못했습니다.';
+     if(!state){list.innerHTML=button('다시 불러오기','data-period-retry');list.firstElementChild.onclick=()=>void read();}
     }finally{if(dialog===d){loadingPeriods=false;d.refresh();}}
    }
    d.canSave=()=>!!state?.manager&&!loadingPeriods&&!!field('periodReason')?.value.trim()&&(!periodId||!!selectedPeriod())&&(field('periodMode')?.value==='cancel'||!!field('periodFrom')?.value&&field('periodReturn')?.value>field('periodFrom').value);
-   d.updateFields=()=>{const editing=!!editor.childElementCount;d.querySelector('[type=submit]').hidden=!editing;field('periodUser').disabled=busy||editing||loadingPeriods;if(editing){const cancel=field('periodMode')?.value==='cancel';for(const [name] of periodFields)field(name).disabled=busy||cancel||d.conflicted;if(field('periodMode'))field('periodMode').disabled=busy||d.conflicted;}list.querySelectorAll('[data-period-edit],[data-period-new]').forEach(b=>b.disabled=editing||busy||loadingPeriods||!state?.manager);list.querySelectorAll('[data-period-retry]').forEach(b=>b.disabled=busy||loadingPeriods);const apply=conflictBox.querySelector('[data-period-rebase]');if(apply)apply.disabled=busy||loadingPeriods||[...conflictBox.querySelectorAll('[data-period-choice]')].some(c=>!c.value);};
-   field('periodUser').onchange=()=>{drawList();d.resetDirty();};d.onConflict=read;void read();
+   d.updateFields=()=>{const editing=!!editor.childElementCount;d.querySelector('[type=submit]').hidden=!editing;employee.disabled=busy||loadingPeriods||!state?.manager;if(editing){const cancel=field('periodMode')?.value==='cancel';for(const [name] of periodFields)field(name).disabled=busy||cancel||d.conflicted;if(field('periodMode'))field('periodMode').disabled=busy||d.conflicted;}list.querySelectorAll('[data-period-edit],[data-period-new]').forEach(b=>b.disabled=editing||busy||loadingPeriods||!state?.manager);list.querySelectorAll('[data-period-retry]').forEach(b=>b.disabled=busy||loadingPeriods);const apply=conflictBox.querySelector('[data-period-rebase]');if(apply)apply.disabled=busy||loadingPeriods||[...conflictBox.querySelectorAll('[data-period-choice]')].some(c=>!c.value);};
+   employee.onchange=()=>{
+    if(editorDirty())drafts.set(editingUser,{id:periodId,prior:editorPeriod,values:editorValues()});
+    closeEditor();
+    const saved=drafts.get(employee.value);
+    drafts.delete(employee.value);
+    drawList();
+    status.textContent=saved?'이 직원의 작성 내용을 이어서 작성합니다.':'';
+    if(saved){
+     begin(saved.id,saved);
+     if(saved.id){d.conflicted=true;void read(null,'이 직원의 작성 내용을 이어서 작성합니다.');}
+    }
+    d.refresh();
+   };
+   d.onConflict=read;void read();
   }
   function leaveReview(group,pendingOnly=false){
    const closedMonth=!!data.monthClosed;
@@ -1496,7 +1533,7 @@
    d.className='att-dialog';d.style.fontFamily=getComputedStyle(root).fontFamily;d.innerHTML='<form><h3>'+esc(title)+'</h3>'+html+'<div data-conflict></div><p role="status" data-error></p><div class="att-actions"><button type="button" data-close>닫기</button><button class="att-primary" type="submit">저장</button></div></form>';document.body.append(d);d.showModal();const k=epoch;
    const snapshot=()=>JSON.stringify([...d.querySelectorAll('[name]:not([data-dirty-ignore])')].filter(x=>!x.closest('[data-conflict]')).map(x=>[x.name,x.type==='checkbox'?x.checked:x.value]));
    let initial=snapshot();d.resetDirty=()=>{initial=snapshot();d.refresh();};
-   d.refresh=()=>{d.dataset.dirty=String(snapshot()!==initial);d.querySelector('[type=submit]').disabled=busy||!!d.conflicted||(d.canSave?!d.canSave():false);d.updateFields?.();};
+   d.refresh=()=>{d.dataset.dirty=String(snapshot()!==initial||!!d.hasDraft?.());d.querySelector('[type=submit]').disabled=busy||!!d.conflicted||(d.canSave?!d.canSave():false);d.updateFields?.();};
    function dismiss(){
     if(valid(k)&&dialog===d&&close())restoreDialogFocus(d);
    }

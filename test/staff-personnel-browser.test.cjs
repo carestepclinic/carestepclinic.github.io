@@ -877,7 +877,7 @@ for(const width of [390,1440]){
  test('unified personnel save reports partial failure and retries only remaining profile '+width,async t=>{const f=await fixture(t,width),p=f.p;await card(p);await saved(p);await p.locator('[name=phone]').fill('SAVED-PHONE');await p.locator('[data-tab=employment]').click();await p.locator('[data-profile=joined]').fill('2024-01-01');await p.evaluate(()=>{const original=adapter.request;let once=true;adapter.request=(path,o={})=>{if(once&&path==='/attendance'&&o.method==='POST'){once=false;throw Error('근태 연결 시험 실패');}return original(path,o);};});await p.locator('[data-save]').click();await p.locator('[data-personnel-status]').filter({hasText:'근무 기준은 저장되지 않았습니다.'}).waitFor();let c=await f.api('GET',null,f.owner,'id=account:staff');assert.equal(c.card.phone,'SAVED-PHONE');assert.equal(c.card.profile.joined,'');const writes=await p.evaluate(()=>calls.filter(x=>x[0]==='/personnel'&&x[1]==='POST').length);await saved(p);c=await f.api('GET',null,f.owner,'id=account:staff');assert.equal(c.card.profile.joined,'2024-01-01');assert.equal(await p.evaluate(()=>calls.filter(x=>x[0]==='/personnel'&&x[1]==='POST').length),writes);});
  test('payroll month auto loads and preserves unsaved draft; one click finalization '+width,async t=>{const f=await fixture(t,width),p=f.p;await card(p);await saved(p);await p.locator('[data-tab=payroll]').click();await p.locator('[data-pay-start]').waitFor();await p.locator('[data-extra=month]').fill('2026-10');await p.locator('[data-pay-content]').filter({hasText:'급여 준비 자료 · 2026-10'}).waitFor();await p.locator('[data-pay-start]').click();await p.locator('[data-extra=payDate]').fill('2026-10-31');await p.locator('[data-extra=earnAmount0]').fill('3000000');await p.locator('[data-extra=earnCalculation0]').fill('월 고정액');await p.locator('[data-extra=month]').fill('2026-11');await p.locator('[data-extra-status]').filter({hasText:'현재 월과 작성 내용은 유지됩니다.'}).waitFor();assert.equal(await p.locator('[data-extra=month]').inputValue(),'2026-10');assert.equal(await p.locator('[data-extra=earnAmount0]').inputValue(),'3000000');await p.locator('[data-pay-confirm]').check();await p.locator('[data-extra=confirmReason]').fill('확인 완료');await p.locator('[data-pay-finalize]').click();await p.locator('[data-pay-publish]').waitFor();const r=await f.api('GET',null,f.owner,'id=account:staff&payroll=1&month=2026-10');assert.equal(r.versions[0].gross,3000000);assert.equal(r.draft,null);assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),2);});
 }
-test('profile acknowledged save read failure does not submit twice',async t=>{const f=await fixture(t),p=f.p;await card(p);await saved(p);await p.locator('[data-tab=employment]').click();await p.locator('[data-profile=joined]').fill('2024-01-01');await p.evaluate(()=>{const original=adapter.request;adapter.request=async(path,o={})=>{const r=await original(path,o);if(o.method==='POST'&&path==='/attendance')failGet=true;return r;};});await p.locator('[data-save]').click();await p.locator('[data-personnel-status]').filter({hasText:'다시 저장할 필요는 없습니다.'}).waitFor();assert.equal(await p.locator('[data-save]').isDisabled(),true);assert.equal((await f.api('GET',null,f.owner,'id=account:staff')).card.profile.joined,'2024-01-01');});
+test('profile acknowledged save read failure does not submit twice',async t=>{const f=await fixture(t),p=f.p;await card(p);await saved(p);await p.locator('[data-tab=employment]').click();await p.locator('[data-profile=joined]').fill('2024-01-01');await p.evaluate(()=>{const original=adapter.request;adapter.request=async(path,o={})=>{const r=await original(path,o);if(o.method==='POST'&&path==='/attendance')failGet=true;return r;};});await p.locator('[data-save]').click();await p.locator('[data-personnel-status]').filter({hasText:'근무 기준은 저장됐습니다.'}).waitFor();assert.equal(await p.locator('[data-save]').isDisabled(),true);await p.locator('[data-work-profile-retry]').click();await p.getByText('최신 근무 기준을 불러왔습니다.',{exact:true}).waitFor();assert.equal(await p.evaluate(()=>calls.filter(([url,method])=>url==='/attendance'&&method==='POST').length),1);assert.equal((await f.api('GET',null,f.owner,'id=account:staff')).card.profile.joined,'2024-01-01');});
 test('HR current field update preserves conflicting local draft for later comparison',async t=>{const f=await fixture(t),p=f.p;await card(p);await saved(p);await p.locator('[name=position]').fill('작성 중 직책');await p.locator('[data-tab=hr]').click();await p.locator('[data-extra=kind]').selectOption('position');await p.locator('[data-extra=value]').fill('확정 직책');await p.locator('[data-extra=reason]').fill('발령');await p.locator('[data-hr-save]').click();await p.locator('[data-extra-status]').filter({hasText:'저장했습니다.'}).waitFor();await p.locator('[data-tab=basic]').click();assert.equal(await p.locator('[name=position]').inputValue(),'작성 중 직책');await p.locator('[data-save]').click();await p.locator('dialog [data-merge]').waitFor();assert.match(await p.locator('dialog').innerText(),/확정 직책/);assert.equal((await f.api('GET',null,f.owner,'id=account:staff')).card.position,'확정 직책');});
 
 
@@ -3307,4 +3307,47 @@ for(const width of [390,1440])test('payroll attendance comparison opens a specif
  assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
  await p.locator('.personnel [data-tab=basic]').click();
  assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중 가상 연락처');
+});
+
+for(const width of [390,1440])test('saved work basis lookup retries in place without writing again and retains later edits '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',date='2027-01-06';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await remoteProfile(f,'staff',{joined:'2026-01-01',weeklyHours:20,weeklyHoliday:0});
+ await p.reload();await card(p);await p.locator('[data-tab=employment]').click();
+ const effective=p.locator('[data-profile-effective]'),hours=p.locator('[data-profile=weeklyHours]'),reason=p.locator('[data-profile-reason]');
+ await effective.fill(date);await hours.fill('40');await reason.fill('가상 근무 기준 최초 저장');
+ await p.evaluate(()=>{const original=adapter.request;let failures=0;adapter.request=async(path,o={})=>{
+  if(failures&&path==='/personnel?id=account%3Astaff'&&o.method!=='POST'){failures--;throw Error('가상 저장 후 조회 실패');}
+  const result=await original(path,o);
+  if(path==='/attendance'&&o.method==='POST'&&JSON.parse(o.body).action==='profile.save')failures=2;
+  return result;
+ };});
+ await p.locator('[data-save]').click();
+ const retry=p.getByRole('button',{name:'최신 근무 기준 다시 불러오기',exact:true});
+ await retry.waitFor();
+ await hours.fill('42');await reason.fill('이어서 작성 중인 가상 사유');
+ await retry.click();
+ await p.waitForFunction(()=>!document.querySelector('[data-work-profile-retry]').disabled);
+ assert.equal(await hours.inputValue(),'42');assert.equal(await reason.inputValue(),'이어서 작성 중인 가상 사유');
+ const remoteHours=width===1440?44:40;
+ if(width===1440){
+  const latest=await f.api('GET',null,f.owner,'id='+id);
+  await remoteProfile(f,'staff',{joined:'2026-01-01',weeklyHours:remoteHours,weeklyHoliday:0,effectiveOn:date},latest.profileRevision);
+ }
+ await retry.click();await p.getByText('최신 근무 기준을 불러왔습니다. 작성 내용은 유지됩니다.',{exact:true}).waitFor();
+ assert.equal(await retry.count(),0);
+ assert.equal(await effective.inputValue(),date);assert.equal(await hours.inputValue(),'42');
+ assert.equal(await reason.inputValue(),'이어서 작성 중인 가상 사유');
+ await p.getByText('적용일별 근무 기준',{exact:true}).click();
+ await p.getByText(date+' · 주 '+remoteHours+'시간 · 주휴일 일',{exact:true}).waitFor();
+ assert.equal(await p.evaluate(()=>calls.filter(([path,method])=>path==='/attendance'&&method==='POST').length),1);
+ const persisted=(await f.api('GET',null,f.owner,'id='+id)).card.profile.workTerms.find(item=>item.effectiveOn===date);
+ assert.equal(persisted.weeklyHours,remoteHours);
+ if(width===1440){
+  await p.locator('[data-save]').click();
+  await p.getByRole('heading',{name:'변경된 근무 기준 비교',exact:true}).waitFor();
+  assert.equal(await hours.inputValue(),'42');
+  assert.equal(await reason.inputValue(),'이어서 작성 중인 가상 사유');
+  assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.profile.workTerms.find(item=>item.effectiveOn===date).weeklyHours,remoteHours);
+ }
 });

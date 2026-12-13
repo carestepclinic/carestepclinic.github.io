@@ -3092,3 +3092,52 @@ for(const width of [390,1440])test('overnight leave overlap opens the stored rec
  assert.equal(JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all()),before);
  assert.equal((await f.api('GET',null,'month=2026-12&userId=staff')).leaves[0].status,'approved');
 });
+
+for(const width of [390,1440])test('long leave draft follows its employee and survives saving a different employee '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-10';
+ await refreshDay(p,date);await p.locator('[data-long-leave]').click();
+ const d=p.locator('.att-dialog'),employee=d.locator('[name=periodUser]'),reason=d.locator('[name=periodReason]'),newPeriod=d.locator('[data-period-new]');
+ const from=d.locator('[name=periodFrom]'),end=d.locator('[name=periodReturn]'),pay=d.locator('[name=periodPay]');
+ await employee.selectOption('staff');await newPeriod.click();
+ await from.fill('2026-12-11');await end.fill('2027-03-01');await pay.selectOption('unpaid');await reason.fill('첫 직원 가상 작성');
+ await employee.selectOption('vet');
+ assert.equal(await reason.count(),0);
+ assert.match(await employee.locator('option[value=staff]').innerText(),/작성 중/);
+ await newPeriod.click();await end.fill('2027-01-15');await reason.fill('다른 직원 가상 작성');
+ await employee.selectOption('staff');
+ assert.equal(await from.inputValue(),'2026-12-11');assert.equal(await end.inputValue(),'2027-03-01');
+ assert.equal(await pay.inputValue(),'unpaid');assert.equal(await reason.inputValue(),'첫 직원 가상 작성');
+ await employee.selectOption('vet');
+ assert.equal(await end.inputValue(),'2027-01-15');assert.equal(await reason.inputValue(),'다른 직원 가상 작성');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ await d.locator('[type=submit]').click();
+ await d.getByText(/장기 휴직을 저장했습니다/).waitFor();
+ await employee.selectOption('staff');assert.equal(await reason.inputValue(),'첫 직원 가상 작성');
+ assert.equal(await end.inputValue(),'2027-03-01');assert.equal(await pay.inputValue(),'unpaid');
+ const after=await f.api('GET',null,'settings=operations&month=2026-12');
+ assert.deepEqual(Array.from(after.staffLeavePeriods,item=>item.userId),['vet']);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
+});
+
+test('returning to a long leave edit compares changes made while the staff draft was parked',async t=>{
+ const f=await fixture(t,390),p=f.p,month='2026-12';
+ const ops=()=>f.api('GET',null,'settings=operations&month='+month);
+ const period={userId:'staff',from:'2026-12-10',returnOn:'2027-03-01',category:'parental',paid:'review'};
+ const write=async period=>f.post({action:'leave.period.save',revision:(await ops()).profileRevision,period,reason:'가상 휴직 등록'});
+ await write(period);
+ await refreshDay(p,'2026-12-10');await p.locator('[data-long-leave]').click();
+ const d=p.locator('.att-dialog'),employee=d.locator('[name=periodUser]');
+ await employee.selectOption('staff');await d.locator('[data-period-edit]').click();
+ await d.locator('[name=periodReturn]').fill('2027-03-15');
+ await d.locator('[name=periodReason]').fill('작성 중인 가상 복귀일 변경 사유');
+ await employee.selectOption('vet');
+ const [prior]=(await ops()).staffLeavePeriods;
+ await write({...period,id:prior.id,returnOn:'2027-04-01'});
+ await employee.selectOption('staff');
+ const conflict=d.locator('[data-conflict]');
+ await conflict.getByText('2027-04-01',{exact:true}).waitFor();
+ assert.equal(await d.locator('[name=periodReturn]').inputValue(),'2027-03-15');
+ assert.equal(await d.locator('[name=periodReason]').inputValue(),'작성 중인 가상 복귀일 변경 사유');
+ assert.equal(await d.locator('[type=submit]').isDisabled(),true);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+});
