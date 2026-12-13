@@ -505,7 +505,7 @@
   function documentRow(doc,canManage,canPick=false){
    const id=esc(doc.id);
    const access=doc.archived?'복원 후 '+(doc.employeeAccess?'관리자·본인 조회':'관리자만 조회'):documentAccessLabel(doc);
-   const select=canPick?'<button type="button" data-use-document="'+id+'">이 문서 사용</button>':'';
+   const select=canPick?'<button type="button" data-pick-preview="'+id+'">미리보기</button> <button type="button" data-use-document="'+id+'">이 문서 사용</button>':'';
    const download='<button type="button" data-download="'+id+'">다운로드</button>';
    const permission=canManage&&!doc.archived?'<button type="button" data-access="'+id+'">'+(doc.employeeAccess?'본인 조회 중지':'본인 조회 허용')+'</button>':'';
    const archive=canManage?'<button type="button" data-archive="'+id+'">'+(doc.archived?'복원':'보관')+'</button>':'';
@@ -552,6 +552,7 @@
      render();
     };
     const n=generation;
+    for(const button of body.querySelectorAll('[data-pick-preview]'))button.onclick=()=>previewPersonnelDocument(p.id,button.dataset.pickPreview);
     for(const button of body.querySelectorAll('[data-use-document]'))button.onclick=()=>{
      if(!valid(n)||!manager()||busy||loading||documentFlow!==flow||documentRefresh.has(p.id)||card?.card.id!==p.id)return;
      const chosen=card.card.documents?.find(x=>x.id===button.dataset.useDocument&&!x.archived);
