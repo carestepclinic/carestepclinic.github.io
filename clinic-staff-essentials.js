@@ -294,6 +294,9 @@
      const seen=new Set();
      body.querySelectorAll('[data-departure-history] tbody tr').forEach((row,index)=>{
       const entry=entries[index],group=departureCase(entry),latest=!seen.has(group);seen.add(group);
+      const evidence=docs.find(doc=>doc.id===entry.evidenceId);
+      const evidenceCell=row.lastElementChild.previousElementSibling;
+      if(evidence&&a.previewDocument)evidenceCell.insertAdjacentHTML('beforeend',' '+btn('증빙 열기','departure-evidence:'+encodeURIComponent(evidence.id)));
       if(latest&&canFollowDeparture(entry)&&!receipt.has(key))row.lastElementChild.innerHTML=btn('후속 기록 작성','departure-followup:'+encodeURIComponent(departureVersion(entry)));
      });
     }else{
@@ -440,6 +443,13 @@
     }
     if(departure&&action==='departure-followup-back'){
      departure.activeFollowup='';paint();return;
+    }
+    if(departure&&action.startsWith('departure-evidence:')){
+     const current=a.current(),id=action.slice('departure-evidence:'.length);
+     const doc=current?.documents?.find(item=>!item.archived&&encodeURIComponent(item.id)===id);
+     if(current?.id===p.id&&doc&&current.staffRecords?.departure?.some(entry=>entry.evidenceId===doc.id))
+      await a.previewDocument?.(p.id,doc.id);
+     return;
     }
     if(departure&&action==='departure-followup-preview'){
      const draft=departure.followups.get(departure.activeFollowup);

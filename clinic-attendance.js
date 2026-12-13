@@ -1193,6 +1193,7 @@
   const periodLeaveTypes={parental:'육아휴직',maternity:'출산전후휴가',family:'가족돌봄휴직',other:'기타 휴직'};
   const longLeaveFor=(id,date)=>(data?.staffLeavePeriods||[]).find(p=>p.userId===id&&p.from<=date&&date<=p.to);
   function longLeaveDialog(){
+   const initialFrom=selected;
    const d=show('장기 휴직·복귀','<label>직원<select name="periodUser">'+data.members.filter(m=>m.status==='active'||m.id===user).map(m=>'<option value="'+esc(m.id)+'" '+(m.id===(user||data.userId)?'selected':'')+'>'+esc(m.name)+'</option>').join('')+'</select></label><div data-period-list></div><p role="status" data-period-status></p><div data-period-editor></div>',async()=>{
     const previous=selectedPeriod(),mode=field('periodMode')?.value;
     await send({action:'leave.period.save',revision:state.profileRevision,period:{id:previous?.id||'',userId:field('periodUser').value,from:mode==='cancel'?previous.from:field('periodFrom').value,returnOn:mode==='cancel'?previous.returnOn:field('periodReturn').value,category:mode==='cancel'?previous.category:field('periodCategory').value,paid:mode==='cancel'?previous.paid:field('periodPay').value,cancel:mode==='cancel'},reason:field('periodReason').value.trim()});
@@ -1217,7 +1218,7 @@
    }
    function begin(id){
     periodId=id;const p=selectedPeriod(),canCancel=!!p;
-    editor.innerHTML='<div class="att-form-grid">'+input('휴직 시작일','periodFrom',p?.from||day(),'date','required')+input('복귀 예정일','periodReturn',p?.returnOn||'','date','required')+
+    editor.innerHTML='<div class="att-form-grid">'+input('휴직 시작일','periodFrom',p?.from||initialFrom,'date','required')+input('복귀 예정일','periodReturn',p?.returnOn||'','date','required')+
      '<label>휴직 유형<select name="periodCategory">'+choices(periodLeaveTypes,p?.category)+'</select></label><label>급여 구분<select name="periodPay">'+choices(noWorkPay,p?.paid)+'</select></label></div>'+
      (canCancel?'<label>처리<select name="periodMode"><option value="update">기간·구분 수정</option><option value="cancel">이 휴직 기간 취소</option></select></label>':'')+
      '<p>기간과 겹치는 기존 근무표와 출퇴근 기록은 확인할 근태 업무에 표시됩니다.</p><label>등록·변경 사유<textarea name="periodReason" maxlength="1000" required></textarea></label>'+button('입력 닫기','data-period-back');

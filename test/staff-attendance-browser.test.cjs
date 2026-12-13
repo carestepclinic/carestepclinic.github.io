@@ -198,14 +198,19 @@ test('closed attendance rounds display and download their own frozen values on m
  }
 });
 
-test('long leave registration shows existing work for review and protects shift preview on mobile',async t=>{
- const f=await fixture(t,390),p=f.p,date='2026-12-10';
+for(const width of [390,1440])test('long leave registration uses the selected date and protects existing shifts '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-10';
  await f.post(schedule(date));await refreshDay(p,date);
  const saved=f.sqlite.prepare('SELECT * FROM care_staff_schedules').all();
  await p.locator('[data-long-leave]').click();
  await p.locator('[name=periodUser]').selectOption('staff');
  await p.locator('[data-period-new]').click();
- await p.locator('[name=periodFrom]').fill(date);
+ const from=p.locator('[name=periodFrom]');
+ assert.equal(await from.inputValue(),date);
+ assert.equal(await p.locator('dialog [type=submit]').isEnabled(),false);
+ await from.fill('2026-12-09');
+ assert.equal(await from.inputValue(),'2026-12-09');
+ await from.fill(date);
  await p.locator('[name=periodReturn]').fill('2027-03-01');
  await p.locator('[name=periodReason]').fill('가상 장기 휴직 승인');
  await p.evaluate(()=>failPost=true);await p.locator('dialog [type=submit]').click();
