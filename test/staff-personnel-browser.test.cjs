@@ -167,6 +167,37 @@ test('personnel payroll round trip opens one employee settlement in the chosen m
 });
 test('HR checklist ignores equivalent edits and keeps exit list and other notes after saving one row',async t=>{const {p}=await fixture(t);await card(p);await saved(p);await p.locator('[data-tab=hr]').click();await p.getByText('퇴사 확인',{exact:true}).click();const box=p.locator('[data-check="exit.handover"]'),save=p.locator('[data-check-save="exit.handover"]');assert.ok(await save.isDisabled());await box.check();await box.uncheck();assert.ok(await save.isDisabled());await p.locator('[data-extra="check-exit.documents"]').fill('아직 작성 중');await box.check();await save.click();await p.locator('[data-extra-status]').filter({hasText:'저장했습니다.'}).waitFor();assert.ok(await save.isVisible());assert.ok(await save.isDisabled());assert.ok(await box.isChecked());assert.equal(await p.locator('[data-extra="check-exit.documents"]').inputValue(),'아직 작성 중');assert.ok(await p.locator('[data-check-save="exit.documents"]').isEnabled());});
 test('overdue HR event remains pending until explicitly applied',async t=>{const f=await fixture(t),p=f.p;await card(p);await saved(p);await p.evaluate(()=>{const original=adapter.request;adapter.request=async(path,opts)=>{const res=await original(path,opts);if(res.card)res.card.hrChanges=[{id:'example',effective:'2020-01-01',kind:'job',value:'예시',reason:'예시'}];return res;};});await p.locator('[data-back]').click();await card(p);await p.locator('[data-tab=hr]').click();assert.match(await p.locator('[data-changes]').innerText(),/반영 대기/);assert.ok(await p.locator('[data-hr-apply]').isEnabled());});
+
+for(const width of [390,1440])test('training card keeps results after connection failure but clears them after denied access '+width,async t=>{
+ const f=await fixture(t,width),p=f.p;
+ await card(p);
+ let status=200,score=97;
+ await p.route(u=>u.searchParams.get('training')==='1',route=>route.fulfill(status===200?
+  {status,json:{items:[{title:'가상 교육 결과',due_date:'2026-12-06',completed_at:'2026-12-05',score}]}}:
+  {status,json:{error:'가상 교육 조회 실패'}}));
+ const tab=p.locator('[data-tab=training]'),training=p.locator('[data-training]'),refresh=p.locator('[data-training-retry]');
+ await tab.click();await training.getByText('97',{exact:true}).waitFor();
+ status=503;await refresh.click();
+ await training.getByText('교육 이수를 불러오지 못했습니다. 이전 조회 결과입니다.',{exact:true}).waitFor();
+ assert.equal(await training.getByText('97',{exact:true}).count(),1);
+ await p.locator('[data-tab=basic]').click();await tab.click();
+ assert.equal(await training.getByText('이전 조회 결과입니다.',{exact:false}).count(),1);
+ assert.equal(await refresh.innerText(),'교육 이수 다시 불러오기');
+ status=200;score=100;await refresh.click();
+ await training.getByText('100',{exact:true}).waitFor();
+ assert.equal(await training.getByText('이전 조회 결과입니다.',{exact:false}).count(),0);
+ status=width===390?401:403;await refresh.click();
+ await training.getByText('교육 이수 결과를 조회할 권한이 없습니다.',{exact:true}).waitFor();
+ assert.equal(await training.locator('table').count(),0);
+ await p.locator('[data-tab=basic]').click();await tab.click();
+ assert.equal(await training.locator('table').count(),0);
+ assert.match(await training.innerText(),/권한이 없습니다/);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
+ status=200;score=90;await refresh.click();
+ await training.getByText('90',{exact:true}).waitFor();
+ assert.equal(await training.getByText('권한이 없습니다.',{exact:false}).count(),0);
+});
+
 test('training card reuses recent reads, can refresh, and links only with education access',async t=>{const {p}=await fixture(t);await card(p);await p.locator('[data-tab=training]').click();await p.waitForFunction(()=>!document.querySelector('[data-training-retry]').disabled);const reads=()=>p.evaluate(()=>calls.filter(x=>x[0].includes('training=1')).length);assert.equal(await p.locator('[data-training-open]').count(),0);const n=await reads();await p.evaluate(()=>adapter.can=k=>k==='training.manage');await p.locator('[data-tab=basic]').click();await p.locator('[data-tab=training]').click();assert.equal(await reads(),n);await p.locator('[data-training-retry]').click();await p.waitForFunction(()=>!document.querySelector('[data-training-retry]').disabled);assert.equal(await reads(),n+1);await p.locator('[data-training-open]').click();assert.equal(await p.evaluate(()=>nav[1].trainingPerson.id),'staff');});
 test('payroll source explains missing salary method and reason without accepting an incomplete basis',async t=>{
  const f=await fixture(t),p=f.p;await card(p);await saved(p);await p.locator('[data-tab=salary]').click();await p.locator('[data-extra=termAmount0]').fill('2600000');assert.equal(await p.locator('[data-term-save]').isDisabled(),true);assert.match(await p.locator('[data-term-status]').innerText(),/계산방법/);await p.locator('[data-extra=termCalculation0]').fill('월 고정액');assert.match(await p.locator('[data-term-status]').innerText(),/변경 사유/);await p.locator('[data-extra=reason]').fill('최초 등록');assert.equal(await p.locator('[data-term-save]').isEnabled(),true);assert.match(await p.locator('[data-term-status]').innerText(),/아직 저장되지/);await p.locator('[data-term-save]').click();await p.locator('[data-extra-status]').filter({hasText:'저장했습니다.'}).waitFor();assert.equal((await f.api('GET',null,f.owner,'id=account:staff')).card.salaryTerms.length,1);
