@@ -1808,6 +1808,7 @@ for(const width of [390,1440])test('personnel back immediately restores the filt
   await back.click();
   await row.getByText('여',{exact:true}).waitFor();
   assert.equal(await report.evaluate(el=>el.open),true);
+  assert.equal(await row.evaluate(el=>el===document.activeElement),true);
   assert.equal(await p.locator('[data-query]').inputValue(),name);
   assert.equal(await row.getByRole('button',{name:/기본정보 보완/}).count(),0);
   await row.getByRole('button',{name:/인사카드에서 보완/}).click();
@@ -1820,6 +1821,7 @@ for(const width of [390,1440])test('personnel back immediately restores the filt
   await back.click();
   await row.getByText('2024-03-01',{exact:true}).waitFor();
   assert.equal(await row.getByRole('button').count(),0);
+  assert.equal(await row.evaluate(el=>el===document.activeElement),true);
   assert.equal(await report.evaluate(el=>el.open),true);
   assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.phone,'010-0000-0000');
  });

@@ -64,6 +64,7 @@
   result.querySelectorAll('tbody tr').forEach((row,index)=>{
    const person=items[index];
    if(!person?.id)return;
+   row.dataset.registerPerson=person.id;
    const issues=registerIssues(person);
    if(!issues.length)return;
    const actions=document.createElement('div');
@@ -141,7 +142,7 @@
  }
  function create(a){
   const forms=new Map(),receipt=new Map();let registerOpen=false,ledgerOpen=false,ledgerMonth=day().slice(0,7),payrollLedgerMonth=null;
-  function exports(host,kind,requestedMonth){
+  function exports(host,kind,requestedMonth,focusPerson=''){
    const ledger=kind==='ledger',title=ledger?'사업장 임금대장':'근로자 명부';
    const fromPayroll=ledger&&!!requestedMonth;
    const initialMonth=fromPayroll?(payrollLedgerMonth??requestedMonth):ledgerMonth;
@@ -168,6 +169,16 @@
      report={rows,items:data.items,month:m};
      result.innerHTML=table(rows);
      if(!ledger&&a.openRegisterPerson)bindRegisterCorrections(result,data.items,(id,issue)=>{registerOpen=true;a.openRegisterPerson(id,issue);});
+     if(focusPerson){
+      const row=[...result.querySelectorAll('[data-register-person]')].find(el=>el.dataset.registerPerson===focusPerson);
+      const active=document.activeElement;
+      if(row&&panel.open&&(active===document.body||active===panel.querySelector('summary')||active===panel.querySelector('[data-staff-action=read]'))){
+       row.tabIndex=-1;
+       row.scrollIntoView({block:'nearest',inline:'nearest'});
+       row.focus({preventScroll:true});
+      }
+      focusPerson='';
+     }
      msg.textContent=ledger?m+' 확정본과 실제 처리 기록을 표시합니다. 초안 금액은 장부에 포함하지 않습니다.':'기존 인사정보 기준입니다. 확인이 필요한 항목은 인사카드에서 보완할 수 있습니다.';
      setReady(rows.length>1);
     }catch(error){if(panel.isConnected&&seq===serial)msg.textContent=error.message||'조회하지 못했습니다. 다시 조회해주세요.';}

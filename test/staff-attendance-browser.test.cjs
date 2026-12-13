@@ -2360,6 +2360,22 @@ for(const width of [390,1440])test('history date moves across months and retries
 });
 
 
+for(const width of [390,1440])test('manual attendance shows the scheduled hours as reference without filling actual times '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07',overnight=width===1440;
+ await f.post({...schedule(date),startAt:date+'T05:15:00.000Z',endAt:date+(overnight?'T16:00:00.000Z':'T12:00:00.000Z'),breakMinutes:30});
+ await refreshDay(p,date);
+ await p.locator('[data-day-details] [data-edit="staff"]').click();
+ const dialog=p.locator('dialog'),reference=dialog.locator('[data-attendance-schedule-reference]');
+ const period=overnight?'14:15–12-08 01:00':'14:15–21:00';
+ assert.equal(await reference.innerText(),'예정 출퇴근 시각 · 참고 '+period);
+ assert.equal(await dialog.locator('[name=inAt]').inputValue(),date+'T09:00');
+ assert.equal(await dialog.locator('[name=outAt]').inputValue(),'');
+ assert.equal(await dialog.locator('[name=reason]').inputValue(),'');
+ assert.ok(await dialog.locator('[name=reason]').evaluate(el=>el.required));
+ assert.equal((await f.api()).items.length,0);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+});
+
 for(const width of [390,1440])test('manual attendance picks a target in the dialog and opens the filtered employee directly '+width,async t=>{
  const f=await fixture(t,width),p=f.p,date='2026-12-07';
  await refreshDay(p,date);

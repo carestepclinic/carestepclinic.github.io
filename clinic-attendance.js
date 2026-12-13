@@ -1578,12 +1578,16 @@
    }
    d.onConflict=async()=>{d.conflicted=false;await read();};breakEditor(d,segment?.breaks||(!segment?r.breaks:[])||[],()=>({start:activeSegment(current)?.inAt||current.in_at,end:new Date(Date.parse(serverTime)+performance.now()-observedAt).toISOString()}));d.addEventListener('input',()=>touched=true);d.querySelector('[data-break-add]').addEventListener('click',()=>touched=true);void read();
   }
+  function scheduledAttendanceReference(scheduled,date){
+   if(scheduled?.kind!=='work'||!scheduled.start_at||!scheduled.end_at)return '';
+   return '<p data-attendance-schedule-reference><small>예정 출퇴근 시각 · 참고 '+esc(leaveRange(date,scheduled.start_at,scheduled.end_at))+'</small></p>';
+  }
   function segmentDialog(id,date,base,previous,defaultIn){
    const manager=data.manager;let basis=base,save;
    const segmentsOf=(segments,record)=>segments?.length?segments:record.inAt?[{id:'first',...record}]:[];
    const current=segmentsOf(base?.segments,attendanceRow(base));
    const initial=current.length?current:[{id:'first',inAt:utc(defaultIn)}];
-   const d=show(manager?'근무 구간 보완':'누락·정정 요청','<p>'+esc(name(id))+' · '+date+'</p><div data-segment-rows></div>'+button('근무 구간 추가','data-segment-add')+'<label>메모<textarea name="note" maxlength="1000">'+esc(base?.note||'')+'</textarea></label><label>등록·정정 사유<textarea name="reason" maxlength="1000" required></textarea></label>',()=>save());
+   const d=show(manager?'근무 구간 보완':'누락·정정 요청','<p>'+esc(name(id))+' · '+date+'</p>'+scheduledAttendanceReference(plan(id,date),date)+'<div data-segment-rows></div>'+button('근무 구간 추가','data-segment-add')+'<label>메모<textarea name="note" maxlength="1000">'+esc(base?.note||'')+'</textarea></label><label>등록·정정 사유<textarea name="reason" maxlength="1000" required></textarea></label>',()=>save());
    if(!d)return;
    const rows=d.querySelector('[data-segment-rows]'),addRow=d.querySelector('[data-segment-add]'),originals=new Map();
    const readTimes=row=>{const old=originals.get(row.dataset.workSegment),get=n=>row.querySelector('[name='+n+']').value;return {start:preserveClock(get('inAt'),old.inAt),end:preserveClock(get('outAt'),old.outAt)};};
@@ -1730,7 +1734,7 @@
    if(!manager&&pending){requestView(pending.id);return;}
    const defaultIn=startsAfterMidnight?local(scheduled.start_at):date+'T09:00';
    if(base?.segments?.length||previous?.proposal?.segments?.length)return segmentDialog(id,date,base,previous,defaultIn);
-   const d=show(manager?'출퇴근 기록 보완':'누락·정정 요청','<p>'+esc(name(id))+' · '+date+'</p><div class="att-form-grid">'+input('출근 일시','inAt',base?local(base.in_at):defaultIn,'datetime-local','required')+input('퇴근 일시','outAt',base?local(base.out_at):'','datetime-local')+input('실제 휴게시간(분)','breakMinutes',base?.break_minutes||0,'number','min="0" max="2160" required')+'</div><label>메모<textarea name="note" maxlength="1000">'+esc(base?.note||'')+'</textarea></label><label>등록·정정 사유<textarea name="reason" maxlength="1000" required></textarea></label><small>원래 출퇴근 시각과 변경 이력은 보존됩니다.</small>',()=>save());
+   const d=show(manager?'출퇴근 기록 보완':'누락·정정 요청','<p>'+esc(name(id))+' · '+date+'</p>'+scheduledAttendanceReference(scheduled,date)+'<div class="att-form-grid">'+input('출근 일시','inAt',base?local(base.in_at):defaultIn,'datetime-local','required')+input('퇴근 일시','outAt',base?local(base.out_at):'','datetime-local')+input('실제 휴게시간(분)','breakMinutes',base?.break_minutes||0,'number','min="0" max="2160" required')+'</div><label>메모<textarea name="note" maxlength="1000">'+esc(base?.note||'')+'</textarea></label><label>등록·정정 사유<textarea name="reason" maxlength="1000" required></textarea></label><small>원래 출퇴근 시각과 변경 이력은 보존됩니다.</small>',()=>save());
    if(!d)return;
    const field=name=>d.querySelector('[name='+name+']'),value=name=>field(name).value;
    const fields={inAt:'출근 일시',outAt:'퇴근 일시',rest:'휴게시간·구간',note:'메모'};
