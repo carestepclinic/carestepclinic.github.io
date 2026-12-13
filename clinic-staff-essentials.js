@@ -31,6 +31,7 @@
  const deliveryWays={paper:'종이',electronic:'전자문서',portal:'직원 본인 공개'};
  const statusLabel={active:'재직',leave:'휴직',retired:'퇴직'};
  const payLabel={unpaid:'지급 전',paid:'지급 완료',balance:'정산 차액 있음',review:'지급 내역 확인 필요'};
+ const exitChecks=[['attendance','마지막 근태 확인'],['leave','연차·미사용분 확인'],['payroll','마지막 급여·금품 정산 확인'],['documents','증명서·문서 교부 확인']];
  function download(filename,rows){
   const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
   const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -277,6 +278,19 @@
    let exit=null,loadingExit=false,requestedExitLeft='',loadTicket=0,returnAction=resume?.action;
    const formInput=()=>kind==='exit'?state.exitDrafts.get(exit?.left):departure?departure.drafts.get(departureKey()):state.input;
    const v=(name,fallback='')=>formInput()?.[name]??fallback;
+   const lastExitReview=()=>exit?.review?.left===exit?.left?exit?.review:null;
+   function canSaveExit(values){
+    if(!exit?.left||exit.historical||loadingExit||receipt.has(key))return false;
+    const prior=lastExitReview();
+    return !prior||exit.reviewAccountChanged||
+     values.checkedOn!==(prior.checkedOn||'')||values.agreedDue!==(prior.agreedDue||'')||
+     values.agreementReason.trim()!==(prior.agreementReason||'')||
+     exitChecks.some(([field])=>values[field]!==Boolean(prior[field]));
+   }
+   function syncExitSave(){
+    const save=body.querySelector('[data-staff-action=exit]');
+    if(save)save.disabled=!canSaveExit(collect());
+   }
    function paint(){
     const current=a.current()||p,records=current.staffRecords||{};
     const delivery=state.deliveryResult,deliveryPending=!!delivery&&receipt.has(key);
@@ -306,9 +320,8 @@
       bind();return;
      }
      if(!exit.left){body.innerHTML=note+'<p>재직·계약에 실제 퇴사일을 저장하면 이 날짜를 기준으로 마감 업무를 확인할 수 있습니다.</p>'+btn('재직·계약 열기','employment');bind();return;}
-     const prior=exit.review?.left===exit.left?exit.review:{};
+     const prior=lastExitReview();
      const reviewLabel=kind=>kind==='criteria'?'급여 기준 재확인 필요':'근태 변경으로 급여 재확인 필요';
-     const tasks=[['attendance','마지막 근태 확인'],['leave','연차·미사용분 확인'],['payroll','마지막 급여·금품 정산 확인'],['documents','증명서·문서 교부 확인']];
      body.innerHTML=note+periodSelect+(exit.historical?'<p>이전 재직 기간의 퇴직 마감입니다.</p>':'')+'<p>퇴사일 '+esc(exit.left)+' · 청산 기한 '+esc(exit.deadline)+'</p><p>'+esc(exit.payrollMonth)+' 급여 · '+esc(({draft:'초안',finalized:'확정',none:'미작성'})[exit.payState])+' · '+esc(payLabel[exit.payment])+' · '+(exit.delivered?'명세서 교부 기록 있음':'명세서 교부 기록 없음')+'</p>'+
       (exit.finalStatement?'<p><strong>최종 임금명세서 '+exit.finalStatement.version+'차</strong>'+(exit.deliveries?.length?' · '+exit.deliveries.map(x=>esc(x.date+' · '+(deliveryWays[x.method]||'방법 미기록')+(x.reissued?' · 재교부':''))).join(' / '):' · 교부 확인 필요')+'</p>':'')+
       (exit.payrollRecheck?'<p>'+reviewLabel(exit.payrollRecheck)+' '+btn('퇴직 월 급여 비교 열기','exit-payroll-review')+'</p>':'')+
@@ -321,7 +334,8 @@
          btn(item.month+(item.payrollRecheck?' 급여 비교 열기':unstarted?' 급여 열기':item.correctionDraft?' 정정 초안 열기':item.version?' 명세서 열기':' 급여 초안 열기'),'exit-payroll:'+item.month)+'</td></tr>';
        }).join('')+'</tbody></table></div></section>':'')+
       '<p data-exit-account>계정 상태 · '+esc(({active:exit.left<=exit.today?'이용 중 · 중지 필요':'이용 중',unlinked:'인사카드에 연결된 계정 없음',suspended:exit.historical?'당시 이용 중지 확인됨':'이용 중지 확인됨',historical:'이전 퇴직 당시 중지 확인 기록 없음',disabled:'이용 중지 확인됨',inactive:'이용 중지 확인됨'})[exit.accountStatus]||exit.accountStatus)+'</p>'+
-      (exit.historical?'<p>당시 확인 완료 · '+esc(tasks.filter(([key])=>prior?.[key]).map(([,label])=>label).join(' · ')||'기록 없음')+'</p>':tasks.map(([key,label])=>'<label><input type="checkbox" data-staff-field="'+key+'" '+(v(key,prior?.[key])?'checked':'')+'> '+label+'</label>').join(' '))+
+      '<p data-exit-last-review>'+(prior?.checkedOn?'마지막 확인일 '+esc(prior.checkedOn):'저장된 확인 기록 없음')+'</p>'+
+      (exit.historical?'<p>당시 확인 완료 · '+esc(exitChecks.filter(([key])=>prior?.[key]).map(([,label])=>label).join(' · ')||'기록 없음')+'</p>':exitChecks.map(([key,label])=>'<label><input type="checkbox" data-staff-field="'+key+'" '+(v(key,prior?.[key])?'checked':'')+'> '+label+'</label>').join(' '))+
       (exit.historical?'':'<div class="personnel-grid">'+field('실제 확인일','checkedOn',v('checkedOn',prior?.checkedOn||day()),'date','max="'+day()+'"')+field('별도로 합의한 청산 기한','agreedDue',v('agreedDue',prior?.agreedDue),'date')+field('합의 사유','agreementReason',v('agreementReason',prior?.agreementReason),'text','maxlength="500"')+'</div>')+
       (exit.excludedSchedules?.length?'<details data-exit-excluded><summary>퇴사 후 배정 제외 · '+exit.excludedSchedules.length+(exit.moreExcludedSchedules?'+':'')+'건</summary><ul>'+exit.excludedSchedules.map(x=>'<li>'+esc(localDateTime(x.startAt)+' ~ '+localDateTime(x.endAt))+'</li>').join('')+'</ul></details>':'')+
       '<div class="personnel-bar">'+(exit.historical?'':btn('확인 기록 저장','exit'))+btn(exit.finalStatement?'명세서 교부 기록 열기':'퇴직 월 급여 열기','exit-payroll')+(exit.finalStatement&&a.printStatement?btn('최종 명세서 인쇄·PDF','exit-print'):'')+(a.canReadAttendance?.()!==false?btn('근태·연차 열기','attendance'):'')+(exit.historical?'':btn('계정·권한 열기','account'))+btn('퇴직 자료 새로 확인','read-exit')+'</div>';
@@ -468,10 +482,11 @@
       };
      }else input.oninput=()=>{
       if(departure)retainDeparture(collect());
-      else if(kind==='exit'&&exit?.left){state.exitDrafts.set(exit.left,collect());state.changed=true;}
+      else if(kind==='exit'&&exit?.left){state.exitDrafts.set(exit.left,collect());state.changed=true;syncExitSave();}
       else {if(kind==='contracts')state.input[field]=input.value;else state.input=collect();state.changed=true;}
      };
     }
+    syncExitSave();
     for(const control of body.querySelectorAll('[data-staff-action]'))control.onclick=()=>void handle(control.dataset.staffAction);
    }
    async function readExit(){
@@ -583,7 +598,7 @@
     if(action==='contract')payload={action:'contract.record',contract:{signedOn:values.signedOn,start:values.start,end:values.end,documentId:values.documentId}};
     else if(action.startsWith('deliver:')){
      const id=action.slice(8);payload={action:'contract.deliver',contractId:id,date:values['delivery-'+id],method:values['method-'+id]};
-    }else if(action==='exit'&&!exit.historical)payload={action:'exit.review',left:exit.left,review:values};
+    }else if(action==='exit'&&canSaveExit(values))payload={action:'exit.review',left:exit.left,review:values};
     else if(action==='rehire'){
      const previousLeft=(a.current()||p).profile?.left;
      if(!a.canRehire?.()){state.note='재직 기준이나 상태의 작성 내용이 있습니다. 먼저 저장하거나 원래 값으로 돌려주세요.';paint();return;}

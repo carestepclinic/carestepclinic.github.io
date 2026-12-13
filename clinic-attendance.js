@@ -2255,12 +2255,16 @@
     if(picked.size!==1||!picked.has(initial)||prepared===signature()&&rows.some(r=>selectionBase.has(r.fingerprint)&&selectionBase.get(r.fingerprint)!==choices.get(r.fingerprint)))d.dataset.dirty='true';
    };
    d.querySelector('[data-targets]').insertAdjacentHTML('afterend',button('근무표 다시 확인','data-plan-reload'));d.querySelector('[data-plan-reload]').onclick=()=>{if(busy||reading)return;loaded.clear();registeredMonths=null;el('replace').checked=false;void prepare();};
-   function fieldChanged(e){const n=e.target.name;if(n)hoursEdited=true;if(!n||ready&&prepared===signature()&&!['replace','savedShift'].includes(n))return;if(n==='replace'){for(const r of rows)if(r.old&&!records.has(r.key)&&!r.same&&!finished.has(r.fingerprint))choices.set(r.fingerprint,e.target.checked);paintPreview();d.refresh();queue();return;}
+   function fieldChanged(e){const n=e.target.name;if(n)hoursEdited=true;if(!n||ready&&prepared===signature()&&!['replace','savedShift'].includes(n))return;if(n==='replace'){for(const r of rows)if(r.old&&!records.has(r.key)&&!r.same&&!finished.has(r.fingerprint)){choices.set(r.fingerprint,e.target.checked);selectionBase.delete(r.fingerprint);}paintPreview();d.refresh();queue();return;}
     if(n==='sourceWeeks'){if(dateOK(v('from'))&&v('sourceFrom')===add(v('from'),-previousWeeks*7))el('sourceFrom').value=add(v('from'),-Number(v('sourceWeeks'))*7);previousWeeks=Number(v('sourceWeeks'));}
     if(n==='from'&&dateOK(v('from'))){if(v('sourceFrom')===add(previousFrom,-Number(v('sourceWeeks'))*7))el('sourceFrom').value=add(v('from'),-Number(v('sourceWeeks'))*7);if(v('to')===previousFrom)el('to').value=v('from');if(v('anchor')===previousFrom)el('anchor').value=v('from');previousFrom=v('from');}
     if(n==='savedShift'&&v('savedShift')!==''){const p=shiftOptions[Number(v('savedShift'))];if(p){fill(p);preset='';reusedPattern=pattern();reusedKey=shiftKey(p);d.querySelector('[data-prefill]').textContent='저장된 근무시간을 불러왔습니다.';}}
     if(n==='method'){el('fillRest').checked=v('method')!=='copy';if(v('method')==='fill')loaded.clear();}
-    if(['from','employee'].includes(n))prefill();else if(['to','method','extraEmployee'].includes(n)){el('replace').checked=false;choices.clear();}
+    if(['from','employee'].includes(n))prefill();
+    else if(n==='to'){
+     el('replace').checked=false;
+     for(const fingerprint of choices.keys())if(!selectionBase.has(fingerprint))choices.delete(fingerprint);
+    }else if(['method','extraEmployee'].includes(n)){el('replace').checked=false;choices.clear();selectionBase.clear();}
     queue();
    }d.addEventListener('input',fieldChanged);d.addEventListener('change',fieldChanged);
    d.querySelector('[data-pick-all]').onclick=()=>{try{for(const date of dates(configuration()))picked.add(date);d.dataset.selectionDirty='true';queue();}catch{}};d.querySelector('[data-pick-none]').onclick=()=>{picked.clear();d.dataset.selectionDirty='true';queue();};

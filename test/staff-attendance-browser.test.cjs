@@ -3000,3 +3000,32 @@ for(const width of [390,1440])test('closing attendance dialogs restores their la
  assert.match(await p.locator('[data-day-heading]').innerText(),/2026-12-08/);
  assert.equal(await p.evaluate(()=>calls.filter(call=>call.o.method==='POST').length),0);
 });
+
+for(const width of [390,1440])test('range changes preserve explicitly selected and excluded schedule rows '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,selected='2026-12-09',excluded='2026-12-10',protectedDate='2026-12-11';
+ for(const date of [selected,protectedDate])await f.post({...schedule(date),userId:'owner'});
+ await f.post(record());
+ const before=JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all());
+ await refreshDay(p,'2026-12-08');
+ await p.locator('[data-plan]').click();
+ const from=p.locator('[name=from]'),to=p.locator('[name=to]'),row=date=>p.getByRole('checkbox',{name:new RegExp('^'+date+' .* 적용$')});
+ await to.fill(protectedDate);
+ await p.locator('[name=kind]').selectOption('holiday');
+ await planReady(p);
+ await row(selected).check();
+ await row(excluded).uncheck();
+ await from.fill(selected);
+ await to.fill('2026-12-12');
+ await planReady(p);
+ assert.equal(await row(selected).isChecked(),true);
+ assert.equal(await row(excluded).isChecked(),false);
+ assert.equal(await row(protectedDate).isChecked(),false);
+ assert.equal(await row('2026-12-12').isChecked(),true);
+ await to.fill(excluded);
+ await planReady(p);
+ assert.equal(await row(selected).isChecked(),true);
+ assert.equal(await row(excluded).isChecked(),false);
+ await savePlan(p);
+ assert.deepEqual(scheduleRows(f).map(x=>[x.work_date,x.kind,x.revision]),[[selected,'holiday',2],[protectedDate,'work',1]]);
+ assert.equal(JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all()),before);
+});
