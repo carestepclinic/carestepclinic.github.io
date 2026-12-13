@@ -479,11 +479,11 @@
   }
   async function readSavedPayroll(person,month){
    const saved=await a.request('/personnel?id='+encodeURIComponent(person)+'&payroll=1&month='+month);
-   if(!saved.manager||saved.month!==month)return {html:'',message:'해당 월의 급여 자료를 확인할 수 없습니다.'};
+   if(!saved.manager||saved.month!==month)return {html:'',message:'해당 월의 급여 자료를 확인할 수 없습니다.',canRefresh:false};
    const finalized=saved.versions.at(-1),draft=saved.draft;
    const finalHTML=finalized?'<section><h4>확정 명세서 · '+esc(finalized.version)+'차</h4>'+statementHTML(finalized)+'</section>':'';
    const draftHTML=draft?(finalized?'<details><summary>저장된 초안 보기</summary>'+statementHTML(draft)+'</details>':'<section><h4>저장된 초안</h4>'+statementHTML(draft)+'</section>'):'';
-   return {html:finalHTML+draftHTML,message:finalized||draft?month+' 저장 자료':month+'에 저장된 급여 자료가 없습니다.'};
+   return {html:finalHTML+draftHTML,message:finalized||draft?month+' 저장 자료':month+'에 저장된 급여 자료가 없습니다.',canRefresh:true};
   }
   function mountPayrollReference(){
    const person=active.person.id,editingMonth=active.month,n=serial;
@@ -492,25 +492,31 @@
    const panel=document.createElement('details');panel.className='personnel-panel';panel.dataset.payReference='';
    panel.innerHTML='<summary>다른 달 급여 조회</summary><div class="personnel-bar">'+
     '<label>조회 월<input type="month" data-pay-reference-month value="'+esc(lookup.month)+'"></label>'+
-    button('조회','data-pay-reference-read')+'</div><p role="status" data-pay-reference-status></p><div data-pay-reference-result></div>';
+    button('다시 조회','data-pay-reference-read')+'</div><p role="status" data-pay-reference-status></p><div data-pay-reference-result></div>';
    panel.open=lookup.open;body.querySelector('[data-pay-content]').before(panel);
-   const monthInput=panel.querySelector('[data-pay-reference-month]'),status=panel.querySelector('[data-pay-reference-status]'),result=panel.querySelector('[data-pay-reference-result]');
-   status.textContent=lookup.message;result.innerHTML=lookup.html;
+   const monthInput=panel.querySelector('[data-pay-reference-month]'),status=panel.querySelector('[data-pay-reference-status]'),result=panel.querySelector('[data-pay-reference-result]'),refresh=panel.querySelector('[data-pay-reference-read]');
+   status.textContent=lookup.message;result.innerHTML=lookup.html;refresh.hidden=!lookup.canRefresh;
    let ticket=0,loadingMonth='';
-   const show=(html,message)=>{lookup.html=html;lookup.message=message;result.innerHTML=html;status.textContent=message;};
+   const show=(html,message,canRefresh=false)=>{lookup.html=html;lookup.message=message;lookup.canRefresh=canRefresh;result.innerHTML=html;status.textContent=message;refresh.hidden=!canRefresh;};
    async function read(){
-    const month=monthInput.value,request=++ticket;
+    const month=monthInput.value;
+    if(!valid(n)||!panel.isConnected||loadingMonth&&loadingMonth===month)return;
+    const request=++ticket;
     lookup.month=month;
     if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||month===editingMonth){
      loadingMonth='';lookup.loaded=true;show('',month===editingMonth?'작성 중인 월입니다. 다른 달을 선택해주세요.':'조회할 월을 선택해주세요.');return;
     }
     loadingMonth=month;lookup.loaded=false;show('','저장된 급여 자료를 불러오는 중입니다.');
     try{
-     const {html,message}=await readSavedPayroll(person,month);
+     const {html,message,canRefresh}=await readSavedPayroll(person,month);
      if(!valid(n)||!panel.isConnected||request!==ticket)return;
-     show(html,message);
+     show(html,message,canRefresh);
     }catch(e){
-     if(valid(n)&&panel.isConnected&&request===ticket)show('',friendlyError(e,'급여 자료를 불러오지 못했습니다. 다시 조회해주세요.'));
+     if(!valid(n)||!panel.isConnected||request!==ticket)return;
+     const code=Number(e?.status||e?.statusCode||0);
+     if(code===401||code===403)show('','급여 자료를 조회할 권한이 없습니다.');
+     else if(!code||code===408||code===429||code>=500)show('','급여 자료를 불러오지 못했습니다. 다시 조회해주세요.',true);
+     else show('',friendlyError(e,'급여 자료를 불러오지 못했습니다.'));
     }finally{if(request===ticket){loadingMonth='';if(valid(n)&&panel.isConnected)lookup.loaded=true;}}
    }
    panel.ontoggle=()=>{if(!panel.isConnected)return;lookup.open=panel.open;if(panel.open&&!lookup.loaded&&!loadingMonth)void read();};
@@ -519,8 +525,9 @@
     if(lookup.month===monthInput.value)return;
     ticket++;loadingMonth='';lookup.month=monthInput.value;lookup.loaded=true;show('','');
    };
+   monthInput.onchange=()=>void read();
    monthInput.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();void read();}};
-   panel.querySelector('[data-pay-reference-read]').onclick=()=>void read();
+   refresh.onclick=()=>void read();
    return month=>{lookup.open=panel.open=true;monthInput.value=month;if(loadingMonth!==month)void read();};
   }
   function payroll(){const p=active.payroll;body.insertAdjacentHTML('beforeend','<div class="personnel-bar">'+field('급여 월','month',active.month,'month')+button(active.pending?'저장된 급여 자료 다시 불러오기':'급여 자료 새로고침','data-extra-reload data-pay-month')+'</div><div data-pay-content></div>');const lookupMonth=ctx.manager?mountPayrollReference():null;const changeMonth=()=>{const month=body.querySelector('[data-extra=month]').value;if(!month||month===active.month)return;if(!movePayrollMonth(month)){body.querySelector('[data-extra=month]').value=active.month;lookupMonth?.(month);return;}draw();void reload();};body.querySelector('[data-extra=month]').onchange=changeMonth;body.querySelector('[data-pay-month]').onclick=()=>{if(body.querySelector('[data-extra=month]').value===active.month)void reload();else changeMonth();};

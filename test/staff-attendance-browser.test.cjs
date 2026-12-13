@@ -1148,6 +1148,13 @@ for(const width of [390,1440])test('allowance starts with the calendar employee 
  assert.equal(await filter.inputValue(),'vet');
  assert.equal(await cards.count(),1);
  assert.equal(await p.locator('dialog').getAttribute('data-dirty'),'false');
+ await p.locator('[data-allowance-new]').click();
+ const defaults=await p.locator('[data-allowance-chosen]:checked').evaluateAll(boxes=>
+  boxes.map(box=>box.closest('[data-allowance-row]').dataset.allowanceRow));
+ assert.deepEqual(defaults,['vet']);
+ assert.equal(await p.locator('dialog [type=submit]').isDisabled(),true);
+ await p.locator('[data-allowance-back]').click();
+ assert.equal(await filter.inputValue(),'vet');
  await p.locator('dialog [data-close]').click();
  assert.equal(await p.locator('[data-user]').inputValue(),'staff');
  assert.equal(JSON.stringify(await read()),before);
