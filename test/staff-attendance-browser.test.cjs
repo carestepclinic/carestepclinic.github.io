@@ -3029,3 +3029,27 @@ for(const width of [390,1440])test('range changes preserve explicitly selected a
  assert.deepEqual(scheduleRows(f).map(x=>[x.work_date,x.kind,x.revision]),[[selected,'holiday',2],[protectedDate,'work',1]]);
  assert.equal(JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all()),before);
 });
+
+for(const width of [390,1440])test('absence confirmation compares a changed schedule in place and preserves the draft '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07';
+ await f.post(schedule(date));await refreshDay(p,date);
+ await p.locator('[data-absence-edit="staff"]').click();
+ const d=p.locator('dialog'),reason=d.locator('[name=reason]'),pay=d.locator('[name=payTreatment]'),save=d.locator('[type=submit]');
+ await d.locator('[name=kind]').selectOption('absent');await pay.selectOption('unpaid');await reason.fill('가상 미출근 확인');
+ await p.waitForFunction(()=>!document.querySelector('dialog [type=submit]').disabled);
+ await f.post({...schedule(date),revision:1,endAt:date+'T10:00:00.000Z',breakMinutes:30});
+ await save.click();
+ const compare=d.locator('[data-absence-comparison]');
+ await compare.getByText('현재 근무표',{exact:true}).waitFor();
+ assert.match(await compare.innerText(),/18:00.*60분\s+.*19:00.*30분/s);
+ assert.equal(await reason.inputValue(),'가상 미출근 확인');assert.equal(await pay.inputValue(),'unpaid');
+ assert.equal((await f.api()).absences.length,0);
+ await d.locator('[data-absence-check]').click();
+ await p.waitForFunction(()=>!document.querySelector('dialog [type=submit]').disabled);
+ assert.equal(await reason.inputValue(),'가상 미출근 확인');
+ await save.click();await p.waitForFunction(()=>!document.querySelector('dialog'));
+ const result=await f.api();
+ assert.equal(result.absences[0].scheduleRevision,2);
+ assert.equal(result.absences[0].payTreatment,'unpaid');
+ assert.equal(result.absences[0].reason,'가상 미출근 확인');
+});

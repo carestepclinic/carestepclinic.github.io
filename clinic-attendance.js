@@ -930,13 +930,16 @@
    if(!data.manager||data.monthClosed||!p)return;
    const partial=leave?.type==='annual'&&['am','pm'].includes(leave.part);
    const opts=(items,selected)=>items.map(([v,l])=>'<option value="'+v+'" '+(selected===v?'selected':'')+'>'+l+'</option>').join('');
+   const original={startAt:p.start_at,endAt:p.end_at,breakMinutes:p.break_minutes,remainingWork:partial};
+   const describe=schedule=>schedule?(schedule.remainingWork?'휴가 승인 후 남은 근무 ':'예정 근무 ')+leaveRange(date,schedule.startAt,schedule.endAt)+' · 예정 휴게 '+schedule.breakMinutes+'분':'확정할 근무표 없음';
    const dialogEpoch=epoch;let checked=null,pending=false;
-   const d=show('미출근 사유 확정','<p>'+esc(name(id))+' · '+date+'</p><p data-absence-scope>'+esc((partial?'휴가 승인 후 남은 근무 ':'예정 근무 ')+leaveRange(date,p.start_at,p.end_at)+(partial?' · 예정 휴게 '+p.break_minutes+'분':''))+'</p><div data-absence-collisions></div><p data-absence-check-status role="status"></p>'+button('최신 근무 다시 확인','data-absence-check')+'<label>처리 구분<select name="kind" required>'+opts([['','선택해주세요'],['absent','결근'],['excused','기타 미근무 승인'],...(previous?[['clear','확정 해제']]:[])],previous?.kind)+'</select></label><label data-absence-pay>급여 정산 구분<select name="payTreatment">'+opts(Object.entries(noWorkPay),previous?.payTreatment)+'</select></label><label>확인 사유<textarea name="reason" required maxlength="1000"></textarea></label>',form=>{const v=n=>form.querySelector('[name='+n+']').value;return send({action:'absence.save',userId:id,date,month:date.slice(0,7),revision:checked?.revision??data.differenceRevision,scheduleRevision:p.revision,kind:v('kind'),payTreatment:v('payTreatment'),reason:v('reason')});});
+   const d=show('미출근 사유 확정','<p>'+esc(name(id))+' · '+date+'</p><p data-absence-scope>'+esc(describe(original))+'</p><div data-absence-comparison></div><div data-absence-collisions></div><p data-absence-check-status role="status"></p>'+button('최신 근무 다시 확인','data-absence-check')+'<label>처리 구분<select name="kind" required>'+opts([['','선택해주세요'],['absent','결근'],['excused','기타 미근무 승인'],...(previous?[['clear','확정 해제']]:[])],previous?.kind)+'</select></label><label data-absence-pay>급여 정산 구분<select name="payTreatment">'+opts(Object.entries(noWorkPay),previous?.payTreatment)+'</select></label><label>확인 사유<textarea name="reason" required maxlength="1000"></textarea></label>',form=>{const v=n=>form.querySelector('[name='+n+']').value;return send({action:'absence.save',userId:id,date,month:date.slice(0,7),revision:checked.revision,scheduleRevision:checked.scheduleRevision,kind:v('kind'),payTreatment:v('payTreatment'),reason:v('reason')});});
    if(!d)return;
    const kind=d.querySelector('[name=kind]'),reason=d.querySelector('[name=reason]');
    const status=d.querySelector('[data-absence-check-status]'),collisions=d.querySelector('[data-absence-collisions]'),retry=d.querySelector('[data-absence-check]');
-   d.canSave=()=>!pending&&!!kind.value&&!!reason.value.trim()&&
-    (kind.value==='clear'?!!previous&&!checked?.closed:checked?.scheduleRevision===p.revision&&!checked.closed&&!checked.conflicts.length);
+   const scope=d.querySelector('[data-absence-scope]'),compare=d.querySelector('[data-absence-comparison]');
+   d.canSave=()=>!pending&&!!checked&&!checked.closed&&!!kind.value&&!!reason.value.trim()&&
+    (kind.value==='clear'?checked.hasAbsence:checked.schedule?.ended&&!checked.conflicts.length);
    d.updateFields=()=>{d.querySelector('[data-absence-pay]').hidden=kind.value==='clear';retry.disabled=pending||busy;};
    async function checkWork(){
     if(pending)return;
@@ -945,9 +948,18 @@
      const result=await readAttendance('/attendance?settings=absence-conflicts&userId='+encodeURIComponent(id)+'&date='+date);
      if(!valid(dialogEpoch)||dialog!==d)return;
      checked=result;d.conflicted=false;
+     const latest=result.schedule,changed=result.scheduleRevision!==p.revision;
+     const before=describe(original),after=describe(latest);
+     scope.textContent=before!==after?'':after;
+     compare.innerHTML=before!==after?comparison([['근무시간',before,after]],'창을 열었을 때','현재 근무표'):'';
      collisions.innerHTML=neighboringWorkTable(result.conflicts);
-     status.textContent=result.closed?'마감된 달입니다.':result.scheduleRevision!==p.revision?'근무표가 변경되었습니다. 최신 근무표를 확인한 뒤 다시 열어주세요.':'';
-    }catch(e){if(valid(dialogEpoch)&&dialog===d)status.textContent=e.message||'최신 근무를 확인하지 못했습니다.';}
+     status.textContent=result.closed?'마감된 달입니다.':!latest?'확정할 근무표가 없습니다.':!latest.ended?'예정 근무가 끝난 뒤 확정할 수 있습니다.':changed?'근무표가 변경됐습니다. 현재 근무표를 확인한 뒤 확정해주세요.':'';
+     if(changed||result.closed||result.conflicts.length||!latest?.ended)d.querySelector('[data-error]').textContent='';
+    }catch(e){
+     if(!valid(dialogEpoch)||dialog!==d)return;
+     status.textContent=e.message||'최신 근무를 확인하지 못했습니다.';
+     if([401,403].includes(e.status||e.statusCode)){scope.textContent='';compare.replaceChildren();d.querySelector('[data-error]').textContent='';}
+    }
     finally{if(valid(dialogEpoch)&&dialog===d){pending=false;d.refresh();}}
    }
    retry.onclick=()=>{d.conflicted=false;void checkWork();};

@@ -777,7 +777,60 @@ test('payroll successful write failed refresh retries GET only and retains other
 test('payroll failed save keeps draft and nonoverlapping changes merge',async t=>{const f=await fixture(t),p=f.p;await card(p);await saved(p);await p.locator('[data-tab=payroll]').click();await p.locator('[data-pay-start]').waitFor();await p.locator('[data-pay-start]').click();await p.locator('[data-extra=earnAmount0]').fill('3000000');await p.locator('[data-extra=earnCalculation0]').fill('월 고정액');await p.evaluate(()=>failPost=true);await p.locator('[data-pay-save]').click();await p.locator('[data-extra-status]').filter({hasText:'시험 저장 실패'}).waitFor();assert.equal(await p.locator('[data-extra=earnAmount0]').inputValue(),'3000000');await p.locator('[data-pay-save]').click();await p.locator('[data-extra-status]').filter({hasText:'저장했습니다.'}).waitFor();await p.locator('[data-extra=earnAmount0]').fill('3100000');const month=await p.locator('[data-extra=month]').inputValue(),r=await f.api('GET',null,f.owner,'id=account:staff&payroll=1&month='+month);await f.post({action:'payroll.save',id:'account:staff',month,payrollRevision:r.revision,sourceToken:r.preparation.token,draft:{...r.draft,note:'다른 관리자 수정'}});await p.locator('[data-extra-reload]').click();await p.locator('[data-extra=note]').filter({visible:true}).waitFor();await p.waitForFunction(()=>document.querySelector('[data-extra=note]')?.value==='다른 관리자 수정');assert.equal(await p.locator('[data-extra=earnAmount0]').inputValue(),'3100000');assert.equal(await p.locator('[data-pay-draft-conflict]').count(),0);assert.equal(await p.locator('[data-pay-save]').isEnabled(),true);});
 
 
-test('payroll uncertain HR save followed by refresh retries original request without duplicates',async t=>{const f=await fixture(t),p=f.p;await card(p);await saved(p);await p.locator('[data-tab=hr]').click();await p.locator('[data-extra=value]').fill('담당 변경');await p.locator('[data-extra=reason]').fill('협의');await p.evaluate(()=>{const original=window.fetch;let drop=true;window.fetch=async(path,opts={})=>{const r=await original(path,opts);if(drop&&opts.method==='POST'&&JSON.parse(opts.body).action==='hr.change.save'){drop=false;throw Error('응답 연결 끊김');}return r;};});await p.locator('[data-hr-save]').click();await p.locator('[data-extra-status]').filter({hasText:'응답 연결 끊김'}).waitFor();await p.locator('[data-extra-reload]').click();await p.locator('[data-extra-status]').filter({hasText:'최신 자료를 확인했습니다.'}).waitFor();await p.locator('[data-hr-save]').click();await p.locator('[data-extra-status]').filter({hasText:'저장했습니다.'}).waitFor();assert.equal((await f.api('GET',null,f.owner,'id=account:staff')).card.hrChanges.length,1);});
+for(const width of [390,1440])test('personnel change recovery uses a receipt and retires only the submitted draft '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ await card(p);await saved(p);
+ await p.locator('[name=phone]').fill('작성 중인 가상 연락처');
+ await p.locator('[data-tab=hr]').click();
+ const value=p.locator('[data-extra=value]'),reason=p.locator('[data-extra=reason]');
+ await value.fill('가상 담당 변경');await reason.fill('가상 협의');
+ await p.evaluate(()=>{const original=window.fetch;let drop=true;window.hrWrites=[];window.fetch=async(path,opts={})=>{
+  const isChange=opts.method==='POST'&&JSON.parse(opts.body).action==='hr.change.save';
+  if(isChange)window.hrWrites.push(opts.body);
+  const r=await original(path,opts);
+  if(isChange&&drop){drop=false;throw Error('가상 응답 연결 끊김');}
+  return r;
+ };});
+ await p.locator('[data-hr-save]').click();
+ await p.locator('[data-extra-status]').filter({hasText:'가상 응답 연결 끊김'}).waitFor();
+ if(width===1440){await value.fill('새로 작성 중인 가상 내용');await reason.fill('새로 작성 중인 가상 사유');}
+ await p.locator('[data-extra-reload]').click();
+ await p.locator('[data-extra-status]').filter({hasText:'인사 변동 저장을 확인했습니다.'}).waitFor();
+ await p.locator('[data-changes]').filter({hasText:'가상 담당 변경'}).waitFor();
+ assert.equal(await value.inputValue(),width===1440?'새로 작성 중인 가상 내용':'');
+ assert.equal(await reason.inputValue(),width===1440?'새로 작성 중인 가상 사유':'');
+ assert.equal(await p.evaluate(()=>window.hrWrites.length),1);
+ assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.hrChanges.length,1);
+ await p.locator('[data-tab=basic]').click();
+ assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중인 가상 연락처');
+});
+
+test('uncertain personnel change retains the same request on lookup and retry',async t=>{
+ const f=await fixture(t,390),p=f.p,id='account:staff';
+ await card(p);await saved(p);await p.locator('[data-tab=hr]').click();
+ const value=p.locator('[data-extra=value]'),reason=p.locator('[data-extra=reason]');
+ await value.fill('가상 직무 변경');await reason.fill('가상 변경 사유');
+ await p.evaluate(()=>{const original=window.fetch;let drop=true;window.hrWrites=[];window.fetch=(path,opts={})=>{
+  if(opts.method==='POST'&&JSON.parse(opts.body).action==='hr.change.save'){
+   window.hrWrites.push(opts.body);
+   if(drop){drop=false;return Promise.reject(Error('가상 연결 실패'));}
+  }
+  return original(path,opts);
+ };});
+ await p.locator('[data-hr-save]').click();
+ await p.locator('[data-extra-status]').filter({hasText:'가상 연결 실패'}).waitFor();
+ await value.fill('나중에 작성한 가상 직무');await reason.fill('나중에 작성한 가상 사유');
+ await p.locator('[data-extra-reload]').click();
+ await p.locator('[data-extra-status]').filter({hasText:'저장 여부는 확인되지 않았습니다.'}).waitFor();
+ assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.hrChanges.length,0);
+ await p.getByRole('button',{name:'이전 저장 요청 다시 시도',exact:true}).click();
+ await p.locator('[data-extra-status]').filter({hasText:'이전 인사 변동을 저장했습니다.'}).waitFor();
+ assert.equal(await p.evaluate(()=>window.hrWrites.length===2&&window.hrWrites[0]===window.hrWrites[1]),true);
+ assert.equal(await value.inputValue(),'나중에 작성한 가상 직무');
+ assert.equal(await reason.inputValue(),'나중에 작성한 가상 사유');
+ const rows=(await f.api('GET',null,f.owner,'id='+id)).card.hrChanges;
+ assert.equal(rows.length,1);assert.equal(rows[0].value,'가상 직무 변경');
+});
 for(const width of [390,1440])test('payroll term concurrent change compares without discarding local edits '+width,async t=>{
  const f=await fixture(t,width),p=f.p;
  await card(p);await saved(p);
