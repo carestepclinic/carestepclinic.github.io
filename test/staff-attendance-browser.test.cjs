@@ -303,6 +303,69 @@ test('rehire grant requires the selected previous balance and manager confirmati
 });
 
 async function refreshDay(p,date='2026-12-07'){await p.locator('[data-refresh]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);await p.locator('[data-day="'+date+'"]').click();}
+for(const width of [390,1440])test('work time review refreshes changed times in the same dialog and waits for manager confirmation '+width,async t=>{
+ const f=await fixture(t,width),p=f.p;
+ await f.post(schedule());await f.post(record());await refreshDay(p);
+ await p.locator('[data-review]').click();
+ const d=p.locator('dialog'),submit=d.locator('[type=submit]'),values=d.locator('[data-review-values]');
+ assert.match(await values.innerText(),/계획 초과 1시간 0분/);
+ await f.post({...schedule(),revision:1,endAt:'2026-12-07T10:00:00.000Z'});
+ await p.evaluate(()=>{
+  const request=adapter.request;
+  let fail=true;
+  adapter.request=async(path,options={})=>{
+   if(fail&&path==='/attendance?month=2026-12&userId=staff'){fail=false;throw Error('최신 기록 조회 실패');}
+   return request(path,options);
+  };
+ });
+ await submit.click();
+ const retry=d.getByRole('button',{name:'최신 기록 다시 불러오기'});
+ await retry.waitFor();
+ assert.equal(await submit.isDisabled(),true);
+ await retry.click();
+ const comparison=d.locator('[data-conflict] table');
+ await comparison.getByText('최신 기록',{exact:true}).waitFor();
+ assert.match(await comparison.getByRole('row').filter({hasText:'예정 퇴근'}).innerText(),/18:00.*19:00/s);
+ assert.match(await comparison.getByRole('row').filter({hasText:'계획 초과'}).innerText(),/1시간 0분.*0분/s);
+ assert.doesNotMatch(await comparison.innerText(),/실제 출근|예정 휴게/);
+ assert.match(await values.innerText(),/계획 초과 0시간 0분/);
+ assert.equal((await f.api()).items[0].calculation.confirmed,false);
+ await d.getByRole('button',{name:'최신 근무시간 확인',exact:true}).click();
+ await d.waitFor({state:'detached'});
+ const saved=(await f.api()).items[0];
+ assert.equal(saved.calculation.confirmed,true);
+ assert.deepEqual([saved.in_at,saved.out_at,saved.break_minutes],[record().inAt,record().outAt,60]);
+});
+test('work time review does not approve again when the latest record is already confirmed',async t=>{
+ const f=await fixture(t),p=f.p;
+ await f.post(schedule());await f.post(record());await refreshDay(p);
+ await p.locator('[data-review]').click();
+ await f.post({action:'record.review',userId:'staff',date:'2026-12-07',revision:1,scheduleRevision:1});
+ const d=p.locator('dialog');
+ await d.locator('[type=submit]').click();
+ await d.getByRole('status').filter({hasText:'이미 근무시간을 확인한 기록입니다.'}).waitFor();
+ assert.equal(await d.locator('[type=submit]').isDisabled(),true);
+ assert.equal((await f.api()).items[0].revision,2);
+});
+test('work time review shows corrected punch and break times before confirming',async t=>{
+ const f=await fixture(t),p=f.p,corrected={...record(),outAt:'2026-12-07T08:30:00.000Z',breakMinutes:30,revision:1};
+ await f.post(schedule());await f.post(record());await refreshDay(p);
+ await p.locator('[data-review]').click();
+ await f.post(corrected);
+ const d=p.locator('dialog');
+ await d.locator('[type=submit]').click();
+ const changes=d.locator('[data-conflict] table');
+ await changes.getByText('최신 기록',{exact:true}).waitFor();
+ assert.match(await changes.getByRole('row').filter({hasText:'실제 퇴근'}).innerText(),/19:00.*17:30/s);
+ assert.match(await changes.getByRole('row').filter({hasText:'실제 휴게'}).innerText(),/1시간 0분.*0시간 30분/s);
+ assert.equal((await f.api()).items[0].calculation.confirmed,false);
+ await d.getByRole('button',{name:'최신 근무시간 확인',exact:true}).click();
+ await d.waitFor({state:'detached'});
+ const result=(await f.api()).items[0];
+ assert.equal(result.calculation.confirmed,true);
+ assert.equal(result.out_at,corrected.outAt);
+ assert.equal(result.break_minutes,corrected.breakMinutes);
+});
 for(const width of [390,1440])for(const role of ['owner','staff'])test('attendance keyboard date selection moves focus to the selected day details '+role+' '+width,async t=>{
  const {p}=await fixture(t,width,role);
  const heading=p.locator('[data-day-details] h4'),history=p.locator('[data-day-details] [data-history]');

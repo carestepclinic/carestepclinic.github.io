@@ -1827,7 +1827,69 @@
    }
    d.refresh();
   }
-  function reviewDialog(id){const r=data.items.find(x=>x.id===id),p=plan(r.user_id,r.work_date);show('근무시간 확인','<p>'+esc(name(r.user_id))+' · '+r.work_date+'</p><p>실제 근무 '+minutes(r.calculation.net)+'</p><p>계획 초과 '+minutes(r.calculation.overtime)+' · 휴무일 근무 '+minutes(r.calculation.holiday)+'</p><small>현재 근무표와 기록 기준으로 확인합니다. 이후 변경되면 다시 확인이 필요합니다.</small>',()=>send({action:'record.review',userId:r.user_id,date:r.work_date,recordId:r.id,revision:r.revision,scheduleRevision:p.revision}));}
+  function reviewDialog(id){
+   let r=data.items.find(x=>x.id===id),p=r&&plan(r.user_id,r.work_date);
+   if(!p||!r.out_at)return;
+   const uid=r.user_id,date=r.work_date,k=epoch;
+   const summary=()=>'<p>실제 근무 '+minutes(r.calculation.net)+'</p><p>계획 초과 '+minutes(r.calculation.overtime)+' · 휴무일 근무 '+minutes(r.calculation.holiday)+'</p>';
+   const d=show('근무시간 확인','<p>'+esc(name(uid))+' · '+date+'</p><div data-review-values>'+summary()+'</div><small>현재 근무표와 기록을 확인합니다. 시간이나 휴게가 변경되면 다시 확인해야 합니다.</small>',async()=>{
+    try{
+     await send({action:'record.review',userId:uid,date,recordId:id,revision:r.revision,scheduleRevision:p.revision});
+    }catch(e){
+     if(current()){
+      const status=e.status||e.statusCode;
+      if([401,403].includes(status)){d.conflicted=true;values.replaceChildren();box.replaceChildren();}
+      if(status===404){d.conflicted=true;await reload();}
+     }
+     throw e;
+    }
+   });
+   if(!d)return;
+   const current=()=>valid(k)&&dialog===d;
+   const values=d.querySelector('[data-review-values]'),box=d.querySelector('[data-conflict]'),error=d.querySelector('[data-error]');
+   const submit=d.querySelector('[type=submit]');
+   const timestamp=value=>value?local(value).replace('T',' '):'미기록';
+   const planned=(schedule,key)=>schedule.kind==='holiday'?'휴무':timestamp(schedule[key]);
+   function reload(){
+    return conflictLoad(d,async()=>{
+     try{return await a.request(attendancePath(date.slice(0,7),uid));}
+     catch(e){if([401,403].includes(e.status||e.statusCode))return {manager:false};throw e;}
+    },latest=>{
+     error.textContent='';
+     if(!latest.manager){
+      values.replaceChildren();
+      box.innerHTML='<p role="status">근무 기록을 조회할 권한을 확인해주세요.</p>';
+      return;
+     }
+     const record=latest.items.find(x=>x.id===id&&x.user_id===uid&&x.work_date===date);
+     const schedule=latest.plans.find(x=>x.user_id===uid&&x.work_date===date);
+     if(!record?.out_at||!schedule){
+      values.replaceChildren();
+      box.innerHTML='<p role="status">이 날짜의 완료된 출퇴근 기록이나 근무표를 확인할 수 없습니다.</p>';
+      return;
+     }
+     const changes=[
+      ['예정 출근',planned(p,'start_at'),planned(schedule,'start_at')],
+      ['예정 퇴근',planned(p,'end_at'),planned(schedule,'end_at')],
+      ['예정 휴게',minutes(p.break_minutes),minutes(schedule.break_minutes)],
+      ['실제 출근',timestamp(r.in_at),timestamp(record.in_at)],
+      ['실제 퇴근',timestamp(r.out_at),timestamp(record.out_at)],
+      ['실제 휴게',minutes(r.break_minutes),minutes(record.break_minutes)],
+      ['휴게 구간',breakSummary(r.breaks||[])||'미기록',breakSummary(record.breaks||[])||'미기록'],
+      ['근무 구간',segmentSummary(r.segments||[])||'미기록',segmentSummary(record.segments||[])||'미기록'],
+      ...[['실제 근무','net'],['계획 초과','overtime'],['휴무일 근무','holiday']].map(([label,key])=>[label,minutes(r.calculation[key]),minutes(record.calculation[key])])
+     ].filter(([,before,after])=>before!==after);
+     r=record;p=schedule;
+     values.innerHTML=summary();
+     const closed=latest.monthClosed,confirmed=r.calculation.confirmed;
+     box.innerHTML='<p role="status">'+(closed?'마감된 달입니다. 최신 기록을 표시했습니다.':confirmed?'이미 근무시간을 확인한 기록입니다.':'최신 기록을 확인한 뒤 다시 승인해주세요.')+'</p>'+
+      (changes.length?comparison(changes,'이전 기록','최신 기록'):'<p>시간에 변경이 없습니다.</p>');
+     d.conflicted=!!(closed||confirmed);
+     submit.textContent='최신 근무시간 확인';
+    });
+   }
+   d.onConflict=reload;
+  }
   const requestStates={pending:'승인 대기',approved:'반영 완료',rejected:'반려',withdrawn:'철회'};
   function requestSummary(r){
    const times=[r.created_at?'최초 제출 '+local(r.created_at).replace('T',' '):'',r.status==='withdrawn'&&r.updated_at?'철회 '+local(r.updated_at).replace('T',' '):''].filter(Boolean);

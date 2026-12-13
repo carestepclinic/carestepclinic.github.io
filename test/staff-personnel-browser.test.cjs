@@ -4,6 +4,44 @@ before(async()=>{({fixture:base}=await import(pathToFileURL(path.join(apiRoot,'t
 after(async()=>{await browser?.close();await new Promise(r=>server.close(r));});
 async function fixture(t,width=1440,role='owner',shell=false){const f=base(t),id=String(++serial);f.actor=f[role];sessions.set(id,f);t.after(()=>sessions.delete(id));const p=await browser.newPage({viewport:{width,height:960}});p.setDefaultTimeout(6500);const errors=[];p.on('pageerror',e=>errors.push(e.message));await p.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());await p.goto(url+'/?id='+id+(shell?'&shell=1':''));await p.locator('[data-people]').waitFor();t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});return {...f,p};}
 async function card(p,id='account:staff'){await p.locator('[data-person="'+id+'"]').click();await p.locator('[name=name]').waitFor();}
+for(const width of [390,1440])test('personnel card read retry stays in the employee row with search and filter '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ const info=(await f.api('GET',null,f.owner,'id='+id)).card;
+ const search=p.locator('[data-query]'),filter=p.locator('[data-filter]');
+ await search.fill(info.name);
+ await filter.selectOption('all');
+ const entry=p.locator('[data-person="'+id+'"]'),row=p.locator('tr').filter({has:entry});
+ await p.evaluate(()=>failGet=true);
+ await entry.click();
+ await row.getByRole('status').filter({hasText:'인사카드를 불러오지 못했습니다.'}).waitFor();
+ assert.equal(await p.locator('[data-personnel-status]').innerText(),'');
+ await search.fill('해당 없는 직원');
+ await search.fill(info.name);
+ await row.getByRole('button',{name:'다시 열기',exact:true}).click();
+ await p.locator('[name=name]').waitFor();
+ assert.equal(await p.locator('[name=name]').inputValue(),info.name);
+ await p.locator('[data-back]').click();
+ assert.equal(await search.inputValue(),info.name);
+ assert.equal(await filter.inputValue(),'all');
+ assert.equal(await entry.innerText(),'열기');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
+});
+test('personnel card read permission denial keeps the employee card closed and disables inline retry',async t=>{
+ const {p}=await fixture(t,390,'staff');
+ await p.evaluate(()=>{
+  const request=adapter.request;
+  adapter.request=(path,options)=>{
+   if(path.startsWith('/personnel?id='))throw Object.assign(Error('권한 없음'),{status:403});
+   return request(path,options);
+  };
+ });
+ const entry=p.locator('[data-person="account:staff"]'),row=p.locator('tr').filter({has:entry});
+ await entry.click();
+ await row.getByRole('status').filter({hasText:'조회 권한을 확인해주세요.'}).waitFor();
+ assert.equal(await entry.getAttribute('aria-disabled'),'true');
+ assert.equal(await row.getByRole('button',{name:'다시 열기',exact:true}).count(),0);
+ assert.equal(await p.locator('[name=name]').count(),0);
+});
 for(const width of [390,1440])for(const role of ['owner','staff'])test('personnel document tab searches and previews only files the viewer can read '+role+' '+width,async t=>{
  const f=await fixture(t,width,role),p=f.p,id='account:staff';
  await f.post({action:'save',id,person:{name:'가상 직원'}});
