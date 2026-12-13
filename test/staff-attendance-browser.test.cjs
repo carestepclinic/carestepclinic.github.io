@@ -2798,7 +2798,7 @@ for(const width of [390,1440])test('leave filter keeps pending and cancellation 
 });
 
 
-for(const width of [390,1440])test('settlement list begins on the selected employee and filters rows without narrowing CSV or month closing '+width,async t=>{
+for(const width of [390,1440])test('settlement list begins on the selected employee and exports filtered rows and preserves whole-month CSV and closing '+width,async t=>{
  const f=await fixture(t,width),p=f.p,month='2026-11',date=month+'-27';
  for(const userId of ['staff','vet']){
   await f.post({...schedule(date),userId});await f.post({...record(date),userId});
@@ -2813,12 +2813,23 @@ for(const width of [390,1440])test('settlement list begins on the selected emplo
  const pending=dialog.getByRole('checkbox',{name:'미확정·재확인만'});
  const rows=dialog.locator('[data-ops-settlement-rows]'),actions=rows.locator('[data-ops-record]');
  await actions.waitFor();
+ const exportList=dialog.getByRole('button',{name:'현재 목록 CSV',exact:true});
+ const downloadList=async()=>{
+  const [file]=await Promise.all([p.waitForEvent('download'),exportList.click()]);
+  assert.equal(file.suggestedFilename(),'근태-정산 목록-'+month+'.csv');
+  const csv=fs.readFileSync(await file.path(),'utf8');
+  assert.equal(csv.charCodeAt(0),0xfeff);
+  assert.equal(csv.split('\r\n').length,2);
+  return csv;
+ };
  assert.equal(await employee.inputValue(),'staff');
  assert.match(await rows.innerText(),/시험 직원/);
  assert.doesNotMatch(await rows.innerText(),/시험 수의사/);
  const callsBefore=await p.evaluate(()=>calls.length);
  await pending.check();
  assert.equal(await p.evaluate(()=>calls.length),callsBefore);
+ const first=await downloadList();
+ assert.match(first,/시험 직원/);assert.doesNotMatch(first,/시험 수의사/);
  await actions.click();
  await dialog.locator('[name=dayType]').selectOption('work');
  await dialog.locator('[name=overtime]').fill('0');
@@ -2828,9 +2839,12 @@ for(const width of [390,1440])test('settlement list begins on the selected emplo
  await rows.getByText('미확정·재확인할 정산 기록이 없습니다.').waitFor();
  assert.equal(await pending.isChecked(),true);
  assert.equal(await employee.inputValue(),'staff');
+ assert.equal(await exportList.isDisabled(),true);
  await employee.selectOption('');
  assert.match(await rows.innerText(),/시험 수의사/);
  assert.doesNotMatch(await rows.innerText(),/시험 직원/);
+ const second=await downloadList();
+ assert.match(second,/시험 수의사/);assert.doesNotMatch(second,/시험 직원/);
  await pending.uncheck();
  assert.match(await rows.innerText(),/시험 직원/);
  await employee.selectOption('staff');

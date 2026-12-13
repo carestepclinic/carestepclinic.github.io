@@ -3247,3 +3247,30 @@ for(const width of [390,1440])test('retirement confirmation displays its date an
  await p.locator('[data-tab=basic]').click();
  assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중인 가상 연락처');
 });
+
+for(const width of [390,1440])test('saved salary calculation details open inline without changing the current draft '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ await card(p);await saved(p);
+ const term={effective:'2026-01-01',reason:'가상 최초 기준',lines:[
+  {name:'기본급',amount:3100000,calculation:'가상 월 고정 산출 근거'},
+  {name:'식대',amount:200000,calculation:'가상 기준 <월 정액>'}
+ ]};
+ await f.post({action:'salary.term.save',id,term});
+ await p.locator('[data-tab=salary]').click();await p.locator('[data-extra-reload]').click();
+ const details=p.locator('[data-term-list] [data-term-calculations]'),toggle=details.getByText('산출 근거 보기',{exact:true});
+ await toggle.waitFor();
+ const amount=p.locator('[data-extra=termAmount0]'),reason=p.locator('[data-extra=reason]'),evidence=details.getByText('가상 월 고정 산출 근거',{exact:true});
+ await amount.fill('3200000');await reason.fill('작성 중인 가상 변경 사유');
+ assert.equal(await evidence.isVisible(),false);
+ const requests=await p.evaluate(()=>calls.length);
+ await toggle.focus();await toggle.press('Enter');
+ await evidence.waitFor();
+ assert.equal(await details.getByText('가상 기준 <월 정액>',{exact:true}).isVisible(),true);
+ assert.equal(await amount.inputValue(),'3200000');
+ assert.equal(await reason.inputValue(),'작성 중인 가상 변경 사유');
+ assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ await toggle.press('Enter');
+ assert.equal(await evidence.isVisible(),false);
+ assert.equal(await p.evaluate(()=>calls.length),requests);
+ assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.salaryTerms[0].lines[0].amount,3100000);
+});
