@@ -140,11 +140,13 @@
   }).join('');
  }
  function create(a){
-  const forms=new Map(),receipt=new Map();let registerOpen=false,ledgerOpen=false,ledgerMonth=day().slice(0,7);
+  const forms=new Map(),receipt=new Map();let registerOpen=false,ledgerOpen=false,ledgerMonth=day().slice(0,7),payrollLedgerMonth=null;
   function exports(host,kind,requestedMonth){
    const ledger=kind==='ledger',title=ledger?'사업장 임금대장':'근로자 명부';
+   const fromPayroll=ledger&&!!requestedMonth;
+   const initialMonth=fromPayroll?(payrollLedgerMonth??requestedMonth):ledgerMonth;
    const panel=document.createElement('details');panel.className='personnel-panel';panel.dataset.staffExport=kind;panel.open=ledger?ledgerOpen:registerOpen;
-   panel.innerHTML='<summary>'+title+'</summary>'+ (ledger?field('급여 월','ledgerMonth',requestedMonth||ledgerMonth,'month'):'')+
+   panel.innerHTML='<summary>'+title+'</summary>'+ (ledger?field('급여 월','ledgerMonth',initialMonth,'month'):'')+
     '<p role="status" data-staff-export-state></p><div class="personnel-bar">'+btn('다시 조회','read')+btn('CSV 다운로드','download')+btn('인쇄·PDF','print')+'</div><div data-staff-report></div>';
    host.append(panel);
    const msg=panel.querySelector('[data-staff-export-state]'),result=panel.querySelector('[data-staff-report]'),input=panel.querySelector('[data-staff-field]');
@@ -158,7 +160,6 @@
     const seq=++serial;
     report=null;pendingMonth=null;setReady(false);result.replaceChildren();
     if(ledger&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)){msg.textContent='급여 월을 선택해주세요.';return;}
-    if(ledger)ledgerMonth=m;
     pendingMonth=m;msg.textContent='자료를 불러오고 있습니다…';
     try{
      const data=await a.request('/personnel?'+(ledger?'wageLedger=1&month='+encodeURIComponent(m):'staffRegister=1'));
@@ -174,7 +175,11 @@
    }
    panel.ontoggle=()=>{if(ledger)ledgerOpen=panel.open;else registerOpen=panel.open;if(panel.open)void read(true);};
    if(panel.open)queueMicrotask(()=>{if(panel.isConnected)void read();});
-   if(input)input.oninput=input.onchange=()=>void read();
+   if(input)input.oninput=input.onchange=()=>{
+    if(fromPayroll)payrollLedgerMonth=input.value;
+    else ledgerMonth=input.value;
+    void read();
+   };
    panel.querySelector('[data-staff-action=read]').onclick=()=>void read(true);
    const readyReport=()=>report?.rows.length>1&&(!ledger||input.value===report.month)?report:null;
    panel.querySelector('[data-staff-action=download]').onclick=()=>{
@@ -515,7 +520,7 @@
    if(departure&&resume)body.querySelector('[data-staff-field=evidenceId]')?.focus();
   }
   function dirty(){return [...forms.values()].some(x=>x.changed);}
-  function reset(){forms.clear();receipt.clear();registerOpen=false;ledgerOpen=false;}
+  function reset(){forms.clear();receipt.clear();registerOpen=false;ledgerOpen=false;ledgerMonth=day().slice(0,7);payrollLedgerMonth=null;}
   return {exports,person,dirty,reset};
  }
  function shiftMonth(date,months){

@@ -12,7 +12,7 @@
  const holidayBadge=date=>holidayName(date)?'<small class="att-public-holiday">'+esc(holidayName(date))+'</small>':'';
  function mount(root,a){
   root.classList.add('att');let scope='',epoch=0,seq=0,data=null,month=day().slice(0,7),selected=day(),user='',rosterFilter='',inboxOpen=false,priorInboxOpen=false,loading=false,dialog=null,busy=false,disposed=false,error='',retry=null,selfToday=null,selfDate='',selfClock=null,clockChoice='';
-  let priorReturn=null,pendingPriorIssue=null,ownReturn=null,clockRecovery=false,clockStatus='';
+  let priorReturn=null,pendingIssue=null,ownReturn=null,clockRecovery=false,clockStatus='';
   let dataUser='',clockSeq=0,clockLoading=false,clockError='';
   const calendarDates=new Map(),leavePanelStates=new Map(),pendingLeaveViews=new Set();let leavePanelView=null,processedLeave=null;
   const leavePanelKey=()=>month+'|'+user;
@@ -38,9 +38,9 @@
    return {kind:'empty',label:'기록 없음'};
   }
   function visibleStats(t){const opened=data.items.filter(r=>r.user_id===t.userId&&!r.out_at),running=opened.filter(r=>attendanceStatus(r,plan(r.user_id,r.work_date),r.work_date).kind==='running').length;return {...t,running,pending:Math.max(0,t.pending-opened.length),needsCheck:t.missing+opened.length-running};}
-  function dispose(){priorReturn=pendingPriorIssue=ownReturn=null;personnelLink=null;disposed=true;epoch++;seq++;pendingReads.clear();calendarDates.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;dialog?.remove();dialog=null;data=null;retry=null;root.replaceChildren();}
+  function dispose(){priorReturn=pendingIssue=ownReturn=null;personnelLink=null;disposed=true;epoch++;seq++;pendingReads.clear();calendarDates.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;dialog?.remove();dialog=null;data=null;retry=null;root.replaceChildren();}
   function close(force=false){if(busy&&!force)return false;if(dialog){dialog.remove();dialog=null;}return true;}
-  function leave(resume){if(busy)return false;if(dialog?.dataset.dirty==='true')return g.ClinicDialog.gate(dialog,'작성한 근태 정보가 아직 저장되지 않았습니다.',()=>{priorReturn=pendingPriorIssue=ownReturn=null;personnelLink=null;close(true);resume?.();},{valid:()=>valid(epoch)});priorReturn=pendingPriorIssue=ownReturn=null;personnelLink=null;close();return true;}
+  function leave(resume){if(busy)return false;if(dialog?.dataset.dirty==='true')return g.ClinicDialog.gate(dialog,'작성한 근태 정보가 아직 저장되지 않았습니다.',()=>{priorReturn=pendingIssue=ownReturn=null;personnelLink=null;close(true);resume?.();},{valid:()=>valid(epoch)});priorReturn=pendingIssue=ownReturn=null;personnelLink=null;close();return true;}
   const pendingReads=new Map();
   function readAttendance(path){const key=epoch+'|'+path;if(pendingReads.has(key))return pendingReads.get(key);const request=Promise.resolve().then(()=>a.request(path));pendingReads.set(key,request);const cleanup=()=>{if(pendingReads.get(key)===request)pendingReads.delete(key);};request.then(cleanup,cleanup);return request;}
   async function load(part='both',focusDate=''){
@@ -70,7 +70,7 @@
     if(valid(key)&&ticket===seq){
      loading=false;render();
      if(!error&&focusDate&&selected===focusDate)root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});
-     if(!error&&pendingPriorIssue)resumePriorIssue();
+     if(!error&&pendingIssue)resumeIssue();
      const link=personnelLink;
      if(!error&&link?.pending&&link.epoch===epoch&&link.month===month&&link.user===user&&data?.month===month&&root.isConnected){
       link.pending=false;if(data.operationsEnabled&&data.manager)operationsDialog('summary',link.user);
@@ -113,7 +113,7 @@
   const clockBlocked=()=>!selfClock||clockLoading||busy||!!clockError||clockRecovery;
   async function open(targetDate,targetUser,options={}){
    if(scope!==a.identity()){
-    epoch++;priorReturn=pendingPriorIssue=ownReturn=null;pendingReads.clear();scope=a.identity();data=null;dataUser='';
+    epoch++;priorReturn=pendingIssue=ownReturn=null;pendingReads.clear();scope=a.identity();data=null;dataUser='';
     selfToday=null;selfDate='';selfClock=null;clockChoice='';clockRecovery=false;clockStatus='';clockError='';clockLoading=false;
     retry=null;user='';rosterFilter='';inboxOpen=false;priorInboxOpen=false;calendarDates.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;month=day().slice(0,7);selected=day();close(true);
    }
@@ -128,7 +128,7 @@
     if(!hasDate||targetDate.slice(0,7)!==month)selected=month===day().slice(0,7)?day():month+'-01';
     rosterFilter='';personnelLink={user:targetUser,month,tab:options.personnelReturn,epoch,pending:options.personnelReturn==='payroll'};
    }
-   pendingPriorIssue=options.priorIssue||null;
+   pendingIssue=options.priorIssue?{issue:options.priorIssue,prior:true,month,user,selected}:null;
    await load('both',hasDate?targetDate:'');
   }
   async function send(body){const clean=JSON.stringify(body);if(!retry||retry.clean!==clean)retry={clean,key:crypto.randomUUID()};const k=epoch;const r=await a.request('/attendance',{method:'POST',body:JSON.stringify({...body,requestKey:retry.key})});if(!valid(k))throw Error('계정이 변경되었습니다.');retry=null;pendingReads.clear();return r;}
@@ -177,7 +177,7 @@
   }
   function render(){
    if(disposed)return;
-   if(pendingPriorIssue&&(pendingPriorIssue.date!==selected||pendingPriorIssue.userId!==user||!selected.startsWith(month+'-')))pendingPriorIssue=null;
+   if(pendingIssue&&(pendingIssue.month!==month||pendingIssue.user!==user||pendingIssue.selected!==selected))pendingIssue=null;
    rememberLeavePanel();leavePanelView=null;
    if(processedLeave&&processedLeave.key!==leavePanelKey())processedLeave=null;
    const manager=data?.manager;
@@ -720,33 +720,47 @@
    priorReturn??={month,selected,user,rosterFilter,inboxOpen,priorInboxOpen,personnelLink};
    void open(issue.date,issue.userId,{priorIssue:issue});
   }
-  function resumePriorIssue(){
-   const issue=pendingPriorIssue;
-   pendingPriorIssue=null;
-   if(!data?.manager||data.month!==month||dataUser!==user||busy||dialog)return;
-   const fresh=(data.issues||[]).find(row=>row.type===issue.type&&row.id===issue.id&&row.userId===issue.userId&&row.date===issue.date);
-   if(fresh?.type==='request'&&!data.monthClosed)return requestDialog(fresh.id);
-   if(fresh?.type==='leave')return leaveReview(fresh.id,true);
-   if(fresh&&['open','review','rest'].includes(fresh.type)&&!data.monthClosed)return openTimeIssue(fresh);
-   const status=root.querySelector('.att-status');
-   if(fresh&&data.monthClosed){status.textContent='마감된 달입니다. 해당 날짜의 기록을 열었습니다.';return;}
-   if(fresh)return;
-   let result='';
+  function issueOutcome(issue){
    if(issue.type==='request'){
     const request=data.requests.find(row=>row.id===issue.id);
-    if(request&&request.status!=='pending'&&requestStates[request.status])result='정정 요청 · '+requestStates[request.status];
+    if(request&&request.status!=='pending'&&requestStates[request.status])return '정정 요청 · '+requestStates[request.status];
    }else if(issue.type==='leave'){
     const leave=data.leaves.find(row=>row.groupId===issue.id&&row.date===issue.date);
-    if(leave&&leaveStates[leave.status])result='휴가 상태 · '+leaveStates[leave.status];
-   }else if(issue.type==='open'){
+    if(leave&&leaveStates[leave.status])return '휴가 상태 · '+leaveStates[leave.status];
+   }else if(issue.type==='open'||issue.type==='review'){
     const entry=record(issue.userId,issue.date);
-    if(entry?.id===issue.id&&entry.out_at)result='퇴근 기록 · '+local(entry.out_at).replace('T',' ');
+    if(entry?.id!==issue.id)return '';
+    if(issue.type==='open'&&entry.out_at)return '퇴근 기록 · '+local(entry.out_at).replace('T',' ');
+    if(issue.type==='review'&&entry.calculation?.confirmed)return '근무시간 확인 완료';
    }
-   status.textContent='이미 처리되었거나 상태가 변경된 항목입니다. '+(result||'해당 날짜의 최신 기록을 열었습니다.');
+   return '';
+  }
+  function resumeIssue(){
+   const {issue,prior,absence}=pendingIssue;
+   pendingIssue=null;
+   if(data?.month!==month||dataUser!==user||busy||dialog)return;
+   const status=root.querySelector('.att-status');
+   if(!data.manager||!prior&&data.monthClosed){
+    status.textContent='권한 또는 월 마감 상태가 변경되었습니다. 최신 상태를 확인해주세요.';
+    return;
+   }
+   const current=(data.issues||[]).find(row=>row.type===issue.type&&row.id===issue.id&&row.userId===issue.userId&&row.date===issue.date);
+   if(!current){
+    status.textContent='이미 처리되었거나 상태가 변경된 항목입니다. '+(issueOutcome(issue)||(prior?'해당 날짜의 최신 기록을 열었습니다.':'목록을 갱신했습니다.'));
+    return;
+   }
+   if(prior){
+    if(current.type==='leave')return leaveReview(current.id,true);
+    if(data.monthClosed){status.textContent='마감된 달입니다. 해당 날짜의 기록을 열었습니다.';return;}
+    if(current.type==='request')return requestDialog(current.id);
+    if(['open','review','rest'].includes(current.type))return openTimeIssue(current);
+    return;
+   }
+   return openCurrentIssue(current,absence);
   }
   async function returnToPriorIssues(){
    if(!priorReturn||loading||busy||dialog||!data?.manager)return;
-   const key=epoch,context=priorReturn;pendingPriorIssue=ownReturn=null;
+   const key=epoch,context=priorReturn;pendingIssue=ownReturn=null;
    ({month,selected,user,rosterFilter,inboxOpen,priorInboxOpen,personnelLink}=context);
    await load();
    if(!valid(key)||priorReturn!==context||error||month!==context.month||user!==context.user)return;
@@ -786,12 +800,12 @@
    if(entry?.out_at&&plan(issue.userId,issue.date))return reviewDialog(issue.id);
    return scheduleDialog(issue.userId,issue.date);
   }
-  async function confirmIssue(issue,absence=false){
+  function confirmIssue(issue,absence=false){
    if(!issue||loading||busy||dialog||!data?.manager||data.monthClosed)return;
-   const k=epoch,targetMonth=month;await load();if(!valid(k)||month!==targetMonth||error)return;
-   if(!data.manager||data.monthClosed){error='권한 또는 월 마감 상태가 변경되었습니다. 최신 상태를 확인해주세요.';render();return;}
-   const current=(data.issues||[]).find(x=>x.type===issue.type&&x.id===issue.id&&x.userId===issue.userId&&x.date===issue.date);
-   if(!current){const el=root.querySelector('.att-status');if(el)el.textContent='이미 처리되었거나 상태가 변경된 항목입니다. 목록을 갱신했습니다.';return;}
+   pendingIssue={issue,absence,month,user,selected};
+   void load();
+  }
+  function openCurrentIssue(current,absence){
    if(current.type==='profile')return operationsDialog('profiles','','',current);
    selected=current.date;rosterFilter='';render();
    if(current.type==='difference')return differenceDialog(current.id);

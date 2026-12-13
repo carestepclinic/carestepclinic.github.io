@@ -1012,9 +1012,42 @@ for(const width of [390,1440])test('annual review alert opens the matching work 
 test('inbox confirmation rechecks completed item without duplicate write',async t=>{
  const f=await fixture(t),p=f.p;await f.post(schedule());await f.post(record());await refreshDay(p);await p.locator('.att-work-inbox summary').click();await f.post({action:'record.review',userId:'staff',date:'2026-12-07',revision:1,scheduleRevision:1});const writes=await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length);await p.locator('.att-issue-list>div').filter({hasText:'근무시간 확인'}).getByRole('button',{name:'근무시간 확인',exact:true}).click();await p.locator('.att-status').filter({hasText:'이미 처리되었거나'}).waitFor();assert.equal(await p.locator('dialog').count(),0);assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),writes);
 });
-test('inbox read failure never approves and ordinary staff have no approval button',async t=>{
- const f=await fixture(t),p=f.p;await f.post(schedule());await f.post(record());await refreshDay(p);await p.locator('.att-work-inbox summary').click();await p.evaluate(()=>{const original=adapter.request;let once=true;adapter.request=(q,o)=>{if(once&&q.startsWith('/attendance?month=')){once=false;throw Error('검증 조회 실패');}return original(q,o);};});await p.locator('.att-issue-list>div').filter({hasText:'근무시간 확인'}).getByRole('button',{name:'근무시간 확인',exact:true}).click();await p.locator('.att-status').filter({hasText:'검증 조회 실패'}).waitFor();assert.equal(await p.locator('dialog').count(),0);assert.equal((await f.api()).items[0].calculation.confirmed,false);
- const employee=await fixture(t,390,'staff');assert.equal(await employee.p.locator('[data-issue-confirm]').count(),0);
+for(const width of [390,1440])test('inbox read failure resumes the selected review or displays the completed result '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07';
+ await f.post(schedule());await f.post(record());await refreshDay(p);
+ await p.locator('.att-work-inbox summary').click();
+ await p.evaluate(()=>{
+  const original=adapter.request;
+  window.failInboxRead=true;
+  adapter.request=(path,options)=>{
+   if(window.failInboxRead&&path.startsWith('/attendance?month=')){
+    window.failInboxRead=false;throw Error('검증 조회 실패');
+   }
+   return original(path,options);
+  };
+ });
+ const action=p.locator('.att-work-inbox').getByRole('button',{name:'근무시간 확인',exact:true});
+ const retry=p.locator('[data-month-retry]'),dialog=p.locator('dialog');
+ await action.click();
+ await p.locator('.att-status').filter({hasText:'검증 조회 실패'}).waitFor();
+ assert.equal(await dialog.count(),0);
+ await retry.click();
+ await dialog.getByRole('heading',{name:'근무시간 확인',exact:true}).waitFor();
+ assert.match(await dialog.innerText(),/시험 직원 · 2026-12-07/);
+ assert.equal((await f.api()).items[0].calculation.confirmed,false);
+ await dialog.locator('[data-close]').click();
+ await p.evaluate(()=>{window.failInboxRead=true;});
+ await action.click();
+ await retry.waitFor();
+ await f.post({action:'record.review',userId:'staff',date,revision:1,scheduleRevision:1});
+ await retry.click();
+ await p.locator('.att-status').filter({hasText:'근무시간 확인 완료'}).waitFor();
+ assert.equal(await dialog.count(),0);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ if(width===390){
+  const employee=await fixture(t,390,'staff');
+  assert.equal(await employee.p.locator('[data-issue-confirm]').count(),0);
+ }
 });
 test('inbox missing schedule routes to schedule input without approving record',async t=>{
  const f=await fixture(t),p=f.p;await f.post(record());await refreshDay(p);await p.locator('.att-work-inbox summary').click();await p.locator('.att-issue-list>div').filter({hasText:'근무시간 확인'}).getByRole('button',{name:'근무시간 확인',exact:true}).click();await p.locator('dialog [name=start]').waitFor();assert.equal(await p.locator('[name=employee]').inputValue(),'staff');assert.equal((await f.api()).items[0].calculation.confirmed,false);

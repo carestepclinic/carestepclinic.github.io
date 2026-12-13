@@ -1262,6 +1262,46 @@ for(const width of [390,1440])test('wage ledger clears output during an incomple
  assert.equal(await print.isEnabled(),true);
 });
 
+for(const width of [390,1440])test('wage ledger keeps its selected month across payroll draft redraws '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,editMonth='2026-10',ledgerMonth='2026-09',id='account:staff';
+ await draftForCycle(p,editMonth);
+ const prep=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+ledgerMonth);
+ await f.post({action:'payroll.finalize',id,month:ledgerMonth,payrollRevision:prep.revision,sourceToken:prep.preparation.token,confirmed:true,reason:'가상 장부 확인',
+  draft:{employer:'가상 병원',payDate:ledgerMonth+'-25',earnings:[{name:'기본급',amount:2400000,calculation:'월 고정액'}],deductions:[]}});
+ await p.locator('[data-extra=note]').fill('유지할 가상 초안');
+ const panel=p.locator('[data-staff-export=ledger]'),field=panel.locator('[data-staff-field=ledgerMonth]');
+ const output=panel.locator('[data-staff-report] table');
+ const outputMonth=output.getByText(ledgerMonth,{exact:true}).first();
+ const print=panel.locator('[data-staff-action=print]'),csv=panel.locator('[data-staff-action=download]');
+ await panel.locator('summary').click();
+ await field.fill(ledgerMonth);
+ await outputMonth.waitFor();
+ assert.equal(await csv.isEnabled(),true);
+ const writes=await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length);
+ let signalHeld,release;
+ const held=new Promise(resolve=>{signalHeld=resolve;}),waiting=new Promise(resolve=>{release=resolve;});
+ t.after(release);
+ await p.route(u=>u.searchParams.get('wageLedger')==='1'&&u.searchParams.get('month')===ledgerMonth,async route=>{
+  signalHeld();
+  await waiting;
+  await route.continue();
+ },{times:1});
+ await p.locator('[data-add=earn]').click();
+ assert.equal(await field.inputValue(),ledgerMonth);
+ await held;
+ assert.equal(await print.isDisabled(),true);
+ assert.equal(await csv.isDisabled(),true);
+ assert.equal(await output.count(),0);
+ release();
+ await outputMonth.waitFor();
+ assert.equal(await print.isEnabled(),true);
+ const [download]=await Promise.all([p.waitForEvent('download'),csv.click()]);
+ assert.equal(download.suggestedFilename(),'사업장 임금대장-'+ledgerMonth+'.csv');
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),editMonth);
+ assert.equal(await p.locator('[data-extra=note]').inputValue(),'유지할 가상 초안');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),writes);
+});
+
 test('payroll compares changed salary and work terms and records confirmation without replacing the statement',async t=>{
  const f=await fixture(t,390),p=f.p,id='account:staff',month='2026-11',q='id='+id+'&payroll=1&month='+month;
  await f.post({action:'save',id,person:{name:'가상 직원'}});
