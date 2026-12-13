@@ -134,6 +134,45 @@ for(const width of [390,1440])test('personnel blank qualification rows do not bl
  assert.equal(await p.locator('[data-q="0"][data-field=name]').getAttribute('aria-invalid'),'true');
  assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.qualifications[0].number,updated.number);
 });
+for(const width of [390,1440])test('personnel restores only the selected qualification and preserves other edits '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ const originals=[
+  {name:'가상 면허 A',number:'A',issued:'2024-01-02',expires:'2027-01-02'},
+  {name:'가상 면허 B',number:'B',issued:'2024-02-02',expires:'2027-02-02'},
+  {name:'가상 자격 C',number:'C',issued:'',expires:''}
+ ];
+ const persisted=async()=> (await f.api('GET',null,f.owner,'id='+id)).card;
+ await f.post({action:'save',id,person:{name:'가상 직원',qualifications:originals}});
+ await p.reload();await card(p);
+ await p.locator('[name=phone]').fill('010-0000-1234');
+ const qualifications=p.locator('[data-tab=qualifications]');
+ await qualifications.click();
+ const firstName=p.locator('[data-q="0"][data-field=name]');
+ const firstNumber=p.locator('[data-q="0"][data-field=number]');
+ const second=p.locator('[data-q="1"][data-field=number]');
+ await firstNumber.fill('A-EDIT');
+ await second.fill('B-EDIT');
+ for(const index of [0,2])await p.locator('[data-remove-q="'+index+'"]').click();
+ assert.equal(await p.locator('[data-restore-q="2"]').evaluate(el=>el===document.activeElement),true);
+ await p.locator('[data-tab=basic]').click();
+ assert.equal(await p.locator('[name=phone]').inputValue(),'010-0000-1234');
+ await qualifications.click();
+ assert.equal(await firstName.count(),0);
+ assert.deepEqual(JSON.parse(JSON.stringify((await persisted()).qualifications)),originals);
+ await p.getByRole('button',{name:'가상 면허 A 삭제 되돌리기'}).click();
+ assert.equal(await firstName.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await firstNumber.inputValue(),'A-EDIT');
+ assert.equal(await second.inputValue(),'B-EDIT');
+ assert.equal(await p.locator('[data-q="0"][data-field=expires]').inputValue(),originals[0].expires);
+ assert.equal(await p.locator('[data-restore-q="2"]').count(),1);
+ await saved(p);
+ const result=await persisted();
+ assert.deepEqual(JSON.parse(JSON.stringify(result.qualifications)),[
+  {...originals[0],number:'A-EDIT'},{...originals[1],number:'B-EDIT'}
+ ]);
+ assert.equal(result.phone,'010-0000-1234');
+ assert.equal(await p.locator('[data-restore-q]').count(),0);
+});
 for(const width of [390,1440])test('personnel leave period links to the recorded start day and preserves the open card panel '+width,async t=>{
  const f=await fixture(t,width,'owner',true),p=f.p,id='account:staff',date='2026-10-13';
  await f.post({action:'save',id,person:{name:'가상 직원'}});

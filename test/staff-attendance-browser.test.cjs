@@ -303,6 +303,23 @@ test('rehire grant requires the selected previous balance and manager confirmati
 });
 
 async function refreshDay(p,date='2026-12-07'){await p.locator('[data-refresh]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);await p.locator('[data-day="'+date+'"]').click();}
+for(const width of [390,1440])for(const role of ['owner','staff'])test('attendance keyboard date selection moves focus to the selected day details '+role+' '+width,async t=>{
+ const {p}=await fixture(t,width,role);
+ const heading=p.locator('[data-day-details] h4'),history=p.locator('[data-day-details] [data-history]');
+ for(const [key,date] of [['Enter','2026-12-07'],['Space','2026-12-09']]){
+  const day=p.locator('[data-day="'+date+'"]');
+  await day.focus();
+  await p.keyboard.press(key);
+  assert.equal(await day.getAttribute('aria-pressed'),'true');
+  assert.ok((await heading.innerText()).startsWith(date));
+  assert.equal(await heading.evaluate(el=>el===document.activeElement),true);
+  await p.keyboard.press('Tab');
+  assert.equal(await history.evaluate(el=>el===document.activeElement),true);
+ }
+ await p.locator('[data-day="2026-12-11"]').click();
+ assert.ok((await heading.innerText()).startsWith('2026-12-11'));
+ assert.equal(await heading.evaluate(el=>el===document.activeElement),false);
+});
 for(const width of [390,1440])test('named calendar includes scheduled staff beside actual attendance and distinguishes holidays '+width,async t=>{
  const f=await fixture(t,width),p=f.p;await f.post(schedule());await f.post({...schedule(),userId:'vet'});await f.post({...schedule(),userId:'owner',kind:'holiday',startAt:'',endAt:'',breakMinutes:0});await f.post(record());await refreshDay(p);
  const day=p.locator('[data-day="2026-12-07"]'),text=await day.locator('.att-day-people').textContent();assert.match(text,/시험 직원/);assert.match(text,/시험 수의사/);assert.match(text,/시험 원장/);assert.match(text,/예정 09:00/);assert.match(text,/퇴근 19:00/);assert.match(text,/휴무/);assert.doesNotMatch(text,/근무표 3/);assert.equal(await p.locator('.att h3').innerText(),'직원 근태 관리');assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));

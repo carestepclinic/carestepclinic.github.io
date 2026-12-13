@@ -9,7 +9,7 @@
   const valid=n=>!disposed&&n===generation&&identity===a.identity()&&a.ready(),manager=()=>!!list?.manager;
   const qualificationFields=['name','number','issued','expires'];
   const emptyNewQualification=q=>q.newRow&&!qualificationFields.some(field=>String(q[field]??'').trim());
-  const editableValue=(person,field)=>field==='qualifications'?(person.qualifications||[]).filter(q=>!emptyNewQualification(q)).map(({newRow,...q})=>q):person[field];
+  const editableValue=(person,field)=>field==='qualifications'?(person.qualifications||[]).filter(q=>!q.removed&&!emptyNewQualification(q)).map(({removed,newRow,...q})=>q):person[field];
   function comparable(p){const r={};for(const k of Object.keys(labels))if(k!=='profile'||!card?.card.userId)r[k]=editableValue(p,k);return JSON.stringify(r);}
   const extra=g.ClinicPersonnelPayroll?.create({identity:a.identity,ready:a.ready,request:a.request,refresh:refreshExtra,navigateTab:extraNavigate,openAttendance,openPayrollEmployee:(id,month)=>readCard(id,null,month)});
   const essentials=g.ClinicStaffEssentials?.create({
@@ -297,7 +297,29 @@
    const list=box.querySelector('[data-salary-years]');list.innerHTML=Object.entries(draft.salaries).sort().reverse().map(([y,a])=>'<button type="button" data-salary-pick="'+esc(y)+'" aria-pressed="'+(y===salaryYear)+'">'+esc(y)+'년 · '+esc(typeof a==='number'?a.toLocaleString('ko-KR')+'원':a)+'</button>').join('');
    for(const b of list.querySelectorAll('[data-salary-pick]'))b.onclick=()=>{salaryYear=b.dataset.salaryPick;salaryEditor();};
   }
-  function qualifications(){const box=root.querySelector('[data-qualifications]');box.innerHTML=draft.qualifications.map((q,i)=>'<fieldset class="personnel-grid"><legend>자격 '+(i+1)+'</legend>'+[['name','자격·면허명','text'],['number','번호','text'],['issued','취득일','date'],['expires','유효 종료일','date']].map(([k,l,t])=>'<label>'+l+'<input data-q="'+i+'" data-field="'+k+'" type="'+t+'" value="'+esc(q[k])+'" '+(!manager()?'readonly':'')+'></label>').join('')+(manager()?'<button type="button" data-remove-q="'+i+'">이 자격 삭제</button>':'')+'</fieldset>').join('')||'<p>등록된 자격이 없습니다.</p>';for(const el of box.querySelectorAll('[data-q]'))el.oninput=()=>{draft.qualifications[Number(el.dataset.q)][el.dataset.field]=el.value;updateDirty();};for(const b of box.querySelectorAll('[data-remove-q]'))b.onclick=()=>{draft.qualifications.splice(Number(b.dataset.removeQ),1);qualifications();updateDirty();};}
+  function qualifications(){
+   const box=root.querySelector('[data-qualifications]'),canEdit=manager();
+   box.innerHTML=draft.qualifications.map((q,i)=>{
+    const label=String(q.name??'').trim()||'자격 '+(i+1);
+    if(q.removed)return canEdit?'<div class="personnel-bar"><span>'+esc(label)+' · 삭제 예정</span><button type="button" data-restore-q="'+i+'" aria-label="'+esc(label+' 삭제 되돌리기')+'">삭제 되돌리기</button></div>':'';
+    return '<fieldset class="personnel-grid"><legend>자격 '+(i+1)+'</legend>'+[['name','자격·면허명','text'],['number','번호','text'],['issued','취득일','date'],['expires','유효 종료일','date']].map(([k,l,t])=>'<label>'+l+'<input data-q="'+i+'" data-field="'+k+'" type="'+t+'" value="'+esc(q[k])+'" '+(!canEdit?'readonly':'')+'></label>').join('')+(canEdit?'<button type="button" data-remove-q="'+i+'">이 자격 삭제</button>':'')+'</fieldset>';
+   }).join('')||'<p>등록된 자격이 없습니다.</p>';
+   for(const el of box.querySelectorAll('[data-q]'))el.oninput=()=>{draft.qualifications[Number(el.dataset.q)][el.dataset.field]=el.value;updateDirty();};
+   for(const b of box.querySelectorAll('[data-remove-q]'))b.onclick=()=>{
+    const i=Number(b.dataset.removeQ);
+    draft.qualifications[i].removed=true;
+    qualifications();
+    updateDirty();
+    box.querySelector('[data-restore-q="'+i+'"]')?.focus();
+   };
+   for(const b of box.querySelectorAll('[data-restore-q]'))b.onclick=()=>{
+    const i=Number(b.dataset.restoreQ);
+    delete draft.qualifications[i].removed;
+    qualifications();
+    updateDirty();
+    box.querySelector('[data-q="'+i+'"][data-field="name"]')?.focus();
+   };
+  }
   async function post(payload,path='/personnel'){const text=JSON.stringify(payload);if(!requestCache||requestCache.text!==text)requestCache={text,key:crypto.randomUUID()};return a.request(path,{method:'POST',body:JSON.stringify({...payload,requestKey:requestCache.key})});}
   async function operation(fn){if(busy||extra?.busy())return;busy=true;const n=generation,locked=[...root.querySelectorAll('input,button,select,textarea')].map(e=>[e,e.disabled]);for(const [e] of locked)e.disabled=true;try{await fn(n);}catch(e){if(valid(n)){tell(e.message||'저장하지 못했습니다. 작성 내용은 유지됩니다.');if((e.status||e.statusCode)===409&&card?.card.id){const b=document.createElement('button');b.type='button';b.textContent='최신 내용과 비교';b.onclick=()=>void conflict().catch(e=>tell(e.message));status()?.append(' ',b);}}}finally{busy=false;for(const [e,v] of locked)if(e.isConnected)e.disabled=v;updateDirty();syncDocumentChoice();}}
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -310,7 +332,7 @@
   function adoptLatest(latest,keep){const old=clone(draft),pending=pendingEmployment();card=latest;baseline={...blank(),...clone(latest.card),profile:{...profile(),...latest.card.profile}};draft=clone(baseline);for(const k of keep)draft[k]=old[k];restoreEmployment(pending);requestCache=null;}
   function validateQualifications(){
    for(const [index,q] of draft.qualifications.entries()){
-    if(emptyNewQualification(q))continue;
+    if(q.removed||emptyNewQualification(q))continue;
     const missingName=!String(q.name??'').trim();
     const invalidDates=q.issued&&q.expires&&q.expires<q.issued;
     if(!missingName&&!invalidDates)continue;
