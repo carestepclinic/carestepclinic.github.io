@@ -688,7 +688,7 @@
     (data.monthClosed?' · 마감됨':'')+'</summary><div class="att-issue-list">'+
     (rows||'<p>조회 월에 확인할 근태 업무가 없습니다.</p>')+'</div></details>';
   }
-  function bindIssues(){const inbox=root.querySelector('.att-work-inbox');if(inbox)inbox.ontoggle=()=>{if(inbox.isConnected)inboxOpen=inbox.open;};const list=(data?.issues||[]).filter(x=>!user||x.userId===user);root.querySelectorAll('[data-issue-absence]').forEach(b=>b.onclick=()=>confirmIssue(list[Number(b.dataset.issueAbsence)],true));root.querySelectorAll('[data-issue-confirm]').forEach(b=>b.onclick=()=>confirmIssue(list[Number(b.dataset.issueConfirm)]));root.querySelectorAll('[data-issue]').forEach(b=>b.onclick=()=>{const x=list[Number(b.dataset.issue)];if(x.type==='schedule_overlap')return compareScheduleIssue(x);if(x.type==='absence_overlap')return reviewAbsenceOverlap(x);if(x.type==='difference'&&data.manager&&!data.monthClosed)return differenceDialog(x.id);if(x.type==='leave')return leaveReview(x.id);if(x.type==='request')return data.manager?requestDialog(x.id):requestView(x.id);if(x.type==='profile')return operationsDialog('profiles');if(x.type==='leave_period_conflict'&&x.recordDate&&!x.recordDate.startsWith(month))return void open(x.recordDate,x.userId);selected=x.recordDate||x.date;rosterFilter='';render();root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});});}
+  function bindIssues(){const inbox=root.querySelector('.att-work-inbox');if(inbox)inbox.ontoggle=()=>{if(inbox.isConnected)inboxOpen=inbox.open;};const list=(data?.issues||[]).filter(x=>!user||x.userId===user);root.querySelectorAll('[data-issue-absence]').forEach(b=>b.onclick=()=>confirmIssue(list[Number(b.dataset.issueAbsence)],true));root.querySelectorAll('[data-issue-confirm]').forEach(b=>b.onclick=()=>confirmIssue(list[Number(b.dataset.issueConfirm)]));root.querySelectorAll('[data-issue]').forEach(b=>b.onclick=()=>{const x=list[Number(b.dataset.issue)];if(x.type==='schedule_overlap')return compareScheduleIssue(x);if(x.type==='absence_overlap')return reviewAbsenceOverlap(x);if(x.type==='difference'&&data.manager&&!data.monthClosed)return differenceDialog(x.id);if(x.type==='leave')return leaveReview(x.id);if(x.type==='request')return data.manager?requestDialog(x.id):requestView(x.id);if(x.type==='profile')return operationsDialog('profiles','','',x);if(x.type==='leave_period_conflict'&&x.recordDate&&!x.recordDate.startsWith(month))return void open(x.recordDate,x.userId);selected=x.recordDate||x.date;rosterFilter='';render();root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});});}
   function priorIssues(){
    return (data?.priorIssues||[]).filter(issue=>!data.issues?.some(row=>row.type===issue.type&&row.id===issue.id));
   }
@@ -792,6 +792,7 @@
    if(!data.manager||data.monthClosed){error='권한 또는 월 마감 상태가 변경되었습니다. 최신 상태를 확인해주세요.';render();return;}
    const current=(data.issues||[]).find(x=>x.type===issue.type&&x.id===issue.id&&x.userId===issue.userId&&x.date===issue.date);
    if(!current){const el=root.querySelector('.att-status');if(el)el.textContent='이미 처리되었거나 상태가 변경된 항목입니다. 목록을 갱신했습니다.';return;}
+   if(current.type==='profile')return operationsDialog('profiles','','',current);
    selected=current.date;rosterFilter='';render();
    if(current.type==='difference')return differenceDialog(current.id);
    if(['review','open','rest'].includes(current.type))return openTimeIssue(current);
@@ -802,7 +803,6 @@
     if(current.recordDate&&!current.recordDate.startsWith(month))return void open(current.recordDate,current.userId);
     selected=current.recordDate||current.date;render();root.querySelector('[data-day-details]')?.scrollIntoView({block:'nearest'});return;
    }
-   if(current.type==='profile')return operationsDialog('profiles');
    if(absence&&current.type==='missing')return absenceDialog(current.userId,current.date);
    if(current.type==='missing')return editDialog(current.userId,current.date);
   }
@@ -892,7 +892,7 @@
      leaveOverlapSummary(snapshot.issues,snapshot.members)+button(label+' CSV 내려받기','data-ops-archive="'+i+'"')+'</details>';
    }).reverse().join('')+'</details>';
   }
-  function operationsDialog(initial='summary',employee='',initialEmployee=''){
+  function operationsDialog(initial='summary',employee='',initialEmployee='',profileAlert=null){
    let employeeFilter=employee||initialEmployee,pendingOnly=false;
    let state=null,mode='',target='',reading=false,latest=null,listScroll=0,profilesOpen=initial==='profiles',archivesOpen=false;const d=show(employee?'직원 근태 정산':'근태 정산·마감 및 직원 기준',(employee?button(returnLabel(),'data-linked-return'):'')+'<p>'+month+' · '+(employee?esc(name(employee)):data.manager?'전체 직원':'내 기록')+'</p><div data-ops-state role="status"></div><div data-ops-summary></div><div data-ops-editor></div>'+button('최신 내용 조회','data-ops-retry'),async()=>{await send(payload());});if(!d)return;d.classList.add('att-ops-dialog');const k=epoch,el=n=>d.querySelector('[name="'+n+'"]'),value=n=>el(n)?.value||'',content=d.querySelector('[data-ops-summary]'),editor=d.querySelector('[data-ops-editor]');d.querySelector('[data-linked-return]')?.addEventListener('click',returnPersonnel);
    const basisControls={profileKind:'kind',weeklyHours:'weeklyHours',weeklyHoliday:'weeklyHoliday'};
@@ -959,7 +959,31 @@
    }
    function returnToList(){mode='';target='';editor.replaceChildren();content.hidden=false;d.conflicted=false;d.querySelector('[data-conflict]').replaceChildren();d.querySelector('[data-error]').textContent='';d.resetDirty();d.scrollTop=listScroll;}
    d.afterSave=async()=>{returnToList();await read();d.scrollTop=listScroll;};
-   async function read(){reading=true;state=null;content.replaceChildren();d.querySelector('[data-ops-state]').textContent='정산·재직 기준을 확인하고 있습니다.';d.refresh();try{const r=await a.request('/attendance?settings=operations&month='+month);if(!valid(k)||dialog!==d)return;state=r;draw();d.querySelector('[data-ops-state]').textContent='';}catch(e){if(dialog===d)d.querySelector('[data-ops-state]').textContent=e.message||'불러오지 못했습니다. 같은 창에서 다시 조회해주세요.';}finally{if(dialog===d){reading=false;d.refresh();}}}d.querySelector('[data-ops-retry]').onclick=()=>void read();
+   const status=d.querySelector('[data-ops-state]');
+   async function read(){
+    if(reading)return;
+    reading=true;state=null;content.replaceChildren();status.textContent='정산·재직 기준을 확인하고 있습니다.';d.refresh();
+    try{
+     const r=await a.request('/attendance?settings=operations&month='+month);
+     if(!valid(k)||dialog!==d)return;
+     state=r;draw();status.textContent='';
+     if(profileAlert){
+      const {userId,date}=profileAlert,today=day(state.serverNow);
+      profileAlert=null;
+      const profile=state.profiles.find(p=>p.userId===userId);
+      if(!state.manager||!state.members.some(m=>m.id===userId))status.textContent='해당 직원의 근무 기준을 열 수 없습니다.';
+      else if(state.closed)status.textContent='마감된 달입니다. 목록에서 현재 기준을 확인해주세요.';
+      else if(profile?.reviewOn!==date||date>today||profile.left&&profile.left<today)
+       status.textContent='연차 부여 확인 일정이 변경되었습니다. 최신 근무 기준을 표시합니다.';
+      else {
+       edit('profile.save',userId);
+       el('reviewOn').focus();
+      }
+     }
+    }catch(e){if(valid(k)&&dialog===d)status.textContent=e.message||'불러오지 못했습니다. 같은 창에서 다시 조회해주세요.';}
+    finally{if(dialog===d){reading=false;d.refresh();}}
+   }
+   d.querySelector('[data-ops-retry]').onclick=()=>void read();
    function operationDifferences(fresh){
     const rows=[],readOnly=Symbol(),text=v=>v==null?'':String(v);
     const add=(label,before,after,draft=readOnly,format=text)=>{

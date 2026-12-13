@@ -979,6 +979,36 @@ for(const width of [390,1440]){
   const f=await fixture(t,width),p=f.p,html=fs.readFileSync(path.join(root,'index.html'),'utf8'),nav=html.match(/<nav class="nav-list clinic-navigation"[\s\S]*?<\/nav>/)[0];await p.setContent('<html class="clinic-calm"><link rel="stylesheet" href="'+url+'/clinic-navigation.css"><link rel="stylesheet" href="'+url+'/clinic-calm.css"><div id="appView"><div class="sidebar">'+nav+'</div></div></html>');await p.locator('[data-nav-group=operations] summary').click();const result=await p.locator('[data-nav-group=operations] .nav-item').evaluateAll(items=>items.map(e=>{const c=getComputedStyle(e.querySelector('b')||e);return [c.fontFamily,c.fontSize,c.fontWeight,c.lineHeight,getComputedStyle(e).padding].join('|');}));assert.equal(new Set(result).size,1);assert.equal(await p.locator('[data-nav-group=operations] [data-tab=personnel]').getAttribute('class'),'nav-item nav-sub');
  });
 }
+for(const width of [390,1440])test('annual review alert opens the matching work basis without changing calendar or saving '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,due='2026-11-30';
+ await f.post({action:'profile.save',revision:0,reason:'가상 근무 기준',profile:{userId:'staff',kind:'employee',joined:'2026-01-01',left:'',weeklyHours:40,weeklyHoliday:0,reviewOn:due,note:'기존 기준 메모'}});
+ await refreshDay(p);
+ await p.locator('.att-work-inbox summary').click();
+ if(width===390)await p.evaluate(()=>{
+  const request=adapter.request;let once=true;
+  adapter.request=(path,options)=>{
+   if(once&&path.startsWith('/attendance?settings=operations')){once=false;throw Error('가상 근무 기준 조회 실패');}
+   return request(path,options);
+  };
+ });
+ await p.getByRole('button',{name:'근무 기준 확인',exact:true}).click();
+ const dialog=p.getByRole('dialog'),field=dialog.locator('[name=reviewOn]');
+ if(width===390){
+  await dialog.getByText('가상 근무 기준 조회 실패',{exact:true}).waitFor();
+  assert.equal(await field.count(),0);
+  await dialog.locator('[data-ops-retry]').click();
+ }
+ await field.waitFor();
+ assert.equal(await field.inputValue(),due);
+ assert.equal(await field.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await dialog.locator('[name=profileNote]').inputValue(),'기존 기준 메모');
+ assert.match(await dialog.locator('[data-ops-editor] h4').innerText(),/시험 직원/);
+ assert.equal(await dialog.locator('[type=submit]').isEnabled(),false);
+ assert.equal(await p.locator('[data-month]').inputValue(),'2026-12');
+ assert.equal(await p.locator('[data-day="2026-12-07"]').getAttribute('aria-pressed'),'true');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+});
+
 test('inbox confirmation rechecks completed item without duplicate write',async t=>{
  const f=await fixture(t),p=f.p;await f.post(schedule());await f.post(record());await refreshDay(p);await p.locator('.att-work-inbox summary').click();await f.post({action:'record.review',userId:'staff',date:'2026-12-07',revision:1,scheduleRevision:1});const writes=await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length);await p.locator('.att-issue-list>div').filter({hasText:'근무시간 확인'}).getByRole('button',{name:'근무시간 확인',exact:true}).click();await p.locator('.att-status').filter({hasText:'이미 처리되었거나'}).waitFor();assert.equal(await p.locator('dialog').count(),0);assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),writes);
 });

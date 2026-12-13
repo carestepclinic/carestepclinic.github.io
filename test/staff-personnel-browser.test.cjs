@@ -806,6 +806,36 @@ test('history skips pages with no matching employee and retries from the latest 
  assert.equal(await p.evaluate(()=>calls.filter(x=>x[0].endsWith('history=1&cursor=')).length),1);
 });
 
+for(const width of [390,1440])test('payroll employee switch retries the same employee and month without losing the source draft '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-10',current='account:staff',other='account:vet';
+ await f.post({action:'save',id:other,person:{name:'가상 둘째 직원'}});
+ await draftForCycle(p,month);
+ await p.locator('[data-extra=note]').fill('보존할 가상 급여 초안');
+ const writes=await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length);
+ const panel=p.locator('[data-payroll-roster]'),select=panel.locator('[data-payroll-employee]');
+ await panel.locator('summary').click();
+ await select.locator('option[value="'+other+'"]').waitFor({state:'attached'});
+ await panel.locator('[data-payroll-roster-filter]').selectOption('unfinished');
+ await p.route(u=>u.pathname.endsWith('/personnel')&&u.searchParams.get('id')===other&&!u.searchParams.has('payroll'),
+  route=>route.fulfill({status:503,json:{error:'가상 인사카드 조회 실패'}}),{times:1});
+ await select.selectOption(other);
+ const status=panel.locator('[data-roster-switch-status]'),retry=panel.locator('[data-roster-switch-retry]');
+ await retry.waitFor();
+ assert.match(await status.innerText(),/가상 둘째 직원 · 2026-10 급여 자료를 불러오지 못했습니다/);
+ assert.equal(await select.inputValue(),other);
+ assert.equal(await panel.locator('[data-payroll-roster-filter]').inputValue(),'unfinished');
+ assert.equal(await p.locator('[data-extra=note]').inputValue(),'보존할 가상 급여 초안');
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),month);
+ await retry.click();
+ await p.getByRole('heading',{name:'가상 둘째 직원',exact:true}).waitFor();
+ await p.locator('[data-pay-content]').filter({hasText:'급여 준비 자료 · '+month}).waitFor();
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),month);
+ await select.selectOption(current);
+ await p.locator('[data-extra=note]').waitFor();
+ assert.equal(await p.locator('[data-extra=note]').inputValue(),'보존할 가상 급여 초안');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),writes);
+});
+
 test('roster offers the other employee’s unfinished month without replacing their draft',async t=>{
  const f=await fixture(t,390),p=f.p;
  await f.post({action:'save',id:'account:vet',person:{name:'가상 둘째 직원'}});

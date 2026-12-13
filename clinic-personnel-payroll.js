@@ -543,9 +543,9 @@
    panel.innerHTML='<summary>다른 직원의 '+esc(month)+' 급여 열기</summary><div data-roster-body></div>';
    body.querySelector('[data-pay-content]').before(panel);
    const host=panel.querySelector('[data-roster-body]');
-   let pending=false;
+   let pending=false,switching=false;
    const read=async()=>{
-    if(working||state.pending||pending||!panel.isConnected)return;
+    if(working||state.pending||pending||switching||!panel.isConnected)return;
     pending=true;host.textContent='직원별 급여 상태를 불러오고 있습니다…';
     try{
      const r=await a.request('/personnel?payrollRoster=1&month='+encodeURIComponent(month));
@@ -554,40 +554,58 @@
      if(rows.length<=1){host.textContent='조회할 다른 직원이 없습니다.';return;}
      host.innerHTML='<div class="personnel-grid"><label>처리 상태<select data-payroll-roster-filter>'+
       rosterFilters.map(([value,label])=>'<option value="'+value+'">'+label+'</option>').join('')+
-      '</select></label><label>직원 선택<select data-payroll-employee></select></label></div>';
+      '</select></label><label>직원 선택<select data-payroll-employee></select></label></div><div data-roster-switch-status role="status"></div><div data-roster-switch-action></div>';
      const filter=host.querySelector('[data-payroll-roster-filter]'),select=host.querySelector('[data-payroll-employee]');
      filter.value=rosterFiltersByMonth.get(month)||'all';
      const renderEmployeeOptions=()=>{
       const matches=rosterFilters.find(([value])=>value===filter.value)?.[2]||rosterFilters[0][2];
       const filtered=rows.filter(matches);
-      host.querySelector('[data-roster-draft]')?.remove();
+      clearSwitch();
       select.innerHTML='<option value="">'+(filtered.length?'직원 선택':'해당하는 직원 없음')+'</option>'+filtered.map(x=>
        '<option value="'+esc(x.id)+'">'+esc(x.name+(x.status==='retired'?' · 퇴직':x.status==='leave'?' · 휴직':'')+' · '+payrollRosterLabel(x))+'</option>').join('');
       select.value=filtered.some(x=>x.id===state.person.id)?state.person.id:'';
       select.disabled=!filtered.length;
      };
      filter.onchange=()=>{rosterFiltersByMonth.set(month,filter.value);renderEmployeeOptions();};
-     renderEmployeeOptions();
-     // The returned person list contains only status. The selected card loads separately.
-     select.onchange=async()=>{
-      const id=select.value,target=states.get(id);
-      if(!valid(n)||working||state.pending||!id||id===state.person.id)return;
-      if(target?.month!==month&&target&&(target.pending||payNavigationDirty(target)||target.forms.reason!==target.baseline.reason||target.forms.correctionReason!==target.baseline.correctionReason)){
-       renderEmployeeOptions();
-       const hint=document.createElement('div');
-       hint.dataset.rosterDraft='';
-       hint.innerHTML='<p>'+esc(target.month)+' 급여에 작성 중인 내용이 있습니다.</p>'+button('작성 중인 '+esc(target.month)+' 급여 열기','data-roster-resume');
-       host.append(hint);
-       hint.querySelector('button').onclick=async()=>{
-        if(!valid(n)||working||state.pending)return;
-        await a.openPayrollEmployee?.(id,target.month);
-       };
+     const status=host.querySelector('[data-roster-switch-status]'),action=host.querySelector('[data-roster-switch-action]');
+     const current=()=>valid(n)&&active===state&&panel.isConnected;
+     const clearSwitch=()=>{status.textContent='';action.replaceChildren();};
+     function showAction(label,attributes,onClick){
+      action.innerHTML=button(label,attributes);
+      action.firstElementChild.onclick=onClick;
+     }
+     async function openEmployee(person,targetMonth){
+      if(!current()||working||state.pending||switching)return;
+      switching=true;
+      filter.disabled=select.disabled=true;
+      action.replaceChildren();
+      const label=person.name+' · '+targetMonth+' 급여';
+      status.textContent=label+' 자료를 불러오고 있습니다.';
+      try{
+       const result=await a.openPayrollEmployee(person.id,targetMonth);
+       if(!current()||result?.opened)return;
+       status.textContent=label+(result?.denied?' 조회 권한을 확인해주세요.':' 자료를 불러오지 못했습니다.');
+       if(!result?.denied)showAction('급여 자료 다시 불러오기','data-roster-switch-retry',()=>void openEmployee(person,targetMonth));
+      }finally{
+       switching=false;
+       if(current())filter.disabled=select.disabled=false;
+      }
+     }
+     // The status list and each employee's payroll are read separately.
+     select.onchange=()=>{
+      clearSwitch();
+      const id=select.value,person=rows.find(row=>row.id===id),target=states.get(id);
+      if(!current()||working||state.pending||!person||id===state.person.id)return;
+      const differentDraft=target&&target.month!==month&&(target.pending||payNavigationDirty(target)||target.forms.reason!==target.baseline.reason||target.forms.correctionReason!==target.baseline.correctionReason);
+      if(differentDraft){
+       const draftMonth=target.month;
+       status.textContent=draftMonth+' 급여에 작성 중인 내용이 있습니다.';
+       showAction('작성 중인 '+esc(draftMonth)+' 급여 열기','data-roster-resume',()=>void openEmployee(person,draftMonth));
        return;
       }
-      filter.disabled=select.disabled=true;
-      try{await a.openPayrollEmployee?.(id,month);}
-      finally{if(select.isConnected){filter.disabled=false;renderEmployeeOptions();}}
+      void openEmployee(person,month);
      };
+     renderEmployeeOptions();
     }catch{
      if(!valid(n)||!panel.isConnected)return;
      host.innerHTML='<p>직원별 급여 상태를 불러오지 못했습니다.</p>'+button('직원 목록 다시 불러오기','data-roster-retry');
@@ -597,7 +615,7 @@
    panel.ontoggle=()=>{
     if(!panel.isConnected)return;
     state.rosterOpen=panel.open;
-    if(panel.open)void read();
+    if(panel.open&&!host.querySelector('[data-roster-switch-action] button'))void read();
    };
    if(panel.open)queueMicrotask(()=>void read());
   }

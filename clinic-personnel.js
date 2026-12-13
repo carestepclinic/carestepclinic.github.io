@@ -179,7 +179,11 @@
    tab=payrollMonth?'payroll':registerBack?due.tab:manager()&&due?(due.field==='hrChange'?'hr':due.field==='expires'?'qualifications':'employment'):'basic';
    message='';if(historyView?.id!==id)historyView=null;renderCard(payrollMonth,!!payrollMonth,payrollMonth?r:null);
    if(manager()&&due)focusDeadline(due);
-  }catch(e){if(valid(n))tell(e.message||'인사카드를 불러오지 못했습니다. 다시 열어주세요.');}finally{loading=false;}}
+   return {opened:true};
+  }catch(e){
+   if(valid(n))tell(payrollMonth?'':e.message||'인사카드를 불러오지 못했습니다. 다시 열어주세요.');
+   return {opened:false,denied:[401,403].includes(e.status||e.statusCode)};
+  }finally{loading=false;}}
   function input(k,type='text',extra=''){return '<label>'+esc(labels[k]||k)+'<input name="'+k+'" type="'+type+'" value="'+esc(draft[k])+'" '+extra+' '+(!manager()?'readonly':'')+'></label>';}
   function select(k,opts){return '<label>'+esc(labels[k]||k)+'<select name="'+k+'" '+(!manager()?'disabled':'')+'>'+opts.map(([v,l])=>'<option value="'+esc(v)+'" '+(draft[k]===v?'selected':'')+'>'+esc(l)+'</option>').join('')+'</select></label>';}
   function textarea(k){return '<label class="wide">'+esc(labels[k])+'<textarea name="'+k+'" rows="3" '+(!manager()?'readonly':'')+'>'+esc(draft[k])+'</textarea></label>';}
