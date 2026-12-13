@@ -498,14 +498,15 @@
    retry.onclick=()=>void read();
    await read();
   }
-  function documentRow(doc,canManage){
+  function documentRow(doc,canManage,canPick=false){
    const id=esc(doc.id);
    const access=doc.archived?'복원 후 '+(doc.employeeAccess?'관리자·본인 조회':'관리자만 조회'):documentAccessLabel(doc);
+   const select=canPick?'<button type="button" data-use-document="'+id+'">이 문서 사용</button>':'';
    const download='<button type="button" data-download="'+id+'">다운로드</button>';
    const permission=canManage&&!doc.archived?'<button type="button" data-access="'+id+'">'+(doc.employeeAccess?'본인 조회 중지':'본인 조회 허용')+'</button>':'';
    const archive=canManage?'<button type="button" data-archive="'+id+'">'+(doc.archived?'복원':'보관')+'</button>':'';
    return '<article class="personnel-doc"><div><strong>'+esc(doc.name)+'</strong><small>'+Math.ceil(doc.bytes/1024)+'KB · '+
-    esc(documentAddedDate(doc)+' · '+access)+'</small></div>'+download+permission+archive+'</article>';
+    esc(documentAddedDate(doc)+' · '+access)+'</small></div>'+select+download+permission+archive+'</article>';
   }
   function openStaffDocuments(kind,departure=null){
    if(!manager()||!card?.card.id||busy||loading)return;
@@ -516,27 +517,28 @@
    if(documentResume?.id!==id||documentResume.kind!==kind)return null;
    const resume=documentResume;documentResume=null;return resume;
   }
-  function returnToStaffForm(flow,documentId){
+  function returnToStaffForm(flow,documentId,existing=false){
    documentResume={...flow,documentId};
    tab=flow.kind==='contracts'?'employment':'hr';
-   message=flow.needsSelection?'등록된 문서는 목록에서 선택할 수 있습니다.':
-    documentId?(flow.kind==='departure'?'새 증빙을 선택했습니다.':'계약서를 선택했습니다.'):'';
+   message=documentId?(flow.kind==='departure'?(existing?'증빙을 선택했습니다.':'새 증빙을 선택했습니다.'):'계약서를 선택했습니다.'):
+    flow.needsSelection?'등록된 문서는 목록에서 선택할 수 있습니다.':'';
    documentFlow=null;
   }
   function documents(body){
    const p=card.card,canManage=manager(),docs=p.documents||[];
    const current=docs.filter(doc=>!doc.archived&&(canManage||doc.employeeAccess));
    const archived=canManage?docs.filter(doc=>doc.archived):[];
+   const flow=canManage&&documentFlow?.id===p.id?documentFlow:null,pending=documentRefresh.get(p.id);
    body.innerHTML='<p class="personnel-muted">PDF·JPG·PNG, 파일당 5MB까지. 관리자만 조회가 기본이며 문서별로 본인 조회를 허용할 수 있습니다.</p>'+
     (canManage?'<fieldset><legend>문서 등록</legend><label>파일<input type="file" data-file accept=".pdf,.jpg,.jpeg,.png" '+(!card.stored?'disabled':'')+
      '></label><label><input type="checkbox" data-employee-access> 해당 직원 본인도 조회 허용</label><button type="button" data-upload disabled>문서 등록</button> '+
      '<button type="button" data-clear-file hidden>파일 선택 취소</button>'+(!card.stored?'<p>인사카드를 먼저 저장해주세요.</p>':'')+'</fieldset>':'')+
     '<div data-doc-match></div><div data-doc-refresh role="status"></div><div data-docs>'+
-    (current.map(doc=>documentRow(doc,canManage)).join('')||(archived.length?'<p>사용 중인 문서가 없습니다.</p>':'<p>등록된 문서가 없습니다.</p>'))+'</div>'+
+    (current.map(doc=>documentRow(doc,canManage,!!flow&&!pending)).join('')||(archived.length?'<p>사용 중인 문서가 없습니다.</p>':'<p>등록된 문서가 없습니다.</p>'))+'</div>'+
     (archived.length?'<details class="personnel-panel" data-doc-archive '+(openDocumentArchives.has(p.id)?'open':'')+'><summary>보관 문서 · '+archived.length+'건</summary><p class="personnel-muted">보관 중에는 관리자만 조회할 수 있습니다.</p>'+
      archived.map(doc=>documentRow(doc,true)).join('')+'</details>':'');
-   if(canManage&&documentFlow?.id===p.id){
-    const flow=documentFlow,doc=current.find(x=>x.id===flow.documentId),pending=documentRefresh.has(p.id);
+   if(flow){
+    const doc=current.find(x=>x.id===flow.documentId);
     const contract=flow.kind==='contracts';
     body.insertAdjacentHTML('afterbegin','<div class="personnel-bar"><button type="button" '+(contract?'data-contract-return':'data-departure-return')+' '+(pending?'disabled':'')+
      '>'+(contract?'계약 이력으로 돌아가기':'신고 내역 작성으로 돌아가기')+'</button>'+(doc?'<span>'+(contract?'선택할 계약서 · ':'선택할 증빙 · ')+esc(doc.name)+'</span>':'')+'</div>');
@@ -544,6 +546,15 @@
      if(busy||loading||documentRefresh.has(p.id)||documentFlow!==flow)return;
      returnToStaffForm(flow,doc?.id||'');
      render();
+    };
+    const n=generation;
+    for(const button of body.querySelectorAll('[data-use-document]'))button.onclick=()=>{
+     if(!valid(n)||!manager()||busy||loading||documentFlow!==flow||documentRefresh.has(p.id)||card?.card.id!==p.id)return;
+     const chosen=card.card.documents?.find(x=>x.id===button.dataset.useDocument&&!x.archived);
+     if(!chosen)return;
+     returnToStaffForm(flow,chosen.id,true);
+     render();
+     root.querySelector(contract?'[data-staff-field="documentId"]':'[data-staff-field="evidenceId"]')?.focus();
     };
    }
    const archive=body.querySelector('[data-doc-archive]');
@@ -559,7 +570,7 @@
     notice.querySelector('button').onclick=()=>downloadPersonnelDocument(p.id,doc.id);
    }
    for(const b of body.querySelectorAll('[data-access],[data-archive]'))b.onclick=()=>operation(async n=>{const d=p.documents.find(x=>x.id===(b.dataset.access||b.dataset.archive));if(!d||d.archived&&b.dataset.access)return;if(d.archived)openDocumentArchives.add(p.id);const result=await post({action:'document.update',id:p.id,revision:card.revision,documentId:d.id,employeeAccess:b.dataset.access?!d.employeeAccess:d.employeeAccess,archived:b.dataset.archive?!d.archived:d.archived});await refreshMeta(n,result.revision||card.revision+1,'문서 설정을 저장했습니다.');});
-   const pending=documentRefresh.get(p.id);if(pending){const notice=body.querySelector('[data-doc-refresh]');notice.innerHTML='<p>'+esc(pending.done)+' 문서 목록을 불러오지 못했습니다. 다시 등록하지 않고 목록만 새로 확인할 수 있습니다.</p><button type="button" data-doc-retry>문서 목록 다시 불러오기</button>';notice.querySelector('button').onclick=()=>operation(n=>refreshMeta(n,pending.revision,pending.done,pending.attachment));for(const b of body.querySelectorAll('[data-access],[data-archive]'))b.disabled=true;}
+   if(pending){const notice=body.querySelector('[data-doc-refresh]');notice.innerHTML='<p>'+esc(pending.done)+' 문서 목록을 불러오지 못했습니다. 다시 등록하지 않고 목록만 새로 확인할 수 있습니다.</p><button type="button" data-doc-retry>문서 목록 다시 불러오기</button>';notice.querySelector('button').onclick=()=>operation(n=>refreshMeta(n,pending.revision,pending.done,pending.attachment));for(const b of body.querySelectorAll('[data-access],[data-archive]'))b.disabled=true;}
   }
   async function refreshMeta(n,writeRevision,done,attachment=null){
    const id=card.card.id;documentRefresh.set(id,{revision:writeRevision,done,attachment});card.revision=writeRevision;requestCache=null;

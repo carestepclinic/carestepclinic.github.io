@@ -1509,8 +1509,19 @@ for(const width of [390,1440])test('prior-month inbox opens the review or correc
  await panel.locator('summary').filter({hasText:'이전 달 미처리 근태 업무 · 3건'}).waitFor();
  assert.deepEqual(await panel.getByRole('heading').allTextContents(),['2026-11 · 2건','2026-10 · 1건']);
  const openTask=label=>panel.getByRole('button',{name:new RegExp(label+' 열기')}).click();
+ await p.evaluate(()=>{
+  const request=adapter.request;
+  window.priorIssueFailure='/attendance?month=2026-10&userId=staff';
+  adapter.request=(path,options)=>{
+   if(path===window.priorIssueFailure){window.priorIssueFailure='';throw Error('가상 이전 업무 조회 실패');}
+   return request(path,options);
+  };
+ });
  await openTask('정정 요청 검토');
+ await p.locator('.att-status').filter({hasText:'가상 이전 업무 조회 실패'}).waitFor();
  const dialog=p.locator('dialog');
+ assert.equal(await dialog.count(),0);
+ await p.locator('[data-month-retry]').click();
  await dialog.getByRole('heading',{name:'정정 요청 검토',exact:true}).waitFor();
  assert.match(await dialog.innerText(),new RegExp(requestDate));
  assert.equal(await month.inputValue(),'2026-10');
@@ -1541,10 +1552,13 @@ for(const width of [390,1440])test('prior-month inbox opens the review or correc
  await panel.locator('summary').waitFor();
  assert.equal(await month.inputValue(),dec);
  assert.equal(await panel.evaluate(el=>el.open),true);
- await f.post({...record(openDate),revision:1});
  const writes=await p.evaluate(()=>calls.filter(call=>call.o.method==='POST').length);
+ await p.evaluate(()=>{window.priorIssueFailure='/attendance?month=2026-11&userId=staff';});
  await openTask('퇴근 기록 확인');
- await p.locator('.att-status').filter({hasText:'이미 처리되었거나'}).waitFor();
+ await p.locator('.att-status').filter({hasText:'가상 이전 업무 조회 실패'}).waitFor();
+ await f.post({...record(openDate),revision:1});
+ await p.locator('[data-month-retry]').click();
+ await p.locator('.att-status').filter({hasText:'퇴근 기록 · '+openDate+' 19:00'}).waitFor();
  assert.equal(await dialog.count(),0);
  assert.equal(await p.evaluate(()=>calls.filter(call=>call.o.method==='POST').length),writes);
 });
