@@ -3454,3 +3454,35 @@ for(const width of [390,1440])test('payroll term edit and copy move focus to the
  await p.locator('[data-tab=basic]').click();
  assert.equal(await p.locator('[name=phone]').inputValue(),'가상 작성 중인 연락처');
 });
+
+for(const width of [390,1440])for(const fromPayroll of [false,true])test('wage ledger return focuses the same employee in the restored month '+width+' '+fromPayroll,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-11',name='가상 동명 직원',id='account:vet';
+ for(const who of ['account:staff',id])await f.post({action:'save',id:who,person:{name}});
+ const prep=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+ await f.post({action:'payroll.finalize',id,month,payrollRevision:prep.revision,sourceToken:prep.preparation.token,confirmed:true,reason:'가상 장부 연결',draft:{employer:'가상 병원',payDate:month+'-25',earnings:[{name:'가상 월급',amount:3100000,calculation:'가상 기준'}],deductions:[]}});
+ await p.reload();await p.locator('[data-people]').waitFor();
+ const draftMonth='2026-10';
+ if(fromPayroll){
+  await card(p);await p.locator('[data-tab=payroll]').click();
+  await p.locator('[data-pay-start]').waitFor();
+  await p.locator('[data-extra=month]').fill(draftMonth);
+  await p.locator('[data-pay-content]').filter({hasText:'급여 준비 자료 · '+draftMonth}).waitFor();
+  await p.locator('[data-pay-start]').click();
+  await p.locator('[data-extra=note]').fill('가상 작성 중인 급여 초안');
+ }
+ const ledger=p.locator('[data-staff-export=ledger]'),field=ledger.locator('[data-staff-field=ledgerMonth]');
+ await ledger.locator('summary').click();await field.fill(month);
+ const control=ledger.locator('[data-ledger-payroll="'+id+'"]');
+ await control.press('Enter');
+ await p.locator('[data-slip-print]').waitFor();
+ const back=p.getByRole('button',{name:'임금대장으로 돌아가기',exact:true});
+ await back.press('Enter');
+ await control.waitFor();
+ assert.equal(await field.inputValue(),month);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
+ await p.waitForFunction(id=>document.activeElement.dataset.ledgerPayroll===id,id);
+ if(fromPayroll){
+  assert.equal(await p.locator('[data-extra=month]').inputValue(),draftMonth);
+  assert.equal(await p.locator('[data-extra=note]').inputValue(),'가상 작성 중인 급여 초안');
+ }
+});

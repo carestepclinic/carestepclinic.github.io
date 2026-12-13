@@ -3245,3 +3245,54 @@ for(const width of [390,1440])for(const closeAfterPreview of [false,true])test('
  const writes=await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').map(x=>JSON.parse(x.o.body).date));
  assert.deepEqual(writes,closeAfterPreview?[closedDate,openDate]:[openDate]);
 });
+
+for(const width of [390,1440])test('allowance temporary refresh shows same-year read-only results and clears denied data '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,query='settings=allowance&year=2026';
+ await f.post({action:'allowance.save',revision:0,accounts:[allowanceAccount(),allowanceAccount({userId:'vet',base:11,carry:0})]});
+ await allowanceOpen(p);
+ const d=p.locator('dialog.att-dialog'),filter=d.locator('[data-allowance-user]'),note=d.locator('[data-allowance-state]'),cards=d.locator('.att-allowance-list article');
+ await filter.selectOption('staff');
+ await cards.getByText('시험 직원',{exact:true}).waitFor();
+ await p.evaluate(()=>{
+  const request=adapter.request;
+  window.allowanceFailure=503;
+  adapter.request=(path,options)=>{
+   if(window.allowanceFailure&&path.includes('settings=allowance&year=')){
+    const status=window.allowanceFailure;window.allowanceFailure=0;
+    throw Object.assign(Error(status===403?'가상 연차 조회 권한 거부':'가상 연차 조회 연결 실패'),{status});
+   }
+   return request(path,options);
+  };
+ });
+ const before=await f.api('GET',null,query);
+ await d.locator('[data-allowance-refresh]').click();
+ await note.getByText('가상 연차 조회 연결 실패',{exact:false}).waitFor();
+ assert.equal(await cards.getByText('시험 직원',{exact:true}).isVisible(),true);
+ assert.match(await note.innerText(),/이전 조회 결과.*읽기 전용/);
+ assert.equal(await filter.inputValue(),'staff');
+ assert.equal(await d.locator('[data-allowance-new]').isDisabled(),true);
+ assert.equal(await d.locator('[data-allowance-edit]').isDisabled(),true);
+ await d.locator('[data-allowance-edit]').dispatchEvent('click');
+ assert.equal(await d.locator('[type=submit]').isVisible(),false);
+ await d.locator('[data-allowance-refresh]').click();
+ await d.locator('[data-allowance-edit]:enabled').waitFor();
+ assert.equal(await filter.inputValue(),'staff');
+ assert.equal(await cards.getByText('시험 직원',{exact:true}).isVisible(),true);
+ assert.deepEqual((await f.api('GET',null,query)).accounts,before.accounts);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ await p.evaluate(()=>window.allowanceFailure=503);
+ const yearField=d.locator('[name=allowanceYear]');
+ await yearField.fill('2027');await yearField.dispatchEvent('change');
+ await note.getByText('가상 연차 조회 연결 실패',{exact:false}).waitFor();
+ assert.equal(await cards.count(),0);
+ await yearField.fill('2026');await yearField.dispatchEvent('change');
+ await d.locator('[data-allowance-edit]:enabled').waitFor();
+ await p.evaluate(()=>window.allowanceFailure=403);
+ await d.locator('[data-allowance-refresh]').click();
+ await note.getByText('가상 연차 조회 권한 거부',{exact:false}).waitFor();
+ assert.equal(await cards.count(),0);
+ await p.evaluate(()=>window.allowanceFailure=503);
+ await d.locator('[data-allowance-refresh]').click();
+ await note.getByText('가상 연차 조회 연결 실패',{exact:false}).waitFor();
+ assert.equal(await cards.count(),0);
+});

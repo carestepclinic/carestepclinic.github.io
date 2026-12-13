@@ -144,7 +144,7 @@
   }).join('');
  }
  function create(a){
-  const forms=new Map(),receipt=new Map();let registerOpen=false,ledgerOpen=false,ledgerMonth=day().slice(0,7),payrollLedgerMonth=null;
+  const forms=new Map(),receipt=new Map();let registerOpen=false,ledgerOpen=false,ledgerMonth=day().slice(0,7),payrollLedgerMonth=null,ledgerFocus=null;
   function exports(host,kind,requestedMonth,focusPerson=''){
    const ledger=kind==='ledger',title=ledger?'사업장 임금대장':'근로자 명부';
    const fromPayroll=ledger&&!!requestedMonth;
@@ -157,6 +157,18 @@
    let report=null,pendingMonth=null,serial=0,openingPayroll=false;
    const buttons=[...panel.querySelectorAll('[data-staff-action=print],[data-staff-action=download]')];
    const setReady=ready=>buttons.forEach(b=>b.disabled=!ready);
+   const focusForMonth=m=>ledger&&ledgerFocus?.fromPayroll===fromPayroll&&ledgerFocus.month===m?ledgerFocus:null;
+   function restoreLedgerFocus(m){
+    const target=focusForMonth(m);
+    if(!target||a.busy())return;
+    const active=document.activeElement;
+    if(panel.open&&(active===document.body||active===panel.querySelector('summary')||active===panel.querySelector('[data-staff-action=read]'))){
+     const control=[...result.querySelectorAll('[data-ledger-payroll]')].find(el=>el.dataset.ledgerPayroll===target.employeeId);
+     control?.scrollIntoView({block:'nearest',inline:'nearest'});
+     control?.focus({preventScroll:true});
+    }
+    ledgerFocus=null;
+   }
    setReady(false);
    async function read(force=false){
     const m=input?.value||'';
@@ -172,7 +184,7 @@
      const {rows,employeeRows}=ledger?ledgerRows(data.items,m):{rows:registerRows(data.items)};
      report={rows,items:data.items,month:m};
      result.innerHTML=table(rows);
-     if(ledger&&a.openLedgerPayroll)bindPayrollRows(employeeRows,m);
+     if(ledger&&a.openLedgerPayroll){bindPayrollRows(employeeRows,m);restoreLedgerFocus(m);}
      if(!ledger&&a.openRegisterPerson)bindRegisterCorrections(result,data.items,(id,issue)=>{registerOpen=true;a.openRegisterPerson(id,issue);});
      if(focusPerson){
       const row=[...result.querySelectorAll('[data-register-person]')].find(el=>el.dataset.registerPerson===focusPerson);
@@ -186,7 +198,12 @@
      }
      msg.textContent=ledger?m+' 확정본과 실제 처리 기록을 표시합니다. 초안 금액은 장부에 포함하지 않습니다.':'기존 인사정보 기준입니다. 확인이 필요한 항목은 인사카드에서 보완할 수 있습니다.';
      setReady(rows.length>1);
-    }catch(error){if(panel.isConnected&&seq===serial)msg.textContent=error.message||'조회하지 못했습니다. 다시 조회해주세요.';}
+    }catch(error){
+     if(panel.isConnected&&seq===serial){
+      if([401,403,404].includes(Number(error.status||error.statusCode))&&focusForMonth(m))ledgerFocus=null;
+      msg.textContent=error.message||'조회하지 못했습니다. 다시 조회해주세요.';
+     }
+    }
     finally{if(seq===serial)pendingMonth=null;}
    }
    function bindPayrollRows(employeeRows,month){
@@ -225,6 +242,7 @@
    panel.ontoggle=()=>{if(ledger)ledgerOpen=panel.open;else registerOpen=panel.open;if(panel.open)void read(true);};
    if(panel.open)queueMicrotask(()=>{if(panel.isConnected)void read();});
    if(input)input.oninput=input.onchange=()=>{
+    if(ledgerFocus?.fromPayroll===fromPayroll&&ledgerFocus.month!==input.value)ledgerFocus=null;
     if(fromPayroll)payrollLedgerMonth=input.value;
     else ledgerMonth=input.value;
     void read();
@@ -666,9 +684,10 @@
    if(departure&&resume)body.querySelector(resume.archivedEvidence?'[data-followup-status]':'[data-staff-field=evidenceId]')?.focus();
   }
   function dirty(person){return [...forms].some(([key,state])=>(!person||key.startsWith(person.id+'|'))&&state.changed);}
-  function reset(){forms.clear();receipt.clear();registerOpen=false;ledgerOpen=false;ledgerMonth=day().slice(0,7);payrollLedgerMonth=null;}
-  function resumeLedger(month,fromPayroll){
+  function reset(){forms.clear();receipt.clear();registerOpen=false;ledgerOpen=false;ledgerMonth=day().slice(0,7);payrollLedgerMonth=ledgerFocus=null;}
+  function resumeLedger(month,fromPayroll,employeeId){
    ledgerOpen=true;
+   ledgerFocus=employeeId?{month,fromPayroll,employeeId}:null;
    if(fromPayroll)payrollLedgerMonth=month;
    else ledgerMonth=month;
   }
