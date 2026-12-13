@@ -2086,13 +2086,20 @@
   }
 
   function swapDialog(){
-   const members=data.members.filter(m=>m.status==='active');if(members.length<2)return;const options=id=>members.map(m=>'<option value="'+esc(m.id)+'" '+(m.id===id?'selected':'')+'>'+esc(m.name)+'</option>').join(''),first=user||data.userId,second=members.find(m=>m.id!==first).id;
-   const d=show('직원 근무일 교환','<div class="att-form-grid"><label>첫 번째 직원<select name="swapA">'+options(first)+'</select></label><label>두 번째 직원<select name="swapB">'+options(second)+'</select></label>'+input('교환 날짜','swapDateA',selected,'date','required')+'</div><label class="att-check"><input type="checkbox" name="swapExtra"> 다른 날짜도 교환</label><div data-swap-extra-date hidden>'+input('두 번째 교환 날짜','swapDateB','','date','required disabled')+'</div><div data-swap-state role="status"></div><div data-swap-preview></div><label>교환 메모 · 선택 입력<textarea name="swapReason" maxlength="500"></textarea></label>'+button('최신 근무표 다시 조회','data-swap-retry')+'<small>출퇴근 기록·휴가 신청·정정 대기·마감된 날짜는 교환하지 않습니다. 두 직원의 변경은 함께 저장되며 변경 이력과 개인 알림에 남습니다.</small>',()=>send({action:'schedule.swap',users:source.users,dates:source.dates,versions:source.versions,reason:el('swapReason').value}));
-   if(!d)return;d.classList.add('att-ops-dialog');const k=epoch,el=n=>d.querySelector('[name='+n+']');
-   const users=()=>['swapA','swapB'].map(n=>el(n).value);
+   const members=data.members.filter(m=>m.status==='active');
+   if(members.length<2)return;
+   const first=members.find(m=>m.id===(user||data.userId))?.id||members[0].id;
+   const options=id=>members.map(m=>'<option value="'+esc(m.id)+'" '+(m.id===id?'selected':'')+'>'+esc(m.name)+'</option>').join('');
+   const d=show('직원 근무일 교환','<div class="att-form-grid"><label>첫 번째 직원<select name="swapA">'+options(first)+'</select></label>'+input('교환 날짜','swapDateA',selected,'date','required')+'</div><label>교환 상대<select name="swapB"><option value="">직원 선택</option>'+options('')+'</select></label><label class="att-check"><input type="checkbox" name="swapExtra"> 다른 날짜도 교환</label><div data-swap-extra-date hidden>'+input('두 번째 교환 날짜','swapDateB','','date','required disabled')+'</div><div data-swap-state role="status"></div><div data-swap-preview></div><label>교환 메모 · 선택 입력<textarea name="swapReason" maxlength="500"></textarea></label>'+button('최신 근무표 다시 조회','data-swap-retry')+'<small>출퇴근 기록·휴가 신청·정정 대기·마감된 날짜는 교환하지 않습니다. 두 직원의 변경은 함께 저장되며 변경 이력과 개인 알림에 남습니다.</small>',()=>send({action:'schedule.swap',users:source.users,dates:source.dates,versions:source.versions,reason:el('swapReason').value}));
+   if(!d)return;
+   d.classList.add('att-ops-dialog');
+   const k=epoch,el=n=>d.querySelector('[name='+n+']'),partner=el('swapB');
+   const state=d.querySelector('[data-swap-state]'),preview=d.querySelector('[data-swap-preview]');
+   const users=()=>[el('swapA').value,partner.value];
    const dates=()=>['swapDateA',...(el('swapExtra').checked?['swapDateB']:[])].map(n=>el(n).value);
    const sig=()=>JSON.stringify([users(),dates()]);
-   let source=null,reading=false,ticket=0;d.querySelector('[type=submit]').textContent='근무표 교환';
+   let source=null,months=null,reading=false,ticket=0;
+   d.querySelector('[type=submit]').textContent='근무표 교환';
    const updateWeekly=weeklySchedulePreview(d);
    d.canSave=()=>!reading&&!!source&&source.signature===sig();
    d.updateFields=()=>{
@@ -2101,21 +2108,112 @@
     el('swapDateB').disabled=busy||!extra;
     d.querySelector('[data-swap-retry]').disabled=reading||busy;
    };
-   const label=p=>p.kind==='holiday'?'휴무':time(p.start_at)+'–'+time(p.end_at)+(local(p.end_at).slice(0,10)!==p.work_date?' (다음 날)':'')+' · 휴게 '+p.break_minutes+'분';
-   async function read(){const turn=++ticket,signature=sig(),selectedUsers=users(),selectedDates=dates();source=null;void updateWeekly([]);d.querySelector('[data-swap-preview]').replaceChildren();
-    const state=d.querySelector('[data-swap-state]');
-    let issue='';
-    if(selectedUsers[0]===selectedUsers[1])issue='서로 다른 직원 두 명을 선택해주세요.';
-    else if(selectedDates.some(x=>!/^\d{4}-\d{2}-\d{2}$/.test(x)))issue=selectedDates.length===2?'교환할 날짜 두 개를 입력해주세요.':'교환 날짜를 입력해주세요.';
-    else if(selectedDates.length===2&&selectedDates[0]===selectedDates[1])issue='두 번째 교환 날짜는 첫 날짜와 다르게 선택해주세요.';
-    if(issue){reading=false;state.textContent=issue;d.refresh();return;}
-    reading=true;d.refresh();d.querySelector('[data-swap-state]').textContent='교환할 근무표를 확인하고 있습니다.';
-    try{const results=await Promise.all([...new Set(selectedDates.map(x=>x.slice(0,7)))].map(m=>readAttendance('/attendance?month='+m)));if(!valid(k)||dialog!==d||turn!==ticket||sig()!==signature)return;const plans=results.flatMap(x=>x.plans),items=results.flatMap(x=>x.items),leaves=results.flatMap(x=>x.leaves||[]),requests=results.flatMap(x=>x.requests||[]),rows=[],versions=[];let blocked=false,changed=false;
-     for(const date of selectedDates)for(const uid of selectedUsers){const p=plans.find(x=>x.user_id===uid&&x.work_date===date),other=plans.find(x=>x.user_id===selectedUsers.find(x=>x!==uid)&&x.work_date===date),reason=results.some(x=>x.month===date.slice(0,7)&&x.monthClosed)?'마감된 달':other?.kind==='work'&&results.some(x=>(x.staffLeaveCheckPeriods||x.staffLeavePeriods)?.some(p=>periodIntersects(p,uid,other.start_at,other.end_at)))?'장기 휴직 기간':items.some(x=>x.user_id===uid&&x.work_date===date)?'출퇴근 기록 있음':leaves.some(x=>x.userId===uid&&x.date===date&&['pending','approved','cancel_pending'].includes(x.status))?'휴가 등록·신청 있음':requests.some(x=>x.user_id===uid&&x.work_date===date&&x.status==='pending')?'정정 승인 대기':!p||!other?'근무표 미등록':![p.kind,other.kind].every(x=>['work','holiday'].includes(x))?'휴가 포함':'';if(reason)blocked=true;rows.push([name(uid)+' · '+date,p?label(p):'미등록',reason||label(other)]);if(p)versions.push({userId:uid,date,revision:p.revision});if(p&&other&&label(p)!==label(other))changed=true;}
-     d.querySelector('[data-swap-preview]').innerHTML=comparison(rows,'현재 근무표','교환 후');state.textContent=blocked?'교환할 수 없는 날짜가 있습니다. 기존 기록은 유지됩니다.':!changed?'같은 근무표여서 변경할 내용이 없습니다.':'교환 후 근무표를 확인하고 아래 버튼을 눌러주세요.';if(!blocked&&changed){source={signature,users:selectedUsers,dates:selectedDates,versions};void updateWeekly(selectedDates.flatMap(date=>selectedUsers.map(userId=>{const p=plans.find(x=>x.user_id!==userId&&selectedUsers.includes(x.user_id)&&x.work_date===date);return {userId,date,kind:p.kind,startAt:p.start_at,endAt:p.end_at,breakMinutes:p.break_minutes};})));}
-    }catch(e){if(dialog===d&&turn===ticket)d.querySelector('[data-swap-state]').textContent=e.message||'불러오지 못했습니다. 같은 창에서 다시 조회해주세요.';}finally{if(dialog===d&&turn===ticket){reading=false;d.refresh();}}
+   const label=p=>p.kind==='holiday'?'휴무':p.kind==='leave'?'휴가':time(p.start_at)+'–'+time(p.end_at)+(local(p.end_at).slice(0,10)!==p.work_date?' (다음 날)':'')+' · 휴게 '+p.break_minutes+'분';
+   const kindLabel=p=>({work:'근무',holiday:'휴무',leave:'휴가'})[p?.kind]||'근무표 미등록';
+   const differs=(a,b)=>a&&b&&(a.kind!==b.kind||a.start_at!==b.start_at||a.end_at!==b.end_at||a.break_minutes!==b.break_minutes);
+   const overlaps=(start,end,shift)=>start<shift.end_at&&(!end||end>shift.start_at);
+   function paint(){
+    source=null;
+    preview.replaceChildren();
+    const [firstId,secondId]=users();
+    const selectedDates=dates(),pairs=new Map();
+    if(months){
+     const results=[...months.values()];
+     const plans=results.flatMap(x=>x.plans),records=results.flatMap(x=>x.items);
+     for(const employee of members.filter(m=>m.id!==firstId)){
+      const pair=selectedDates.map(date=>{
+       const month=months.get(date.slice(0,7));
+       const planFor=id=>month.plans.find(p=>p.user_id===id&&p.work_date===date);
+       return {date,month,firstPlan:planFor(firstId),secondPlan:planFor(employee.id)};
+      });
+      for(const row of pair){
+       const {date,month,firstPlan,secondPlan}=row;
+       function blocked(id,own,incoming,proposedShift){
+        if(month.monthClosed)return '마감된 달';
+        if(own?.outsideEmployment||!employmentAt(month.employmentProfiles?.find(p=>p.userId===id),date))return '재직 기간 밖';
+        if(incoming?.kind==='work'&&(month.staffLeaveCheckPeriods||month.staffLeavePeriods)?.some(p=>periodIntersects(p,id,incoming.start_at,incoming.end_at)))return '장기 휴직 기간';
+        if(month.items.some(x=>x.user_id===id&&x.work_date===date))return '출퇴근 기록 있음';
+        if(month.leaves?.some(x=>x.userId===id&&x.date===date&&['pending','approved','cancel_pending'].includes(x.status)))return '휴가 등록·신청 있음';
+        if(month.requests?.some(x=>x.user_id===id&&x.work_date===date&&x.status==='pending'))return '정정 승인 대기';
+        if(!own)return '근무표 미등록';
+        if(own.kind==='leave')return '휴가 포함';
+        if(incoming?.kind!=='work'||!differs(own,incoming))return '';
+        const otherPlans=plans.filter(p=>p.user_id===id&&p.work_date!==date&&p.kind==='work'&&!selectedDates.includes(p.work_date));
+        const swappedPlans=pair.filter(p=>p.date!==date).map(proposedShift).filter(p=>p?.kind==='work');
+        if([...otherPlans,...swappedPlans].some(p=>overlaps(p.start_at,p.end_at,incoming)))return '근무시간 겹침';
+        if(records.some(x=>x.user_id===id&&overlaps(x.in_at,x.out_at,incoming)))return '출퇴근 기록과 겹침';
+        return '';
+       }
+       row.firstReason=blocked(firstId,firstPlan,secondPlan,p=>p.secondPlan);
+       row.secondReason=blocked(employee.id,secondPlan,firstPlan,p=>p.firstPlan);
+      }
+      pairs.set(employee.id,pair);
+     }
+    }
+    for(const option of partner.options){
+     const employee=members.find(m=>m.id===option.value);
+     if(!employee)continue;
+     const pair=pairs.get(employee.id);
+     option.textContent=employee.name+(employee.id===firstId?' · 첫 번째 직원':pair?' · '+pair.map(row=>{
+      const status=kindLabel(row.secondPlan);
+      const reason=row.secondReason||(row.firstReason?'첫 직원 '+row.firstReason:'');
+      const prefix=pair.length>1?row.date.slice(5).replace('-','/')+' ':'';
+      return prefix+status+(reason&&reason!==status?' ('+reason+')':'');
+     }).join(' · ')+(!pair.some(row=>row.firstReason||row.secondReason||differs(row.firstPlan,row.secondPlan))?' · 같은 근무표':''):'');
+    }
+    if(!months)return;
+    if(!secondId||firstId===secondId){
+     state.textContent=secondId?'서로 다른 직원 두 명을 선택해주세요.':'근무·휴무와 교환 불가 사유를 보고 상대를 선택해주세요.';
+     void updateWeekly([]);
+     return;
+    }
+    const rows=[],versions=[],changes=[];
+    let blocked=false,changed=false;
+    for(const row of pairs.get(secondId)){
+     for(const [uid,own,incoming,reason] of [[firstId,row.firstPlan,row.secondPlan,row.firstReason],[secondId,row.secondPlan,row.firstPlan,row.secondReason]]){
+      const issue=reason||(!incoming?'상대 근무표 미등록':incoming.kind==='leave'?'상대 휴가 포함':'');
+      blocked||=!!issue;
+      changed||=!!differs(own,incoming);
+      rows.push([name(uid)+' · '+row.date,own?label(own):'미등록',issue||label(incoming)]);
+      if(own)versions.push({userId:uid,date:row.date,revision:own.revision});
+      if(incoming)changes.push({userId:uid,date:row.date,kind:incoming.kind,startAt:incoming.start_at,endAt:incoming.end_at,breakMinutes:incoming.break_minutes});
+     }
+    }
+    preview.innerHTML=comparison(rows,'현재 근무표','교환 후');
+    state.textContent=blocked?'교환할 수 없는 날짜가 있습니다. 기존 기록은 유지됩니다.':!changed?'같은 근무표여서 변경할 내용이 없습니다.':'교환 후 근무표를 확인하고 아래 버튼을 눌러주세요.';
+    if(!blocked&&changed)source={signature:sig(),users:[firstId,secondId],dates:selectedDates,versions};
+    void updateWeekly(source?changes:[]);
    }
-   for(const n of ['swapA','swapB','swapDateA','swapDateB','swapExtra'])el(n).addEventListener('change',()=>void read());d.querySelector('[data-swap-retry]').onclick=()=>void read();d.onConflict=async()=>{d.conflicted=false;await read();};d.refresh();void read();
+   async function read(){
+    const turn=++ticket,selectedDates=dates();
+    months=null;paint();void updateWeekly([]);
+    let issue='';
+    if(selectedDates.some(x=>!/^\d{4}-\d{2}-\d{2}$/.test(x)))issue=selectedDates.length===2?'교환할 날짜 두 개를 입력해주세요.':'교환 날짜를 입력해주세요.';
+    else if(selectedDates.length===2&&selectedDates[0]===selectedDates[1])issue='두 번째 교환 날짜는 첫 날짜와 다르게 선택해주세요.';
+    reading=!issue;
+    state.textContent=issue||'교환할 근무표를 확인하고 있습니다.';
+    d.refresh();
+    if(issue)return;
+    try{
+     const results=await Promise.all([...new Set(selectedDates.map(x=>x.slice(0,7)))].map(m=>readAttendance('/attendance?month='+m)));
+     if(!valid(k)||dialog!==d||turn!==ticket)return;
+     if(results.some(x=>!x.manager))throw Error('직원 관리 권한을 확인해주세요.');
+     months=new Map(results.map(x=>[x.month,x]));
+     paint();
+    }catch(e){
+     if(valid(k)&&dialog===d&&turn===ticket){
+      months=null;paint();
+      state.textContent=e.message||'불러오지 못했습니다. 같은 창에서 다시 조회해주세요.';
+     }
+    }finally{
+     if(valid(k)&&dialog===d&&turn===ticket){reading=false;d.refresh();}
+    }
+   }
+   for(const n of ['swapDateA','swapDateB','swapExtra'])el(n).addEventListener('change',()=>void read());
+   for(const n of ['swapA','swapB'])el(n).addEventListener('change',()=>{paint();d.refresh();});
+   d.querySelector('[data-swap-retry]').onclick=()=>void read();
+   d.onConflict=async()=>{d.conflicted=false;await read();};
+   void read();
   }
 
   function scheduleDialog(targetId,targetDate){

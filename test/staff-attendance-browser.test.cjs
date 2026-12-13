@@ -939,6 +939,43 @@ for(const width of [390,1440])test('swapflow exchanges four cells once and prese
 test('swapflow conflict refresh preserves selections and blocks newly recorded dates',async t=>{const f=await fixture(t),p=f.p;await prepareSwap(f,p);await p.locator('[name=swapReason]').fill('유지 메모');f.setClock('2026-12-10T12:00:00.000Z');await f.post(record('2026-12-10'));await p.locator('dialog [type=submit]').click();await p.locator('[data-swap-state]').filter({hasText:'교환할 수 없는'}).waitFor();assert.equal(await p.locator('[name=swapReason]').inputValue(),'유지 메모');assert.equal(await p.locator('[name=swapA]').inputValue(),'staff');assert.equal(await p.locator('dialog [type=submit]').isEnabled(),false);assert.ok((await f.api()).plans.every(x=>x.revision===1));});
 test('swapflow employees have no exchange control',async t=>{const f=await fixture(t,390,'staff');assert.equal(await f.p.locator('[data-swap]').count(),0);});
 
+for(const width of [390,1440])test('swapflow partner options show date status and blocks before the comparison '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,first='2026-12-10',second='2026-12-12';
+ for(const date of [first,second]){
+  await f.post(schedule(date));
+  await f.post({...schedule(date),userId:'owner',kind:'holiday',startAt:'',endAt:'',breakMinutes:0});
+ }
+ await f.post({...schedule(second),userId:'vet'});
+ await refreshDay(p,first);
+ await p.locator('[data-user]').selectOption('staff');
+ await p.locator('[data-swap]').click();
+ const dialog=p.locator('dialog'),partner=dialog.locator('[name=swapB]'),preview=dialog.locator('[data-swap-preview]');
+ const option=id=>partner.locator('option[value='+id+']');
+ const submit=dialog.locator('[type=submit]');
+ await option('vet').filter({hasText:/근무표 미등록/}).waitFor({state:'attached'});
+ assert.equal(await partner.inputValue(),'');
+ assert.match(await option('owner').textContent(),/휴무/);
+ assert.equal(await submit.isDisabled(),true);
+ await partner.selectOption('vet');
+ assert.equal(await submit.isDisabled(),true);
+ await partner.selectOption('owner');
+ await preview.getByText('교환 후',{exact:true}).waitFor();
+ assert.equal(await submit.isEnabled(),true);
+ await dialog.locator('[name=swapReason]').fill('유지할 교환 메모');
+ await dialog.locator('[name=swapExtra]').check();
+ await dialog.locator('[name=swapDateB]').fill(second);
+ await option('vet').filter({hasText:/12\/10 근무표 미등록.*12\/12 근무/}).waitFor({state:'attached'});
+ assert.equal(await partner.inputValue(),'owner');
+ assert.equal(await dialog.locator('[name=swapReason]').inputValue(),'유지할 교환 메모');
+ assert.equal(await preview.locator('tbody tr').count(),4);
+ f.setClock('2026-12-10T12:00:00.000Z');
+ await f.post(record(first));
+ await dialog.locator('[data-swap-retry]').click();
+ await option('owner').filter({hasText:/첫 직원 출퇴근 기록 있음/}).waitFor({state:'attached'});
+ assert.equal(await submit.isDisabled(),true);
+ assert.equal((await f.api()).plans.filter(x=>x.revision>1).length,0);
+});
+
 async function allowanceListReady(p){await p.waitForFunction(()=>document.querySelector('[data-allowance-editor]')?.hidden&&!document.querySelector('[data-allowance-refresh]').disabled);await p.locator('[data-allowance-new]').waitFor();}
 for(const width of [390,1440])for(const role of ['owner','staff'])test('leaveflow single-day follows start and custom multi-day range stays intact '+role+' '+width,async t=>{
  const f=await fixture(t,width,role),p=f.p;

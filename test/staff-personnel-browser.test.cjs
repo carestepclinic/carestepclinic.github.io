@@ -784,6 +784,51 @@ test('manager opens another employee for the same month and can return to both u
  await p.locator('[data-tab=basic]').click();
  assert.equal(await p.locator('[name=phone]').inputValue(),'가상 연락처 작성');
 });
+
+for(const width of [390,1440])test('personnel deadline can be retried inline after failure without losing roster filters '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',date=new Date(Date.now()+32400000+86400000).toISOString().slice(0,10);
+ await card(p);await saved(p);
+ const info=(await f.api('GET',null,f.owner,'id='+id)).card;
+ await f.post({action:'save',id,person:{...info,contractEnd:date,probationEnd:date}});
+ await p.locator('[data-back]').click();
+ const deadline=p.locator('[data-deadline=contractEnd]').first(),probation=p.locator('[data-deadline=probationEnd]').first();
+ await deadline.waitFor();
+ await p.locator('[data-filter]').selectOption('all');
+ await p.locator('[data-query]').fill(info.name);
+ await p.evaluate(()=>{const original=adapter.request;let once=true;adapter.request=async(path,options)=>{if(once&&path==='/personnel?id=account%3Astaff'){once=false;throw new Error('가상 연결 실패');}return original(path,options);};});
+ await deadline.click();
+ const retry=deadline.filter({hasText:'다시 열기'});
+ await retry.waitFor();
+ assert.match(await retry.evaluate(e=>e.nextElementSibling.textContent),/조회에 실패/);
+ assert.doesNotMatch(await probation.innerText(),/다시 열기/);
+ await p.locator('[data-query]').fill('검색 대상 없음');
+ await p.locator('[data-query]').fill(info.name);
+ await retry.click();
+ await p.locator('[data-tab=employment][aria-pressed=true]').waitFor();
+ assert.equal(await p.locator('[name=contractEnd]').inputValue(),date);
+ assert.equal(await p.locator('[name=contractEnd]').evaluate(e=>e===document.activeElement),true);
+ await p.locator('[data-back]').click();
+ await deadline.waitFor();
+ assert.equal(await p.locator('[data-query]').inputValue(),info.name);
+ assert.equal(await p.locator('[data-filter]').inputValue(),'all');
+ assert.equal(await retry.count(),0);
+});
+test('personnel deadline permission denial does not offer retry or open a card',async t=>{
+ const f=await fixture(t),p=f.p,id='account:staff',date=new Date(Date.now()+32400000+86400000).toISOString().slice(0,10);
+ await card(p);await saved(p);
+ const info=(await f.api('GET',null,f.owner,'id='+id)).card;
+ await f.post({action:'save',id,person:{...info,contractEnd:date}});
+ await p.locator('[data-back]').click();
+ const deadline=p.locator('[data-deadline=contractEnd]').first();
+ await deadline.waitFor();
+ await p.evaluate(()=>{const original=adapter.request;adapter.request=(path,options)=>{if(path==='/personnel?id=account%3Astaff')throw Object.assign(Error('가상 권한 변경'),{status:403});return original(path,options);};});
+ await deadline.click();
+ await p.getByText('조회 권한을 확인해주세요.',{exact:true}).waitFor();
+ assert.equal(await deadline.getAttribute('aria-disabled'),'true');
+ assert.doesNotMatch(await deadline.innerText(),/다시 열기/);
+ assert.equal(await p.locator('[name=contractEnd]').count(),0);
+});
+
 test('history skips pages with no matching employee and retries from the latest successful cursor',async t=>{
  const f=await fixture(t,390),p=f.p;await card(p);await saved(p);
  const insert=f.sqlite.prepare("INSERT INTO care_calc_presets(id,clinic_id,body_cipher,approved_by,revision,active,created_at,updated_at) VALUES(?,?,?,?,1,0,?,?)");
