@@ -2942,7 +2942,7 @@ for(const width of [390,1440])test('certificate print uses the selected actual i
   assert.deepEqual(after.card.documents,before.card.documents);
  });
 
- for(const width of [390,1440])test('contract history downloads the linked file even when documents share a name '+width,async t=>{
+ for(const width of [390,1440])test('contract history previews and downloads the linked file even when documents share a name '+width,async t=>{
   const f=await fixture(t,width),p=f.p,id='account:staff',name='가상 계약서.pdf';
   const read=()=>f.api('GET',null,f.owner,'id='+id);
   const original=Buffer.from('%PDF-1.4 synthetic signed contract');
@@ -2962,6 +2962,16 @@ for(const width of [390,1440])test('certificate print uses the selected actual i
   const start=contracts.locator('[data-staff-field=start]');
   await start.fill('2026-11-01');
   const actions=contracts.locator('[data-contract-record]'),button=actions.getByRole('button',{name:'계약서 다운로드',exact:true});
+  const showPreview=actions.getByRole('button',{name:'계약서 미리보기',exact:true});
+  await showPreview.click();
+  const preview=p.getByRole('dialog',{name:'선택 파일 미리보기'}),link=preview.getByRole('link',{name:'다운로드'});
+  await preview.locator('iframe').waitFor();
+  assert.equal(await link.evaluate(async el=>await (await fetch(el.href)).text()),original.toString());
+  assert.equal(await preview.getByRole('button',{name:'이 문서 사용',exact:true}).count(),0);
+  await preview.getByRole('button',{name:'닫기',exact:true}).click();
+  assert.equal(await showPreview.evaluate(el=>el===document.activeElement),true);
+  assert.equal(await start.inputValue(),'2026-11-01');
+  assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
   const [download]=await Promise.all([p.waitForEvent('download'),button.click()]);
   assert.equal(download.suggestedFilename(),name);
   assert.deepEqual(fs.readFileSync(await download.path()),original);

@@ -1451,6 +1451,76 @@ for(const width of [390,1440])test('calendar correction badge follows the roster
 
 test('operations inbox opens the matching correction in one step',async t=>{const f=await fixture(t),p=f.p;await f.post(schedule());await f.post(record());f.actor=f.staff;await f.post({...record(),action:'request.submit',revision:1,reason:'퇴근 정정'});f.actor=f.owner;await refreshDay(p,'2026-12-07');await p.locator('.att-work-inbox summary').click();const row=p.locator('.att-issue-list>div').filter({hasText:'출퇴근 정정 요청'});await row.getByRole('button',{name:'정정 요청 검토',exact:true}).click();assert.match(await p.locator('dialog').innerText(),/퇴근 정정/);assert.equal(f.sqlite.prepare('SELECT status FROM care_staff_attendance_requests').get().status,'pending');});
 test('operations monthly close export freezes values, reopen keeps snapshot and reasons',async t=>{const f=await fixture(t),p=f.p;await f.post({...schedule('2026-11-30')});await f.post({...record('2026-11-30')});await p.locator('[data-month]').fill('2026-11');await p.locator('[data-month]').dispatchEvent('change');await refreshDay(p,'2026-11-30');await p.locator('[data-operations]').click();await p.locator('[data-ops-close]').click();await p.locator('[name=ackIssues]').check();await p.locator('[name=opsReason]').fill('월 내역 확인');await p.locator('dialog [type=submit]').click();await p.locator('[data-ops-export]').waitFor();await p.locator('dialog [data-close]').click();await p.waitForFunction(()=>!document.querySelector('dialog')&&!document.querySelector('[data-refresh]').disabled);assert.equal(await p.locator('[data-edit="staff"]').isDisabled(),true);await p.locator('[data-operations]').click();await p.locator('[data-ops-export]').waitFor();assert.match(await p.locator('[data-ops-summary]').innerText(),/마감 완료/);const dl=p.waitForEvent('download');await p.locator('[data-ops-export]').click();const download=await dl,csv=fs.readFileSync(await download.path(),'utf8');assert.match(csv,/미확정/);assert.match(csv,/540/);await p.locator('[data-ops-close]').click();await p.locator('[name=opsReason]').fill('원본 정정');await p.locator('dialog [type=submit]').click();await p.locator('[data-ops-export]').waitFor();await p.locator('dialog [data-close]').click();await p.waitForFunction(()=>!document.querySelector('dialog')&&!document.querySelector('[data-refresh]').disabled);assert.equal(await p.locator('[data-edit="staff"]').isEnabled(),true);});
+for(const width of [390,1440])test('monthly close lists blocking work and returns after existing approvals '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,openDate='2026-11-27',leaveDate='2026-11-28',requestDate='2026-11-29',month='2026-11';
+ await f.post({...record(openDate),userId:'vet',outAt:'',breakMinutes:0,note:'가상 미퇴근 메모'});
+ await f.post(schedule(leaveDate));await f.post(record(requestDate));
+ const staff=body=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({requestKey:crypto.randomUUID(),...body})}),f.env,f.staff);
+ await staff({action:'request.submit',date:requestDate,revision:1,inAt:requestDate+'T00:00:00.000Z',outAt:requestDate+'T11:00:00.000Z',breakMinutes:60,note:'가상 정정 사항',reason:'가상 정정 사유'});
+ await staff({action:'leave.submit',type:'sick',part:'full',reason:'가상 병가',days:[{date:leaveDate,scheduleRevision:1}]});
+ await p.locator('[data-month]').fill(month);
+ await p.locator('[data-month]').dispatchEvent('change');
+ await refreshDay(p,openDate);
+ await p.locator('[data-user]').selectOption('staff');
+ await p.locator('[data-operations]').click();
+ const d=p.locator('dialog.att-ops-dialog'),blockers=d.locator('[data-close-list-blockers]'),close=d.locator('[data-ops-close]');
+ await blockers.getByText('마감 전 처리할 근태 · 3건',{exact:true}).waitFor();
+ assert.equal(await close.isDisabled(),true);
+ assert.equal(await d.locator('[name=opsReason]').count(),0);
+ await blockers.getByRole('button',{name:new RegExp(openDate+' · 시험 수의사 · 퇴근 미기록')}).click();
+ let work=p.locator('dialog.att-dialog');
+ await work.getByRole('heading',{name:'출퇴근 기록 보완',exact:true}).waitFor();
+ assert.equal(await work.locator('[name=outAt]').inputValue(),'');
+ assert.equal(await work.locator('[name=note]').inputValue(),'가상 미퇴근 메모');
+ await work.locator('[name=outAt]').fill(openDate+'T19:00');
+ await work.locator('[name=reason]').fill('가상 퇴근 보완');
+ await work.locator('[type=submit]').click();
+ await blockers.getByText('마감 전 처리할 근태 · 2건',{exact:true}).waitFor();
+ assert.equal(await p.locator('[data-user]').inputValue(),'staff');
+ assert.equal(await p.locator('[data-day][aria-pressed=true]').getAttribute('data-day'),openDate);
+ await blockers.getByRole('button',{name:new RegExp(requestDate+' .* 승인 요청 검토')}).click();
+ await work.getByRole('heading',{name:'정정 요청 검토',exact:true}).waitFor();
+ assert.equal((await f.api('GET',null,'month='+month)).requests[0].status,'pending');
+ await work.getByRole('button',{name:'정정 반영',exact:true}).click();
+ await blockers.getByText('마감 전 처리할 근태 · 1건',{exact:true}).waitFor();
+ await blockers.getByRole('button',{name:new RegExp(leaveDate+' .* 승인 요청 검토')}).click();
+ await work.getByText('신청 사유: 가상 병가',{exact:true}).waitFor();
+ assert.equal((await f.api('GET',null,'month='+month)).leaves[0].status,'pending');
+ await work.locator('[type=submit]').click();
+ await d.locator('[data-ops-close]:enabled').waitFor();
+ assert.equal(await blockers.isVisible(),false);
+ assert.equal((await f.api('GET',null,'settings=operations&month='+month)).closed,false);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),3);
+});
+
+test('monthly close restores the draft when a new blocker appears during submission',async t=>{
+ const f=await fixture(t,1440),p=f.p,date='2026-11-29',newDate='2026-11-28',month='2026-11';
+ await f.post(record(date));
+ await p.locator('[data-month]').fill(month);await p.locator('[data-month]').dispatchEvent('change');
+ await refreshDay(p,date);
+ await p.locator('[data-operations]').click();
+ const d=p.locator('dialog.att-ops-dialog'),reason=d.locator('[name=opsReason]');
+ await d.locator('[data-ops-close]').click();
+ await d.locator('[name=ackIssues]').check();
+ await reason.fill('작성 중인 가상 마감 사유');
+ await f.post({...record(newDate),userId:'vet',outAt:'',breakMinutes:0});
+ await d.locator('[type=submit]').click();
+ const warning=d.locator('[data-close-conflict-blockers]');
+ await warning.getByText('마감 전 처리할 근태 · 1건',{exact:true}).waitFor();
+ assert.equal(await reason.inputValue(),'작성 중인 가상 마감 사유');
+ assert.equal(await d.locator('[type=submit]').isDisabled(),true);
+ await warning.getByRole('button',{name:new RegExp(newDate+' · 시험 수의사 · 퇴근 미기록')}).click();
+ const work=p.locator('dialog.att-dialog');
+ await work.getByRole('heading',{name:'출퇴근 기록 보완',exact:true}).waitFor();
+ await work.locator('[name=outAt]').fill(newDate+'T19:00');
+ await work.locator('[name=reason]').fill('가상 퇴근 보완');
+ await work.locator('[type=submit]').click();
+ await reason.waitFor();
+ assert.equal(await reason.inputValue(),'작성 중인 가상 마감 사유');
+ assert.equal(await d.locator('[name=ackIssues]').isChecked(),false);
+ assert.equal((await f.api('GET',null,'settings=operations&month='+month)).closed,false);
+});
+
 test('month close lists next-day work before punch-in and becomes available after scheduled end',async t=>{
  const f=await fixture(t,390),p=f.p,date='2026-11-30';
  await f.post({...schedule(date),startAt:date+'T11:00:00.000Z',endAt:date+'T23:00:00.000Z',breakMinutes:0});

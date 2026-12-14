@@ -450,6 +450,7 @@
        const notice=!result?'':saved?'<p data-delivery-result role="status">교부 기록을 저장했습니다.</p>':
         '<p data-delivery-result role="status">저장은 완료됐습니다. 최신 교부 기록을 확인해주세요.</p>'+btn('저장된 내역 다시 불러오기','refresh');
        return '<article class="personnel-panel" data-contract-record="'+esc(c.id)+'" tabindex="-1"><strong>'+esc(c.signedOn)+' 체결 · '+esc(c.start)+' ~ '+esc(c.end||'종료일 미정')+'</strong>'+(current.profile?.left?'<small> · 보존 기한 '+esc(keepThrough(current.profile.left))+'</small>':'')+'<p>'+esc(linkedDocument?.name||'연결 문서')+'</p>'+
+       (linkedDocument&&a.previewDocument?btn('계약서 미리보기','contract-preview:'+esc(c.id))+' ':'')+
        (linkedDocument&&a.downloadDocument?btn('계약서 다운로드','contract-download:'+esc(c.id)):'')+
        notice+(c.deliveries||[]).map(x=>'<p>'+esc(x.date)+' · '+(x.method==='paper'?'종이':'전자문서')+' 교부</p>').join('')+
        '<details '+(state.openDeliveries.has(c.id)?'open':'')+'><summary>실제 교부 기록</summary>'+field('교부일','delivery-'+c.id,v('delivery-'+c.id),'date','max="'+day()+'"')+
@@ -761,9 +762,14 @@
      if(entry&&canFollowDeparture(entry)&&entry.evidenceId)await a.previewDocument?.(p.id,entry.evidenceId);
      return;
     }
-    if(action.startsWith('contract-download:')){
-     const current=a.current(),contract=current?.staffRecords?.contracts?.find(x=>x.id===action.slice('contract-download:'.length));
-     if(current?.id===p.id&&contract&&current.documents?.some(x=>x.id===contract.documentId))await a.downloadDocument?.(p.id,contract.documentId);
+    const contractPreview=action.startsWith('contract-preview:');
+    if(kind==='contracts'&&(contractPreview||action.startsWith('contract-download:'))){
+     const id=action.slice((contractPreview?'contract-preview:':'contract-download:').length);
+     const current=a.current(),contract=current?.staffRecords?.contracts?.find(row=>row.id===id);
+     if(current?.id===p.id&&contract&&current.documents?.some(doc=>doc.id===contract.documentId)){
+      const open=contractPreview?a.previewDocument:a.downloadDocument;
+      await open?.(p.id,contract.documentId);
+     }
      return;
     }
     if(kind==='certificate'&&action.startsWith('certificate-copy:')){
