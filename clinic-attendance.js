@@ -739,15 +739,65 @@
    const d=show('주간 근무시간 요약',
     '<p>월요일–일요일 · 월 경계에 걸친 주도 포함합니다. 야간 근무는 출근일 기준으로 집계하며, 계약시간 차이를 법정 연장근로나 수당으로 자동 확정하지 않습니다.</p>'+
     '<div class="att-actions" role="group" aria-label="주간 요약 범위">'+button('선택한 주','data-weekly-range="selected"')+
-    button('전체 주','data-weekly-range="all"')+'</div><div data-weekly-state role="status"></div><div data-weekly-body></div>'+
+    button('전체 주','data-weekly-range="all"')+'</div><div data-weekly-state role="status"></div><div data-weekly-body></div><section id="att-weekly-missing-detail" class="att-issue-list" hidden></section>'+
     button('다시 조회','data-weekly-retry'),async()=>{});
    if(!d)return;
    d.classList.add('att-ops-dialog');
    const status=d.querySelector('[data-weekly-state]'),body=d.querySelector('[data-weekly-body]'),retry=d.querySelector('[data-weekly-retry]');
-   const controls=[...d.querySelectorAll('[data-weekly-range]')];
-   let reading=false,range='selected',weeks=null;
-   d.canSave=()=>false;d.querySelector('[type=submit]').hidden=true;d.updateFields=()=>retry.disabled=reading;
+   const controls=[...d.querySelectorAll('[data-weekly-range]')],missing=d.querySelector('#att-weekly-missing-detail');
+   let reading=false,range='selected',weeks=null,missingTicket=0;
+   d.canSave=()=>false;d.querySelector('[type=submit]').hidden=true;
+   d.updateFields=()=>{
+    retry.disabled=reading;
+    body.querySelectorAll('[data-weekly-missing]').forEach(control=>control.disabled=reading);
+   };
+   function clearMissing(){
+    missingTicket++;missing.hidden=true;missing.replaceChildren();
+    body.querySelector('[data-weekly-missing][aria-expanded="true"]')?.setAttribute('aria-expanded','false');
+   }
+   async function readMissing(week,trigger){
+    if(reading||!valid(k)||dialog!==d||!trigger.isConnected||(!data?.manager&&week.userId!==data?.userId))return;
+    clearMissing();
+    const ticket=missingTicket,uid=week.userId,current=()=>valid(k)&&dialog===d&&ticket===missingTicket;
+    trigger.setAttribute('aria-expanded','true');missing.hidden=false;
+    missing.innerHTML='<h4 tabindex="-1">'+esc(week.name+' · '+week.start+' ~ '+week.end+' 출근 미기록')+'</h4><p role="status">해당 날짜를 불러오는 중입니다.</p><div data-weekly-missing-days></div>';
+    const feedback=missing.querySelector('[role=status]'),days=missing.querySelector('[data-weekly-missing-days]');
+    missing.querySelector('h4').focus();
+    const months=[...new Set([week.start.slice(0,7),week.end.slice(0,7)])];
+    try{
+     const results=await Promise.all(months.map(m=>readAttendance(attendancePath(m,uid))));
+     if(!current())return;
+     if(results.some(result=>!result.manager&&result.userId!==uid)){
+      feedback.textContent='이 직원의 근태 기록을 조회할 권한이 없습니다.';return;
+     }
+     const dates=[...new Set(results.flatMap(result=>(result.issues||[]).filter(issue=>issue.type==='missing'&&issue.userId===uid&&week.start<=issue.date&&issue.date<=week.end).map(issue=>issue.date)))].sort();
+     feedback.textContent=dates.length?'최신 출근 미기록 '+dates.length+'건':'현재 이 주에 출근 미기록이 없습니다.';
+     days.innerHTML=dates.map(date=>'<div>'+button(esc(date+' 근태 기록 열기'),'data-weekly-attendance="'+esc(date)+'"')+'</div>').join('');
+     for(const control of days.querySelectorAll('[data-weekly-attendance]'))control.onclick=async()=>{
+      if(!current()||busy)return;
+      const date=control.dataset.weeklyAttendance;
+      const back=personnelLink?.user===uid?{personnelReturn:personnelLink.tab,attendanceMonth:date.slice(0,7)}:{};
+      close();await open(date,uid,back);
+      if(!valid(k)||error||selected!==date||user!==uid||dialog||(!data?.manager&&data?.userId!==uid))return;
+      const unresolved=(data.issues||[]).some(issue=>issue.type==='missing'&&issue.userId===uid&&issue.date===date);
+      if(unresolved&&!data.monthClosed&&canEditAttendance(uid,date))editDialog(uid,date);
+      else{
+       root.querySelector('.att-status').textContent=data.monthClosed?'마감된 달의 기록입니다.':unresolved?'해당 날짜의 근태를 조회했습니다.':'이미 처리됐거나 상태가 변경되었습니다. 해당 날짜의 최신 근태를 표시합니다.';
+       root.querySelector('[data-day-heading]')?.focus();
+      }
+     };
+    }catch(error){
+     if(!current())return;
+     const denied=[401,403].includes(Number(error?.status||error?.statusCode));
+     feedback.textContent=denied?'이 직원의 근태 기록을 조회할 권한이 없습니다.':'출근 미기록 날짜를 불러오지 못했습니다.';
+     if(!denied){
+      days.innerHTML=button('날짜 다시 조회','data-weekly-missing-retry');
+      days.firstElementChild.onclick=()=>void readMissing(week,trigger);
+     }
+    }
+   }
    function draw(){
+    clearMissing();
     for(const control of controls){
      const active=control.dataset.weeklyRange===range;
      control.classList.toggle('att-primary',active);control.setAttribute('aria-pressed',String(active));
@@ -756,18 +806,21 @@
     const rows=range==='all'?weeks:weeks.filter(w=>w.start===start);
     body.innerHTML=(range==='selected'?'<p><strong>'+start+' ~ '+end+'</strong></p>':'')+
      (rows.length?'<div class="att-table-wrap"><table><thead><tr><th>'+(range==='selected'?'직원':'주간·직원')+'</th><th>예정 근무</th><th>실제 근무</th><th>주 계약시간</th><th>계약 대비 초과</th><th>확인할 기록</th></tr></thead><tbody>'+
-      rows.map(w=>'<tr><th>'+(range==='all'?w.start+' ~ '+w.end+'<br>':'')+esc(w.name)+'</th><td>'+minutes(w.planned)+'</td><td>'+minutes(w.actual)+
+      rows.map((w,i)=>'<tr><th>'+(range==='all'?w.start+' ~ '+w.end+'<br>':'')+esc(w.name)+'</th><td>'+minutes(w.planned)+'</td><td>'+minutes(w.actual)+
        (w.running||w.missing?'<small>완료 기록만 집계</small>':'')+'</td><td>'+
        (w.workBasis?.length?'<small>주 중 기준 변경</small>'+w.workBasis.map(x=>'<br>'+esc(x.from.slice(5)+'~'+x.to.slice(5)+' · 주 '+x.weeklyHours+'시간')).join(''):
-        w.contract===null?'미설정·해당 없음':minutes(w.contract))+'</td><td>'+minutes(w.excess)+'</td><td>근무 중 '+w.running+'건 · 출근 미기록 '+w.missing+'건'+
+        w.contract===null?'미설정·해당 없음':minutes(w.contract))+'</td><td>'+minutes(w.excess)+'</td><td>근무 중 '+w.running+'건 · '+(w.missing?
+         button('출근 미기록 '+w.missing+'건','data-weekly-missing="'+i+'" aria-controls="att-weekly-missing-detail" aria-expanded="false" aria-label="'+esc(w.name+' '+w.start+' ~ '+w.end+' 출근 미기록 '+w.missing+'건')+'"'):'출근 미기록 0건')+
        (w.confirmedAbsences>(w.confirmedPartialAbsences||0)?'<br>확정된 미출근 '+(w.confirmedAbsences-(w.confirmedPartialAbsences||0))+'일':'')+
        (w.confirmedPartialAbsences?'<br>남은 근무 미출근 '+w.confirmedPartialAbsences+'건':'')+
        (w.absenceRechecks?'<br>미출근 재확인 '+w.absenceRechecks+'건':'')+'</td></tr>').join('')+'</tbody></table></div>':
       '<p>'+(range==='selected'?'선택한 주에 표시할 기록이 없습니다.':'이 달에 표시할 주간 기록이 없습니다.')+'</p>');
+    for(const control of body.querySelectorAll('[data-weekly-missing]'))control.onclick=()=>void readMissing(rows[Number(control.dataset.weeklyMissing)],control);
+    d.updateFields();
    }
    async function read(){
     if(reading)return;
-    reading=true;d.refresh();status.textContent='주간 기록을 확인하고 있습니다.';
+    clearMissing();reading=true;d.refresh();status.textContent='주간 기록을 확인하고 있습니다.';
     try{
      const result=await a.request(query);
      if(!valid(k)||dialog!==d)return;

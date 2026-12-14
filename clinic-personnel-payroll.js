@@ -13,7 +13,8 @@
   const freshForms=()=>({term:{effective:today(),reason:'',lines:defaultEarnings.map(name=>line(name))},change:{effective:today(),kind:'job',value:'',reason:''},checkNotes:{},reason:'',correctionReason:''});
   const stateKey=(id,manager)=>JSON.stringify([id,!!manager]);
   function state(c){const key=stateKey(c.person.id,c.manager);if(!states.has(key))states.set(key,{person:copy(c.person),revision:c.revision,forms:freshForms(),baseline:null,month:today().slice(0,7),payroll:null,payDraft:null,payBase:null,payRevision:null,messages:{salary:'',hr:'',payroll:''},pending:false,cache:null});const s=states.get(key);if(!s.baseline)s.baseline=copy(s.forms);return s;}
-  function dirty(person){const drafts=person?[states.get(stateKey(person.id,true))]:[...states.values()];return drafts.some(s=>s&&(!same(s.forms,s.baseline)||payNavigationDirty(s)||!!s.termWithdrawal?.reason.trim()));}
+  const correctionDirty=draft=>draft[draft.kind]!==String(draft.previous)||!!draft.reason.trim();
+  function dirty(person){const drafts=person?[states.get(stateKey(person.id,true))]:[...states.values()];return drafts.some(s=>s&&(!same(s.forms,s.baseline)||payNavigationDirty(s)||!!s.termWithdrawal?.reason.trim()||Object.values(s.paymentCorrections||{}).some(({drafts})=>[...drafts.values()].some(correctionDirty))));}
   const basisContent=b=>b?{at:b.at?{effective:b.at.effective,lines:cleanLines(b.at.lines)}:null,legacy:b.legacy??null,changes:(b.changes||[]).map(t=>({effective:t.effective,lines:cleanLines(t.lines)}))}:null;
   const basisLines=b=>b?.at?copy(b.at.lines):b?.legacy!=null?[line('세전 월급 · 구성 확인 필요',b.legacy,'')]:[];
   const payContent=d=>d?{month:d.month,employer:(d.employer||'').trim(),payDate:d.payDate||'',earnings:cleanLines(d.earnings),deductions:cleanLines(d.deductions),estimateActive:estimateMode(d),pendingDeductions:pendingNames(d),note:(d.note||'').trim()}:null;
@@ -954,10 +955,11 @@
      (changed?'<p role="status">기록이 변경되었습니다. 최신 이력을 확인해주세요.</p>'+button('최신 '+label+' 확인','data-date-latest'):'')+
      (amount?field('정정 금액 (원)','eventCorrectionAmount',f.amount,'number','min="'+minimum+'" max="10000000000" step="1" required'):field('정정 날짜','eventCorrectionDate',f.date,'date','max="'+today()+'"'))+
      field('정정 사유','eventCorrectionReason',f.reason,'text','maxlength="500"')+
-     button(label+' 정정 저장',amount?'data-amount-save':'data-date-save')+' '+button('닫기','data-date-close');
-    const input=host.querySelector(amount?'[data-extra=eventCorrectionAmount]':'[data-extra=eventCorrectionDate]'),reason=host.querySelector('[data-extra=eventCorrectionReason]'),save=host.querySelector(amount?'[data-amount-save]':'[data-date-save]');
+     button(label+' 정정 저장',amount?'data-amount-save':'data-date-save')+' '+button('닫기','data-date-close')+' '+button('작성 내용 버리기','data-date-discard hidden');
+    const input=host.querySelector(amount?'[data-extra=eventCorrectionAmount]':'[data-extra=eventCorrectionDate]'),reason=host.querySelector('[data-extra=eventCorrectionReason]'),save=host.querySelector(amount?'[data-amount-save]':'[data-date-save]'),discard=host.querySelector('[data-date-discard]');
     const sync=()=>{
      f[key]=input.value;f.reason=reason.value;
+     discard.hidden=!correctionDirty(f);
      const invalid=amount?!input.validity.valid||!Number.isSafeInteger(Number(f.amount))||Number(f.amount)===current:f.date===current||f.date>today();
      save.disabled=working||active.payStale||changed||!f[key]||invalid||!f.reason.trim()||(amount&&!canCorrectPaymentAmount(event,p));
     };
@@ -967,7 +969,20 @@
      forms.drafts.delete(draftKey);
      if(forms.selected===draftKey)forms.selected=null;
     };
-    host.querySelector('[data-date-close]').onclick=()=>{clearDraft();host.className='';show(false);};
+    const closeDraft=()=>{
+     forms.selected=null;host.className='';show(false);
+     panel.querySelector('[data-pay-'+key+'-edit="'+f.index+'"]')?.focus({preventScroll:true});
+    };
+    host.querySelector('[data-date-close]').onclick=()=>{
+     if(!correctionDirty(f))clearDraft();
+     closeDraft();
+    };
+    discard.onclick=async()=>{
+     const currentForm=()=>panel.isConnected&&discard.isConnected&&owner===active&&identity===a.identity()&&a.ready()&&forms.selected===draftKey&&!working;
+     if(!currentForm()||!correctionDirty(f))return;
+     const ok=await g.ClinicDialog.confirm({message:'이 지급 정정의 작성 내용을 버릴까요?',confirmLabel:'작성 내용 버리기',valid:currentForm});
+     if(ok&&currentForm()){clearDraft();closeDraft();}
+    };
     save.onclick=()=>{
      sync();if(save.disabled)return;
      const correction=amount?{previousAmount:f.previous,amount:Number(f.amount)}:{previousDate:f.previous,date:f.date};

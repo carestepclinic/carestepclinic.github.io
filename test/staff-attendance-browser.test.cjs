@@ -1285,6 +1285,39 @@ test('operations bulk plans exclude dates outside employment without erasing exi
 
 for(const width of [390,1440])test('continuity difference acknowledgment is one step, survives reload, and preserves records '+width,async t=>{const f=await fixture(t,width),p=f.p;await f.post(schedule());await f.post({...record(),inAt:'2026-12-07T01:00:00.000Z'});await refreshDay(p);const original=JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all());await p.locator('.att-work-inbox summary').click();await p.locator('.att-issue-list>div').filter({hasText:'예정 출퇴근과 차이'}).getByRole('button',{name:'차이 사유 확인',exact:true}).click();await p.locator('[name=differenceReason]').fill('확인한 개인 일정');await p.evaluate(()=>failPost=true);await p.locator('dialog [type=submit]').click();await p.locator('[data-error]').filter({hasText:'시험 연결 실패'}).waitFor();assert.equal(await p.locator('[name=differenceReason]').inputValue(),'확인한 개인 일정');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));await refreshDay(p);assert.equal(await p.locator('.att-issue-list>div').filter({hasText:'예정 출퇴근과 차이'}).count(),0);assert.match(await p.locator('[data-day-details]').innerText(),/근태 차이 확인 완료/);assert.equal(JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all()),original);});
 
+for(const width of [390,1440])test('weekly missing attendance opens the latest record for the selected employee and day '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07';
+ await f.post(schedule(date));await refreshDay(p,'2026-12-14');
+ await p.locator('[data-user]').selectOption('staff');
+ await p.locator('[data-weekly]').click();
+ const d=p.locator('dialog.att-dialog'),detail=d.locator('#att-weekly-missing-detail');
+ await d.getByRole('button',{name:'전체 주',exact:true}).click();
+ const trigger=d.locator('tbody tr').filter({hasText:'2026-12-07 ~ 2026-12-13'}).getByRole('button',{name:/출근 미기록 1건/});
+ await p.evaluate(()=>{
+  const request=adapter.request;window.missingFailure=403;
+  adapter.request=(q,o)=>{
+   if(window.missingFailure&&q.includes('month=2026-12')&&q.includes('userId=staff')&&!q.includes('settings='))throw Object.assign(Error('가상 조회 오류'),{status:window.missingFailure});
+   return request(q,o);
+  };
+ });
+ await trigger.click();
+ await detail.getByText('이 직원의 근태 기록을 조회할 권한이 없습니다.',{exact:true}).waitFor();
+ assert.equal(await detail.locator('button').count(),0);
+ await p.evaluate(()=>window.missingFailure=503);
+ await trigger.click();
+ const retry=detail.getByRole('button',{name:'날짜 다시 조회',exact:true});
+ await retry.waitFor();
+ await p.evaluate(()=>window.missingFailure=0);
+ await retry.click();
+ const selected=detail.getByRole('button',{name:date+' 근태 기록 열기',exact:true});
+ await selected.click();
+ await d.getByRole('heading',{name:'출퇴근 기록 보완',exact:true}).waitFor();
+ await d.getByText(/ · 2026-12-07$/).waitFor();
+ assert.equal(await p.locator('[data-user]').inputValue(),'staff');
+ assert.equal(await p.locator('[data-day][aria-pressed=true]').getAttribute('data-day'),date);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+});
+
 for(const width of [390,1440])test('weekly summary retains results only for retryable refresh failures '+width,async t=>{
  const f=await fixture(t,width),p=f.p,date='2026-12-07';
  await f.post(schedule(date));await f.post(record(date));

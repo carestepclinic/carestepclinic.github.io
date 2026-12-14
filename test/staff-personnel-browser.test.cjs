@@ -3690,6 +3690,46 @@ for(const width of [390,1440])for(const fromPayroll of [false,true])test('wage l
  }
 });
 
+for(const width of [390,1440])test('payment correction preserves independent drafts on close and confirms only when discarding '+width,async t=>{
+ const f=await fixture(t,width),p=f.p;
+ await prepareRecordedStatement(f,p);
+ await p.locator('[data-extra=paidDate]').fill('2026-10-20');
+ await p.locator('[data-pay-paid]').click();
+ await p.getByText('지급 완료 · 2026-10-20',{exact:true}).waitFor();
+ await p.getByText('지급·교부 이력',{exact:true}).click();
+ const dateEdit=p.locator('[data-pay-date-edit="0"]'),amountEdit=p.locator('[data-pay-amount-edit="0"]');
+ const date=p.locator('[data-extra=eventCorrectionDate]'),amount=p.locator('[data-extra=eventCorrectionAmount]'),reason=p.locator('[data-extra=eventCorrectionReason]');
+ const close=p.locator('[data-date-close]'),discard=p.locator('[data-date-discard]');
+ const before=await f.api('GET',null,f.owner,recordQuery),posts=await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length);
+ await dateEdit.click();
+ await date.fill('2026-10-21');await reason.fill('가상 이체 날짜 확인');
+ await close.click();
+ assert.equal(await p.locator('dialog').count(),0);
+ assert.equal(await dateEdit.evaluate(el=>document.activeElement===el),true);
+ await amountEdit.click();
+ const originalAmount=await amount.inputValue();
+ const changedAmount=String(Number(originalAmount)-1000);
+ await amount.fill(changedAmount);await reason.fill('가상 이체 금액 확인');
+ await close.click();assert.equal(await p.locator('dialog').count(),0);
+ await amountEdit.click();
+ assert.equal(await amount.inputValue(),changedAmount);assert.equal(await reason.inputValue(),'가상 이체 금액 확인');
+ await discard.click();
+ const prompt=p.locator('dialog');
+ await prompt.getByText('이 지급 정정의 작성 내용을 버릴까요?',{exact:true}).waitFor();
+ await prompt.getByRole('button',{name:'취소',exact:true}).click();
+ assert.equal(await amount.inputValue(),changedAmount);assert.equal(await reason.inputValue(),'가상 이체 금액 확인');
+ await discard.click();
+ await prompt.getByRole('button',{name:'작성 내용 버리기',exact:true}).click();
+ await amount.waitFor({state:'detached'});
+ await amountEdit.click();
+ assert.equal(await amount.inputValue(),originalAmount);assert.equal(await reason.inputValue(),'');
+ assert.equal(await discard.isVisible(),false);
+ await close.click();await dateEdit.click();
+ assert.equal(await date.inputValue(),'2026-10-21');assert.equal(await reason.inputValue(),'가상 이체 날짜 확인');
+ assert.deepEqual((await f.api('GET',null,f.owner,recordQuery)).events,before.events);
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),posts);
+});
+
 for(const width of [390,1440])test('payment correction keeps date and amount drafts separate through saves '+width,async t=>{
  const f=await fixture(t,width),p=f.p;await prepareRecordedStatement(f,p);
  await p.locator('[data-extra=paidDate]').fill('2026-10-20');await p.locator('[data-pay-paid]').click();
