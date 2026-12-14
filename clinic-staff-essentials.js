@@ -441,8 +441,12 @@
     const delivery=state.deliveryResult,deliveryPending=!!delivery&&receipt.has(key);
     const note='<p data-staff-person-state role="status">'+esc(state.note)+'</p>'+(receipt.has(key)&&!deliveryPending?btn('저장된 내역 다시 불러오기','refresh'):'');
     if(kind==='contracts'){
-     const documents=current.documents||[],docs=documents.filter(x=>!x.archived);
-     body.innerHTML=note+'<div class="personnel-grid">'+field('계약 체결·갱신일','signedOn',v('signedOn'),'date','max="'+day()+'"')+field('적용 시작일','start',v('start',p.contractStart),'date')+field('적용 종료일','end',v('end',p.contractEnd),'date')+
+     const documents=current.documents||[],docs=documents.filter(x=>!x.archived),renewal=state.contractRenewal;
+     const original=records.contracts?.find(contract=>contract.id===renewal?.id);
+     const useDefaults=!renewal||renewal.useExistingDefaults;
+     const reference=original?'<p class="personnel-muted" data-contract-renewal-reference role="status">이전 계약 · '+esc(original.start+' ~ '+(original.end||'종료일 미정'))+
+      (renewal.keptDraft?' · 작성 중인 새 계약을 이어서 작성합니다.':' · 새 체결일과 적용 기간, 계약서를 입력하세요.')+'</p>':'';
+     body.innerHTML=note+reference+'<div class="personnel-grid">'+field('계약 체결·갱신일','signedOn',v('signedOn'),'date','max="'+day()+'"')+field('적용 시작일','start',v('start',useDefaults?p.contractStart:''),'date')+field('적용 종료일','end',v('end',useDefaults?p.contractEnd:''),'date')+
       '<label>저장된 계약서<select data-staff-field="documentId"><option value="">문서 선택</option>'+docs.map(doc=>documentOption(doc,v('documentId'))).join('')+'</select></label></div><p data-contract-validation role="status" hidden></p><button type="button" data-contract-existing hidden>등록된 계약 보기</button>'+btn('계약 이력 등록','contract')+btn('문서 탭 열기','documents')+btn('선택 파일 열기','preview-document')+
       (records.contracts||[]).slice().reverse().map(c=>{
        const linkedDocument=documents.find(x=>x.id===c.documentId),result=delivery?.id===c.id?delivery:null;
@@ -451,7 +455,8 @@
         '<p data-delivery-result role="status">저장은 완료됐습니다. 최신 교부 기록을 확인해주세요.</p>'+btn('저장된 내역 다시 불러오기','refresh');
        return '<article class="personnel-panel" data-contract-record="'+esc(c.id)+'" tabindex="-1"><strong>'+esc(c.signedOn)+' 체결 · '+esc(c.start)+' ~ '+esc(c.end||'종료일 미정')+'</strong>'+(current.profile?.left?'<small> · 보존 기한 '+esc(keepThrough(current.profile.left))+'</small>':'')+'<p>'+esc(linkedDocument?.name||'연결 문서')+'</p>'+
        (linkedDocument&&a.previewDocument?btn('계약서 미리보기','contract-preview:'+esc(c.id))+' ':'')+
-       (linkedDocument&&a.downloadDocument?btn('계약서 다운로드','contract-download:'+esc(c.id)):'')+
+       (linkedDocument&&a.downloadDocument?btn('계약서 다운로드','contract-download:'+esc(c.id))+' ':'')+
+       btn('갱신 작성','contract-renew:'+encodeURIComponent(c.id))+
        notice+(c.deliveries||[]).map(x=>'<p>'+esc(x.date)+' · '+(x.method==='paper'?'종이':'전자문서')+' 교부</p>').join('')+
        '<details '+(state.openDeliveries.has(c.id)?'open':'')+'><summary>실제 교부 기록</summary>'+field('교부일','delivery-'+c.id,v('delivery-'+c.id),'date','max="'+day()+'"')+
        '<label>교부 방법<select data-staff-field="method-'+esc(c.id)+'"><option value="">선택</option><option value="paper" '+(v('method-'+c.id)==='paper'?'selected':'')+'>종이</option><option value="electronic" '+(v('method-'+c.id)==='electronic'?'selected':'')+'>전자문서</option></select></label>'+
@@ -809,6 +814,17 @@
      paint();return;
     }
     let payload;
+    if(kind==='contracts'&&action.startsWith('contract-renew:')){
+     const id=action.slice('contract-renew:'.length),current=a.current()||p;
+     const original=current.id===p.id&&current.staffRecords?.contracts?.find(contract=>encodeURIComponent(contract.id)===id);
+     if(!original||receipt.has(key))return;
+     const keptDraft=contractFields.some(field=>Object.hasOwn(state.input,field));
+     state.contractRenewal={id:original.id,keptDraft,useExistingDefaults:state.contractRenewal?.useExistingDefaults??keptDraft};
+     state.note='';paint();
+     const next=contractFields.find(field=>!body.querySelector('[data-staff-field="'+field+'"]').value)||'start';
+     body.querySelector('[data-staff-field="'+next+'"]')?.focus();
+     return;
+    }
     if(action==='contract'){
      if(!syncContractSave(values))return;
      payload={action:'contract.record',contract:{signedOn:values.signedOn,start:values.start,end:values.end,documentId:values.documentId}};
@@ -866,6 +882,7 @@
      else if(kind==='contracts'){
       const savedFields=deliveryId?['delivery-'+deliveryId,'method-'+deliveryId]:contractFields;
       for(const field of savedFields)delete state.input[field];
+      if(recordingContract)state.contractRenewal=null;
       state.changed=Object.keys(state.input).length>0;
       state.deliveryResult=deliveryId?{id:deliveryId,date:payload.date,method:payload.method,focus:true}:null;
       if(deliveryId)state.openDeliveries.add(deliveryId);

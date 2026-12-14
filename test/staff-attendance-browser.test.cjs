@@ -4510,3 +4510,42 @@ for(const width of [390,1440])test('rejected correction starts from latest punch
  assert.equal(result.items[0].out_at,date+'T11:00:00.000Z');
  assert.deepEqual(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').map(x=>JSON.parse(x.o.body).action)),['request.submit']);
 });
+
+for(const width of [390,1440])test('roster receipt keeps the unregistered filter and can open the newly saved schedule '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07';
+ await seedRoster(f);
+ const hours=hospitalHours();
+ hours.exceptions=[{date,kind:'work',label:'가상 예외 운영',start:'12:00',end:'18:00',rest:30,overnight:false}];
+ await putHours(f,hours);await refreshDay(p,date);
+ const roster=p.locator('[data-roster]'),filter=p.locator('[data-roster-filter]'),receipt=roster.locator('[data-roster-receipt]');
+ const before=scheduleRows(f),punches=f.sqlite.prepare('SELECT * FROM care_staff_attendance').all();
+ await filter.selectOption('unregistered');
+ await roster.locator('[data-roster-plan="staff"]').click();
+ const dialog=p.getByRole('dialog');
+ await dialog.locator('[data-prefill]').filter({hasText:'가상 예외 운영'}).waitFor();
+ await dialog.locator('[type=submit]').click();await dialog.waitFor({state:'detached'});
+ await receipt.getByText('시험 직원 · 12:00~18:00 근무표 등록 완료',{exact:true}).waitFor();
+ assert.equal(await filter.inputValue(),'unregistered');
+ assert.equal(await p.locator('[data-day][aria-pressed=true]').getAttribute('data-day'),date);
+ await p.evaluate(()=>{
+  const request=adapter.request;let fail=true;
+  adapter.request=async(path,options)=>{
+   if(fail&&path==='/attendance?month=2026-12'&&!options?.method){fail=false;throw Error('가상 목록 연결 오류');}
+   return request(path,options);
+  };
+ });
+ const open=receipt.getByRole('button',{name:'저장한 근무표 열기',exact:true});
+ await open.click();await receipt.getByText(/최신 근무표를 불러오지 못했습니다/).waitFor();
+ assert.equal(await filter.inputValue(),'unregistered');
+ await open.click();
+ await dialog.getByRole('heading',{name:'직원 근무표 수정'}).waitFor();
+ assert.equal(await dialog.locator('[name=start]').inputValue(),'12:00');
+ assert.equal(await dialog.locator('[name=end]').inputValue(),'18:00');
+ assert.equal(await dialog.locator('[type=submit]').isDisabled(),true);
+ await dialog.locator('[data-close]').click();
+ assert.equal(await filter.inputValue(),'unregistered');
+ assert.ok(await open.evaluate(button=>button===document.activeElement));
+ assert.deepEqual(scheduleRows(f).filter(row=>row.user_id!=='staff'),before);
+ assert.deepEqual(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all(),punches);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
+});
