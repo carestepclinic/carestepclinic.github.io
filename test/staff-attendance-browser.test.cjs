@@ -1858,6 +1858,44 @@ test('leaveflow successful grant then failed list read retries GET only with no 
  await p.locator('dialog [type=submit]').click();await p.locator('[data-allowance-state]').filter({hasText:'연차 저장은 완료됐습니다'}).waitFor();assert.equal(await p.locator('[data-allowance-editor]').isVisible(),false);assert.equal(await p.locator('dialog [type=submit]').isVisible(),false);
  const before=await f.api('GET',null,'settings=allowance&year=2026');await p.locator('[data-allowance-refresh]').click();await allowanceListReady(p);assert.match(await p.locator('[data-allowance-content]').innerText(),/15일/);assert.equal((await f.api('GET',null,'settings=allowance&year=2026')).revision,before.revision);assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
 });
+for(const width of [390,1440])test('calendar correction verifies latest status before offering an approval '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07';
+ await f.post(record(date));
+ await f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({action:'request.submit',requestKey:crypto.randomUUID(),date,revision:1,inAt:date+'T00:00:00.000Z',outAt:date+'T11:00:00.000Z',breakMinutes:60,note:'가상 정정 메모',reason:'가상 퇴근 정정'})}),f.env,f.staff);
+ await refreshDay(p,date);
+ await p.locator('[data-user]').selectOption('staff');
+ const q=(await f.api()).requests[0],review=p.locator('[data-day-details] [data-request="'+q.id+'"]');
+ await review.waitFor();
+ await f.post({action:width===390?'request.approve':'request.reject',id:q.id,revision:1,reason:'다른 관리자 가상 반려'});
+ if(width===390)await p.evaluate(()=>{
+  const original=adapter.request;let failed=false;
+  adapter.request=(route,options)=>{
+   if(!failed&&route==='/attendance?month=2026-12&userId=staff'){
+    failed=true;throw Error('최신 상태 가상 연결 오류');
+   }
+   return original(route,options);
+  };
+ });
+ await review.click();
+ const dialog=p.locator('dialog.att-dialog'),submit=dialog.locator('[type=submit]');
+ if(width===390){
+  await dialog.getByText('최신 상태 가상 연결 오류',{exact:true}).waitFor();
+  assert.equal(await submit.isVisible(),false);
+  assert.equal(await dialog.locator('[data-request-comparison]').innerHTML(),'');
+  await dialog.getByRole('button',{name:'최신 기록 다시 불러오기',exact:true}).click();
+ }
+ await dialog.getByText(width===390?'이미 반영 완료된 요청입니다.':'이미 반려된 요청입니다.',{exact:true}).waitFor();
+ assert.equal(await submit.isVisible(),false);
+ assert.equal(await submit.isDisabled(),true);
+ assert.equal(await dialog.locator('[name=decision]').isVisible(),false);
+ assert.equal(await dialog.getAttribute('data-dirty'),'false');
+ if(width===1440)await dialog.getByText('처리 안내: 다른 관리자 가상 반려',{exact:true}).waitFor();
+ await dialog.getByRole('button',{name:'닫기',exact:true}).click();
+ assert.equal(await p.locator('[data-day][aria-pressed=true]').getAttribute('data-day'),date);
+ assert.equal(await p.locator('[data-user]').inputValue(),'staff');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+});
+
 async function correctionStateFixture(t,width=1440){const f=await fixture(t,width),p=f.p;await f.post(record());await f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({action:'request.submit',requestKey:crypto.randomUUID(),date:'2026-12-07',revision:1,inAt:'2026-12-07T00:00:00.000Z',outAt:'2026-12-07T11:00:00.000Z',breakMinutes:60,note:'정정 메모',reason:'퇴근 정정'})}),f.env,f.staff);await refreshDay(p);const q=(await f.api()).requests[0];await p.locator('[data-request="'+q.id+'"]').click();await p.locator('[name=decision]').selectOption('reject');await p.locator('[name=reason]').fill('내가 작성한 반려 사유');return {...f,q};}
 for(const width of [390,1440])for(const outcome of ['approve','reject'])test('requeststate concurrent '+outcome+' shows completed status and prevents duplicate writes '+width,async t=>{
  const f=await correctionStateFixture(t,width),p=f.p;await f.post({action:'request.'+outcome,id:f.q.id,revision:1,reason:'다른 관리자 처리 사유'});const before=JSON.stringify({records:f.sqlite.prepare('SELECT * FROM care_staff_attendance').all(),requests:f.sqlite.prepare('SELECT * FROM care_staff_attendance_requests').all()});

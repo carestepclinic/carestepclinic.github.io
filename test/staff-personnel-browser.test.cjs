@@ -3078,8 +3078,19 @@ for(const width of [390,1440])test('document selectors distinguish same names an
  assert.equal(await signed.inputValue(),'2026-11-25');
  assert.equal(await start.inputValue(),'2026-11-26');
  await openDocs.click();
- await p.locator('[data-use-document="'+pngId+'"]').click();
+ if(width===390)await p.evaluate(()=>failGet=true);
+ await candidate.click();
+ const use=preview.getByRole('button',{name:'이 문서 사용',exact:true});
+ if(width===390){
+  await preview.getByRole('status').filter({hasText:'시험 조회 실패'}).waitFor();
+  assert.equal(await use.isVisible(),false);
+  await preview.getByRole('button',{name:'다시 불러오기'}).click();
+ }
+ await preview.getByRole('img',{name}).waitFor();
+ await use.click();
+ await preview.waitFor({state:'detached'});
  assert.equal(await contractField.inputValue(),pngId);
+ assert.equal(await contractField.evaluate(el=>el===document.activeElement),true);
  assert.equal(await signed.inputValue(),'2026-11-25');
  assert.equal(await start.inputValue(),'2026-11-26');
  await p.locator('[data-tab=hr]').click();
@@ -3108,11 +3119,12 @@ for(const width of [390,1440])test('document selectors distinguish same names an
  await p.locator('[data-pick-preview="'+pdfId+'"]').click();
  await preview.locator('iframe').waitFor();
  assert.equal(await download.evaluate(async link=>await (await fetch(link.href)).text()),pdf.toString());
- await preview.getByRole('button',{name:'닫기',exact:true}).click();
  assert.equal(await search.inputValue(),'가상 문서');
  assert.equal(await files.count(),2);
- await p.locator('[data-use-document="'+pdfId+'"]').click();
+ await use.click();
+ await preview.waitFor({state:'detached'});
  assert.equal(await evidence.inputValue(),pdfId);
+ assert.equal(await evidence.evaluate(el=>el===document.activeElement),true);
  assert.equal(await description.inputValue(),'입력 유지');
  assert.equal(await eventOn.inputValue(),'2026-11-27');
  await p.locator('[data-tab=documents]').click();

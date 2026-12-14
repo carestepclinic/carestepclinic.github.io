@@ -692,7 +692,7 @@
    if(missingSource)await previewPersonnelDocument(personId,documentId,true);
   }
   let closeDocumentPreview=null;
-  async function previewPersonnelDocument(personId,documentId,missingSource=false){
+  async function previewPersonnelDocument(personId,documentId,missingSource=false,pickFlow=null){
    const n=generation,doc=card?.card.documents?.find(item=>item.id===documentId);
    const ownDocument=doc?.employeeAccess&&!doc.archived&&card.card.userId===list?.selfId;
    if(!doc||(!manager()&&!ownDocument)||!valid(n)||card.card.id!==personId||busy||loading||dialogs.size)return;
@@ -701,16 +701,19 @@
    d.innerHTML='<div class="personnel-bar"><h2>선택 파일 미리보기</h2><button type="button" data-preview-close>닫기</button></div>'+
     '<p data-preview-name style="overflow-wrap:anywhere"></p><p data-preview-status role="status">파일을 불러오고 있습니다.</p><div data-preview-content></div>'+
     '<div class="personnel-bar"><a data-preview-download hidden>다운로드</a><button type="button" data-preview-retry hidden>다시 불러오기</button>'+
-    '<button type="button" data-preview-list hidden>최신 문서 목록 열기</button></div>';
+    '<button type="button" data-preview-list hidden>최신 문서 목록 열기</button>'+
+    (pickFlow?'<button type="button" class="primary" data-preview-use hidden>이 문서 사용</button>':'')+'</div>';
    d.querySelector('[data-preview-name]').textContent=doc.name;
    const status=d.querySelector('[data-preview-status]'),retry=d.querySelector('[data-preview-retry]'),close=d.querySelector('[data-preview-close]');
    const download=d.querySelector('[data-preview-download]'),content=d.querySelector('[data-preview-content]'),latestList=d.querySelector('[data-preview-list]');
-   let objectUrl='',accessDenied=false,listRefreshed=false;
+   const use=d.querySelector('[data-preview-use]');
+   let objectUrl='',accessDenied=false,listRefreshed=false,picked=false;
    const currentCard=()=>valid(n)&&card?.card.id===personId;
    const cleanup=()=>{
     if(objectUrl)URL.revokeObjectURL(objectUrl);
     objectUrl='';dialogs.delete(d);d.remove();
     if(closeDocumentPreview===cleanup)closeDocumentPreview=null;
+    if(picked&&currentCard()&&selectStaffDocument(pickFlow,documentId))return;
     if((accessDenied||listRefreshed)&&currentCard()){
      if(listRefreshed){
       if(missingSource&&manager()&&!documentFlow&&['employment','hr'].includes(originTab)){
@@ -727,13 +730,19 @@
    };
    closeDocumentPreview=cleanup;dialogs.add(d);document.body.append(d);
    close.onclick=()=>d.close();d.onclose=cleanup;d.showModal();
+   if(use)use.onclick=()=>{
+    if(!d.open||!objectUrl||use.hidden||!currentCard()||!canSelectStaffDocument(pickFlow,documentId))return;
+    picked=true;
+    d.close();
+   };
    function showMissingSource(){
     missingSource=true;
     status.textContent='파일 원본을 찾지 못했습니다. 최신 문서 목록을 확인해주세요.';
     latestList.hidden=false;
    }
    async function read(){
-    retry.hidden=true;status.textContent='파일을 불러오고 있습니다.';
+    retry.hidden=true;if(use)use.hidden=true;
+    status.textContent='파일을 불러오고 있습니다.';
     try{
      const file=await a.request('/personnel?id='+encodeURIComponent(personId)+'&document='+encodeURIComponent(documentId));
      if(!d.open||!d.isConnected||!valid(n)||card?.card.id!==personId)return;
@@ -746,6 +755,7 @@
      if(pdf){viewer.title=doc.name;viewer.style.cssText='display:block;width:100%;height:50vh;border:0';}
      else {viewer.alt=doc.name;viewer.style.cssText='display:block;max-width:100%;max-height:55vh;object-fit:contain;margin:auto';}
      viewer.src=objectUrl;content.replaceChildren(viewer);
+     if(use)use.hidden=!canSelectStaffDocument(pickFlow,documentId);
      status.textContent=pdf?'PDF가 보이지 않으면 다운로드해 확인하세요.':'';
     }catch(error){
      if(!d.open||!d.isConnected||!currentCard())return;
@@ -824,6 +834,18 @@
     flow.needsSelection?'등록된 문서는 목록에서 선택할 수 있습니다.':'';
    documentFlow=null;
   }
+  function canSelectStaffDocument(flow,id){
+   return !!flow&&documentFlow===flow&&!flow.archivedEvidence&&!flow.previewOnly&&tab==='documents'&&
+    valid(generation)&&manager()&&!busy&&!loading&&card?.card.id===flow.id&&!documentRefresh.has(flow.id)&&
+    card.card.documents?.some(doc=>doc.id===id&&!doc.archived);
+  }
+  function selectStaffDocument(flow,id){
+   if(!canSelectStaffDocument(flow,id))return false;
+   returnToStaffForm(flow,id,true);
+   render();
+   root.querySelector(flow.kind==='contracts'?'[data-staff-field="documentId"]':'[data-staff-field="evidenceId"]')?.focus();
+   return true;
+  }
   function documents(body){
    const p=card.card,canManage=manager(),docs=p.documents||[];
    const current=docs.filter(doc=>!doc.archived&&(canManage||doc.employeeAccess));
@@ -866,12 +888,7 @@
     };
     const n=generation;
     for(const button of body.querySelectorAll('[data-use-document]'))button.onclick=()=>{
-     if(!valid(n)||!manager()||busy||loading||documentFlow!==flow||documentRefresh.has(p.id)||card?.card.id!==p.id)return;
-     const chosen=card.card.documents?.find(x=>x.id===button.dataset.useDocument&&!x.archived);
-     if(!chosen)return;
-     returnToStaffForm(flow,chosen.id,true);
-     render();
-     root.querySelector(contract?'[data-staff-field="documentId"]':'[data-staff-field="evidenceId"]')?.focus();
+     if(valid(n))selectStaffDocument(flow,button.dataset.useDocument);
     };
    }
    const archive=body.querySelector('[data-doc-archive]'),search=body.querySelector('[data-doc-query]');
@@ -880,7 +897,7 @@
     if(archive.open)openDocumentArchives.add(p.id);else openDocumentArchives.delete(p.id);
    };
    for(const button of body.querySelectorAll('[data-pick-preview],[data-document-preview]')){
-    button.onclick=()=>previewPersonnelDocument(p.id,button.dataset.pickPreview||button.dataset.documentPreview);
+    button.onclick=()=>previewPersonnelDocument(p.id,button.dataset.pickPreview||button.dataset.documentPreview,false,button.dataset.pickPreview?flow:null);
    }
    const file=body.querySelector('[data-file]');
    if(file){

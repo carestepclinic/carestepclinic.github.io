@@ -295,7 +295,7 @@
    root.querySelectorAll('[data-att-void]').forEach(b=>b.onclick=()=>voidOrRestoreDialog(b.dataset.attVoid,false));
    root.querySelectorAll('[data-att-restore]').forEach(b=>b.onclick=()=>voidOrRestoreDialog(b.dataset.attRestore,true));
    root.querySelectorAll('[data-review]').forEach(b=>b.onclick=()=>reviewDialog(b.dataset.review));root.querySelectorAll('[data-absence-edit]').forEach(b=>b.onclick=()=>absenceDialog(b.dataset.absenceEdit,selected));root.querySelectorAll('[data-segment-edit]').forEach(b=>b.onclick=()=>segmentDialog(b.dataset.segmentEdit,selected,record(b.dataset.segmentEdit,selected)));
-   root.querySelectorAll('[data-request]').forEach(b=>b.onclick=()=>requestDialog(b.dataset.request));root.querySelector('[data-history]')?.addEventListener('click',historyDialog);root.querySelector('[data-csv]')?.addEventListener('click',exportCsv);
+   root.querySelectorAll('[data-request]').forEach(b=>b.onclick=()=>requestDialog(b.dataset.request,true));root.querySelector('[data-history]')?.addEventListener('click',historyDialog);root.querySelector('[data-csv]')?.addEventListener('click',exportCsv);
   }
   function employmentAt(profile,date){
    if(!profile)return {};
@@ -2731,8 +2731,9 @@
    });
    draw();
   }
-  function requestDialog(id){
-   let r=data.requests.find(x=>x.id===id);if(!r)return;const uid=r.user_id,date=r.work_date;let current=record(uid,date),allowed=true,canApprove=r.recordMatches??((current?.revision||0)===r.record_revision);
+  function requestDialog(id,checkLatest=false){
+   let r=data.requests.find(x=>x.id===id);if(!r)return;const uid=r.user_id,date=r.work_date;
+   let current=record(uid,date),opening=checkLatest,allowed=!checkLatest,canApprove=allowed&&(r.recordMatches??((current?.revision||0)===r.record_revision));
    const preview=(expanded=false)=>{
     const p=r.proposal,old=recordValues(current),proposed={inAt:local(p.inAt),outAt:local(p.outAt),breakMinutes:String(p.breakMinutes),note:p.note||'',breaks:JSON.stringify(p.breaks||[])};
     const fields=recordFields.map(([n,l])=>[l,n==='breaks'?breakSummary(JSON.parse(old[n])):old[n],n==='breaks'?breakSummary(JSON.parse(proposed[n])):proposed[n]]);
@@ -2743,20 +2744,54 @@
      (unchanged.length?'<details data-request-full-comparison '+(expanded?'open':'')+'><summary>전체 비교 보기 · 변경 없는 항목 '+unchanged.length+'개</summary>'+
       comparison(unchanged,'현재 기록','정정 요청')+'</details>':'');
    };
-   const d=show('정정 요청 검토','<p>'+esc(name(uid))+' · '+date+'</p><div data-request-comparison>'+preview()+'</div>'+(canApprove?'':'<p data-request-changed role="status">출퇴근 기록이 변경되었습니다. 최신 기록과 정정 요청을 비교해주세요.</p>')+'<p data-request-reason>사유: '+esc(r.reason)+'</p><label>처리<select name="decision"><option value="approve">반영</option><option value="reject">반려</option></select></label><label data-rejection-reason hidden>반려 사유<textarea name="reason" maxlength="1000"></textarea></label>',d=>{
+   const d=show('정정 요청 검토','<p>'+esc(name(uid))+' · '+date+'</p><div data-request-comparison>'+(opening?'':preview())+'</div>'+
+    (opening||canApprove?'':'<p data-request-changed role="status">출퇴근 기록이 변경되었습니다. 최신 기록과 정정 요청을 비교해주세요.</p>')+
+    '<p data-request-reason '+(opening?'hidden':'')+'>'+(opening?'':'사유: '+esc(r.reason))+'</p>'+
+    '<label data-request-decision '+(opening?'hidden':'')+'>처리<select name="decision"><option value="approve">반영</option><option value="reject">반려</option></select></label>'+
+    '<label data-rejection-reason hidden>반려 사유<textarea name="reason" maxlength="1000"></textarea></label>',d=>{
     const decision=d.querySelector('[name=decision]').value;
     return send({action:'request.'+decision,id:r.id,revision:r.revision,
      ...(decision==='approve'?{recordId:current?.id??null,recordRevision:current?.revision||0}:{reason:d.querySelector('[name=reason]').value})});
    });
    if(!d)return;const decision=d.querySelector('[name=decision]'),reason=d.querySelector('[name=reason]'),submit=d.querySelector('[type=submit]');
    d.canSave=()=>allowed&&(decision.value==='approve'?canApprove:decision.value==='reject'&&!!reason.value.trim());
-   d.updateFields=()=>{const reject=decision.value==='reject';submit.textContent=reject?'반려 확정':'정정 반영';d.querySelector('[data-rejection-reason]').hidden=!reject;reason.required=allowed&&reject;reason.readOnly=!allowed;decision.disabled=busy||!!d.conflicted||!allowed;decision.querySelector('[value=approve]').disabled=!canApprove;};
-   d.onConflict=async()=>{await conflictLoad(d,()=>readAttendance('/attendance?month='+date.slice(0,7)+'&userId='+encodeURIComponent(uid)),(latest,box)=>{
-    const next=latest.requests.find(x=>x.id===id);current=latest.items.find(x=>x.user_id===uid&&x.work_date===date);allowed=!!next&&next.status==='pending'&&latest.manager&&!latest.monthClosed;canApprove=allowed&&(next.recordMatches??((current?.revision||0)===next.record_revision));
-    if(next){r=next;d.querySelector('[data-request-changed]')?.remove();d.querySelector('[data-request-comparison]').innerHTML=preview(!!d.querySelector('[data-request-full-comparison]')?.open);d.querySelector('[data-request-reason]').textContent='사유: '+r.reason;}
-    const message=!next?'요청을 더 이상 확인할 수 없습니다. 저장할 수 없습니다.':next.status!=='pending'?({'approved':'이미 반영 완료된 요청입니다.','rejected':'이미 반려된 요청입니다.','withdrawn':'직원이 철회한 요청입니다.'}[next.status]||'이미 처리된 요청입니다.')+' 중복 처리하지 않습니다.':!latest.manager?'처리 권한이 변경되어 저장할 수 없습니다.':latest.monthClosed?'마감된 달입니다. 마감을 해제한 뒤 다시 확인해주세요.':!canApprove?'출퇴근 기록이 변경되어 이 요청을 반영할 수 없습니다. 최신 기록과 요청을 비교한 뒤 필요하면 반려하고 새 정정 요청을 받아주세요.':'최신 상태를 불러왔습니다. 선택한 처리와 작성한 사유는 유지했습니다.';
-    box.innerHTML='<p role="status">'+esc(message)+'</p>'+(next?.decision?'<p>처리 안내: '+esc(next.decision)+'</p>':'')+(reason.value?'<small>작성한 반려 사유는 입력칸에 유지했습니다.</small>':'');d.querySelector('[data-error]').textContent='';d.conflicted=!allowed;d.refresh();void load();
-   });};d.refresh();
+   d.updateFields=()=>{
+    const reject=decision.value==='reject';
+    submit.textContent=reject?'반려 확정':'정정 반영';
+    submit.hidden=d.querySelector('[data-request-decision]').hidden=!allowed;
+    d.querySelector('[data-rejection-reason]').hidden=!reject||!allowed&&!reason.value;
+    reason.required=allowed&&reject;reason.readOnly=!allowed;decision.disabled=busy||!!d.conflicted||!allowed;
+    decision.querySelector('[value=approve]').disabled=!canApprove;
+   };
+   const fetchReview=()=>readAttendance(attendancePath(date.slice(0,7),uid)).catch(error=>{
+    if([401,403].includes(Number(error.status||error.statusCode)))return null;
+    throw error;
+   });
+   d.onConflict=()=>conflictLoad(d,fetchReview,(latest,box)=>{
+    const wasOpening=opening;opening=false;
+    const next=latest?.manager?latest.requests.find(x=>x.id===id&&x.user_id===uid&&x.work_date===date):null;
+    current=next?latest.items.find(x=>x.user_id===uid&&x.work_date===date):null;
+    allowed=next?.status==='pending'&&!latest.monthClosed;
+    canApprove=allowed&&(next.recordMatches??((current?.revision||0)===next.record_revision));
+    const comparisonEl=d.querySelector('[data-request-comparison]'),reasonEl=d.querySelector('[data-request-reason]');
+    d.querySelector('[data-request-changed]')?.remove();
+    if(next){
+     r=next;comparisonEl.innerHTML=preview(!!comparisonEl.querySelector('[data-request-full-comparison]')?.open);
+     reasonEl.textContent='사유: '+r.reason;reasonEl.hidden=false;
+    }else{comparisonEl.replaceChildren();reasonEl.textContent='';reasonEl.hidden=true;}
+    const outcome={approved:'이미 반영 완료된 요청입니다.',rejected:'이미 반려된 요청입니다.',withdrawn:'직원이 철회한 요청입니다.'};
+    const message=!latest?.manager?'처리 권한을 확인해주세요.':!next?'요청을 더 이상 확인할 수 없습니다.':
+     next.status!=='pending'?outcome[next.status]||'이미 처리된 요청입니다.':
+     latest.monthClosed?'마감된 달입니다. 마감을 해제한 뒤 다시 확인해주세요.':
+     !canApprove?'출퇴근 기록이 변경되어 이 요청을 반영할 수 없습니다. 최신 기록과 요청을 비교한 뒤 필요하면 반려하고 새 정정 요청을 받아주세요.':
+     wasOpening?'':'최신 상태를 불러왔습니다. 선택한 처리와 작성한 사유는 유지했습니다.';
+    box.innerHTML=(message?'<p role="status">'+esc(message)+'</p>':'')+(next?.decision?'<p>처리 안내: '+esc(next.decision)+'</p>':'')+
+     (reason.value?'<small>작성한 반려 사유는 입력칸에 유지했습니다.</small>':'');
+    d.querySelector('[data-error]').textContent='';d.conflicted=!allowed;d.refresh();
+    if(!wasOpening||!allowed)void load();
+   });
+   d.conflicted=opening;d.refresh();
+   if(opening)void d.onConflict();
   }
   function hoursSummary(hours){const names=['일','월','화','수','목','금','토'],describe=x=>x.kind==='unset'?'미설정':x.kind==='holiday'?'휴진':x.start+'–'+x.end+(x.overnight?' (다음 날)':'')+' · 예정 휴게 '+x.rest+'분';return [...hours.week.map((x,i)=>names[i]+'요일: '+describe(x)),...hours.exceptions.map(x=>x.date+' '+x.label+': '+describe(x))].join('\n');}
   function hoursDialog(){
