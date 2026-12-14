@@ -3228,6 +3228,47 @@ for(const width of [390,1440])test('onboarding contract shortcut and document up
 });
 
 
+for(const width of [390,1440])test('checklist shortcuts return from documents training and payroll to the exact draft row '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ await card(p);await saved(p);
+ await p.locator('[data-tab=hr]').click();
+ const task=key=>p.locator('[data-check-task="'+key+'"]');
+ const draft=key=>p.locator('[data-extra="check-'+key+'"]');
+ const checked=key=>p.locator('[data-check="'+key+'"]');
+ const exit=p.locator('[data-checks] details').filter({has:draft('exit.documents')});
+ await exit.locator('summary').click();
+ const written={'exit.documents':'가상 퇴사 서류 메모','exit.handover':'가상 업무 인계 메모','join.education':'가상 교육 확인 메모','exit.settlement':'가상 정산 메모'};
+ for(const [key,text] of Object.entries(written)){await draft(key).fill(text);await checked(key).check();}
+ const before=await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length);
+ const returnFrom=async(key,tab,name)=>{
+  const action=task(key);
+  await action.click();
+  assert.equal(await p.locator('[data-tab='+tab+']').getAttribute('aria-pressed'),'true');
+  await p.getByRole('button',{name,exact:true}).click();
+  assert.equal(await p.locator('[data-tab=hr]').getAttribute('aria-pressed'),'true');
+  assert.equal(await action.evaluate(el=>el===document.activeElement),true);
+  for(const [key,text] of Object.entries(written)){assert.equal(await draft(key).inputValue(),text);assert.equal(await checked(key).isChecked(),true);}
+ };
+ await returnFrom('exit.documents','documents','퇴사 확인으로 돌아가기');
+ await returnFrom('exit.handover','documents','퇴사 확인으로 돌아가기');
+ await returnFrom('join.education','training','입사 확인으로 돌아가기');
+ await task('exit.settlement').click();
+ await p.locator('[data-pay-start]').click();
+ const note=p.locator('[data-extra=note]');
+ await note.fill('가상 작성 중인 월별 급여');
+ await p.getByRole('button',{name:'퇴사 확인으로 돌아가기',exact:true}).click();
+ assert.equal(await task('exit.settlement').evaluate(el=>el===document.activeElement),true);
+ assert.equal(await draft('exit.settlement').inputValue(),written['exit.settlement']);
+ await task('exit.settlement').click();
+ assert.equal(await note.inputValue(),'가상 작성 중인 월별 급여');
+ await p.locator('[data-tab=hr]').click();
+ assert.equal(await task('exit.settlement').evaluate(el=>el===document.activeElement),true);
+ assert.equal(await exit.evaluate(el=>el.open),true);
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),before);
+ const after=await f.api('GET',null,f.owner,'id='+id);
+ for(const key of Object.keys(written))assert.equal(after.card.hrChecklist?.[key],undefined);
+});
+
 for(const width of [390,1440])test('retirement period retry keeps selected scope and draft without exposing stale actions '+width,async t=>{
  const f=await fixture(t,width),p=f.p,id='account:staff',first='2026-09-30',second='2026-12-01';
  await f.post({action:'save',id,person:{name:'가상 두 퇴직 기간',status:'retired'}});

@@ -1521,6 +1521,32 @@ test('monthly close restores the draft when a new blocker appears during submiss
  assert.equal((await f.api('GET',null,'settings=operations&month='+month)).closed,false);
 });
 
+for(const width of [390,1440])test('monthly close requires acknowledgement only when reviewed items are outstanding '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-11',date=month+'-28',needsAck=width===390;
+ await f.post(schedule(date));
+ if(needsAck)await f.post(record(date));
+ else await f.post({action:'leave.submit',userId:'staff',type:'sick',part:'full',reason:'가상 승인 휴가',days:[{date,scheduleRevision:1}]});
+ const read=()=>f.api('GET',null,'settings=operations&month='+month),before=await read();
+ assert.equal(before.issues.length>0||before.items.some(row=>!row.review?.current),needsAck);
+ await p.locator('[data-month]').fill(month);await p.locator('[data-month]').dispatchEvent('change');
+ await refreshDay(p,date);await p.locator('[data-operations]').click();
+ const d=p.locator('dialog.att-ops-dialog'),ack=d.locator('[name=ackIssues]'),submit=d.locator('[type=submit]');
+ await d.locator('[data-ops-close]').click();
+ await d.locator('[name=opsReason]').fill('가상 월 마감 사유');
+ assert.equal(await ack.isVisible(),needsAck);
+ assert.equal(await submit.isDisabled(),needsAck);
+ if(needsAck){
+  await d.locator('form').dispatchEvent('submit');
+  assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+  await ack.check();
+ }
+ assert.equal(await submit.isEnabled(),true);
+ await submit.click();
+ await d.getByText('마감 완료 · 고정된 자료를 내려받을 수 있습니다.',{exact:true}).waitFor();
+ assert.equal((await read()).closed,true);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
+});
+
 test('month close lists next-day work before punch-in and becomes available after scheduled end',async t=>{
  const f=await fixture(t,390),p=f.p,date='2026-11-30';
  await f.post({...schedule(date),startAt:date+'T11:00:00.000Z',endAt:date+'T23:00:00.000Z',breakMinutes:0});

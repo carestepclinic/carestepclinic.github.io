@@ -1444,7 +1444,18 @@
    const readBasis=()=>({profileKind:value('profileKind'),weeklyHours:value('weeklyHours'),weeklyHoliday:value('weeklyHoliday')});
    let savedBasis={};
    function payload(){const common={action:mode,month,revision:mode==='profile.save'?state.profileRevision:state.revision,reason:value('opsReason')};if(mode==='profile.save')return {...common,profile:{userId:target,kind:value('profileKind'),joined:value('joined'),left:value('left'),weeklyHours:Number(value('weeklyHours')),weeklyHoliday:Number(value('weeklyHoliday')),reviewOn:value('reviewOn'),note:value('profileNote'),...(Object.keys(basisControls).some(k=>value(k)!==savedBasis[k])?{effectiveOn:value('workEffective')}: {})}};if(mode==='settlement.save'){const r=state.items.find(x=>x.id===target);return {...common,id:r.id,recordRevision:r.recordRevision,scheduleRevision:r.scheduleRevision,dayType:value('dayType'),overtime:Number(value('overtime')),holiday:Number(value('holiday')),night:Number(value('night'))};}return {...common,token:state.token,ackIssues:!!el('ackIssues')?.checked};}
-   let baseline='';const draftState=()=>{const p=payload();delete p.reason;return JSON.stringify(p);};d.canSave=()=>!!mode&&!reading&&!!value('opsReason').trim()&&(mode==='month.close'?state?.manager&&!state.closed&&!state.pendingOvernight?.length&&!closeBlockers(state).length:mode==='month.reopen'||draftState()!==baseline);d.updateFields=()=>{d.querySelector('[type=submit]').hidden=!mode;d.querySelector('[data-ops-retry]').disabled=reading||busy||!!mode;
+   const closeNeedsAck=()=>!!state?.issues.length||!!state?.items.some(row=>!row.review?.current);
+   let baseline='';const draftState=()=>{const p=payload();delete p.reason;return JSON.stringify(p);};
+   d.canSave=()=>!!mode&&!reading&&!!value('opsReason').trim()&&(mode==='month.close'?
+    state?.manager&&!state.closed&&!state.pendingOvernight?.length&&!closeBlockers(state).length&&(!closeNeedsAck()||!!el('ackIssues')?.checked):
+    mode==='month.reopen'||draftState()!==baseline);
+   d.updateFields=()=>{d.querySelector('[type=submit]').hidden=!mode;d.querySelector('[data-ops-retry]').disabled=reading||busy||!!mode;
+    const ack=el('ackIssues');
+    if(ack){
+     const needed=closeNeedsAck()&&state?.manager&&!state.closed;
+     ack.closest('[data-close-ack]').hidden=!needed;
+     ack.disabled=!needed||busy||!!d.conflicted;
+    }
     const exportList=content.querySelector('[data-ops-list-export]');if(exportList)exportList.disabled=busy||!settlementItems.length;
     for(const control of content.querySelectorAll('[data-ops-record],[data-ops-profile]'))control.disabled=reading||busy;
     trackSettlementDraft();
@@ -1457,7 +1468,7 @@
    }
    function edit(action,id){listScroll=d.scrollTop;profilesOpen=content.querySelector('[data-ops-profiles]')?.open||false;mode=action;target=id||'';content.hidden=true;let html='';if(action==='profile.save'){const x=state.profiles.find(p=>p.userId===id)||{kind:'employee',joined:'',left:'',weeklyHours:0,weeklyHoliday:-1,reviewOn:'',note:''},today=day(state.serverNow),effective=x.left&&x.left<today?x.left:today;html='<h4>'+esc(state.members.find(m=>m.id===id)?.name)+' · 재직·근무 기준</h4><div class="att-form-grid">'+input('근무 기준 적용일','workEffective',effective,'date','required')+'<label>구분<select name="profileKind">'+[['employee','직원'],['owner','원장·사업주'],['other','기타']].map(([v,l])=>'<option value="'+v+'" '+(x.kind===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+input('입사일','joined',x.joined,'date')+input('퇴사일 · 마지막 재직일','left',x.left,'date')+input('주당 계약 근무시간','weeklyHours',x.weeklyHours,'number','min="0" max="168" step="0.5" required')+'<label>약정 주휴일<select name="weeklyHoliday">'+['미지정','일','월','화','수','목','금','토'].map((l,i)=>'<option value="'+(i-1)+'" '+(x.weeklyHoliday===i-1?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+input('다음 연차 부여 확인일','reviewOn',x.reviewOn,'date')+'</div><label>근무 기준 메모<textarea name="profileNote" maxlength="500">'+esc(x.note)+'</textarea></label>'+workTermsHTML(x)+'<small>계약시간과 주휴일은 적용일 이후의 근태·급여 준비에 표시됩니다.</small>';
     }else if(action==='settlement.save'){const r=state.items.find(x=>x.id===id),x=r.review,work=state.workBasis?.find(x=>x.userId===r.userId)?.periods.find(x=>x.from<=r.date&&r.date<=x.to);html='<h4>'+esc(state.members.find(m=>m.id===r.userId)?.name)+' · '+r.date+'</h4>'+(work?'<p>해당일 기준 · 주 '+work.weeklyHours+'시간 · 주휴일 '+(weekDayNames[work.weeklyHoliday]||'미지정')+'</p>':'')+'<div data-ops-settlement-reference>'+settlementReference(r)+'</div><label>이 날의 정산 구분<select name="dayType"><option value="">선택해주세요</option>'+Object.entries(settlementLabels).map(([v,l])=>'<option value="'+v+'" '+(x?.dayType===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label><div class="att-form-grid">'+input('정산 대상 연장(분)','overtime',x?.overtime??'','number','min="0" max="'+r.net+'" required')+input('정산 대상 휴일(분)','holiday',x?.holiday??'','number','min="0" max="'+r.net+'" required')+input('휴게 제외 실제 야간(분)','night',x?.night??r.nightExact??(r.nightWindow===0?0:''),'number','min="0" max="'+r.nightWindow+'" required')+'</div><small>병원 적용 기준과 실제 근무를 확인한 시간을 입력합니다. 연장·휴일 시간은 중복 합산하지 않으며 야간은 함께 해당할 수 있습니다. 야간 휴게 위치를 확인하고 입력하세요. 수당 금액은 계산하지 않습니다.</small>';}
-    else if(action==='month.close'){html='<h4>'+month+' 월 마감</h4><p>근태 '+state.items.length+'건 · 확인할 업무 '+state.issues.length+'건 · 정산 미확정 '+state.items.filter(x=>!x.review?.current).length+'건</p>'+leaveOverlapSummary(state.issues,state.members)+'<div data-close-editor-blockers hidden></div><p>마감 시 현재 근태·근무표·휴가·정산 값을 고정합니다.</p><label class="att-check"><input type="checkbox" name="ackIssues">남은 미확인 항목을 확인했습니다. 미확정 표시를 유지한 채 마감합니다.</label>';}
+    else if(action==='month.close'){html='<h4>'+month+' 월 마감</h4><p>근태 '+state.items.length+'건 · 확인할 업무 '+state.issues.length+'건 · 정산 미확정 '+state.items.filter(x=>!x.review?.current).length+'건</p>'+leaveOverlapSummary(state.issues,state.members)+'<div data-close-editor-blockers hidden></div><p>마감 시 현재 근태·근무표·휴가·정산 값을 고정합니다.</p><label class="att-check" data-close-ack hidden><input type="checkbox" name="ackIssues">남은 미확인 항목을 확인했습니다. 미확정 표시를 유지한 채 마감합니다.</label>';}
     else html='<h4>'+month+' 마감 해제</h4><p>수정이 가능해지며 기존 마감 자료와 해제 이력은 보존됩니다.</p>';
     editor.innerHTML=button('목록으로','data-ops-back')+html+'<label>확인·변경 사유<textarea name="opsReason" maxlength="1000" required></textarea></label>';if(mode==='settlement.save')el('dayType').required=true;
     if(mode==='month.close')drawCloseBlockers(editor.querySelector('[data-close-editor-blockers]'),state);
@@ -1624,7 +1635,7 @@
       if(resume.closing&&state.manager){
        edit('month.close');
        el('opsReason').value=resume.closing.reason;
-       el('ackIssues').checked=!!resume.closing.ack&&state.token===resume.closing.token;
+       el('ackIssues').checked=closeNeedsAck()&&!!resume.closing.ack&&state.token===resume.closing.token;
        d.refresh();
       }
       if(resume.notice)status.textContent=resume.notice;
@@ -1730,6 +1741,7 @@
      if(mode==='settlement.save'&&!latest.items.some(x=>x.id===target&&x.outAt)||mode!=='profile.save'&&mode!=='month.reopen'&&latest.closed){
       d.querySelector('[data-error]').textContent='마감되었거나 처리할 기록이 없습니다. 입력을 보관한 뒤 창을 닫아주세요.';return;
      }
+     if(mode==='month.close'&&state.token!==latest.token)el('ackIssues').checked=false;
      state=latest;d.conflicted=false;box.replaceChildren();
      if(mode==='settlement.save'){
       const record=state.items.find(r=>r.id===target);
