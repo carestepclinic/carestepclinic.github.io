@@ -780,13 +780,18 @@
    const events=p.events.filter(event=>event.version===last.version);
    const settlement=p.settlement||{state:'unpaid'};
    const delivered=events.find(event=>event.type==='payroll.delivered');
+   const payments=p.events.filter(event=>['payroll.paid','payroll.adjusted','payroll.reconciled'].includes(event.type));
+   const [payment]=payments;
+   const recordedPaymentDate=payments.length===1&&payment.type==='payroll.paid'&&payment.version===last.version&&
+    paymentEventAmount(payment,p.versions)>0&&payment.date<=today()?payment.date:'';
    const scope=active.month+'|'+last.version;
    const forms=active.eventForms??={};
    const editing=forms[scope]??={paid:'',delivered:'',redelivered:'',redeliveryReason:'',adjusted:'',reconciled:'',adjustedReason:'',reconciledReason:'',reconciledAmount:''};
    const busyDraft=!!active.payDraft;
    const done=(label,event)=>'<span class="personnel-muted">'+label+' · '+esc(event.date)+(event.type==='payroll.delivered'?' · '+(deliveryLabels[event.method]||'방법 미기록'):'')+'</span>';
    const canUsePortal=p.publishedVersion===last.version&&active.person.userId&&last.employeeUserId===active.person.userId&&ctx.accountActive!==false;
-   const record=(event,key,dateLabel,actionLabel,doneLabel)=>event?done(doneLabel,event):busyDraft?'':field(dateLabel,key+'Date',editing[key],'date','max="'+today()+'"')+(key==='delivered'?deliveryMethod('deliveredMethod',editing.deliveredMethod,canUsePortal):'')+button(actionLabel,'data-pay-'+key);
+   const record=(event,key,dateLabel,actionLabel,doneLabel)=>event?done(doneLabel,event):busyDraft?'':field(dateLabel,key+'Date',editing[key],'date','max="'+today()+'"')+(key==='delivered'?(recordedPaymentDate?button('기록된 지급일 넣기 · '+esc(recordedPaymentDate),'data-use-payment-date'):'')+
+    deliveryMethod('deliveredMethod',editing.deliveredMethod,canUsePortal):'')+button(actionLabel,'data-pay-'+key);
    const again=delivered&&!busyDraft?'<details data-redeliver-panel '+(editing.redeliveryOpen||active.focusDelivery===active.month?'open':'')+'><summary>명세서 재교부 기록</summary>'+field('실제 재교부일','redeliveredDate',editing.redelivered,'date','max="'+today()+'"')+deliveryMethod('redeliveredMethod',editing.redeliveredMethod,canUsePortal)+field('재교부 사유','redeliveryReason',editing.redeliveryReason,'text','maxlength="500"')+button('재교부 기록 저장','data-pay-redeliver')+'</details>':'';
    const settlementInfo=paymentStatus(settlement,record,editing,busyDraft,last.net,p.events.some(event=>event.type==='payroll.adjusted'));
    const focusDelivery=active.focusDelivery===active.month;
@@ -825,11 +830,21 @@
     if(!date||!control)continue;
     const reason=el.querySelector('[data-extra="'+({redelivered:'redeliveryReason',adjusted:'adjustedReason',reconciled:'reconciledReason'}[key]||'')+'"]');
     const method=el.querySelector('[data-extra="'+key+'Method"]');
+    const usePaymentDate=key==='delivered'?el.querySelector('[data-use-payment-date]'):null;
     const amountField=el.querySelector('[data-extra="'+key+'Amount"]'),direction=key==='adjusted'?el.querySelector('[data-extra=adjustedDirection]'):null;
     const update=()=>{
-     control.disabled=active.payStale||active.pending||working||!date.value||date.value>today()||!!method&&!method.value||!!direction&&!direction.value||!!reason&&!reason.value.trim()||!!amountField&&(amountField.value===''||!amountField.validity.valid);
+     const blocked=active.payStale||active.pending||working;
+     control.disabled=blocked||!date.value||date.value>today()||!!method&&!method.value||!!direction&&!direction.value||!!reason&&!reason.value.trim()||!!amountField&&(amountField.value===''||!amountField.validity.valid);
+     if(usePaymentDate){usePaymentDate.hidden=!!date.value;usePaymentDate.disabled=blocked;}
     };
-    date.oninput=()=>{editing[key]=date.value;update();};
+    const rememberDate=()=>{editing[key]=date.value;update();};
+    date.oninput=rememberDate;
+    if(usePaymentDate)usePaymentDate.onclick=()=>{
+     if(date.value||active.payStale||active.pending||working)return;
+     date.value=recordedPaymentDate;
+     rememberDate();
+     date.focus();
+    };
     if(method)method.onchange=()=>{editing[key+'Method']=method.value;update();};
     if(reason)reason.oninput=()=>{editing[reason.dataset.extra]=reason.value;update();};
     if(amountField)amountField.oninput=()=>{editing[amountField.dataset.extra]=amountField.value;update();};

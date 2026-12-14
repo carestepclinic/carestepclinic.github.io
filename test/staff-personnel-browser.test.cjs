@@ -3655,3 +3655,54 @@ test('a stale card response cannot reopen after a roster denial and successful r
   await p.locator('[data-card-form]').waitFor();
  }finally{denyRoster();releaseCard();}
 });
+
+for(const width of [390,1440])test('delivery date suggestion uses the single recorded payment without saving or overwriting '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,actual='2026-10-21';
+ await prepareRecordedStatement(f,p);
+ await p.locator('[data-extra=paidDate]').fill(actual);
+ await p.locator('[data-pay-paid]').click();
+ await p.getByText('지급 완료 · '+actual,{exact:true}).waitFor();
+ const read=()=>f.api('GET',null,f.owner,recordQuery),before=await read();
+ const writes=await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length);
+ const date=p.locator('[data-extra=deliveredDate]'),method=p.locator('[data-extra=deliveredMethod]'),save=p.locator('[data-pay-delivered]');
+ const use=p.getByRole('button',{name:'기록된 지급일 넣기 · '+actual,exact:true});
+ await use.waitFor();
+ assert.equal(await date.inputValue(),'');
+ await date.fill('2026-10-22');
+ assert.equal(await use.count(),0);
+ assert.equal(await date.inputValue(),'2026-10-22');
+ await date.fill('');
+ await use.click();
+ assert.equal(await date.inputValue(),actual);
+ assert.equal(await save.isDisabled(),true);
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),writes);
+ assert.deepEqual((await read()).events,before.events);
+ await method.selectOption('paper');
+ await p.locator('[data-tab=basic]').click();
+ await p.locator('[data-tab=payroll]').click();
+ await date.waitFor();
+ assert.equal(await date.inputValue(),actual);
+ assert.equal(await method.inputValue(),'paper');
+ await save.click();
+ await p.getByText('명세서 교부 완료 · '+actual+' · 종이',{exact:true}).waitFor();
+ const after=await read();
+ assert.deepEqual(after.versions,before.versions);
+ assert.equal(after.publishedVersion,before.publishedVersion);
+ assert.equal(after.events.filter(entry=>entry.type==='payroll.delivered').length,1);
+});
+test('delivery date suggestion stays unavailable after multiple actual transfers',async t=>{
+ const f=await fixture(t),p=f.p;
+ await prepareRecordedStatement(f,p);
+ const before=await f.api('GET',null,f.owner,recordQuery),amount=100000;
+ await payrollRecordWrite(f,'payroll.paid',{date:'2026-10-20',amount:before.versions.at(-1).net-amount});
+ await p.locator('[data-tab=basic]').click();
+ await p.locator('[data-tab=payroll]').click();
+ await p.getByRole('button',{name:'기록된 지급일 넣기 · 2026-10-20',exact:true}).waitFor();
+ await payrollRecordWrite(f,'payroll.adjusted',{date:'2026-10-22',amount,transferKind:'payment',expectedRemaining:amount,reason:'가상 나머지 이체'});
+ await p.locator('[data-tab=basic]').click();
+ await p.locator('[data-tab=payroll]').click();
+ await p.getByText('남은 차액 0원',{exact:true}).waitFor();
+ assert.equal(await p.locator('[data-extra=deliveredDate]').inputValue(),'');
+ assert.equal(await p.locator('[data-use-payment-date]').count(),0);
+ assert.equal(await p.locator('[data-pay-delivered]').isDisabled(),true);
+});
