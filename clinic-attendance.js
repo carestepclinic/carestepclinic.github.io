@@ -847,7 +847,7 @@
   function differenceNote(id){const x=data.differenceReviews?.find(x=>x.id===id);return x?'<p class="att-difference-note">'+(x.current?'근태 차이 확인 완료':'근태 차이 변경 · 재확인 필요')+' · '+esc(x.reason)+'</p>':'';}
   function weeklySchedulePreview(d,atomic=false){
    const area=document.createElement('details');area.className='att-allowance-unmatched';
-   area.innerHTML='<summary>변경 후 주간 근무시간</summary><div role="status"></div>';const output=area.lastElementChild;
+   area.innerHTML='<summary>변경 후 주간 근무시간</summary><div role="status"></div>';const summary=area.firstElementChild,output=area.lastElementChild;
    d.querySelector('[type=submit]').parentElement.before(area);
    const cache=new Map();let last='',sequence=0,latest=[],checking=false,blocked=false,sequenceOrder=[];
    const keyFor=x=>x.userId+'|'+x.date;
@@ -885,6 +885,7 @@
      if(!cache.has(m))cache.set(m,readAttendance('/attendance?settings=weekly&schedulePreview=1&month='+m).catch(e=>{cache.delete(m);throw e;}));
      return cache.get(m);
     }
+    summary.textContent='변경 후 주간 근무시간 · 확인 중';
     output.textContent='겹치는 시간과 변경 후 주간 근무시간을 확인하고 있습니다.';
     try{
      const results=await Promise.all([...new Set(changes.map(x=>x.date.slice(0,7)))].map(readMonth));
@@ -904,13 +905,18 @@
       pairs.map(([a,b])=>'<p>'+esc(name(a.userId)+' · '+a.date+' '+leaveRange(a.date,a.startAt,a.endAt)+' / '+b.date+' '+leaveRange(b.date,b.startAt,b.endAt))+'</p>').join('')+'</div>':
       needsSeparate?'<p data-shift-overlaps>다른 날짜의 기존 근무가 먼저 변경되어야 합니다. 해당 근무표를 개별 수정해주세요.</p>':'';
      const totals=[...byWeek.values()],warning=totals.filter(w=>w.limit!=null&&w.next>w.limit);
-     area.querySelector('summary').textContent='변경 후 주간 근무시간'+(warning.length?' · 병원 기준 확인 '+warning.length+'건':' · '+totals.length+'건');
+     summary.textContent='변경 후 주간 근무시간'+(warning.length?' · 병원 기준 확인 '+warning.length+'건':' · '+totals.length+'건');
      if(warning.length||blocked)area.open=true;
      output.innerHTML=conflictMessage+totals.map(w=>'<p><b>'+esc(w.name)+' · '+esc(w.start)+' ~ '+esc(w.end)+'</b> · '+minutes(w.planned)+' → '+minutes(w.next)+(w.limit!=null&&w.next>w.limit?' · 병원 확인 기준 '+minutes(w.limit)+' 초과':w.contract!=null&&w.next>w.contract?' · 주 계약시간 '+minutes(w.contract)+' 초과':'')+'</p>').join('')+'<small>예정 근무에서 예정 휴게를 제외한 값입니다. 병원 확인 기준은 진료시간·휴진일 설정에서 지정합니다.</small>';
     }catch(e){
      if(!d.isConnected||sequence!==serial)return;
+     summary.textContent='변경 후 주간 근무시간 · 조회 실패';
+     area.open=true;
      output.innerHTML='<p>주간 근무시간을 조회하지 못했습니다. '+button('다시 확인','data-weekly-plan-retry')+'</p>';
-     output.querySelector('button').onclick=()=>void update(latest,true);
+     output.querySelector('button').onclick=()=>{
+      summary.focus({preventScroll:true});
+      void update(latest,true);
+     };
     }finally{
      if(d.isConnected&&sequence===serial){checking=false;d.refresh();}
     }

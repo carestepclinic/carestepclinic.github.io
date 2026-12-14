@@ -4549,3 +4549,34 @@ for(const width of [390,1440])test('roster receipt keeps the unregistered filter
  assert.deepEqual(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all(),punches);
  assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
 });
+
+for(const width of [390,1440])test('weekly schedule preview reveals a failed lookup and retries without changing the draft '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07';
+ await f.post(schedule(date));
+ await refreshDay(p,date);
+ await p.evaluate(()=>{
+  const original=adapter.request;window.weeklyAttempts=0;
+  adapter.request=async(path,options)=>{
+   if(path.includes('settings=weekly&schedulePreview=1')&&++window.weeklyAttempts===1)throw Error('가상 주간 조회 실패');
+   return original(path,options);
+  };
+ });
+ await p.locator('[data-plan-edit="staff"]').click();
+ const dialog=p.locator('.att-dialog'),end=dialog.locator('[name=end]'),save=dialog.locator('[type=submit]');
+ await end.fill('19:30');
+ const retry=dialog.getByRole('button',{name:'다시 확인',exact:true});
+ await retry.waitFor();
+ const heading=dialog.locator('summary').filter({hasText:'변경 후 주간 근무시간'});
+ assert.match(await heading.innerText(),/조회 실패/);
+ assert.equal(await retry.evaluate(el=>el.closest('details').open),true);
+ assert.ok(await save.isEnabled());
+ assert.equal(await end.inputValue(),'19:30');
+ await retry.click();
+ await heading.filter({hasText:/· 1건/}).waitFor();
+ assert.equal(await p.evaluate(()=>window.weeklyAttempts),2);
+ assert.equal(await end.inputValue(),'19:30');
+ assert.equal(await dialog.locator('[name=employee]').inputValue(),'staff');
+ assert.equal(await dialog.locator('[name=from]').inputValue(),date);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ assert.equal(scheduleRows(f)[0].end_at,date+'T09:00:00.000Z');
+});
