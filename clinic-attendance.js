@@ -1167,14 +1167,21 @@
    }
    function returnToList(){mode='';target='';editor.replaceChildren();content.hidden=false;d.conflicted=false;d.querySelector('[data-conflict]').replaceChildren();d.querySelector('[data-error]').textContent='';d.resetDirty();d.scrollTop=listScroll;}
    const status=d.querySelector('[data-ops-state]'),retryList=d.querySelector('[data-ops-retry]');
-   let settlementSaved=false;
+   let settlementSaved=null;
+   function focusSettlementResult(saved){
+    const controls=[...content.querySelectorAll('[data-ops-record]')];
+    const next=pendingOnly?controls[saved.index]||controls[0]:controls.find(control=>control.dataset.opsRecord===saved.id);
+    if(next)next.focus();
+    else{status.tabIndex=-1;status.focus();}
+   }
    d.afterSave=async()=>{
-    settlementSaved=mode==='settlement.save';
+    const settling=mode==='settlement.save';
+    settlementSaved=settling?{id:target,index:settlementItems.findIndex(row=>row.id===target)}:null;
     returnToList();
     await read();
     if(!valid(k)||dialog!==d)return;
-    d.scrollTop=listScroll;
     if(settlementSaved)retryList.focus({preventScroll:true});
+    else if(!settling)d.scrollTop=listScroll;
    };
    async function read(){
     if(reading)return;
@@ -1186,7 +1193,12 @@
      if(!valid(k)||dialog!==d)return;
      state=r;draw();
      status.textContent=settlementSaved?'정산을 저장했습니다. 목록을 갱신했습니다.':'';
-     settlementSaved=false;retryList.textContent='최신 내용 조회';
+     if(settlementSaved){
+      d.scrollTop=listScroll;
+      focusSettlementResult(settlementSaved);
+      settlementSaved=null;
+     }
+     retryList.textContent='최신 내용 조회';
      if(profileAlert){
       const {userId,date}=profileAlert,today=day(state.serverNow);
       profileAlert=null;

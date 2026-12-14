@@ -3592,3 +3592,37 @@ for(const width of [390,1440])test('settlement receipt survives a failed list re
  await d.locator('[data-ops-settlement-rows]').getByText('미확정·재확인할 정산 기록이 없습니다.',{exact:true}).waitFor();
  assert.equal(await p.evaluate(()=>calls.filter(call=>call.o.method==='POST').length),1);
 });
+
+for(const width of [390,1440])test('settlement focus moves to the next pending row without opening it '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,dates=['2026-12-06','2026-12-07'];
+ for(const date of dates){await f.post(schedule(date));await f.post(record(date));}
+ await refreshDay(p,dates[0]);await p.locator('[data-operations]').click();
+ const d=p.locator('dialog'),actions=d.locator('[data-ops-record]'),status=d.locator('[data-ops-state]');
+ await d.locator('[data-ops-employee]').selectOption('staff');
+ await d.locator('[data-ops-pending-only]').check();
+ const row=date=>d.locator('[data-ops-settlement-rows] tr').filter({hasText:date});
+ const complete=async date=>{
+  await row(date).locator('[data-ops-record]').press('Enter');
+  await d.locator('[name=dayType]').selectOption('work');
+  await d.locator('[name=overtime]').fill('15');
+  await d.locator('[name=holiday]').fill('0');
+  await d.locator('[name=opsReason]').fill('가상 연속 정산 확인');
+  await d.locator('[type=submit]').press('Enter');
+ };
+ if(width===390)await p.route(url=>url.pathname.endsWith('/attendance')&&url.searchParams.get('settings')==='operations',
+  route=>route.fulfill({status:503,json:{error:'가상 목록 연결 오류'}}),{times:1});
+ await complete(dates[0]);
+ if(width===390)await d.getByRole('button',{name:'목록 다시 불러오기',exact:true}).press('Enter');
+ await row(dates[1]).locator('[data-ops-record]').waitFor();
+ assert.equal(await actions.count(),1);
+ assert.equal(await actions.first().evaluate(el=>document.activeElement===el),true);
+ assert.equal(await d.locator('[name=opsReason]').count(),0);
+ assert.equal(await d.locator('[data-ops-pending-only]').isChecked(),true);
+ assert.equal(await d.locator('[data-ops-employee]').inputValue(),'staff');
+ const writes=()=>p.evaluate(()=>calls.filter(call=>call.o.method==='POST').length);
+ assert.equal(await writes(),1);
+ await complete(dates[1]);
+ await d.locator('[data-ops-settlement-rows]').getByText('미확정·재확인할 정산 기록이 없습니다.',{exact:true}).waitFor();
+ assert.equal(await status.evaluate(el=>document.activeElement===el),true);
+ assert.equal(await writes(),2);
+});

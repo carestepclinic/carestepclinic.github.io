@@ -382,6 +382,33 @@
     save.disabled=!!issue||!!state.deliveryResult&&receipt.has(key);
     return !save.disabled;
    }
+   function syncDepartureSave(values){
+    const save=body.querySelector('[data-staff-action="departure"]');
+    if(!save)return false;
+    const notice=body.querySelector('[data-departure-validation]');
+    const {kind,status,eventOn,submittedOn,completedOn,evidenceId,reference,amount}=values;
+    const retirement=kind==='retirement',completed=status==='completed',today=day();
+    const completedLabel=retirement?'실제 지급일':'접수 완료일';
+    const current=a.current()||p;
+    const evidence=current.documents?.some(doc=>doc.id===evidenceId&&!doc.archived);
+    const amountField=body.querySelector('[data-staff-field="amount"]');
+    let issue='';
+    if(!eventOn||eventOn>today)issue='오늘까지의 '+(retirement?'퇴사일':'자격 변동일')+'을 입력해주세요.';
+    else if(status==='submitted'&&!submittedOn)issue='전달·신고일을 입력해주세요.';
+    else if(submittedOn>today)issue='전달·신고일은 오늘까지 입력할 수 있습니다.';
+    else if(completed&&!completedOn)issue=completedLabel+'을 입력해주세요.';
+    else if(completedOn>today)issue=completedLabel+'은 오늘까지 입력할 수 있습니다.';
+    else if(submittedOn&&completedOn&&completedOn<submittedOn)issue=completedLabel+'은 전달·신고일과 같거나 이후여야 합니다.';
+    else if(evidenceId&&!evidence)issue='조회할 수 있는 증빙 문서를 선택해주세요.';
+    else if(completed&&!reference.trim()&&!evidence)issue='접수번호·증빙 설명을 입력하거나 증빙 문서를 선택해주세요.';
+    else if(status==='notApplicable'&&!reference.trim())issue='해당 없음 사유를 입력해주세요.';
+    else if(retirement&&(amountField.validity.badInput||amount&&!amountField.validity.valid))issue='확정 금액은 0원 이상 100억원 이하의 정수로 입력해주세요.';
+    else if(retirement&&completed&&!amount)issue='확정한 실제 퇴직급여 금액을 입력해주세요.';
+    if(notice.textContent!==issue)notice.textContent=issue;
+    notice.hidden=!issue;
+    save.disabled=!!issue;
+    return !issue;
+   }
    function paint(){
     const current=a.current()||p,records=current.staffRecords||{};
     const delivery=state.deliveryResult,deliveryPending=!!delivery&&receipt.has(key);
@@ -446,10 +473,10 @@
       field(retirement?'퇴사일':'자격 변동일','eventOn',v('eventOn',mode==='enroll'?profile.joined:profile.left),'date','max="'+day()+'"')+
       select('처리 상태','status',departureStates,v('status','pending'))+field('세무사 전달·신고일','submittedOn',v('submittedOn'),'date','max="'+day()+'"')+
       field(retirement?'실제 지급일':'접수 완료일','completedOn',v('completedOn'),'date','max="'+day()+'"')+
-      (retirement?field('확정 금액(원)','amount',v('amount'),'number','min="0" step="1"'):'')+
+      (retirement?field('확정 금액(원)','amount',v('amount'),'number','min="0" max="10000000000" step="1"'):'')+
       field('접수번호·증빙 설명·해당 없음 사유','reference',v('reference'),'text','maxlength="300"')+
       '<label>저장된 증빙<select data-staff-field="evidenceId"><option value="">선택</option>'+docs.map(doc=>documentOption(doc,v('evidenceId'))).join('')+'</select></label></div>'+
-      '<div class="personnel-bar">'+btn('처리 기록 저장','departure')+btn('문서 탭 열기','documents')+btn('선택 파일 열기','preview-document')+'</div>'+
+      '<p data-departure-validation role="status" hidden></p><div class="personnel-bar">'+btn('처리 기록 저장','departure')+btn('문서 탭 열기','documents')+btn('선택 파일 열기','preview-document')+'</div>'+
       (entries.length?'<div data-departure-history><div class="personnel-bar"><label><input type="checkbox" data-departure-history-filter '+(departure.filterHistory?'checked':'')+'> '+(retirement?'선택한 업무만 보기':'선택한 업무·보험만 보기')+'</label><small data-departure-history-count role="status"></small></div><p data-departure-history-empty hidden>선택한 업무의 기록이 없습니다.</p>'+table([['업무','기준일','상태','전달일','완료일','금액','증빙','후속 기록'],
        ...entries.map(x=>[departureKinds[x.kind]+' · '+departureTypes[x.type],x.eventOn,departureStates[x.status],
         x.submittedOn,x.completedOn,x.amount==null?'':x.amount.toLocaleString('ko-KR')+'원',
@@ -598,13 +625,14 @@
        body.querySelector('[data-staff-field="'+field+'"]')?.focus();
       };
      }else input.oninput=()=>{
-      if(departure)retainDeparture(collect());
+      if(departure){const values=collect();retainDeparture(values);syncDepartureSave(values);}
       else if(kind==='exit'&&exit?.left){state.exitDrafts.set(exit.left,collect());state.changed=true;syncExitSave();}
       else {if(kind==='contracts')state.input[field]=input.value;else state.input=collect();state.changed=true;}
       if(kind==='contracts'&&contractFields.includes(field))syncContractSave(collect());
      };
     }
     if(kind==='contracts')syncContractSave(collect());
+    if(departure&&!departure.activeFollowup)syncDepartureSave(collect());
     syncExitSave();
     for(const control of body.querySelectorAll('[data-staff-action]'))control.onclick=()=>void handle(control.dataset.staffAction);
    }
@@ -731,7 +759,10 @@
      if(!values.rehireOn||values.rehireOn<=previousLeft||values.rehireOn>day()||!values.rehireReason?.trim()){state.note='이전 퇴사일 이후의 실제 재입사일과 사유를 입력해주세요.';paint();return;}
      payload={action:'employment.rehire',joined:values.rehireOn,previousLeft,profileRevision:a.profileRevision(),reason:values.rehireReason.trim()};
     }
-    else if(action==='departure')payload={action:'staff.departure',entry:{...values,type:values.kind==='retirement'?'severance':values.type,amount:values.amount?Number(values.amount):null}};
+    else if(action==='departure'){
+     if(!syncDepartureSave(values))return;
+     payload={action:'staff.departure',entry:{...values,type:values.kind==='retirement'?'severance':values.type,amount:values.amount?Number(values.amount):null}};
+    }
     else if(action.startsWith('certificate')){
      const fields=Object.keys(certificateLabels).filter(k=>values[k]),profile=p.profile||{};
      const facts={service:profile.joined&&(profile.left||p.status!=='retired')?profile.joined+' ~ '+(profile.left||'재직 중'):'',job:p.job,position:p.position,salary:values.salaryText?.trim()};
