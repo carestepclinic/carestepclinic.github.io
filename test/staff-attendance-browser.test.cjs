@@ -3321,3 +3321,28 @@ for(const width of [390,1440])test('swap close ignores a deselected second date 
  await dialog.waitFor({state:'detached'});
  assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
 });
+
+for(const width of [390,1440])test('attendance void compares the latest record and keeps the reason before confirmation '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07';
+ await f.post(record(date));await refreshDay(p,date);
+ await p.locator('[data-att-void]').click();
+ const dialog=p.locator('dialog.att-dialog'),reason=dialog.locator('[name=attendanceReason]'),save=dialog.locator('[type=submit]');
+ await reason.fill('가상 오등록 확인');
+ await f.post({...record(date),revision:1,outAt:date+'T11:00:00.000Z',reason:'가상 다른 관리자 정정'});
+ const expected=(await f.api()).items[0];
+ await save.click();
+ const compare=dialog.locator('[data-conflict]');
+ await compare.getByRole('columnheader',{name:'최신 출퇴근 기록'}).waitFor();
+ assert.match(await compare.innerText(),/19:00[\s\S]*20:00/);
+ assert.equal(await reason.inputValue(),'가상 오등록 확인');
+ assert.equal((await f.api()).items[0].revision,expected.revision);
+ assert.equal((await f.api()).items[0].out_at,expected.out_at);
+ const writes=()=>p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length);
+ assert.equal(await writes(),1);
+ await dialog.getByRole('button',{name:'최신 기록 무효 처리',exact:true}).click();
+ await dialog.waitFor({state:'detached'});
+ assert.equal((await f.api()).items.length,0);
+ await p.locator('[data-voided-attendance]').getByText('사유 · 가상 오등록 확인').waitFor();
+ assert.match(await p.locator('[data-voided-attendance]').innerText(),/20:00/);
+ assert.equal(await writes(),2);
+});

@@ -1589,7 +1589,7 @@
      if(d.afterSave){await load();if(valid(k)&&dialog===d)await d.afterSave();}
      else{close(true);await load();if(valid(k)&&!dialog){if(d.inboxContext&&d.inboxContext===processedIssue)focusInbox();else restoreDialogFocus(d);}}
     }
-    catch(err){if(valid(k)&&d.isConnected){d.querySelector('[data-error]').textContent=err.message||'저장하지 못했습니다. 입력을 유지했습니다.';if((err.status===409||err.statusCode===409)&&d.onConflict){d.conflicted=true;await d.onConflict(err);}}}
+    catch(err){if(valid(k)&&d.isConnected){d.querySelector('[data-error]').textContent=err.message||'저장하지 못했습니다. 입력을 유지했습니다.';const status=Number(err.status||err.statusCode);if(d.onConflict&&(status===409||status===404&&d.refreshOnMissing)){d.conflicted=true;await d.onConflict(err);}}}
     finally{busy=false;if(d.isConnected){d.querySelectorAll('button,input,select,textarea').forEach(x=>x.disabled=false);d.refresh();}}
    };d.refresh();return d;
   }
@@ -1901,19 +1901,49 @@
    d.resetDirty();
   }
   function voidOrRestoreDialog(id,restore){
-   const row=restore?(data.voided||[]).find(item=>item.id===id):data.items.find(item=>item.id===id);
+   let row=restore?(data.voided||[]).find(item=>item.id===id):data.items.find(item=>item.id===id);
    if(!row||!data.manager||data.monthClosed)return;
-   const employee=row.userId||row.user_id;
-   const date=row.date||row.work_date;
-   const times=restore?row:{inAt:row.in_at,outAt:row.out_at,originalIn:row.original_in,originalOut:row.original_out};
+   const employee=row.userId||row.user_id,date=row.date||row.work_date;
+   const times=r=>archivedRecordTimes(restore?r:{inAt:r.in_at,outAt:r.out_at,originalIn:r.original_in,originalOut:r.original_out});
    const label=restore?'기록 복원':'기록 무효 처리';
    const guide=restore?'복원한 기록을 근태 집계에 다시 포함합니다. 근무시간은 다시 확인할 수 있습니다.':'출퇴근 시각은 이력에 보관하고, 이 기록은 근태 집계에서 제외합니다.';
-   const d=show(label,'<p><strong>'+esc(name(employee))+' · '+esc(date)+'</strong></p><p>'+esc(archivedRecordTimes(times))+'</p><p>'+esc(guide)+'</p><label>'+label+' 사유<textarea name="attendanceReason" maxlength="1000" required></textarea></label>',form=>send({
+   const d=show(label,'<p><strong>'+esc(name(employee))+' · '+esc(date)+'</strong></p><p data-void-times>'+esc(times(row))+'</p><p>'+esc(guide)+'</p><label>'+label+' 사유<textarea name="attendanceReason" maxlength="1000" required></textarea></label>',form=>send({
     action:restore?'record.restore':'record.void',id,...(restore?{}:{revision:row.revision}),reason:form.querySelector('[name=attendanceReason]').value.trim()
    }));
    if(!d)return;
+   const submit=d.querySelector('[type=submit]'),summary=d.querySelector('[data-void-times]');
    d.canSave=()=>!!d.querySelector('[name=attendanceReason]').value.trim();
-   d.querySelector('[type=submit]').textContent=label;
+   submit.textContent=label;
+   if(!restore){
+    d.refreshOnMissing=true;
+    d.onConflict=()=>conflictLoad(d,async()=>{
+     try{return await readAttendance('/attendance?month='+date.slice(0,7)+'&userId='+encodeURIComponent(employee));}
+     catch(error){
+      if(dialog===d&&[401,403].includes(Number(error.status||error.statusCode)))summary.textContent='';
+      throw error;
+     }
+    },(latest,box)=>{
+     const current=latest.manager?latest.items.find(item=>item.id===id&&item.user_id===employee&&item.work_date===date):null;
+     const pending=latest.requests?.some(item=>item.user_id===employee&&item.work_date===date&&item.status==='pending');
+     const blocked=!latest.manager?'근태 관리 권한을 확인해주세요.':latest.monthClosed?'마감된 달입니다.':!current?'이 출퇴근 기록은 이미 처리되었거나 다른 기록으로 바뀌었습니다.':pending?'승인 대기 중인 정정 요청을 먼저 처리해주세요.':'';
+     d.querySelector('[data-error]').textContent='';
+     summary.textContent=current?times(current):'';
+     if(blocked){
+      box.textContent=blocked+' 작성한 사유는 유지했습니다.';
+      d.refresh();return;
+     }
+     const changes=[
+      ['출퇴근 시각',times(row),times(current)],
+      ['실제 휴게(분)',String(row.break_minutes),String(current.break_minutes)],
+      ['휴게 구간',breakSummary(row.breaks||[]),breakSummary(current.breaks||[])],
+      ['근무 구간',segmentSummary(row.segments||[]),segmentSummary(current.segments||[])],
+      ['메모',row.note||'',current.note||'']
+     ].filter(([,before,after])=>before!==after);
+     box.innerHTML='<p role="status">최신 기록을 확인한 뒤 다시 무효 처리할 수 있습니다. 작성한 사유는 유지했습니다.</p>'+
+      (changes.length?comparison(changes,'이전 출퇴근 기록','최신 출퇴근 기록'):'');
+     row=current;d.conflicted=false;submit.textContent='최신 기록 무효 처리';d.refresh();
+    });
+   }
    d.refresh();
   }
   function reassignDialog(id){

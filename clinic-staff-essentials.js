@@ -62,7 +62,7 @@
    return [x.name,({male:'남',female:'여',unspecified:'미기재'})[x.sex]||'',x.birthDate,x.address,x.career,x.job,x.joined,x.renewed,x.contractStart,x.contractEnd,x.employmentType,statusLabel[x.status]||x.status,x.left,x.endReason,x.left,x.keepThrough,issues.join(' · ')];
   })];
  }
- function bindRegisterCorrections(result,items,open){
+ function bindRegisterCorrections(result,items,open,busy){
   result.querySelectorAll('tbody tr').forEach((row,index)=>{
    const person=items[index];
    if(!person?.id)return;
@@ -70,15 +70,36 @@
    const issues=registerIssues(person);
    if(!issues.length)return;
    const actions=document.createElement('div');
+   let opening=false,denied=false;
    const firstByTab=new Map();
    for(const issue of issues)if(!firstByTab.has(issue.tab))firstByTab.set(issue.tab,issue);
    for(const issue of firstByTab.values()){
     const button=document.createElement('button');
     button.type='button';
-    button.textContent=firstByTab.size===1?'인사카드에서 보완':issue.tab==='basic'?'기본정보 보완':'재직·계약 보완';
-    button.setAttribute('aria-label',person.name+' · '+button.textContent);
-    button.onclick=()=>open(person.id,issue);
-    actions.append(button);
+    const label=firstByTab.size===1?'인사카드에서 보완':issue.tab==='basic'?'기본정보 보완':'재직·계약 보완';
+    const status=document.createElement('small');
+    status.setAttribute('role','status');
+    const setLabel=text=>{button.textContent=text;button.setAttribute('aria-label',person.name+' · '+text);};
+    setLabel(label);
+    button.onclick=async()=>{
+     if(opening||denied||busy()||!button.isConnected)return;
+     opening=true;button.setAttribute('aria-busy','true');button.setAttribute('aria-disabled','true');
+     status.textContent='인사카드를 불러오는 중입니다.';
+     try{
+      const opened=await open(person.id,issue);
+      if(!button.isConnected||opened?.opened)return;
+      denied=!!opened?.denied;
+      if(denied){
+       setLabel(label);status.textContent='인사카드 조회 권한을 확인해주세요.';
+       for(const control of actions.querySelectorAll('button'))control.setAttribute('aria-disabled','true');
+      }else{
+       setLabel(label+' 다시 시도');status.textContent='인사카드를 불러오지 못했습니다.';
+      }
+     }finally{
+      opening=false;button.removeAttribute('aria-busy');button.setAttribute('aria-disabled',String(denied));
+     }
+    };
+    actions.append(button,status);
    }
    row.lastElementChild.append(actions);
   });
@@ -185,7 +206,7 @@
      report={rows,items:data.items,month:m};
      result.innerHTML=table(rows);
      if(ledger&&a.openLedgerPayroll){bindPayrollRows(employeeRows,m);restoreLedgerFocus(m);}
-     if(!ledger&&a.openRegisterPerson)bindRegisterCorrections(result,data.items,(id,issue)=>{registerOpen=true;a.openRegisterPerson(id,issue);});
+     if(!ledger&&a.openRegisterPerson)bindRegisterCorrections(result,data.items,(id,issue)=>{registerOpen=true;return a.openRegisterPerson(id,issue);},a.busy);
      if(focusPerson){
       const row=[...result.querySelectorAll('[data-register-person]')].find(el=>el.dataset.registerPerson===focusPerson);
       const active=document.activeElement;

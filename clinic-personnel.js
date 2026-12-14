@@ -19,7 +19,7 @@
    downloadDocument:downloadPersonnelDocument,
    previewDocument:previewPersonnelDocument,
    openLedgerPayroll,
-   openRegisterPerson:(id,issue)=>{if(manager()&&!card)void readCard(id,{...issue,fromRegister:true});},
+   openRegisterPerson:(id,issue)=>manager()&&!card?readCard(id,{...issue,fromRegister:true},null,true):{opened:false,denied:!manager()},
    request:a.request,clinicName:()=>a.clinicName?.()||'',current:()=>card?.card,profileRevision:()=>card?.profileRevision,canRehire:()=>!profileChanges().length&&same(draft.status,baseline.status),busy:()=>busy||loading||extra?.busy(),canReadAttendance:()=>list?.attendanceManager!==false||card?.card.userId===list?.selfId,printStatement:statement=>extra?.print(statement),
    navigate:(next,month,focus,fromExit)=>{if(next==='payroll'&&fromExit)exitReturn={...fromExit,id:card.card.id};if(next==='account'){openTeam();return;}if(next==='attendance'&&month&&card?.card.userId)summaryMonths.set(card.card.userId,month);tab=next;renderCard(month,false,null,next==='payroll'&&focus!=='compare',focus==='compare');},
    async save(payload,onAck){
@@ -288,7 +288,7 @@
    void loadList({ledgerPanel});
   }
   async function readCard(id,due,payrollMonth,row=false,ledger=null){if(loading||busy)return;const n=generation,deadline=due&&!due.fromRegister;loading=true;if(!row)tell(deadline?'':'인사카드를 불러오는 중입니다…');try{const r=await a.request('/personnel?id='+encodeURIComponent(id));if(!valid(n))return;
-   if(ledger&&(!manager()||!r.manager))return {opened:false,denied:true};
+   if((ledger||due?.fromRegister)&&(!manager()||!r.manager))return {opened:false,denied:true};
    if(payrollMonth)parkStaffDraft();
    const key=staffDraftKey(r.card),cached=r.stored&&r.manager&&list?.manager?staffDrafts.get(key):null;
    if(cached)staffDrafts.delete(key);

@@ -3516,3 +3516,38 @@ for(const width of [390,1440])test('payment correction keeps date and amount dra
  assert.equal(after.events.find(x=>x.type==='payroll.paid').amount,1000000);
  assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),posts+2);
 });
+
+for(const width of [390,1440])test('staff register retries an employee from the row and distinguishes denied access '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',name='명부 가상 직원';
+ await f.post({action:'save',id,person:{name,birthDate:'1995-01-01',address:'가상 주소',job:'가상 업무',career:'가상 경력'}});
+ await p.reload();await p.locator('[data-query]').fill(name);
+ const report=p.locator('[data-staff-export=register]'),row=report.locator('tbody tr').filter({hasText:name});
+ await report.locator('summary').click();
+ const open=row.getByRole('button',{name:/기본정보 보완/});
+ await open.waitFor();
+ await p.evaluate(()=>{
+  const request=adapter.request;let failure=503;
+  window.denyRegisterRead=()=>{failure=403;};
+  adapter.request=async(path,options)=>{
+   if(path==='/personnel?id=account%3Astaff'&&failure){
+    const status=failure;failure=0;throw Object.assign(Error('가상 인사카드 조회 오류'),{status});
+   }
+   return request(path,options);
+  };
+ });
+ await open.click();
+ await row.getByRole('status').getByText('인사카드를 불러오지 못했습니다.',{exact:true}).waitFor();
+ assert.equal(await p.locator('[data-card-form]').count(),0);
+ await row.getByRole('button',{name:/기본정보 보완 다시 시도/}).click();
+ await p.locator('[data-tab=basic][aria-pressed=true]').waitFor();
+ assert.equal(await p.evaluate(()=>document.activeElement.name),'sex');
+ await p.getByRole('button',{name:'근로자 명부로 돌아가기',exact:true}).click();
+ assert.equal(await p.locator('[data-query]').inputValue(),name);
+ await open.waitFor();await p.evaluate(()=>window.denyRegisterRead());
+ await open.click();
+ await row.getByRole('status').getByText('인사카드 조회 권한을 확인해주세요.',{exact:true}).waitFor();
+ assert.equal(await open.getAttribute('aria-disabled'),'true');
+ assert.equal(await row.getByRole('button',{name:/다시 시도/}).count(),0);
+ assert.equal(await p.locator('[data-card-form]').count(),0);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
+});
