@@ -4735,3 +4735,48 @@ for(const width of [390,1440])test('settlement refresh keeps same-month results 
  assert.doesNotMatch(await d.locator('[data-ops-summary]').innerText(),/시험 직원|시험 수의사/);
  assert.equal(await p.evaluate(()=>calls.filter(row=>row.o.method==='POST').length),0);
 });
+
+for(const width of [390,1440])test('leave adjustment refresh explains changed and closed selections without discarding the draft '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,closedMonth='2026-11';
+ const dates=['2026-11-30','2026-12-01','2026-12-02','2026-12-03'];
+ for(const date of dates)await f.post(schedule(date));
+ const leave=await f.post({action:'leave.submit',userId:'staff',type:'other',category:'parental',paid:'review',part:'full',
+  days:dates.map(date=>({date,scheduleRevision:1}))});
+ const read=()=>f.api('GET',null,'leaveGroup='+encodeURIComponent(leave.groupId));
+ const rows=(await read()).leaves;
+ await refreshDay(p,dates[1]);
+ const panel=p.locator('.att-leave-panel details');
+ await panel.locator('summary').click();
+ await panel.getByRole('button',{name:'상세',exact:true}).click();
+ const d=p.locator('dialog'),changes=d.locator('[data-adjust-changes]'),save=d.locator('[type=submit]');
+ const box=date=>d.getByRole('checkbox',{name:new RegExp(date)});
+ await d.locator('[name=leaveAction]').selectOption('leave.adjust');
+ for(const date of dates.slice(0,3))await box(date).check();
+ await d.locator('[name=leaveDisposition]').selectOption('pay');
+ await d.locator('[name=leavePay]').selectOption('paid');
+ await d.locator('[name=decisionReason]').fill('유지할 가상 정정 사유');
+ const changed=rows.find(row=>row.date===dates[1]);
+ await f.post({action:'leave.adjust',groupId:leave.groupId,versions:[{id:changed.id,revision:changed.revision}],
+  disposition:'pay',paid:'unpaid',reason:'다른 관리자 가상 변경'});
+ const ops=await f.api('GET',null,'settings=operations&month='+closedMonth);
+ await f.post({action:'month.close',month:closedMonth,revision:ops.revision,token:ops.token,reason:'다른 관리자 가상 마감',ackIssues:true});
+ const archive=(await f.api('GET',null,'settings=operations&month='+closedMonth)).snapshot;
+ await d.locator('[data-leave-review-retry]').click();
+ await changes.getByText(dates[0]+' · 월 마감으로 정정할 수 없습니다.',{exact:true}).waitFor();
+ await changes.getByText(new RegExp(dates[1]+' · 저장된 내용이 변경됐습니다')).waitFor();
+ assert.equal(await box(dates[0]).count(),0);
+ assert.equal(await box(dates[1]).isChecked(),false);
+ assert.equal(await box(dates[2]).isChecked(),true);
+ assert.equal(await box(dates[3]).isChecked(),false);
+ assert.equal(await d.locator('[name=leavePay]').inputValue(),'paid');
+ assert.equal(await d.locator('[name=decisionReason]').inputValue(),'유지할 가상 정정 사유');
+ await box(dates[1]).check();
+ assert.doesNotMatch(await changes.innerText(),new RegExp(dates[1]));
+ await box(dates[1]).uncheck();
+ await save.click();
+ await d.waitFor({state:'detached'});
+ const actual=(await read()).leaves;
+ assert.deepEqual(Array.from(actual,row=>row.paid),['review','unpaid','paid','review']);
+ assert.deepEqual((await f.api('GET',null,'settings=operations&month='+closedMonth)).snapshot,archive);
+ assert.equal(await p.evaluate(()=>calls.filter(row=>row.o.method==='POST').length),1);
+});

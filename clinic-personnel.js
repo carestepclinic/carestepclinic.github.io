@@ -421,7 +421,32 @@
    }
    if(manager()&&checklistReturn?.id===p.id&&checklistReturn.target===tab&&checklistReturn.task!=='join.contract')addChecklistReturn(body);
    if(tab==='salary'&&manager()){const details=document.createElement('details');details.className='personnel-panel';details.open=salaryOpen;details.ontoggle=()=>{if(details.isConnected)salaryOpen=details.open;};details.innerHTML='<summary>이전 연도별 총액 · 보관자료</summary><fieldset data-salary-box></fieldset>';body.append(details);salaryEditor();}
-   root.querySelector('[data-profile-effective]')?.addEventListener('change',e=>profileDateChange(e.target));
+   const effectiveInput=root.querySelector('[data-profile-effective]');
+   if(effectiveInput){
+    const preservedWorkFields=new Set(),historyStatus=body.querySelector('[data-work-history-status]');
+    for(const field of workFields){
+     const control=root.querySelector('[data-profile="'+field+'"]');
+     control.addEventListener('input',()=>{
+      const value=field==='kind'?control.value:Number(control.value);
+      if(same(value,baseline.profile[field]))preservedWorkFields.delete(field);
+      else preservedWorkFields.add(field);
+     });
+    }
+    const openDate=(date,fromHistory=false)=>{
+     if(!manager()||busy||extra?.busy()||!effectiveInput.isConnected||!date)return;
+     effectiveInput.value=date;
+     if(!effectiveInput.value)return;
+     profileDateChange(effectiveInput,preservedWorkFields);
+     if(historyStatus){
+      historyStatus.textContent=date+' 기준을 열었습니다.'+
+       (preservedWorkFields.size?' 직접 입력한 값과 변경 사유를 유지했습니다.':'');
+      historyStatus.hidden=false;
+     }
+     if(fromHistory)effectiveInput.focus();
+    };
+    effectiveInput.addEventListener('change',()=>openDate(effectiveInput.value));
+    body.querySelectorAll('[data-work-history-date]').forEach(button=>button.onclick=()=>openDate(button.dataset.workHistoryDate,true));
+   }
    root.querySelector('[data-card-form]').onsubmit=e=>{e.preventDefault();void save();};root.querySelector('[data-card-form]').oninput=e=>{const el=e.target;if(el.hasAttribute('data-profile-reason'))profileReason=el.value;if(el.name in labels)draft[el.name]=el.value;if(el.dataset.profile)draft.profile[el.dataset.profile]=['weeklyHours','weeklyHoliday'].includes(el.dataset.profile)?Number(el.value):el.value;updateDirty();};root.querySelector('[data-card-form]').onchange=e=>{const el=e.target;if(el.hasAttribute('data-profile-reason'))profileReason=el.value;if(el.name in labels)draft[el.name]=el.value;if(el.dataset.profile)draft.profile[el.dataset.profile]=['weeklyHours','weeklyHoliday'].includes(el.dataset.profile)?Number(el.value):el.value;updateDirty();};
    root.querySelector('[data-link]')?.addEventListener('click',linkDialog);root.querySelector('[data-account]')?.addEventListener('click',openTeam);if(tab==='qualifications'){qualifications();root.querySelector('[data-add-qualification]')?.addEventListener('click',()=>{draft.qualifications.push({name:'',number:'',issued:'',expires:'',newRow:true});qualifications();updateDirty();});}updateDirty();
   }
@@ -555,12 +580,13 @@
    const t=date?p?.workTerms?.filter(x=>x.effectiveOn<=date).at(-1):null;
    return Object.fromEntries(profileFields.map(k=>[k,(t&&workFields.includes(k)?t[k]:p?.[k])??profile()[k]]));
   }
-  function profileDateChange(field){
+  function profileDateChange(field,preservedWorkFields){
    const date=field.value;
    if(!date)return;
    const saved=profileValue(card.card.profile,date);
    for(const key of workFields){
-    if(same(draft.profile[key],baseline.profile[key]))draft.profile[key]=saved[key];
+    if(!same(draft.profile[key],baseline.profile[key]))preservedWorkFields.add(key);
+    if(!preservedWorkFields.has(key))draft.profile[key]=saved[key];
     baseline.profile[key]=saved[key];
     root.querySelector('[data-profile="'+key+'"]').value=draft.profile[key];
    }
@@ -569,7 +595,12 @@
   }
   function workHistory(p){
    if(!p?.workTerms?.length)return '';
-   return '<details><summary>적용일별 근무 기준</summary>'+p.workTerms.map(x=>'<p>'+esc((x.effectiveOn||'기존 기준')+' · 주 '+x.weeklyHours+'시간 · 주휴일 '+(['일','월','화','수','목','금','토'][x.weeklyHoliday]||'미지정'))+'</p>').join('')+'</details>';
+   const canOpen=manager()&&!!card.card.userId;
+   return '<details><summary>적용일별 근무 기준</summary>'+p.workTerms.map(x=>'<div class="personnel-bar"><span>'+
+    esc((x.effectiveOn||'기존 기준')+' · 주 '+x.weeklyHours+'시간 · 주휴일 '+(['일','월','화','수','목','금','토'][x.weeklyHoliday]||'미지정'))+'</span>'+
+    (canOpen&&/^\d{4}-\d{2}-\d{2}$/.test(x.effectiveOn)?'<button type="button" data-work-history-date="'+esc(x.effectiveOn)+
+     '" aria-label="'+esc(x.effectiveOn+' 이 적용일 열기')+'">이 적용일 열기</button>':'')+'</div>').join('')+'</details>'+
+    (canOpen?'<p data-work-history-status role="status" hidden></p>':'');
   }
   function profileChanges(){return profileFields.filter(k=>!same(draft.profile[k],baseline.profile[k]));}
   function adoptProfile(latest,keep){

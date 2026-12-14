@@ -5011,3 +5011,38 @@ for(const width of [390,1440])test('own personnel training opens the exact publi
  await p.getByText('공개 중단 교육',{exact:true}).waitFor();
  assert.equal(await p.locator('[data-training-assignment]').count(),0);
 });
+
+for(const width of [390,1440])test('stored work basis dates open in the existing editor and preserve typed values and reason '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ const earlier='2027-01-06',later='2027-02-06';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ const read=()=>f.api('GET',null,f.owner,'id='+id);
+ await remoteProfile(f,'staff',{joined:'2026-01-01',weeklyHours:20,weeklyHoliday:0});
+ await remoteProfile(f,'staff',{joined:'2026-01-01',weeklyHours:32,weeklyHoliday:3,effectiveOn:earlier},(await read()).profileRevision);
+ await remoteProfile(f,'staff',{joined:'2026-01-01',weeklyHours:36,weeklyHoliday:5,effectiveOn:later},(await read()).profileRevision);
+ const old=(await read()).card.profile;
+ await p.reload();await card(p);
+ await p.locator('[name=phone]').fill('가상 미저장 연락처');
+ await p.locator('[data-tab=employment]').click();
+ const effective=p.locator('[data-profile-effective]'),hours=p.locator('[data-profile=weeklyHours]'),holiday=p.locator('[data-profile=weeklyHoliday]');
+ const reason=p.locator('[data-profile-reason]'),link=date=>p.locator('[data-work-history-date="'+date+'"]');
+ await p.getByText('적용일별 근무 기준',{exact:true}).click();
+ await link(earlier).click();
+ assert.equal(await effective.inputValue(),earlier);
+ assert.equal(await effective.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await hours.inputValue(),'32');
+ assert.equal(await holiday.inputValue(),'3');
+ await hours.fill('36');
+ await reason.fill('가상 작성 중 근무 변경 사유');
+ await link(later).click();
+ assert.equal(await hours.inputValue(),'36');
+ assert.equal(await holiday.inputValue(),'5');
+ await link(earlier).click();
+ assert.equal(await hours.inputValue(),'36');
+ assert.equal(await holiday.inputValue(),'3');
+ assert.equal(await reason.inputValue(),'가상 작성 중 근무 변경 사유');
+ await p.locator('[data-tab=basic]').click();
+ assert.equal(await p.locator('[name=phone]').inputValue(),'가상 미저장 연락처');
+ assert.deepEqual((await read()).card.profile,old);
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
+});
