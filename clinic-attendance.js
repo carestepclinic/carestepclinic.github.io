@@ -3037,7 +3037,7 @@
     (times.length?'<small>'+esc(times.join(' · '))+'</small>':'')+'<pre>'+esc(historyText(r.proposal))+'</pre><p>사유: '+esc(r.reason)+'</p>'+
     (r.decision?'<p>처리 안내: '+esc(r.decision)+'</p>':'');
   }
-  function requestView(id){
+  function requestView(id,{fromHistory=false}={}){
    let r=data.requests.find(x=>x.id===id),closed=data.monthClosed,starting=false;if(!r)return;
    const canReuse=request=>request?.proposal&&['withdrawn','rejected'].includes(request.status);
    const uid=r.user_id,date=r.work_date,k=epoch;
@@ -3046,11 +3046,11 @@
    if(!d)return;
    const save=d.querySelector('[type=submit]'),summary=d.querySelector('[data-own-request-summary]'),status=d.querySelector('[data-own-request-status]'),start=d.querySelector('[data-request-start]');
    save.textContent='요청 철회';
-   d.canSave=()=>!closed&&!!r&&r.user_id===data?.userId&&r.status==='pending';
+   d.canSave=()=>!fromHistory&&!closed&&!!r&&r.user_id===data?.userId&&r.status==='pending';
    function draw(){
     summary.innerHTML=r?requestSummary(r):'';
     save.hidden=!d.canSave();
-    start.hidden=closed||!canReuse(r)||uid!==data?.userId;
+    start.hidden=closed||!canReuse(r)||uid!==data?.userId||fromHistory&&data.manager;
     start.disabled=starting;
     d.refresh();
    }
@@ -3083,6 +3083,7 @@
     d.querySelector('[data-error]').textContent='';status.textContent=r?'최신 요청 상태를 불러왔습니다.':'요청을 찾지 못했습니다.';
     draw();void load();
    });
+   if(fromHistory)d.onReturn=returnToHistory;
    draw();
   }
   function requestDialog(id,checkLatest=false,source=data){
@@ -3668,6 +3669,7 @@
   }
   function historyText(x){if(!x)return '';if(x.kind==='attendance-void')return [archivedRecordTimes(x),x.reason?'사유: '+x.reason:''].filter(Boolean).join('\n');if(x.kind==='attendance-reassignment')return ['연결 근무일 '+x.date,'출근 '+local(x.inAt).replace('T',' '),'퇴근 '+local(x.outAt).replace('T',' '),x.reason?'사유: '+x.reason:''].filter(Boolean).join('\n');if(x.absence)return absenceText(x.absence);if(x.difference)return '근태 차이 확인 · '+x.difference.reason;if(x.profile){const p=x.profile;return [(p.joined||'입사일 미등록')+' ~ '+(p.left||'재직 중'),'주당 계약 '+p.weeklyHours+'시간','주휴일 '+(['일','월','화','수','목','금','토'][p.weeklyHoliday]||'미지정'),p.reviewOn?'연차 확인일 '+p.reviewOn:'',p.note||''].filter(Boolean).join('\n');}if(x.review){const p=x.review;return [settlementLabels[p.dayType]||'미확정','정산 연장 '+minutes(p.overtime)+' · 휴일 '+minutes(p.holiday)+' · 야간 '+minutes(p.night),p.reason||''].join('\n');}if(typeof x.closed==='boolean'&&(!x.kind||x.kind==='attendance-ops'))return x.closed?'월 마감':'미마감';if(x.kind==='attendance-hours')return hoursSummary(x);if(x.kind==='attendance-allowance')return '연차 부여 내역 '+(x.count?x.count+'명 변경':'')+' · 변경 상세는 연차 부여·잔여에서 확인';if(x.kind==='attendance-leave')return [x.label,leaveStates[x.status]||'',x.dates,x.reason?'사유: '+x.reason:''].filter(Boolean).join('\n');const raw=x.proposal||x,p={...raw,inAt:raw.inAt??raw.in_at,outAt:raw.outAt??raw.out_at,startAt:raw.startAt??raw.start_at,endAt:raw.endAt??raw.end_at,breakMinutes:raw.breakMinutes??raw.break_minutes};return [p.inAt?'출근 '+local(p.inAt).replace('T',' '):'',p.outAt?'퇴근 '+local(p.outAt).replace('T',' '):'',p.kind?'근무표 '+(p.kind==='holiday'?'휴무':time(p.startAt)+'–'+time(p.endAt)):'',p.breakMinutes!==undefined?'휴게 '+p.breakMinutes+'분':'',p.note||'',p.segments?.length?segmentSummary(p.segments):'',p.breaks?.length?'휴게 구간\n'+breakSummary(p.breaks):'',x.reason?'사유: '+x.reason:'',x.reviewed?'확인된 계획 초과 '+minutes(x.overtime)+' · 확인된 휴무일 근무 '+minutes(x.holiday):''].filter(Boolean).join('\n');}
   const historyRecordActions=new Set(['clock.in','clock.out','record.save','record.reassign','record.void','record.restore','record.review','request.approve']);
+  const terminalRequestStatus=new Set(['rejected','withdrawn']);
   const historyReturnButton=()=>button('변경 이력으로 돌아가기','data-history-return '+(loading||busy?'disabled':''));
   async function returnToHistory(){
    const origin=historyReturn,k=epoch;
@@ -3697,21 +3699,33 @@
    const body=d.querySelector('[data-history-body]'),dateInput=d.querySelector('[data-history-date]');
    let filter=d.querySelector('[data-history-user]'),pendingQuery='',ticket=0;
    function recordLink(row,result,date,members){
-    if(!row.user_id||!historyRecordActions.has(row.action)||(!result.manager&&row.user_id!==selfId))return '';
+    if(!row.user_id||(!result.manager&&row.user_id!==selfId))return '';
+    const requestId=['request.reject','request.withdraw'].includes(row.action)?row.after?.requestId:'';
+    const request=requestId&&result.requests?.find(item=>item.id===requestId&&item.work_date===date&&
+     item.user_id===row.user_id&&terminalRequestStatus.has(item.status));
+    if(!request&&!historyRecordActions.has(row.action))return '';
     const linkedDate=row.action==='record.reassign'&&/^\d{4}-\d{2}-\d{2}$/.test(row.after?.date)?row.after.date:date;
-    const title=linkedDate+' '+(members.get(row.user_id)||name(row.user_id))+' 근태 기록 열기';
-    return button('근태 기록 열기','data-history-record-date="'+esc(linkedDate)+'" data-history-record-user="'+esc(row.user_id)+'" aria-label="'+esc(title)+'"');
+    const label=request?'정정 요청 상세':'근태 기록 열기';
+    const title=linkedDate+' '+(members.get(row.user_id)||name(row.user_id))+' '+label;
+    return button(label,'data-history-record-date="'+esc(linkedDate)+'" data-history-record-user="'+esc(row.user_id)+'" '+
+     (request?'data-history-request="'+esc(request.id)+'" ':'')+'aria-label="'+esc(title)+'"');
    }
    body.addEventListener('click',async event=>{
     const link=event.target.closest('[data-history-record-date]');
     if(!link||!valid(k)||dialog!==d||pendingQuery||busy)return;
-    const date=link.dataset.historyRecordDate,uid=link.dataset.historyRecordUser;
+    const date=link.dataset.historyRecordDate,uid=link.dataset.historyRecordUser,requestId=link.dataset.historyRequest;
     historyReturn={month,selected,user,rosterFilter,inboxOpen,priorInboxOpen};
     close();
     month=date.slice(0,7);selected=date;user=uid;rosterFilter='';
     await load('month',date);
     if(!valid(k)||dialog||month!==date.slice(0,7)||selected!==date||user!==uid)return;
     if(error){root.querySelector('[data-month-retry],[data-own-after-denial]')?.focus();return;}
+    if(requestId){
+     const request=data?.month===month&&dataUser===uid&&(data.manager||data.userId===uid)&&data.requests.find(item=>item.id===requestId&&
+      item.user_id===uid&&item.work_date===date&&terminalRequestStatus.has(item.status));
+     if(request){requestView(request.id,{fromHistory:true});return;}
+     root.querySelector('.att-status').textContent='해당 정정 요청의 최신 상세를 확인할 수 없습니다.';
+    }
     root.querySelector('[data-day-heading]')?.focus({preventScroll:true});
    });
    async function read(){

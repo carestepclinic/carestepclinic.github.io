@@ -4780,3 +4780,48 @@ for(const width of [390,1440])test('leave adjustment refresh explains changed an
  assert.deepEqual((await f.api('GET',null,'settings=operations&month='+closedMonth)).snapshot,archive);
  assert.equal(await p.evaluate(()=>calls.filter(row=>row.o.method==='POST').length),1);
 });
+
+for(const [width,role] of [[390,'staff'],[1440,'owner']])test('attendance history opens the exact rejected or withdrawn request and restores the history filters '+width,async t=>{
+ const f=await fixture(t,width,role),p=f.p,date='2026-12-07',origin='2026-12-08';
+ const post=(actor,body)=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',
+  body:JSON.stringify({requestKey:crypto.randomUUID(),...body})}),f.env,actor);
+ await post(f.owner,record(date));
+ const times={...record(date),action:'request.submit',revision:1,outAt:date+'T10:30:00.000Z'};
+ await post(f.staff,{...times,reason:'가상 철회한 첫 요청'});
+ const first=f.sqlite.prepare("SELECT id,revision FROM care_staff_attendance_requests WHERE status='pending'").get();
+ await post(f.staff,{action:'request.withdraw',id:first.id,revision:first.revision});
+ await post(f.staff,{...times,reason:'가상 반려된 두 번째 요청'});
+ const second=f.sqlite.prepare("SELECT id,revision FROM care_staff_attendance_requests WHERE status='pending'").get();
+ await post(f.owner,{action:'request.reject',id:second.id,revision:second.revision,reason:'가상 관리자 반려 사유'});
+ await refreshDay(p,origin);
+ await p.locator('[data-history]').click();
+ const history=p.locator('dialog.att-dialog').filter({has:p.getByRole('heading',{name:'출퇴근 변경 이력',exact:true})}),reportDate=history.getByLabel('조회 날짜');
+ await reportDate.fill(date);await reportDate.dispatchEvent('change');
+ if(role==='owner')await history.getByLabel('대상 직원').selectOption('staff');
+ const details=p.locator('dialog.att-dialog').filter({has:p.getByRole('heading',{name:'제출한 정정 요청',exact:true})});
+ await history.locator('[data-history-request="'+first.id+'"]').click();
+ await details.getByText('사유: 가상 철회한 첫 요청',{exact:true}).waitFor();
+ assert.doesNotMatch(await details.innerText(),/가상 반려된 두 번째 요청/);
+ await details.getByRole('button',{name:'닫기',exact:true}).click();
+ await history.locator('[data-history-request="'+second.id+'"]').waitFor();
+ assert.equal(await reportDate.inputValue(),date);
+ if(role==='owner')assert.equal(await history.getByLabel('대상 직원').inputValue(),'staff');
+ await history.locator('[data-history-request="'+second.id+'"]').click();
+ await details.getByText('처리 안내: 가상 관리자 반려 사유',{exact:true}).waitFor();
+ assert.doesNotMatch(await details.innerText(),/가상 철회한 첫 요청/);
+ assert.equal(await details.getByRole('button',{name:'요청 철회'}).isVisible(),false);
+ const reapply=details.getByRole('button',{name:'최신 기록으로 다시 작성'});
+ if(role==='staff'){
+  await reapply.click();
+  const draft=p.locator('dialog.att-dialog').filter({has:p.getByRole('heading',{name:'누락·정정 요청',exact:true})});
+  await draft.locator('[data-withdrawn-comparison]').getByText('반려된 요청',{exact:true}).waitFor();
+ }else{
+  assert.equal(await reapply.isVisible(),false);
+  await details.getByRole('button',{name:'닫기',exact:true}).click();
+  await history.getByLabel('조회 날짜').waitFor();
+  await history.getByRole('button',{name:'닫기',exact:true}).click();
+  assert.equal(await p.locator('[data-day][aria-pressed=true]').getAttribute('data-day'),origin);
+ }
+ assert.equal(await p.evaluate(()=>calls.filter(row=>row.o.method==='POST').length),0);
+ assert.deepEqual(f.sqlite.prepare('SELECT status FROM care_staff_attendance_requests ORDER BY rowid').all().map(x=>x.status),['withdrawn','rejected']);
+});
