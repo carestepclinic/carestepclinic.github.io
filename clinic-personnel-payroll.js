@@ -627,7 +627,7 @@
      if(rows.length<=1){host.textContent='조회할 다른 직원이 없습니다.';return;}
      host.innerHTML='<div class="personnel-grid"><label>처리 상태<select data-payroll-roster-filter>'+
       rosterFilters.map(([value,label])=>'<option value="'+value+'">'+label+'</option>').join('')+
-      '</select></label><label>직원 선택<select data-payroll-employee></select></label></div><div data-roster-switch-status role="status"></div><div data-roster-switch-action></div>';
+      '</select></label><label>직원 선택<select data-payroll-employee></select></label></div><div data-roster-switch-status role="status"></div><div data-roster-switch-action></div><div data-roster-reference></div>';
      const filter=host.querySelector('[data-payroll-roster-filter]'),select=host.querySelector('[data-payroll-employee]');
      filter.value=rosterFiltersByMonth.get(month)||'all';
      const renderEmployeeOptions=()=>{
@@ -642,7 +642,8 @@
      filter.onchange=()=>{rosterFiltersByMonth.set(month,filter.value);renderEmployeeOptions();};
      const status=host.querySelector('[data-roster-switch-status]'),action=host.querySelector('[data-roster-switch-action]');
      const current=()=>valid(n)&&active===state&&panel.isConnected;
-     const clearSwitch=()=>{status.textContent='';action.replaceChildren();};
+     const reference=host.querySelector('[data-roster-reference]');
+     const clearSwitch=()=>{status.textContent='';action.replaceChildren();reference.replaceChildren();};
      function showAction(label,attributes,onClick){
       action.innerHTML=button(label,attributes);
       action.firstElementChild.onclick=onClick;
@@ -651,7 +652,7 @@
       if(!current()||working||state.pending||switching)return;
       switching=true;
       filter.disabled=select.disabled=true;
-      action.replaceChildren();
+      action.replaceChildren();reference.replaceChildren();
       const label=person.name+' · '+targetMonth+' 급여';
       status.textContent=label+' 자료를 불러오고 있습니다.';
       try{
@@ -664,6 +665,28 @@
        if(current())filter.disabled=select.disabled=false;
       }
      }
+     async function viewSavedMonth(person,control){
+      if(!current()||working||switching||control.disabled)return;
+      const isCurrent=()=>current()&&control.isConnected&&select.value===person.id;
+      control.disabled=true;
+      reference.innerHTML='<p role="status">저장된 급여 자료를 불러오는 중입니다.</p><div data-roster-reference-result></div>';
+      const notice=reference.querySelector('[role=status]'),output=reference.querySelector('[data-roster-reference-result]');
+      try{
+       const {html,message,canRefresh}=await readSavedPayroll(person.id,month);
+       if(!isCurrent())return;
+       output.innerHTML=html;
+       notice.textContent=person.name+' · '+message;
+       control.textContent=month+' 저장본 보기';
+       control.disabled=!canRefresh;
+      }catch(e){
+       if(!isCurrent())return;
+       const code=Number(e?.status||e?.statusCode||0),denied=code===401||code===403;
+       const retryable=!code||code===408||code===429||code>=500;
+       notice.textContent=denied?'급여 자료를 조회할 권한이 없습니다.':retryable?'급여 자료를 불러오지 못했습니다. 다시 조회해주세요.':'급여 자료를 불러오지 못했습니다.';
+       control.textContent=retryable?month+' 저장본 다시 조회':month+' 저장본 보기';
+       control.disabled=denied||!retryable;
+      }
+     }
      // The status list and each employee's payroll are read separately.
      select.onchange=()=>{
       clearSwitch();
@@ -674,6 +697,9 @@
        const draftMonth=target.month;
        status.textContent=draftMonth+' 급여에 작성 중인 내용이 있습니다.';
        showAction('작성 중인 '+esc(draftMonth)+' 급여 열기','data-roster-resume',()=>void openEmployee(person,draftMonth));
+       action.insertAdjacentHTML('beforeend',' '+button(esc(month)+' 저장본 보기','data-roster-reference-open'));
+       const view=action.querySelector('[data-roster-reference-open]');
+       view.onclick=()=>void viewSavedMonth(person,view);
        return;
       }
       void openEmployee(person,month);

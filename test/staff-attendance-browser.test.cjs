@@ -3346,3 +3346,22 @@ for(const width of [390,1440])test('attendance void compares the latest record a
  assert.match(await p.locator('[data-voided-attendance]').innerText(),/20:00/);
  assert.equal(await writes(),2);
 });
+
+for(const width of [390,1440])for(const holiday of [true,false])test('single day retry shows clinic hours as a reference without changing manual values '+width+' '+holiday,async t=>{
+ const f=await fixture(t,width),p=f.p,hours=hospitalHours(),date='2026-12-10';
+ hours.exceptions=[holiday?{date,kind:'holiday',label:'가상 임시 휴진'}:{date,kind:'work',label:'가상 야간 진료',start:'20:00',end:'08:00',rest:45,overnight:true}];
+ await putHours(f,hours);await refreshDay(p,date);await holdPlanHours(p,true);
+ await p.locator('[data-plan-edit="owner"]').click();
+ const retry=p.locator('[data-day-hours-retry]'),start=p.locator('dialog [name=start]');
+ await retry.waitFor();await start.fill('10:45');await retry.click();
+ await p.waitForFunction(()=>typeof releasePlanHours==='function');
+ await p.evaluate(()=>releasePlanHours());
+ const notice=p.locator('[data-prefill]');
+ await notice.filter({hasText:'직접 입력한 근무시간을 유지했습니다.'}).waitFor();
+ assert.equal(await start.inputValue(),'10:45');
+ assert.equal(await p.locator('dialog [name=kind]').inputValue(),'work');
+ assert.equal(scheduleRows(f).length,0);
+ const text=await notice.innerText();
+ assert.match(text,holiday?/가상 임시 휴진.*휴진/:/가상 야간 진료.*20:00–08:00.*다음 날.*휴게 45분/);
+ assert.equal(await p.locator('dialog [name=overnight]').isChecked(),false);
+});

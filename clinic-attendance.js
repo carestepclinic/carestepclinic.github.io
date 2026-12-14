@@ -2640,16 +2640,19 @@
      try{
       const result=await a.request('/attendance?settings=hours');
       if(!valid(k)||dialog!==d)return;
+      const hours=hoursForDate(result.hours,initialDate);
+      const source=hours?.date?(hours.label||'날짜별 설정'):'병원 요일별 설정';
       if(hoursEdited){
-       notice.textContent='직접 입력한 근무시간을 유지했습니다.';
+       const reference=!hours||hours.kind==='unset'?'병원 진료시간 미설정':source+' · '+(hours.kind==='holiday'?'휴진':
+        hours.start+'–'+hours.end+(hours.overnight?' (다음 날)':'')+' · 휴게 '+hours.rest+'분');
+       notice.textContent='직접 입력한 근무시간을 유지했습니다. 병원 기준 · '+reference;
       }else{
-       const hours=hoursForDate(result.hours,initialDate);
        if(hours&&hours.kind!=='unset'){
         el('kind').value=hours.kind;
         if(hours.kind==='work'){
          el('start').value=hours.start;el('end').value=hours.end;el('rest').value=hours.rest;el('overnight').checked=hours.overnight;
         }
-        notice.textContent=(hours.date?(hours.label||'날짜별 설정'):'병원 요일별 설정')+' · '+(hours.kind==='holiday'?'휴진일을 휴무로 불러왔습니다.':'진료시간을 불러왔습니다.');
+        notice.textContent=source+' · '+(hours.kind==='holiday'?'휴진일을 휴무로 불러왔습니다.':'진료시간을 불러왔습니다.');
         d.resetDirty();
        }else notice.textContent='이 날짜의 병원 진료시간이 설정되지 않았습니다. 근무시간을 확인해주세요.';
       }
