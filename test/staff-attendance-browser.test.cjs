@@ -3555,3 +3555,40 @@ for(const width of [390,1440])test('workday reassignment returns to the previous
  assert.equal(row.out_at,outAt);
  assert.equal(await p.evaluate(()=>calls.filter(call=>call.o.method==='POST').length),1);
 });
+
+for(const width of [390,1440])test('settlement receipt survives a failed list read and retry without a second write '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07';
+ for(const userId of ['staff','vet']){
+  await f.post({...schedule(date),userId});await f.post({...record(date),userId});
+ }
+ await refreshDay(p,date);
+ await p.locator('[data-operations]').click();
+ const d=p.locator('dialog'),status=d.locator('[data-ops-state]');
+ await d.locator('[data-ops-employee]').selectOption('staff');
+ await d.locator('[data-ops-pending-only]').check();
+ await d.locator('[data-ops-record]').click();
+ await d.locator('[name=dayType]').selectOption('work');
+ await d.locator('[name=overtime]').fill('15');
+ await d.locator('[name=holiday]').fill('0');
+ const confirmReason=d.locator('[name=opsReason]'),save=d.locator('[type=submit]');
+ assert.equal(await save.isDisabled(),true);
+ await confirmReason.fill('가상 정산 확인');
+ const isList=url=>url.pathname.endsWith('/attendance')&&url.searchParams.get('settings')==='operations';
+ await p.route(isList,route=>route.fulfill({status:503,json:{error:'가상 정산 목록 연결 오류'}}),{times:2});
+ await save.click();
+ const retry=d.getByRole('button',{name:'목록 다시 불러오기',exact:true});
+ const receipt='정산은 저장됐습니다. 목록만 다시 불러와 주세요.';
+ await status.filter({hasText:receipt}).waitFor();
+ assert.equal(await retry.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await save.isVisible(),false);
+ const read=()=>f.api('GET',null,'settings=operations&month=2026-12');
+ assert.equal((await read()).items.find(row=>row.userId==='staff').review.overtime,15);
+ await retry.click();
+ await status.filter({hasText:receipt}).waitFor();
+ await retry.click();
+ await status.filter({hasText:'정산을 저장했습니다. 목록을 갱신했습니다.'}).waitFor();
+ assert.equal(await d.locator('[data-ops-employee]').inputValue(),'staff');
+ assert.equal(await d.locator('[data-ops-pending-only]').isChecked(),true);
+ await d.locator('[data-ops-settlement-rows]').getByText('미확정·재확인할 정산 기록이 없습니다.',{exact:true}).waitFor();
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call.o.method==='POST').length),1);
+});

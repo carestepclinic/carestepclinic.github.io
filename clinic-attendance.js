@@ -1166,15 +1166,27 @@
     d.refresh();
    }
    function returnToList(){mode='';target='';editor.replaceChildren();content.hidden=false;d.conflicted=false;d.querySelector('[data-conflict]').replaceChildren();d.querySelector('[data-error]').textContent='';d.resetDirty();d.scrollTop=listScroll;}
-   d.afterSave=async()=>{returnToList();await read();d.scrollTop=listScroll;};
-   const status=d.querySelector('[data-ops-state]');
+   const status=d.querySelector('[data-ops-state]'),retryList=d.querySelector('[data-ops-retry]');
+   let settlementSaved=false;
+   d.afterSave=async()=>{
+    settlementSaved=mode==='settlement.save';
+    returnToList();
+    await read();
+    if(!valid(k)||dialog!==d)return;
+    d.scrollTop=listScroll;
+    if(settlementSaved)retryList.focus({preventScroll:true});
+   };
    async function read(){
     if(reading)return;
-    reading=true;state=null;content.replaceChildren();status.textContent='정산·재직 기준을 확인하고 있습니다.';d.refresh();
+    reading=true;state=null;content.replaceChildren();
+    status.textContent=settlementSaved?'정산은 저장됐습니다. 목록을 다시 불러오고 있습니다.':'정산·재직 기준을 확인하고 있습니다.';
+    d.refresh();
     try{
      const r=await a.request('/attendance?settings=operations&month='+month);
      if(!valid(k)||dialog!==d)return;
-     state=r;draw();status.textContent='';
+     state=r;draw();
+     status.textContent=settlementSaved?'정산을 저장했습니다. 목록을 갱신했습니다.':'';
+     settlementSaved=false;retryList.textContent='최신 내용 조회';
      if(profileAlert){
       const {userId,date}=profileAlert,today=day(state.serverNow);
       profileAlert=null;
@@ -1189,12 +1201,16 @@
       }
      }
     }catch(e){if(valid(k)&&dialog===d){
-     if([401,403].includes(e.status||e.statusCode)){settlementFiltersByScope.clear();employeeFilter=employee||initialEmployee;pendingOnly=false;}
-     status.textContent=e.message||'불러오지 못했습니다. 같은 창에서 다시 조회해주세요.';
+     const denied=[401,403].includes(Number(e.status||e.statusCode));
+     if(denied){settlementFiltersByScope.clear();employeeFilter=employee||initialEmployee;pendingOnly=false;}
+     status.textContent=settlementSaved?
+      (denied?'정산은 저장됐습니다. 목록 조회 권한을 확인해주세요.':'정산은 저장됐습니다. 목록만 다시 불러와 주세요.'):
+      e.message||'불러오지 못했습니다. 같은 창에서 다시 조회해주세요.';
+     if(settlementSaved)retryList.textContent='목록 다시 불러오기';
     }}
     finally{if(dialog===d){reading=false;d.refresh();}}
    }
-   d.querySelector('[data-ops-retry]').onclick=()=>void read();
+   retryList.onclick=()=>void read();
    function operationDifferences(fresh){
     const rows=[],readOnly=Symbol(),text=v=>v==null?'':String(v);
     const add=(label,before,after,draft=readOnly,format=text)=>{

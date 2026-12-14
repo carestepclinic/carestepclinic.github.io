@@ -3794,3 +3794,44 @@ for(const width of [390,1440])test('insurance history filter keeps drafts and on
  assert.deepEqual((await read()).card.staffRecords.departure,before);
  assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
 });
+
+for(const width of [390,1440])test('wage ledger keeps same-month rows read-only on temporary errors and clears them on denial '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',month='2026-11',name='가상 임금대장 확인 직원';
+ await f.post({action:'save',id,person:{name}});
+ const prep=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+ await f.post({action:'payroll.finalize',id,month,payrollRevision:prep.revision,sourceToken:prep.preparation.token,
+  confirmed:true,reason:'가상 장부 확인',draft:{employer:'가상 병원',payDate:month+'-25',earnings:[{name:'기본급',amount:2400000,calculation:'월급 기준'}],deductions:[]}});
+ await p.reload();await p.locator('[data-people]').waitFor();
+ const panel=p.locator('[data-staff-export=ledger]'),field=panel.locator('[data-staff-field=ledgerMonth]');
+ await panel.locator(':scope > summary').click();await field.fill(month);
+ const rows=panel.locator('[data-staff-report] table'),csv=panel.locator('[data-staff-action=download]'),print=panel.locator('[data-staff-action=print]');
+ const resultStatus=panel.locator('[data-staff-export-state]'),read=panel.locator('[data-staff-action=read]');
+ const row=panel.locator('[data-ledger-payroll="account:staff"]');
+ await rows.getByText(name,{exact:true}).waitFor();
+ const query=url=>url.pathname.endsWith('/personnel')&&url.searchParams.get('wageLedger')==='1'&&url.searchParams.get('month')===month;
+ for(const fail of [503,429]){
+  await p.route(query,route=>route.fulfill({status:fail,json:{error:'가상 임금대장 연결 오류'}}),{times:1});
+  await read.click();
+  await resultStatus.filter({hasText:/가상 임금대장 연결 오류.*읽기 전용/}).waitFor();
+  assert.equal(await field.inputValue(),month);
+  assert.equal(await rows.getByText(name,{exact:true}).isVisible(),true);
+  assert.equal(await csv.isDisabled(),true);
+  assert.equal(await print.isDisabled(),true);
+  assert.equal(await row.isDisabled(),true);
+ }
+ await p.route(query,route=>route.fulfill({status:403,json:{error:'가상 권한 변경'}}),{times:1});
+ await read.click();
+ await resultStatus.filter({hasText:'임금대장 조회 권한을 확인해주세요.'}).waitFor();
+ assert.equal(await rows.count(),0);
+ assert.equal(await csv.isDisabled(),true);
+ await p.route(query,route=>route.fulfill({status:503,json:{error:'가상 임금대장 연결 오류'}}),{times:1});
+ await read.click();
+ await resultStatus.filter({hasText:'가상 임금대장 연결 오류'}).waitFor();
+ assert.equal(await rows.count(),0);
+ await read.click();
+ await rows.getByText(name,{exact:true}).waitFor();
+ assert.equal(await csv.isEnabled(),true);
+ assert.equal(await print.isEnabled(),true);
+ assert.equal(await row.isEnabled(),true);
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
+});

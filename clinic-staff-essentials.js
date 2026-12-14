@@ -175,7 +175,11 @@
     '<p role="status" data-staff-export-state></p><div class="personnel-bar">'+btn('다시 조회','read')+btn('CSV 다운로드','download')+btn('인쇄·PDF','print')+'</div><div data-staff-report></div>';
    host.append(panel);
    const msg=panel.querySelector('[data-staff-export-state]'),result=panel.querySelector('[data-staff-report]'),input=panel.querySelector('[data-staff-field]');
-   let report=null,pendingMonth=null,serial=0,openingPayroll=false;
+   let report=null,displayedLedgerMonth=null,pendingMonth=null,serial=0,openingPayroll=false;
+   function clearReportView(){
+    displayedLedgerMonth=null;
+    result.replaceChildren();
+   }
    const buttons=[...panel.querySelectorAll('[data-staff-action=print],[data-staff-action=download]')];
    const setReady=ready=>buttons.forEach(b=>b.disabled=!ready);
    const focusForMonth=m=>ledger&&ledgerFocus?.fromPayroll===fromPayroll&&ledgerFocus.month===m?ledgerFocus:null;
@@ -195,16 +199,24 @@
     const m=input?.value||'';
     if(openingPayroll||pendingMonth===m||!force&&report?.month===m)return;
     const seq=++serial;
-    report=null;pendingMonth=null;setReady(false);result.replaceChildren();
+    report=null;pendingMonth=null;setReady(false);
+    const hasPrevious=ledger&&displayedLedgerMonth===m;
+    if(hasPrevious)for(const control of result.querySelectorAll('[data-ledger-payroll]'))control.disabled=true;
+    else clearReportView();
     if(ledger&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)){msg.textContent='급여 월을 선택해주세요.';return;}
-    pendingMonth=m;msg.textContent='자료를 불러오고 있습니다…';
+    pendingMonth=m;
+    msg.textContent=hasPrevious?'임금대장 최신 자료를 불러오는 중입니다. 이전 조회 결과를 읽기 전용으로 표시합니다.':'자료를 불러오고 있습니다…';
     try{
      const data=await a.request('/personnel?'+(ledger?'wageLedger=1&month='+encodeURIComponent(m):'staffRegister=1'));
      if(!panel.isConnected||seq!==serial||ledger&&input.value!==m)return;
-     if(ledger&&data.month!==m)throw Error('선택한 월의 임금대장을 다시 조회해주세요.');
+     if(ledger&&data.month!==m){
+      clearReportView();
+      throw Error('선택한 월의 임금대장을 다시 조회해주세요.');
+     }
      const {rows,employeeRows}=ledger?ledgerRows(data.items,m):{rows:registerRows(data.items)};
      report={rows,items:data.items,month:m};
      result.innerHTML=table(rows);
+     if(ledger)displayedLedgerMonth=m;
      if(ledger&&a.openLedgerPayroll){bindPayrollRows(employeeRows,m);restoreLedgerFocus(m);}
      if(!ledger&&a.openRegisterPerson)bindRegisterCorrections(result,data.items,(id,issue)=>{registerOpen=true;return a.openRegisterPerson(id,issue);},a.busy);
      if(focusPerson){
@@ -221,8 +233,12 @@
      setReady(rows.length>1);
     }catch(error){
      if(panel.isConnected&&seq===serial){
-      if([401,403,404].includes(Number(error.status||error.statusCode))&&focusForMonth(m))ledgerFocus=null;
-      msg.textContent=error.message||'조회하지 못했습니다. 다시 조회해주세요.';
+      const code=Number(error.status||error.statusCode||0);
+      const retryable=!code||code===408||code===429||code>=500;
+      if(!retryable)clearReportView();
+      if([401,403,404].includes(code)&&focusForMonth(m))ledgerFocus=null;
+      const message=[401,403].includes(code)&&ledger?'임금대장 조회 권한을 확인해주세요.':error.message||'조회하지 못했습니다. 다시 조회해주세요.';
+      msg.textContent=message+(retryable&&ledger&&displayedLedgerMonth===m?' 이전 조회 결과를 읽기 전용으로 표시합니다. 다시 조회해주세요.':'');
      }
     }
     finally{if(seq===serial)pendingMonth=null;}
