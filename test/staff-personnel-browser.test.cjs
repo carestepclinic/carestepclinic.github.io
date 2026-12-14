@@ -3887,3 +3887,64 @@ for(const width of [390,1440])test('initial insurance registration validates onl
  assert.equal(stored[0].status,'completed');
  assert.equal(stored[0].completedOn,'2026-10-05');
 });
+
+for(const width of [390,1440])test('matching contract opens the saved row and keeps both the form and delivery draft '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 계약 이력 직원'}});
+ await f.post({action:'document.add',id,name:'가상 계약.pdf',dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 synthetic file').toString('base64'),employeeAccess:false});
+ const read=()=>f.api('GET',null,f.owner,'id='+id),doc=(await read()).card.documents[0];
+ const original={signedOn:'2026-10-05',start:'2026-10-05',end:'2026-12-31',documentId:doc.id};
+ await f.post({action:'contract.record',id,contract:original});
+ await f.post({action:'contract.record',id,contract:{...original,signedOn:'2026-10-06'}});
+ const [first,second]=(await read()).card.staffRecords.contracts;
+ await p.reload();await card(p);await p.locator('[data-tab=employment]').click();
+ const panel=p.locator('[data-staff-person=contracts]');
+ await panel.locator(':scope > summary').click();
+ const field=key=>panel.locator('[data-staff-field="'+key+'"]');
+ const other=panel.locator('[data-contract-record="'+second.id+'"]');
+ await other.getByText('실제 교부 기록',{exact:true}).click();
+ const otherDate=other.locator('[data-staff-field^=delivery-]');
+ await otherDate.fill('2026-10-09');
+ for(const [key,value] of Object.entries(original)){
+  if(key==='documentId')await field(key).selectOption(value);
+  else await field(key).fill(value);
+ }
+ const save=panel.getByRole('button',{name:'계약 이력 등록',exact:true});
+ const already=panel.getByRole('button',{name:'등록된 계약 보기',exact:true});
+ assert.equal(await save.isDisabled(),true);
+ await panel.locator('[data-contract-validation]').filter({hasText:'이미 등록된 계약입니다.'}).waitFor();
+ await already.press('Enter');
+ assert.equal(await panel.locator('[data-contract-record="'+first.id+'"]').evaluate(el=>el===document.activeElement),true);
+ assert.equal(await otherDate.inputValue(),'2026-10-09');
+ assert.equal(await field('signedOn').inputValue(),original.signedOn);
+ assert.equal(await field('documentId').inputValue(),doc.id);
+ await field('end').fill('2027-01-31');
+ assert.equal(await save.isEnabled(),true);
+ assert.equal(await already.count(),0);
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
+ assert.equal((await read()).card.staffRecords.contracts.length,2);
+});
+test('a concurrent identical contract opens the newly saved row without discarding the form',async t=>{
+ const f=await fixture(t),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 중복 계약 직원'}});
+ await f.post({action:'document.add',id,name:'가상 계약.pdf',dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 same concurrent file').toString('base64')});
+ const read=()=>f.api('GET',null,f.owner,'id='+id),doc=(await read()).card.documents[0];
+ await p.reload();await card(p);await p.locator('[data-tab=employment]').click();
+ const panel=p.locator('[data-staff-person=contracts]');
+ await panel.locator(':scope > summary').click();
+ const field=key=>panel.locator('[data-staff-field="'+key+'"]');
+ const same={signedOn:'2026-10-05',start:'2026-10-06',end:'',documentId:doc.id};
+ await field('signedOn').fill(same.signedOn);await field('start').fill(same.start);await field('documentId').selectOption(doc.id);
+ const save=panel.getByRole('button',{name:'계약 이력 등록',exact:true});
+ assert.equal(await save.isEnabled(),true);
+ await f.post({action:'contract.record',id,contract:same});
+ await save.click();
+ const matching=panel.locator('[data-contract-record]');
+ await matching.waitFor();
+ assert.equal(await matching.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await field('documentId').inputValue(),doc.id);
+ assert.equal(await field('signedOn').inputValue(),same.signedOn);
+ assert.equal(await save.isDisabled(),true);
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),1);
+ assert.equal((await read()).card.staffRecords.contracts.length,1);
+});

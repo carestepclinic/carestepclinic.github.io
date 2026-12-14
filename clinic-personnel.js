@@ -22,12 +22,20 @@
    openRegisterPerson:(id,issue)=>manager()&&!card?readCard(id,{...issue,fromRegister:true},null,true):{opened:false,denied:!manager()},
    request:a.request,clinicName:()=>a.clinicName?.()||'',current:()=>card?.card,profileRevision:()=>card?.profileRevision,canRehire:()=>!profileChanges().length&&same(draft.status,baseline.status),busy:()=>busy||loading||extra?.busy(),canReadAttendance:()=>list?.attendanceManager!==false||card?.card.userId===list?.selfId,printStatement:statement=>extra?.print(statement),
    navigate:(next,month,focus,fromExit)=>{if(next==='payroll'&&fromExit)exitReturn={...fromExit,id:card.card.id};if(next==='account'){openTeam();return;}if(next==='attendance'&&month&&card?.card.userId)summaryMonths.set(card.card.userId,month);tab=next;renderCard(month,false,null,next==='payroll'&&focus!=='compare',focus==='compare');},
-   async save(payload,onAck){
+   async save(payload,onAck,onConflict){
     let result=null;
     await operation(async n=>{
-     const id=card.card.id,r=await post({...payload,id,revision:card.revision});
+     const id=card.card.id;
+     let r;
+     try{r=await post({...payload,id,revision:card.revision});}
+     catch(error){
+      if(!onConflict||Number(error.status||error.statusCode)!==409)throw error;
+      if(!await refreshStaffRecords(n,id))return;
+      if(!onConflict())throw error;
+      requestCache=null;result={pending:false};render();return;
+     }
      if(!valid(n)||card?.card.id!==id)return;
-     card.revision=r.revision??card.revision;requestCache=null;onAck();result={pending:true};
+     card.revision=r.revision??card.revision;requestCache=null;onAck(r);result={pending:true};
      try{if(await refreshStaffRecords(n,id,payload.action==='employment.rehire')){result.pending=false;render();}}catch(e){tell('저장은 완료됐습니다. 최신 내역을 다시 조회해주세요.');}
     });
     return result;

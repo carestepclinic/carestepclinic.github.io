@@ -346,6 +346,19 @@
     const save=body.querySelector('[data-staff-action=exit]');
     if(save)save.disabled=!canSaveExit(collect());
    }
+   function matchingContract(values){
+    return (a.current()||p).staffRecords?.contracts?.findLast(contract=>
+     contract.signedOn===values.signedOn&&contract.start===values.start&&(contract.end||'')===values.end&&contract.documentId===values.documentId);
+   }
+   function showMatchingContract(){
+    const contract=matchingContract(collect());
+    if(!contract||!panel.open)return false;
+    const row=[...body.querySelectorAll('[data-contract-record]')].find(el=>el.dataset.contractRecord===contract.id);
+    if(!row)return false;
+    row.scrollIntoView({block:'nearest'});
+    row.focus({preventScroll:true});
+    return true;
+   }
    function syncContractSave(values){
     const save=body.querySelector('[data-staff-action=contract]');
     if(!save)return false;
@@ -354,15 +367,18 @@
     if(!values.start)missing.push('적용 시작일');
     if(!(a.current()||p).documents?.some(doc=>doc.id===values.documentId&&!doc.archived))missing.push('계약서');
     const end=body.querySelector('[data-staff-field=end]');
-    const issue=missing.length?missing.join(' · ')+' 항목을 확인해주세요.':
+    const validation=missing.length?missing.join(' · ')+' 항목을 확인해주세요.':
      values.signedOn.length!==10||values.signedOn>day()?'오늘까지의 체결일을 입력해주세요.':
      values.start.length!==10?'적용 시작일을 확인해주세요.':
      end.validity.badInput||values.end&&values.end.length!==10?'적용 종료일을 확인해주세요.':
      values.end&&values.end<values.start?'적용 종료일은 시작일과 같거나 이후여야 합니다.':'';
+    const duplicate=!validation&&matchingContract(values);
+    const issue=validation||(duplicate?'이미 등록된 계약입니다.':'');
     const status=body.querySelector('[data-contract-validation]');
     if(status.textContent!==issue)status.textContent=issue;
     status.hidden=!issue;
-    save.disabled=!!issue||!!state.deliveryResult&&receipt.has(key);
+    body.querySelector('[data-contract-existing]').hidden=!duplicate;
+    save.disabled=!!issue||receipt.has(key);
     return !save.disabled;
    }
    function syncContractDelivery(row,contract){
@@ -379,7 +395,7 @@
     if(notice.textContent!==issue)notice.textContent=issue;
     notice.hidden=!issue;
     date.setAttribute('aria-invalid',String(!!date.value&&!!dateIssue));
-    save.disabled=!!issue||!!state.deliveryResult&&receipt.has(key);
+    save.disabled=!!issue||receipt.has(key);
     return !save.disabled;
    }
    function syncDepartureSave(values){
@@ -416,7 +432,7 @@
     if(kind==='contracts'){
      const documents=current.documents||[],docs=documents.filter(x=>!x.archived);
      body.innerHTML=note+'<div class="personnel-grid">'+field('계약 체결·갱신일','signedOn',v('signedOn'),'date','max="'+day()+'"')+field('적용 시작일','start',v('start',p.contractStart),'date')+field('적용 종료일','end',v('end',p.contractEnd),'date')+
-      '<label>저장된 계약서<select data-staff-field="documentId"><option value="">문서 선택</option>'+docs.map(doc=>documentOption(doc,v('documentId'))).join('')+'</select></label></div><p data-contract-validation role="status" hidden></p>'+btn('계약 이력 등록','contract')+btn('문서 탭 열기','documents')+btn('선택 파일 열기','preview-document')+
+      '<label>저장된 계약서<select data-staff-field="documentId"><option value="">문서 선택</option>'+docs.map(doc=>documentOption(doc,v('documentId'))).join('')+'</select></label></div><p data-contract-validation role="status" hidden></p><button type="button" data-contract-existing hidden>등록된 계약 보기</button>'+btn('계약 이력 등록','contract')+btn('문서 탭 열기','documents')+btn('선택 파일 열기','preview-document')+
       (records.contracts||[]).slice().reverse().map(c=>{
        const linkedDocument=documents.find(x=>x.id===c.documentId),result=delivery?.id===c.id?delivery:null;
        const saved=result&&c.deliveries?.some(x=>x.date===result.date&&x.method===result.method);
@@ -631,7 +647,11 @@
       if(kind==='contracts'&&contractFields.includes(field))syncContractSave(collect());
      };
     }
-    if(kind==='contracts')syncContractSave(collect());
+    if(kind==='contracts'){
+     syncContractSave(collect());
+     body.querySelector('[data-contract-existing]').onclick=()=>{if(!a.busy()&&panel.isConnected)showMatchingContract();};
+     if(state.focusExistingContract&&showMatchingContract())state.focusExistingContract=false;
+    }
     if(departure&&!departure.activeFollowup)syncDepartureSave(collect());
     syncExitSave();
     for(const control of body.querySelectorAll('[data-staff-action]'))control.onclick=()=>void handle(control.dataset.staffAction);
@@ -773,9 +793,17 @@
     if(!payload)return;
     const savedDeparture=departure?departureKey():null,savedExit=kind==='exit'?exit.left:null;
     const deliveryId=payload.contractId;
-    if(kind==='contracts'&&state.deliveryResult&&receipt.has(key))return;
+    if(kind==='contracts'&&receipt.has(key))return;
     if(departure)retainDeparture(values);else if(savedExit)state.exitDrafts.set(savedExit,values);else if(kind!=='contracts')state.input=values;
-    const ack=await a.save(payload,()=>{
+    const recordingContract=payload.action==='contract.record';
+    let duplicateContract=false;
+    const acknowledgeDuplicate=()=>{
+     duplicateContract=true;
+     state.focusExistingContract=true;
+     state.note='이미 등록된 계약입니다.';
+    };
+    const ack=await a.save(payload,result=>{
+     if(recordingContract&&result.unchanged){acknowledgeDuplicate();return;}
      if(departure){departure.drafts.delete(savedDeparture);state.changed=hasDepartureDrafts();}
      else if(savedExit){state.exitDrafts.delete(savedExit);state.changed=state.exitDrafts.size>0;}
      else if(kind==='contracts'){
@@ -786,10 +814,16 @@
       if(deliveryId)state.openDeliveries.add(deliveryId);
      }else{state.changed=false;state.input={};}
      state.note=deliveryId?'':'저장했습니다.';receipt.delete(key);
-    });
+    },recordingContract?()=>{
+     if(!matchingContract(values))return false;
+     acknowledgeDuplicate();return true;
+    }:null);
     if(!panel.isConnected)return;
     if(!ack)return;
-    if(ack.pending){if(!deliveryId)state.note='저장은 완료됐습니다. 최신 내역만 다시 불러오세요.';receipt.set(key,true);paint();return;}
+    if(ack.pending){
+     if(!deliveryId)state.note=duplicateContract?'이미 등록된 계약입니다. 최신 이력만 다시 불러오세요.':'저장은 완료됐습니다. 최신 내역만 다시 불러오세요.';
+     receipt.set(key,true);paint();return;
+    }
     if(kind==='exit')await readExit();else paint();
    }
    panel.ontoggle=()=>{state.open=panel.open;if(panel.open&&kind==='exit')void readExit();};
