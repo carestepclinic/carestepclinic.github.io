@@ -210,7 +210,8 @@
      active.payPrepReturn=null;
      const panel=body.querySelector(prepReturn.selector);
      const trigger=[...panel?.querySelectorAll('[data-pay-prep-date]')||[]].find(control=>control.getAttribute('aria-label')===prepReturn.label);
-     (trigger||panel?.querySelector('summary')||body.querySelector('[data-pay-month]'))?.focus();
+     const overlap=prepReturn.overlap&&[...panel?.querySelectorAll('[data-pay-prep-overlap]')||[]].find(row=>row.dataset.payPrepOverlap===prepReturn.overlap);
+     (trigger||overlap||panel?.querySelector('summary')||body.querySelector('[data-pay-month]'))?.focus();
     }
     if(!active.payStale&&active.focusPayrollReview===active.month){
      active.focusPayrollReview=null;
@@ -443,14 +444,22 @@
   const payLeaveName=x=>({maternity:'출산전후휴가',partner:'배우자 출산전후휴가',parental:'육아휴직',family:'가족돌봄휴가',reduced:'근로시간 단축'}[x.category]||(x.hourly?'시간 연차':{annual:'연차',sick:'병가',other:'기타 휴가'}[x.type]||x.type));
   const payPeriodName=x=>({family:'가족돌봄휴직',other:'기타 휴직'}[x.category]||payLeaveName(x));
   const payPeriods=p=>(p.leavePeriods||[]).map(x=>({date:x.from+' ~ '+x.to,label:payPeriodName(x)+' · '+absencePayLabels[x.paid]}));
-  function payPrepDayLink(date,label){
-   if(!ctx.manager||ctx.attendanceManager===false||!active.person.userId||!/^\d{4}-\d{2}-\d{2}$/.test(date))return '';
-   return ' '+button('근태 열기','data-pay-prep-date="'+esc(date)+'" aria-label="'+esc(date+' '+label+' 근태 열기')+'"');
+  const canOpenPayAttendance=()=>ctx.manager&&ctx.attendanceManager!==false&&!!active.person.userId;
+  const isPayDate=date=>/^\d{4}-\d{2}-\d{2}$/.test(date);
+  const payOverlapTypes=['leave_overlap','leave_period_conflict','absence_overlap'];
+  function payPrepDayLink(date,label,action='근태 열기'){
+   if(!canOpenPayAttendance()||!isPayDate(date))return '';
+   return ' '+button(action,'data-pay-prep-date="'+esc(date)+'" aria-label="'+esc(date+' '+label+' '+action)+'"');
+  }
+  function payPrepIssueLink(issue){
+   if(!payOverlapTypes.includes(issue.type))return payPrepDayLink(issue.date,issue.label);
+   if(!canOpenPayAttendance()||!isPayDate(issue.date))return '';
+   return ' <span tabindex="-1" data-pay-prep-overlap="'+esc(issue.type+'|'+issue.date)+'"><small>연결된 기록 확인 중…</small></span>';
   }
   function payCheckDates(p){
    const section=(title,rows,name)=>rows.length?'<p><strong>'+title+'</strong><br>'+rows.map(x=>{
     const label=name(x);
-    return esc(x.date+' · '+label)+payPrepDayLink(x.date,label);
+    return esc(x.date+' · '+label)+(payOverlapTypes.includes(x.type)?payPrepIssueLink(x):payPrepDayLink(x.date,label));
    }).join('<br>')+'</p>':'';
    const items=section('급여 반영을 확인할 미출근',pendingAbsencePay(p),x=>[x.label,remainingWorkLabel(x.remainingWork)].filter(Boolean).join(' · '))+section('급여 반영을 확인할 승인 휴가',pendingLeavePay(p),payLeaveName)+section('휴가와 실제 근무가 겹친 날짜',p.issues.filter(x=>['leave_overlap','leave_period_conflict'].includes(x.type)),x=>x.label)+section('미출근과 실제 근무가 겹친 날짜',p.issues.filter(x=>x.type==='absence_overlap'),x=>x.label)+section('장기 휴직의 급여 반영 확인',payPeriods(p),x=>x.label);
    return items?'<div data-pay-pending-absence>'+items+'<p>해당 일자의 급여 처리 결과나 근거를 아래에 남겨주세요.</p></div>':'';
@@ -471,21 +480,70 @@
    const row=(date,label,details=[])=>'<p>'+esc([date,label,...details].filter(Boolean).join(' · '))+payPrepDayLink(date,label)+'</p>';
    return '<details data-pay-prep-attendance '+(active.payPrepOpenMonth===active.month?'open':'')+'><summary>근태 확인 항목·휴가 보기</summary>'+
     (p.absences||[]).map(x=>row(x.date,x.label,[remainingWorkLabel(x.remainingWork),absencePayLabels[x.payTreatment]])).join('')+
-    p.issues.map(x=>row(x.date,x.label)).join('')+
+    p.issues.map(x=>'<p>'+esc(x.date+' · '+x.label)+payPrepIssueLink(x)+'</p>').join('')+
     p.leaves.map(x=>row(x.date,payLeaveName(x),[x.minutes?x.minutes+'분':'',absencePayLabels[x.paid],
      ({approved:'승인',cancel_pending:'취소 대기',pending:'승인 대기',cancelled:'취소',rejected:'반려',withdrawn:'철회'}[x.status]||x.status)])).join('')+'</details>';
   }
+  function payOverlapLinks(issues,type,date,userId){
+   const records=new Map();
+   for(const item of issues){
+    if(item.type!==type||item.date!==date||item.userId!==userId)continue;
+    if(type==='leave_period_conflict'&&isPayDate(item.recordDate)){
+     if(item.recordedOverlap)records.set(item.recordDate,true);
+     else if(item.scheduledOverlap&&!records.has(item.recordDate))records.set(item.recordDate,false);
+    }
+    for(const row of item.records||[])if(isPayDate(row.date))records.set(row.date,true);
+   }
+   const context=type==='absence_overlap'?'미출근':'휴가';
+   return [...records].sort(([left],[right])=>left.localeCompare(right)).map(([recordDate,actual])=>{
+    const recordLabel=actual?'출퇴근 기록일':'근무표 날짜',action=actual?'출퇴근 기록 열기':'근무표 열기';
+    return '<br><small>'+esc(recordLabel+' '+recordDate)+'</small>'+payPrepDayLink(recordDate,context+' '+date,action);
+   }).join('');
+  }
   function bindPreparationAttendance(el){
-   const panel=el.querySelector('[data-pay-prep-attendance]'),owner=active,month=active.month;
-   panel.ontoggle=()=>{if(panel.isConnected&&active===owner)owner.payPrepOpenMonth=panel.open?month:'';};
-   for(const control of el.querySelectorAll('[data-pay-prep-date]'))control.onclick=()=>{
-    if(working||active.pending||active.payStale||active!==owner||!control.isConnected||ctx.attendanceManager===false)return;
+   const panel=el.querySelector('[data-pay-prep-attendance]'),owner=active,month=active.month,n=serial,userId=active.person.userId;
+   const slots=[...el.querySelectorAll('[data-pay-prep-overlap]')];
+   const current=()=>valid(n)&&el.isConnected&&active===owner&&active.month===month&&!active.payStale&&canOpenPayAttendance();
+   let loading=false,loaded=false;
+   async function readOverlaps(){
+    if(loading||!current()||!slots.length)return;
+    loading=true;loaded=true;
+    for(const slot of slots)slot.innerHTML='<small>연결된 기록 확인 중…</small>';
+    try{
+     const r=await a.request('/attendance?month='+encodeURIComponent(month)+'&userId='+encodeURIComponent(userId));
+     if(!current())return;
+     for(const slot of slots){
+      const [type,date]=slot.dataset.payPrepOverlap.split('|');
+      slot.innerHTML=r.manager&&r.month===month
+       ?payOverlapLinks(r.issues||[],type,date,userId)||'<small>최신 근태에 연결할 겹친 기록이 없습니다.</small>'
+       :'<small>근태 조회 권한을 확인해주세요.</small>';
+     }
+    }catch(e){
+     if(!current())return;
+     const denied=[401,403].includes(Number(e?.status||e?.statusCode));
+     for(const slot of slots)slot.innerHTML=denied?'<small>근태 조회 권한을 확인해주세요.</small>'
+      :'<small>연결된 근태 기록을 불러오지 못했습니다.</small> '+button('근태 다시 조회','data-pay-prep-overlap-retry');
+    }finally{loading=false;}
+   }
+   panel.ontoggle=()=>{
+    if(!panel.isConnected||active!==owner)return;
+    owner.payPrepOpenMonth=panel.open?month:'';
+    if(panel.open&&!loaded)void readOverlaps();
+   };
+   if(panel.open||slots.some(slot=>!panel.contains(slot)))void readOverlaps();
+   el.addEventListener('click',event=>{
+    const control=event.target.closest('button');
+    if(!control||working||active.pending||!current())return;
+    if(control.hasAttribute('data-pay-prep-overlap-retry')){void readOverlaps();return;}
+    const date=control.dataset.payPrepDate;
+    if(!isPayDate(date))return;
     const fromSummary=panel.contains(control);
     if(fromSummary)owner.payPrepOpenMonth=month;
-    owner.payPrepReturn={month,selector:fromSummary?'[data-pay-prep-attendance]':'[data-pay-pending-absence]',label:control.getAttribute('aria-label')};
+    owner.payPrepReturn={month,selector:fromSummary?'[data-pay-prep-attendance]':'[data-pay-pending-absence]',
+     label:control.getAttribute('aria-label'),overlap:control.closest('[data-pay-prep-overlap]')?.dataset.payPrepOverlap};
     owner.payStale=true;
-    a.openAttendance(month,true,control.dataset.payPrepDate);
-   };
+    a.openAttendance(month,true,date);
+   });
   }
   function basisRows(){const r=active.basisReview,d=active.payDraft;if(!r||!d)return [];const old=basisLines(r.from),latest=basisLines(r.to),keys=[...new Set([...old,...latest].map(x=>itemKey(x.name)))],out=[];
    const legacy=d.earnings.map((x,index)=>({x,index})).filter(({x})=>x.name==='세전 월급 · 구성 확인 필요');

@@ -3782,6 +3782,62 @@ for(const width of [390,1440])test('payroll preparation opens the employee date 
  assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
 });
 
+for(const width of [390,1440])test('payroll preparation opens the recorded overnight work across months '+width,async t=>{
+ const f=await fixture(t,width,'owner',true),p=f.p,id='account:staff',month='2026-12',date='2026-12-01',recordDate='2026-11-30';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ const attend=body=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({requestKey:crypto.randomUUID(),userId:'staff',...body})}),f.env,f.owner);
+ await attend({action:'schedule.save',date,kind:'work',revision:0,startAt:recordDate+'T20:00:00.000Z',endAt:date+'T03:00:00.000Z',breakMinutes:0});
+ await attend({action:'leave.submit',type:'annual',part:'full',days:[{date,scheduleRevision:1}]});
+ await attend({action:'record.save',date:recordDate,inAt:recordDate+'T12:00:00.000Z',outAt:recordDate+'T22:00:00.000Z',breakMinutes:0,note:'가상 월경계 출퇴근 기록',reason:'누락 보완',revision:0});
+ await p.reload();await card(p);await p.addScriptTag({url:url+'/clinic-attendance.js'});
+ await p.evaluate(()=>{adapter.navigate=(name,opts)=>{if(name==='practice'&&view.prepareTab(opts.practiceTab))void view.open(opts);};});
+ let failsOnce=width===390,denyAttendance=false;
+ await p.route(request=>request.pathname.endsWith('/attendance')&&request.searchParams.get('month')===month&&request.searchParams.get('userId')==='staff',route=>{
+  if(route.request().method()!=='GET')return route.fallback();
+  if(denyAttendance)return route.fulfill({status:403,json:{error:'가상 조회 권한 오류'}});
+  if(!failsOnce)return route.fallback();
+  failsOnce=false;
+  return route.fulfill({status:503,json:{error:'가상 연결 오류'}});
+ });
+ await p.locator('.personnel [data-tab=payroll]').click();
+ const payroll=p.locator('[data-pay-content]'),note=payroll.locator('[data-extra=note]'),amount=payroll.locator('[data-extra=earnAmount0]');
+ await payroll.getByRole('heading',{name:'급여 준비 자료 · '+month,exact:true}).waitFor();
+ const preparation=payroll.locator('[data-pay-prep-attendance]');
+ await preparation.locator('summary').click();
+ const slot=preparation.locator('[data-pay-prep-overlap="leave_overlap|'+date+'"]');
+ if(width===390){
+  await slot.getByText('연결된 근태 기록을 불러오지 못했습니다.').waitFor();
+  await slot.getByRole('button',{name:'근태 다시 조회',exact:true}).click();
+ }
+ await slot.getByText('출퇴근 기록일 '+recordDate,{exact:true}).waitFor();
+ await payroll.locator('[data-pay-start]').click();
+ await amount.fill('2750000');
+ await note.fill('가상 작성 중 급여 비고');
+ const confirmation=payroll.locator('[data-pay-pending-absence] [data-pay-prep-overlap="leave_overlap|'+date+'"]');
+ await confirmation.getByText('출퇴근 기록일 '+recordDate,{exact:true}).waitFor();
+ const source=width===390?slot:confirmation;
+ await source.getByRole('button',{name:recordDate+' 휴가 '+date+' 출퇴근 기록 열기',exact:true}).click();
+ await p.locator('[data-day="'+recordDate+'"][aria-pressed=true]').waitFor();
+ await p.locator('[data-day-details]').getByText('가상 월경계 출퇴근 기록',{exact:true}).waitFor();
+ assert.equal(await p.locator('[data-user]').inputValue(),'staff');
+ assert.equal(await p.locator('[data-month]').inputValue(),'2026-11');
+ denyAttendance=width===1440;
+ await p.getByRole('button',{name:'월별 급여로 돌아가기',exact:true}).click();
+ await p.waitForFunction(date=>document.activeElement?.dataset.payPrepOverlap==='leave_overlap|'+date,date);
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),month);
+ assert.equal(await amount.inputValue(),'2750000');
+ assert.equal(await note.inputValue(),'가상 작성 중 급여 비고');
+ assert.equal(await preparation.evaluate(el=>el.open),true);
+ assert.equal(await payroll.locator('[data-pay-finalize]').isDisabled(),true);
+ if(width===1440){
+  await confirmation.getByText('근태 조회 권한을 확인해주세요.').waitFor();
+  assert.equal(await confirmation.getByRole('button').count(),0);
+  assert.equal(await slot.getByRole('button').count(),0);
+ }
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
+ assert.equal((await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month)).draft,null);
+});
+
 for(const width of [390,1440])test('payroll attendance comparison opens a specific workday and returns with review reason '+width,async t=>{
  const f=await fixture(t,width,'owner',true),p=f.p,id='account:staff',month='2026-11',date='2026-11-20',query='id='+id+'&payroll=1&month='+month;
  await f.post({action:'save',id,person:{name:'가상 직원'}});

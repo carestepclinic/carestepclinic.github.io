@@ -166,6 +166,40 @@ for(const [width,role] of [[390,'staff'],[1440,'owner'],[780,'vet']])test('calen
  assert.deepEqual((await read()).snapshot,before.snapshot);
 });
 
+for(const width of [390,1440])test('calendar leave detail identifies the chosen date and the scope of a multi-day action '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,first='2026-12-10',date='2026-12-11';
+ await f.post(schedule(first));await f.post(schedule(date));
+ await f.post({action:'leave.submit',userId:'staff',type:'sick',part:'full',days:[{date:first,scheduleRevision:1},{date,scheduleRevision:1}],reason:'가상 이틀 병가'});
+ await refreshDay(p,date);
+ await p.locator('[data-user]').selectOption('staff');
+ const day=p.locator('[data-day-details]'),monthly=p.locator('.att-leave-panel details'),link=day.locator('[data-day-leave-group]');
+ assert.equal(await monthly.evaluate(el=>el.open),false);
+ await link.click();
+ const dialog=p.locator('dialog.att-dialog'),table=dialog.locator('[data-leave-detail] table'),action=dialog.locator('[name=leaveAction]'),scope=dialog.locator('[data-leave-scope]');
+ await table.waitFor();
+ await dialog.getByText('달력에서 선택한 날짜 · '+date,{exact:true}).waitFor();
+ const row=table.locator('tr[aria-current=date]');
+ assert.equal(await row.count(),1);
+ assert.match(await row.innerText(),new RegExp(date));
+ assert.match(await row.innerText(),/선택한 날짜/);
+ await action.selectOption('leave.adjust');
+ assert.equal(await scope.innerText(),'정정할 날짜를 선택해주세요.');
+ await dialog.locator('[data-adjust-date]').last().check();
+ assert.equal(await scope.innerText(),'선택한 1일만 정정합니다.');
+ assert.equal(await dialog.locator('[type=submit]').isDisabled(),true);
+ await action.selectOption('leave.cancel');
+ assert.equal(await scope.innerText(),'이 처리는 휴가 신청 전체 2일에 적용됩니다.');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ await dialog.locator('[type=submit]').click();
+ await day.getByRole('button',{name:/휴가 취소 휴가 상세/}).waitFor();
+ assert.equal(await monthly.evaluate(el=>el.open),false);
+ assert.equal(await p.locator('[data-day="'+date+'"][aria-pressed=true]').count(),1);
+ const saved=(await f.api()).leaves;
+ assert.equal(saved.length,2);
+ assert.ok(saved.every(row=>row.status==='cancelled'));
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
+});
+
 for(const [width,role] of [[390,'staff'],[1440,'owner']])test('closed month permits authorized leave detail as read-only '+width,async t=>{
  const f=await fixture(t,width,role),p=f.p,month='2026-11',date=month+'-20';
  const owner=(body,query='')=>f.c.staffAttendance(new Request('https://test.invalid/attendance?'+query,body?{method:'POST',body:JSON.stringify({...body,requestKey:crypto.randomUUID()})}:undefined),f.env,f.owner);
