@@ -132,6 +132,40 @@ test('scope change discards modal and stale request cannot show previous account
 test('partially saved schedule retry tracks employee and preserves completed dates',async t=>{const f=await fixture(t),p=f.p;await p.locator('[data-plan]').click();await p.locator('[name=employee]').selectOption('staff');await p.locator('[name=from]').fill('2026-12-07');await p.locator('[name=to]').fill('2026-12-08');await p.evaluate(()=>{const original=adapter.request;let n=0;adapter.request=async(path,o={})=>{if(o.method==='POST'&&++n===2)throw Error('일부 저장 실패');return original(path,o);};});await p.locator('dialog [type=submit]').click();await p.locator('[data-error]').filter({hasText:'일부 저장 실패'}).waitFor();assert.equal(f.sqlite.prepare('SELECT count(*) n FROM care_staff_schedules').get().n,1);await p.locator('[name=employee]').selectOption('vet');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));assert.equal(f.sqlite.prepare("SELECT count(*) n FROM care_staff_schedules WHERE user_id='vet'").get().n,2);});
 test('history shows before and after in readable labels without internal identifiers',async t=>{const f=await fixture(t),p=f.p;await f.post(record());await f.post({...record(),revision:1,outAt:'2026-12-07T11:00:00.000Z',reason:'퇴근 정정'});await p.locator('[data-refresh]').click();await p.locator('[data-day="2026-12-07"]').click();await p.locator('[data-history]').click();await p.locator('[data-history-body]').filter({hasText:'변경 전'}).waitFor();const text=await p.locator('[data-history-body]').innerText();assert.match(text,/2026-12-07 19:00/);assert.match(text,/2026-12-07 20:00/);assert.doesNotMatch(text,/note_cipher|enc:|operation_id/);});
 
+for(const [width,role] of [[390,'staff'],[1440,'owner'],[780,'vet']])test('calendar day links only authorized leave details and keeps closed dates read only '+width,async t=>{
+ const f=await fixture(t,width,role),p=f.p,month='2026-11',date=month+'-20';
+ const owner=(body,query='')=>f.c.staffAttendance(new Request('https://test.invalid/attendance?'+query,body?{method:'POST',body:JSON.stringify({...body,requestKey:crypto.randomUUID()})}:undefined),f.env,f.owner);
+ await owner(schedule(date));
+ await owner({action:'leave.submit',userId:'staff',type:'sick',part:'full',days:[{date,scheduleRevision:1}],reason:'가상 승인 휴가 사유'});
+ const group=(await owner(null,'month='+month)).leaves[0].groupId;
+ const read=()=>owner(null,'settings=operations&month='+month),open=await read();
+ await owner({action:'month.close',month,revision:open.revision,token:open.token,reason:'가상 마감',ackIssues:true});
+ const before=await read();
+ await p.locator('[data-month]').fill(month);await p.locator('[data-month]').dispatchEvent('change');
+ await p.locator('[data-day="'+date+'"]').click();
+ if(role==='owner')await p.locator('[data-user]').selectOption('staff');
+ const day=p.locator('[data-day-details]'),link=day.locator('[data-day-leave-group="'+group+'"]');
+ if(role==='vet'){
+  await p.locator('[data-roster]').getByText('시험 직원',{exact:true}).waitFor();
+  assert.equal(await link.count(),0);
+  assert.doesNotMatch(await p.locator('#root').innerText(),/가상 승인 휴가 사유/);
+ }else{
+  await day.getByText('근무표: 병가',{exact:true}).waitFor();
+  assert.equal(await p.locator('.att-leave-panel details').evaluate(el=>el.open),false);
+  await link.click();
+  const dialog=p.locator('dialog.att-dialog');
+  await dialog.getByRole('heading',{name:'휴가 상세',exact:true}).waitFor();
+  await dialog.getByText('신청 사유: 가상 승인 휴가 사유',{exact:true}).waitFor();
+  assert.match(await dialog.locator('[data-leave-review-error]').innerText(),/읽기 전용/);
+  assert.equal(await dialog.locator('[name=leaveAction]').isVisible(),false);
+  assert.equal(await dialog.locator('[type=submit]').isVisible(),false);
+  await dialog.locator('[data-close]').click();
+  assert.equal(await link.evaluate(el=>document.activeElement===el),true);
+ }
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ assert.deepEqual((await read()).snapshot,before.snapshot);
+});
+
 for(const [width,role] of [[390,'staff'],[1440,'owner']])test('closed month permits authorized leave detail as read-only '+width,async t=>{
  const f=await fixture(t,width,role),p=f.p,month='2026-11',date=month+'-20';
  const owner=(body,query='')=>f.c.staffAttendance(new Request('https://test.invalid/attendance?'+query,body?{method:'POST',body:JSON.stringify({...body,requestKey:crypto.randomUUID()})}:undefined),f.env,f.owner);

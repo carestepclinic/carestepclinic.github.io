@@ -3746,6 +3746,42 @@ for(const width of [390,1440])test('saved salary calculation details open inline
  assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.salaryTerms[0].lines[0].amount,3100000);
 });
 
+for(const width of [390,1440])test('payroll preparation opens the employee date and restores the open list and unsaved amounts '+width,async t=>{
+ const f=await fixture(t,width,'owner',true),p=f.p,id='account:staff',month='2026-11',date='2026-11-20',query='id='+id+'&payroll=1&month='+month;
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ const attend=body=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({requestKey:crypto.randomUUID(),userId:'staff',...body})}),f.env,f.owner);
+ await attend({action:'schedule.save',date,kind:'work',revision:0,startAt:date+'T00:00:00.000Z',endAt:date+'T09:00:00.000Z',breakMinutes:60});
+ await attend({action:'leave.submit',type:'sick',part:'full',reason:'가상 휴가',days:[{date,scheduleRevision:1}]});
+ await p.reload();await card(p);await p.addScriptTag({url:url+'/clinic-attendance.js'});
+ await p.evaluate(()=>{adapter.navigate=(name,opts)=>{if(name==='practice'&&view.prepareTab(opts.practiceTab))void view.open(opts);};});
+ await p.locator('.personnel [data-tab=payroll]').click();
+ await p.locator('[data-extra=month]').fill(month);
+ const payroll=p.locator('[data-pay-content]'),note=payroll.locator('[data-extra=note]'),amount=payroll.locator('[data-extra=earnAmount0]');
+ await payroll.getByRole('heading',{name:'급여 준비 자료 · '+month,exact:true}).waitFor();
+ await payroll.locator('[data-pay-start]').click();
+ await amount.fill('2700000');
+ await note.fill('가상 작성 중 급여 비고');
+ const preparation=payroll.locator('[data-pay-prep-attendance]');
+ await preparation.locator('summary').click();
+ const link=preparation.getByRole('button',{name:date+' 병가 근태 열기',exact:true});
+ await link.click();
+ await p.locator('[data-day="'+date+'"][aria-pressed=true]').waitFor();
+ const day=p.locator('[data-day-details]');
+ await day.getByText('근무표: 병가',{exact:true}).waitFor();
+ assert.equal(await p.locator('[data-user]').inputValue(),'staff');
+ assert.equal(await p.locator('.att-ops-dialog').count(),0);
+ await p.getByRole('button',{name:'월별 급여로 돌아가기',exact:true}).click();
+ await p.waitForFunction(name=>document.activeElement?.getAttribute('aria-label')===name,date+' 병가 근태 열기');
+ assert.equal(await preparation.evaluate(el=>el.open),true);
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),month);
+ assert.equal(await amount.inputValue(),'2700000');
+ assert.equal(await note.inputValue(),'가상 작성 중 급여 비고');
+ assert.equal(await payroll.locator('[data-pay-confirm]').isChecked(),false);
+ assert.equal(await payroll.locator('[data-pay-finalize]').isDisabled(),true);
+ assert.equal((await f.api('GET',null,f.owner,query)).draft,null);
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
+});
+
 for(const width of [390,1440])test('payroll attendance comparison opens a specific workday and returns with review reason '+width,async t=>{
  const f=await fixture(t,width,'owner',true),p=f.p,id='account:staff',month='2026-11',date='2026-11-20',query='id='+id+'&payroll=1&month='+month;
  await f.post({action:'save',id,person:{name:'가상 직원'}});
