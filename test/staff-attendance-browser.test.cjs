@@ -1871,6 +1871,47 @@ test('self clock links an after-midnight start to the earlier adjusted work shif
  assert.equal(row.work_date,date);assert.equal(row.original_in,start);assert.equal(row.original_out,end);
 });
 
+for(const width of [390,1440])test('overlap correction returns to the original calendar and refreshes the inbox after saving '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-08',next='2026-12-09';
+ await f.post({...schedule(date),startAt:date+'T11:00:00.000Z',endAt:date+'T23:00:00.000Z',breakMinutes:0});
+ await f.post({...schedule(next),startAt:date+'T23:00:00.000Z',endAt:next+'T07:00:00.000Z',breakMinutes:0});
+ f.sqlite.prepare('UPDATE care_staff_schedules SET start_at=? WHERE user_id=? AND work_date=?').run(date+'T22:00:00.000Z','staff',next);
+ const before=JSON.stringify(scheduleRows(f));
+ await refreshDay(p,date);
+ await p.locator('[data-roster-filter]').selectOption('holiday');
+ const inbox=p.locator('.att-work-inbox'),compare=inbox.getByRole('button',{name:'근무표 비교',exact:true});
+ await inbox.locator('summary').click();
+ const d=p.locator('dialog.att-dialog'),start=d.locator('[name=start]'),close=d.locator('[data-close]');
+ const open=async()=>{
+  await compare.click();
+  await d.getByRole('button',{name:next+' 수정',exact:true}).click();
+  await start.waitFor();
+ };
+ const restored=async()=>{
+  await p.waitForFunction(day=>document.querySelector('[data-day][aria-pressed=true]')?.dataset.day===day,date);
+  assert.equal(await p.locator('[data-user]').inputValue(),'');
+  assert.equal(await p.locator('[data-roster-filter]').inputValue(),'holiday');
+  assert.equal(await inbox.evaluate(el=>el.open),true);
+ };
+ await open();await close.click();await restored();
+ assert.equal(await p.locator('dialog[open]').count(),0);
+ assert.equal(await compare.evaluate(button=>button===document.activeElement),true);
+ assert.equal(JSON.stringify(scheduleRows(f)),before);
+ await open();
+ await start.fill('08:00');await close.click();
+ await p.getByText('작성한 내용을 닫을까요?',{exact:true}).waitFor();
+ await p.getByRole('button',{name:'취소',exact:true}).click();
+ assert.equal(await start.inputValue(),'08:00');
+ await d.locator('[type=submit]').click();
+ const result=inbox.locator('[data-inbox-result]');
+ await result.filter({hasText:'시간 겹침이 해소되었습니다.'}).waitFor();
+ await restored();
+ assert.equal(await compare.count(),0);
+ assert.equal(await result.evaluate(el=>el===document.activeElement),true);
+ assert.equal(scheduleRows(f).find(x=>x.work_date===next).start_at,date+'T23:00:00.000Z');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
+});
+
 test('managers compare stored schedule overlaps and save only a nonoverlapping correction',async t=>{
  const f=await fixture(t,390),p=f.p,d='2026-12-08',next='2026-12-09';
  await f.post({...schedule(d),startAt:d+'T11:00:00.000Z',endAt:d+'T23:00:00.000Z',breakMinutes:0});
@@ -1888,7 +1929,8 @@ test('managers compare stored schedule overlaps and save only a nonoverlapping c
  await p.waitForFunction(()=>!document.querySelector('dialog'));
  assert.equal(scheduleRows(f).find(x=>x.work_date===next).start_at,d+'T23:00:00.000Z');
  assert.equal((await f.api()).issues.some(x=>x.type==='schedule_overlap'),false);
- await p.locator('[data-plan]').click();await planReady(p);
+ await p.locator('[data-plan]').click();
+ await p.locator('[name=employee]').selectOption('staff');await planReady(p);
  await p.locator('[name=start]').fill('07:00');
  await p.locator('[name=replace]').check();
  await p.locator('[data-shift-overlaps]').waitFor();

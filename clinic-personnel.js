@@ -801,6 +801,20 @@
    const flow=canManage&&documentFlow?.id===p.id?documentFlow:null,pending=documentRefresh.get(p.id);
    const archivedEvidence=flow?.archivedEvidence,picker=flow&&!archivedEvidence;
    const searchArchive=!flow,searchText=flow?.query??documentQueries.get(p.id)??'';
+   const rememberSearch=value=>{
+    if(flow){
+     flow.query=value;
+     if(flow.queryKey)documentPickerQueries.set(flow.queryKey,value);
+    }else documentQueries.set(p.id,value);
+   };
+   if(pending?.denied){
+    body.innerHTML='<div class="personnel-bar"><label>파일명 검색<input type="search" data-doc-query value="'+esc(searchText)+'"></label></div>'+
+     '<div data-doc-refresh role="status"><p>'+esc(pending.done)+' 최신 문서 목록을 다시 조회하면 보관한 검색어로 확인할 수 있습니다.</p></div>'+
+     '<button type="button" data-doc-retry>문서 목록 다시 불러오기</button>';
+    body.querySelector('[data-doc-query]').oninput=e=>rememberSearch(e.target.value);
+    body.querySelector('[data-doc-retry]').onclick=()=>operation(n=>refreshMeta(n,pending.revision,pending.done,pending.attachment));
+    return;
+   }
    body.innerHTML='<p class="personnel-muted">PDF·JPG·PNG, 파일당 5MB까지. 관리자만 조회가 기본이며 문서별로 본인 조회를 허용할 수 있습니다.</p>'+
     (canManage?'<fieldset><legend>문서 등록</legend><label>파일<input type="file" data-file accept=".pdf,.jpg,.jpeg,.png" '+(!card.stored?'disabled':'')+
      '></label><label><input type="checkbox" data-employee-access> 해당 직원 본인도 조회 허용</label><button type="button" data-upload disabled>문서 등록</button> '+
@@ -897,10 +911,7 @@
      ...(searchArchive&&archived.length?[[body.querySelector('[data-archived-docs]'),archived]]:[])
     ].map(([container,docs])=>({container,rows:Array.from(container.children,(row,index)=>({row,name:normalize(docs[index].name)}))}));
     search.oninput=()=>{
-     if(flow){
-      flow.query=search.value;
-      if(flow.queryKey)documentPickerQueries.set(flow.queryKey,search.value);
-     }else documentQueries.set(p.id,search.value);
+     rememberSearch(search.value);
      const query=normalize(search.value.trim());
      let count=0;
      for(const {container,rows} of groups){
@@ -919,8 +930,13 @@
    if(pending){const notice=body.querySelector('[data-doc-refresh]');notice.innerHTML='<p>'+esc(pending.done)+' 문서 목록을 불러오지 못했습니다. 다시 등록하지 않고 목록만 새로 확인할 수 있습니다.</p><button type="button" data-doc-retry>문서 목록 다시 불러오기</button>';notice.querySelector('button').onclick=()=>operation(n=>refreshMeta(n,pending.revision,pending.done,pending.attachment));for(const b of body.querySelectorAll('[data-access],[data-archive]'))b.disabled=true;}
   }
   async function refreshMeta(n,writeRevision,done,attachment=null){
-   const id=card.card.id;documentRefresh.set(id,{revision:writeRevision,done,attachment});card.revision=writeRevision;requestCache=null;
+   const id=card.card.id,previous=documentRefresh.get(id);
+   const pending={revision:writeRevision,done,attachment,denied:!!previous?.denied};
+   documentRefresh.set(id,pending);
+   if(!previous)card.revision=writeRevision;
+   requestCache=null;
    try{const fresh=await a.request('/personnel?id='+encodeURIComponent(id));if(!valid(n)||card.card.id!==id)return;
+    if(manager()&&fresh.manager===false)throw Object.assign(Error('문서 목록을 조회할 권한이 없습니다.'),{status:403});
     // Refresh document metadata only. Keep the editable baseline/revision so a later save still detects concurrent changes.
     card.card.documents=clone(fresh.card.documents||[]);
     const docs=card.card.documents;
@@ -948,7 +964,13 @@
     else if(returnToEditor)returnToStaffForm(flow,flow.documentId);
     else message=done;
     render();
-   }catch(e){if(!valid(n)||card.card.id!==id)return;message=done+' 문서 목록 조회에 실패했습니다.';render();}
+   }catch(e){
+    if(!valid(n)||card.card.id!==id)return;
+    const denied=[401,403].includes(Number(e.status||e.statusCode));
+    if(denied){pending.denied=true;card.card.documents=[];}
+    message=denied?'문서 목록 조회 권한을 확인해주세요.':done+' 문서 목록 조회에 실패했습니다.';
+    render();
+   }
   }
   function leavePeriods(body,person){
    const periods=person.leavePeriods||[],canOpen=list?.attendanceManager!==false;

@@ -863,6 +863,9 @@
    }else if(issue.type==='leave'){
     const leave=data.leaves.find(row=>row.groupId===issue.id&&row.date===issue.date);
     if(leave&&leaveStates[leave.status])return '휴가 상태 · '+leaveStates[leave.status];
+   }else if(issue.type==='schedule_overlap'){
+    const remaining=(data.issues||[]).some(row=>row.type===issue.type&&row.id===issue.id&&row.userId===issue.userId);
+    return remaining?'근무표 저장 완료 · 겹치는 시간 확인 필요':'근무표 저장 완료 · 이 시간 겹침이 해소되었습니다.';
    }else if(issue.type==='open'||issue.type==='review'){
     const entry=record(issue.userId,issue.date);
     if(entry?.id!==issue.id)return '';
@@ -921,13 +924,35 @@
    d.canSave=()=>false;d.querySelector('[type=submit]').hidden=true;d.refresh();
    const k=epoch;
    d.querySelectorAll('[data-overlap-edit]').forEach(b=>b.onclick=async()=>{
-    const date=b.dataset.overlapEdit;close(true);
+    if(!valid(k)||dialog!==d)return;
+    const date=b.dataset.overlapEdit,origin={month,selected,user,rosterFilter,priorInboxOpen,personnelLink,ownReturn,reassignReturn,
+     inboxOpen:root.querySelector('.att-work-inbox')?.open??inboxOpen};
+    const matches=row=>row.type===issue.type&&row.id===issue.id&&row.userId===issue.userId;
+    async function returnToInbox(saved,notice=''){
+     if(!valid(k)||dialog)return;
+     ({month,selected,user,rosterFilter,priorInboxOpen,personnelLink,ownReturn,reassignReturn,inboxOpen}=origin);
+     if(saved)processedIssue={issue,month,user};
+     await load('month');
+     if(!valid(k)||dialog||month!==origin.month||selected!==origin.selected||user!==origin.user||rosterFilter!==origin.rosterFilter)return;
+     const status=root.querySelector('.att-status');
+     if(error){
+      if(saved&&!root.querySelector('[data-inbox-result]'))status.textContent='근무표는 저장했습니다. '+status.textContent;
+      root.querySelector('[data-month-retry],[data-own-after-denial]')?.focus();return;
+     }
+     if(notice)status.textContent=notice;
+     const index=(data?.issues||[]).filter(row=>!user||row.userId===user).findIndex(matches);
+     const focus=(saved?root.querySelector('[data-inbox-result]'):index<0?null:root.querySelector('[data-issue="'+index+'"]'))||root.querySelector('.att-work-inbox summary')||status;
+     if(focus===status||focus.matches('[data-inbox-result]'))focus.tabIndex=-1;
+     focus.focus();
+    }
+    close(true);
     await open(date,issue.userId);
-    if(!valid(k)||error||selected!==date||user!==issue.userId)return;
-    if(data.monthClosed){root.querySelector('.att-status').textContent='마감된 달입니다. 정산·월 마감에서 해제한 후 수정할 수 있습니다.';return;}
+    if(!valid(k)||selected!==date||user!==issue.userId||dialog)return;
+    if(error){await returnToInbox(false,'수정할 근무표를 불러오지 못했습니다. 업무 목록에서 다시 열어주세요.');return;}
+    if(!data?.manager||data.monthClosed){await returnToInbox(false,'조회 권한 또는 월 마감 상태가 바뀌어 근무표를 수정할 수 없습니다.');return;}
     const current=plan(issue.userId,date);
-    if(current?.kind==='work'&&!current.leave)scheduleDialog(issue.userId,date);
-    else root.querySelector('.att-status').textContent='근무표 또는 승인된 휴가 상태가 변경됐습니다. 해당 날짜의 최신 기록을 확인해주세요.';
+    if(current?.kind==='work'&&!current.leave)scheduleDialog(issue.userId,date,returnToInbox);
+    else await returnToInbox(false,'근무표 또는 승인된 휴가 상태가 변경됐습니다. 업무 목록을 갱신했습니다.');
    });
   }
   function openTimeIssue(issue){
@@ -1735,7 +1760,9 @@
    let initial=snapshot();d.resetDirty=()=>{initial=snapshot();d.refresh();};
    d.refresh=()=>{d.dataset.dirty=String(snapshot()!==initial||!!d.hasDraft?.());d.querySelector('[type=submit]').disabled=busy||!!d.conflicted||(d.canSave?!d.canSave():false);d.updateFields?.();};
    function dismiss(){
-    if(valid(k)&&dialog===d&&close())restoreDialogFocus(d);
+    if(!valid(k)||dialog!==d||!close())return;
+    if(d.onReturn)void d.onReturn(false);
+    else restoreDialogFocus(d);
    }
    d.querySelector('[data-close]').onclick=()=>{if(d.dataset.dirty==='true'){void g.ClinicDialog.confirm({message:'작성한 내용을 닫을까요?',confirmLabel:'입력 닫기',valid:()=>valid(k)}).then(ok=>{if(ok)dismiss();});}else dismiss();};d.oncancel=e=>{e.preventDefault();d.querySelector('[data-close]').click();};
    d.addEventListener('input',()=>d.refresh());d.addEventListener('change',()=>d.refresh());
@@ -1745,6 +1772,7 @@
      await onSubmit(d);if(!valid(k))return;busy=false;
      if(d.inboxContext)processedIssue=d.inboxContext;
      if(d.afterSave){await load();if(valid(k)&&dialog===d)await d.afterSave();}
+     else if(d.onReturn){close(true);await d.onReturn(true);}
      else{close(true);await load();if(valid(k)&&!dialog){if(d.inboxContext&&d.inboxContext===processedIssue)focusInbox();else restoreDialogFocus(d);}}
     }
     catch(err){if(valid(k)&&d.isConnected){d.querySelector('[data-error]').textContent=err.message||'저장하지 못했습니다. 입력을 유지했습니다.';const status=Number(err.status||err.statusCode);if(d.onConflict&&(status===409||status===404&&d.refreshOnMissing)){d.conflicted=true;await d.onConflict(err);}}}
@@ -2764,7 +2792,7 @@
    void read();
   }
 
-  function scheduleDialog(targetId,targetDate){
+  function scheduleDialog(targetId,targetDate,onReturn){
    if(typeof targetId!=='string')return bulkScheduleDialog();
    const single=typeof targetId==='string',initialDate=single?targetDate:selected,initialUser=single?targetId:(user||data.userId);
    const bases=new Map(data.plans.map(p=>[p.user_id+'|'+p.work_date,p])),excluded=new Set();let conflict=null;
@@ -2773,6 +2801,7 @@
     for(const b of targets){try{await send(b);bases.set(b.userId+'|'+b.date,{user_id:b.userId,work_date:b.date,kind:b.kind,start_at:b.startAt,end_at:b.endAt,break_minutes:b.breakMinutes,revision:b.revision+1});done++;}
      catch(e){conflict=b;const error=Error(done+'일 저장 완료. '+b.date+': '+e.message+' 작성 내용은 유지했습니다.');error.status=e.status||e.statusCode;throw error;}}
    });if(!d)return;
+   d.onReturn=onReturn;
    const el=n=>d.querySelector('[name='+n+']'),value=n=>el(n).value;
    const pattern=()=>JSON.stringify(['kind','start','end','rest'].map(value).concat(el('overnight').checked));let preset=pattern(),previousFrom=initialDate;
    function fill(p){el('kind').value=p?.kind||'work';el('start').value=p?.start_at?time(p.start_at):'09:00';el('end').value=p?.end_at?time(p.end_at):'18:00';el('rest').value=p?.break_minutes??60;el('overnight').checked=!!p?.end_at&&local(p.end_at).slice(0,10)!==p.work_date;preset=pattern();el('replace').checked=!!p;}

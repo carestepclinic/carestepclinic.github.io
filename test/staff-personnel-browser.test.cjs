@@ -80,8 +80,8 @@ for(const width of [390,1440])test('document preview retries connection errors a
  await dialog.getByRole('status').filter({hasText:'최신 문서 목록을 불러오지 못했습니다.'}).waitFor();
  await latest.click();
  await dialog.waitFor({state:'detached'});
+ await p.waitForFunction(()=>document.querySelector('[data-doc-query]')===document.activeElement);
  assert.equal(await search.inputValue(),'계약서');
- assert.equal(await search.evaluate(el=>el===document.activeElement),true);
  assert.equal(await p.locator('[data-docs]').getByText(name,{exact:true}).count(),0);
  if(width===1440)assert.match(await p.locator('[data-docs]').innerText(),/가상 새 계약서.pdf/);
  else assert.match(await p.locator('[data-docs]').innerText(),/등록된 문서가 없습니다/);
@@ -710,6 +710,50 @@ for(const width of [390,1440]){
  test('personnel different fields merge without comparison and preserve both '+width,async t=>{
   const f=await fixture(t,width),p=f.p;await card(p);await saved(p);await p.locator('[name=phone]').fill('MY-PHONE');const prior=await f.api('GET',null,f.owner,'id=account:staff');await f.post({action:'save',id:'account:staff',person:{...prior.card,job:'NEW-JOB'}});await saved(p);assert.equal(await p.locator('dialog').count(),0);assert.equal(await p.locator('[name=phone]').inputValue(),'MY-PHONE');assert.equal(await p.locator('[name=job]').inputValue(),'NEW-JOB');
  });
+ test('personnel hides denied document metadata and retries only the list with draft and search intact '+width,async t=>{
+  const f=await fixture(t,width),p=f.p,id='account:staff',filename='가상 근로계약.pdf';
+  await f.post({action:'save',id,person:{name:'가상 직원'}});
+  await f.post({action:'document.add',id,name:filename,dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 synthetic').toString('base64')});
+  await p.reload();await card(p);await p.locator('[name=phone]').fill('가상 작성 중 연락처');
+  await p.locator('[data-tab=documents]').click();
+  const search=p.getByRole('searchbox',{name:'파일명 검색'});await search.fill('가상 근로');
+  await p.locator('[data-file]').setInputFiles({name:'작성 중 가상 문서.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 pending')});
+  await p.locator('[data-employee-access]').check();
+  await p.evaluate(()=>{
+   const original=adapter.request;
+   window.documentReadStatus=0;
+   adapter.request=async (path,options={})=>{
+    if(window.documentReadStatus&&path.startsWith('/personnel?id=')&&options.method!=='POST')throw Object.assign(Error('가상 목록 조회 실패'),{status:window.documentReadStatus});
+    const result=await original(path,options);
+    if(options.method==='POST'&&JSON.parse(options.body).action==='document.update')window.documentReadStatus=403;
+    return result;
+   };
+  });
+  await p.locator('[data-docs] [data-archive]').click();
+  const retry=p.locator('[data-doc-retry]'),status=p.locator('[data-personnel-status]');
+  await status.filter({hasText:'문서 목록 조회 권한을 확인해주세요.'}).waitFor();
+  await retry.waitFor();
+  assert.equal((await f.api('GET',null,f.owner,'id='+id)).card.documents[0].archived,true);
+  const hidden=p.locator('[data-docs],[data-doc-archive],[data-document-preview],[data-download],[data-access],[data-archive],[data-upload]');
+  assert.equal(await hidden.count(),0);
+  assert.equal(await search.inputValue(),'가상 근로');
+  await search.fill('근로계약');
+  await p.evaluate(()=>{window.documentReadStatus=500;});
+  await retry.click();
+  await status.filter({hasText:'문서 목록 조회에 실패했습니다.'}).waitFor();
+  assert.equal(await hidden.count(),0);
+  assert.equal(await search.inputValue(),'근로계약');
+  await p.evaluate(()=>{window.documentReadStatus=0;});
+  await retry.click();
+  await p.locator('[data-archived-docs]').getByText(filename,{exact:true}).waitFor();
+  assert.equal(await search.inputValue(),'근로계약');
+  assert.equal(await p.locator('[data-file]').evaluate(element=>element.files[0].name),'작성 중 가상 문서.pdf');
+  assert.equal(await p.locator('[data-employee-access]').isChecked(),true);
+  assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),1);
+  await p.locator('[data-tab=basic]').click();
+  assert.equal(await p.locator('[name=phone]').inputValue(),'가상 작성 중 연락처');
+ });
+
  test('personnel confirmed document upload retries GET only preserving drafts and selected next file '+width,async t=>{
   const f=await fixture(t,width),p=f.p;await card(p);await saved(p);await p.locator('[name=phone]').fill('DRAFT-PHONE');await p.locator('[data-tab=employment]').click();await p.locator('[data-profile=weeklyHours]').fill('35');await p.locator('[data-profile-reason]').fill('DRAFT-REASON');await p.locator('[data-tab=documents]').click();
   await p.locator('[data-file]').setInputFiles({name:'saved.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\nsynthetic\n%%EOF')});await p.evaluate(()=>{const original=adapter.request;adapter.request=async(path,options={})=>{const r=await original(path,options);if(options.method==='POST'&&JSON.parse(options.body).action==='document.add')failGet=true;return r;};});
