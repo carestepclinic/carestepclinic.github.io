@@ -3209,7 +3209,7 @@
   }
   function bulkScheduleDialog(fillOnly=false){
    const k=epoch,initial=fillOnly?month+'-01':selected,basePlans=new Map(data.plans.map(p=>[p.user_id+'|'+p.work_date,p])),loaded=new Set(fillOnly||user?[]:[month]),records=new Map(data.items.map(r=>[r.user_id+'|'+r.work_date,r])),choices=new Map(),selectionBase=new Map(),finished=new Set(),picked=new Set([initial]);
-   let ready=false,reading=false,ticket=0,timer=null,prepared='',rows=[],conflict=null,shiftOptions=[],preset='',previousFrom=initial,previousWeeks=1,hours=null,hoursReading=false,registeredMonths=null,targetMonths=[],hoursInitialized=false,hoursEdited=false,reusedPattern='',reusedKey='';
+   let ready=false,reading=false,ticket=0,timer=null,prepared='',rows=[],skippedRows=[],excludedOpen=false,conflict=null,shiftOptions=[],preset='',previousFrom=initial,previousWeeks=1,hours=null,hoursReading=false,registeredMonths=null,targetMonths=[],hoursInitialized=false,hoursEdited=false,reusedPattern='',reusedKey='';
    const add=(date,n)=>{const d=new Date(date+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);},num=date=>Date.parse(date+'T00:00:00Z')/86400000;
    const dateOK=x=>/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(num(x))&&add(x,0)===x;
    const members=data.members.filter(m=>m.status==='active'),initialUser=user||data.userId;
@@ -3233,7 +3233,16 @@
    const protectedByPeriod=r=>(periodByMonth.get(r.date.slice(0,7))||[]).some(p=>r.next.kind==='work'?periodIntersects(p,r.uid,r.next.startAt,r.next.endAt):v('method')==='fill'&&p.userId===r.uid&&p.from<=r.date&&r.date<=p.to);
    const outsideEmployment=(uid,date)=>!employmentAt(data.employmentProfiles?.find(x=>x.userId===uid),date);
    const fillProtected=r=>protectedByPeriod(r)||(r.next.kind==='work'&&r.old?.outsideEmployment||!r.old&&outsideEmployment(r.uid,r.date))||!!r.old?.leave||v('method')==='fill'&&(basePlans.has(r.key)||records.has(r.key));
-   const selectableRows=()=>rows.filter(r=>!isClosedDate(r.date)&&!r.same&&!finished.has(r.fingerprint)&&!fillProtected(r));
+   function excludedReason(r){
+    if(r.excluded)return r.excluded;
+    if(isClosedDate(r.date))return '마감 · 변경 불가';
+    if(r.same)return '변경 없음';
+    if(finished.has(r.fingerprint))return '저장됨';
+    if(!fillProtected(r))return '';
+    if(protectedByPeriod(r))return '장기 휴직 기간';
+    return r.old?.outsideEmployment||!r.old&&outsideEmployment(r.uid,r.date)?'재직 기간 제외':'기존 유지';
+   }
+   const selectableRows=()=>rows.filter(r=>!excludedReason(r));
    function selectedRows(){return selectableRows().filter(r=>choices.get(r.fingerprint)===true);}
    function selectRow(r,checked){if(!selectionBase.has(r.fingerprint))selectionBase.set(r.fingerprint,choices.get(r.fingerprint));choices.set(r.fingerprint,checked);}
    const monthLabel=m=>m.slice(0,4)+'년 '+Number(m.slice(5))+'월';
@@ -3250,8 +3259,41 @@
    function body(row){return {action:'schedule.save',userId:row.uid,date:row.date,revision:basePlans.get(row.key)?.revision||0,...(data.recordGuardEnabled?{recordRevision:records.get(row.key)?.revision||0}:{}),...row.next};}
    function label(p){return p?(p.kind==='leave'?'휴가':p.kind==='holiday'?'휴무':time(p.start_at||p.startAt)+'–'+time(p.end_at||p.endAt)+(local(p.end_at||p.endAt).slice(0,10)!==local(p.start_at||p.startAt).slice(0,10)?' (다음 날)':'')+' · 휴게 '+(p.break_minutes??p.breakMinutes)+'분'):'미등록';}
    function paintPreview(){
-    d.querySelector('[data-plan-preview]').innerHTML=rows.length?'<div class="att-compare"><table><thead><tr><th>적용</th><th>날짜·직원</th><th>현재 근무표</th><th>적용할 근무표</th></tr></thead><tbody>'+rows.map((r,i)=>'<tr><td>'+(isClosedDate(r.date)?'마감 · 변경 불가':r.same?'동일':finished.has(r.fingerprint)?'저장됨':fillProtected(r)?(protectedByPeriod(r)?'장기 휴직 기간':r.old?.outsideEmployment||!r.old&&outsideEmployment(r.uid,r.date)?'재직 기간 제외':'기존 유지'):'<input type="checkbox" data-row="'+i+'" aria-label="'+esc(r.date+' '+name(r.uid)+' 적용')+'" '+(choices.get(r.fingerprint)?'checked':'')+'>')+'</td><th>'+esc(r.date)+holidayBadge(r.date)+'<br>'+esc(name(r.uid))+'</th><td>'+esc(label(r.old))+'</td><td>'+(isClosedDate(r.date)?'—':esc(label(r.next))+(r.reason?'<small>'+esc(r.reason)+'</small>':''))+'</td></tr>').join('')+'</tbody></table></div>':'';
-    d.querySelectorAll('[data-row]').forEach(x=>x.onchange=()=>{selectRow(rows[Number(x.dataset.row)],x.checked);d.refresh();});
+    const preview=d.querySelector('[data-plan-preview]'),previous=preview.querySelector('[data-plan-excluded]');
+    if(previous)excludedOpen=previous.open;
+    const available=[],excluded=[],counts=new Map();
+    function rowHTML(r,control){
+     return '<tr><td>'+control+'</td><th>'+esc(r.date)+holidayBadge(r.date)+'<br>'+esc(name(r.uid))+'</th>'+
+      '<td>'+esc(label(r.old))+'</td><td>'+(r.next&&!isClosedDate(r.date)?esc(label(r.next))+
+       (r.reason?'<small>'+esc(r.reason)+'</small>':''):'—')+'</td></tr>';
+    }
+    [...rows,...skippedRows].forEach((r,i)=>{
+     const reason=excludedReason(r);
+     if(reason){
+      counts.set(reason,(counts.get(reason)||0)+1);
+      excluded.push([r,reason]);
+     }else{
+      available.push(rowHTML(r,'<input type="checkbox" data-row="'+i+'" aria-label="'+esc(r.date+' '+name(r.uid)+' 적용')+'" '+
+       (choices.get(r.fingerprint)?'checked':'')+'>'));
+     }
+    });
+    const table=(entries,first)=>'<div class="att-compare"><table><thead><tr><th>'+first+'</th><th>날짜·직원</th>'+
+     '<th>현재 근무표</th><th>적용할 근무표</th></tr></thead><tbody>'+entries.join('')+'</tbody></table></div>';
+    preview.innerHTML=(available.length?table(available,'적용'):excluded.length?'<p>적용할 수 있는 항목이 없습니다.</p>':'')+
+     (excluded.length?'<details data-plan-excluded '+(excludedOpen?'open':'')+'><summary>적용 제외 '+excluded.length+'건 · '+
+      esc([...counts].map(([reason,count])=>reason+' '+count+'건').join(' · '))+'</summary><div data-plan-excluded-list></div></details>':'');
+    preview.querySelectorAll('[data-row]').forEach(x=>x.onchange=()=>{selectRow(rows[Number(x.dataset.row)],x.checked);d.refresh();});
+    const details=preview.querySelector('[data-plan-excluded]');
+    if(details){
+     const list=details.querySelector('[data-plan-excluded-list]');
+     const renderExcluded=()=>{
+      if(!details.isConnected)return;
+      excludedOpen=details.open;
+      if(excludedOpen&&!list.firstElementChild)list.innerHTML=table(excluded.map(([r,reason])=>rowHTML(r,esc(reason))),'제외 사유');
+     };
+     details.ontoggle=renderExcluded;
+     renderExcluded();
+    }
     paintSelection();
    }
    function paintCalendar(c,all){let html='';for(const m of [...new Set(all.map(x=>x.slice(0,7)))]){const ds=all.filter(x=>x.startsWith(m));html+='<section><b>'+m+'</b><div class="att-pick-grid">'+['일','월','화','수','목','금','토'].map(x=>'<small>'+x+'</small>').join('')+'<span></span>'.repeat(new Date(ds[0]+'T00:00:00Z').getUTCDay())+ds.map(date=>button(date.slice(-2)+holidayBadge(date),'data-pick="'+date+'" aria-label="'+date+(holidayName(date)?' '+holidayName(date):'')+' 선택" aria-pressed="'+picked.has(date)+'"')).join('')+'</div></section>';}d.querySelector('[data-pick-calendar]').innerHTML=html;d.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>{if(picked.has(b.dataset.pick))picked.delete(b.dataset.pick);else picked.add(b.dataset.pick);d.dataset.selectionDirty='true';queue();});}
@@ -3275,20 +3317,20 @@
 
      if(!valid(k)||dialog!==d||n!==ticket||sig!==signature())return;
      const monday=c.method==='repeat'&&c.interval==='2'?num(c.anchor)-(new Date(c.anchor+'T00:00:00Z').getUTCDay()+6)%7:0;
-     rows=[];let missing=0,kept=0;
+     rows=[];skippedRows=[];let missing=0,kept=0;
      for(const date of all){const dow=new Date(date+'T00:00:00Z').getUTCDay(),chosen=c.method==='fill'||c.method==='copy'||(c.method==='dates'?picked.has(date):c.week.includes(dow)&&(c.interval!=='2'||((Math.floor((num(date)-monday)/7)%2)+2)%2===0));
       if(!chosen&&!c.fillRest)continue;
       for(const uid of c.users){
        const key=uid+'|'+date,old=basePlans.get(key),record=records.get(key);
        if(isClosedDate(date)){rows.push({uid,date,key,old});continue;}
-       if(c.method==='fill'&&(old||record)){kept++;continue;}
-       let p=c,reason='';if(c.method==='fill'){p={kind:'holiday'};reason='미등록 날짜 · 휴무 채우기';}else if(!chosen){p={kind:'holiday'};reason='선택한 근무일 외 휴무';}else if(c.method==='copy'){const sourceDate=add(c.sourceFrom,(num(date)-num(c.from))%(Number(c.sourceWeeks)*7)),sourceUid=c.sourceEmployee==='each'?uid:c.sourceEmployee;p=basePlans.get(sourceUid+'|'+sourceDate);if(p?.leave||p?.kind==='leave'){missing++;continue;}if(!p){if(!c.fillRest){missing++;continue;}p={kind:'holiday'};reason='원본 미등록 날짜 · 휴무 채우기';}}
+       if(c.method==='fill'&&(old||record)){kept++;skippedRows.push({uid,date,old,excluded:old?'기존 근무표 유지':'출퇴근 기록 유지'});continue;}
+       let p=c,reason='';if(c.method==='fill'){p={kind:'holiday'};reason='미등록 날짜 · 휴무 채우기';}else if(!chosen){p={kind:'holiday'};reason='선택한 근무일 외 휴무';}else if(c.method==='copy'){const sourceDate=add(c.sourceFrom,(num(date)-num(c.from))%(Number(c.sourceWeeks)*7)),sourceUid=c.sourceEmployee==='each'?uid:c.sourceEmployee;p=basePlans.get(sourceUid+'|'+sourceDate);if(p?.leave||p?.kind==='leave'){missing++;skippedRows.push({uid,date,old,excluded:'원본 휴가'});continue;}if(!p){if(!c.fillRest){missing++;skippedRows.push({uid,date,old,excluded:'원본 근무표 미등록'});continue;}p={kind:'holiday'};reason='원본 미등록 날짜 · 휴무 채우기';}}
        else if(c.timeSource==='hospital'){p=hoursForDate(hours,date);if(!p||p.kind==='unset')throw Error(date+' 병원 진료시간이 미설정입니다. 병원 진료시간을 등록하거나 직접 입력을 선택해주세요.');reason=p.date?(p.label||'날짜별 설정'):'병원 '+['일','월','화','수','목','금','토'][dow]+'요일 설정';}
        const next=shift(date,p),fingerprint=JSON.stringify([key,next,old?.revision||0,record?.revision||0]);const row={uid,date,key,next,old,fingerprint,same:same(old,next),reason:reason+(!old&&outsideEmployment(uid,date)?' · 재직 기간 밖 · 생성 제외':'')+(record?' · 출퇴근 기록 있음':'')};rows.push(row);if(!choices.has(fingerprint))choices.set(fingerprint,(!old&&!record)||(!record&&el('replace').checked));
       }
      }
      targetMonths=[...new Set(all.map(x=>x.slice(0,7)))];prepared=sig;ready=true;d.dataset.missing=String(missing);d.dataset.kept=String(kept);presets();paintCalendar(c,all);paintPreview();d.querySelector('[data-error]').textContent='';
-    }catch(e){if(valid(k)&&dialog===d&&n===ticket){rows=[];d.querySelector('[data-plan-preview]').replaceChildren();d.querySelector('[data-fill-selection]').replaceChildren();d.querySelector('[data-error]').textContent=e.message||'근무표를 불러오지 못했습니다.';}}
+    }catch(e){if(valid(k)&&dialog===d&&n===ticket){rows=[];skippedRows=[];d.querySelector('[data-plan-preview]').replaceChildren();d.querySelector('[data-fill-selection]').replaceChildren();d.querySelector('[data-error]').textContent=e.message||'근무표를 불러오지 못했습니다.';}}
     finally{if(valid(k)&&dialog===d&&n===ticket){reading=false;d.refresh();}}
    }
    function queue(){if(awaitingHours()||busy||ready&&prepared===signature())return;ready=false;ticket++;clearTimeout(timer);d.refresh();timer=setTimeout(()=>{if(valid(k)&&dialog===d)void prepare();},150);}

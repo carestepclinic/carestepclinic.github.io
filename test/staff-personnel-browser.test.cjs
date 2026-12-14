@@ -2786,10 +2786,25 @@ for(const width of [390,1440])test('certificate print uses the selected actual i
     return element;
    };
   });
+  const wageSelected=certificate.locator('[data-staff-field=salary]'),wageText=certificate.locator('[data-staff-field=salaryText]');
+  const save=certificate.locator('[data-staff-action=certificate]');
+  assert.equal(await print.isDisabled(),true);
+  assert.equal(await wageText.isVisible(),false);
+  await wageSelected.check();
+  assert.equal(await wageText.isVisible(),true);
+  await certificate.getByText('요청받은 임금 기재 내용을 입력해주세요.',{exact:true}).waitFor();
+  assert.equal(await wageText.getAttribute('aria-invalid'),'true');
+  await wageText.fill('가상 작성 중 임금');
+  await wageSelected.uncheck();
+  assert.equal(await wageText.isVisible(),false);
+  await wageSelected.check();
+  assert.equal(await wageText.inputValue(),'가상 작성 중 임금');
+  await wageSelected.uncheck();
   await job.check();await date.fill('');
-  await print.click();
   await certificate.getByText('실제 발급일을 확인해주세요.',{exact:true}).waitFor();
-  assert.equal(await date.evaluate(input=>input===document.activeElement),true);
+  assert.equal(await print.isDisabled(),true);
+  assert.equal(await save.isDisabled(),true);
+  assert.equal(await date.getAttribute('aria-invalid'),'true');
   assert.equal(await job.isChecked(),true);
   assert.equal(await p.locator('iframe[title=사용증명서]').count(),0);
   await date.fill(issuedOn);
@@ -2803,6 +2818,9 @@ for(const width of [390,1440])test('certificate print uses the selected actual i
   await certificate.locator('[data-certificate-history] summary').filter({hasText:issuedOn}).waitFor();
   const record=(await f.api('GET',null,f.owner,'id='+id)).card.staffRecords.certificates[0];
   assert.equal(record.issuedOn,issuedOn);
+  assert.equal(Object.hasOwn(record.facts,'salary'),false);
+  await wageSelected.check();
+  assert.equal(await wageText.inputValue(),'가상 작성 중 임금');
   assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),1);
  });
 
@@ -2888,7 +2906,9 @@ for(const width of [390,1440])test('certificate print uses the selected actual i
   const jobSelection=certificate.locator('[data-staff-field=job]');
   const salaryDraft=certificate.locator('[data-staff-field=salaryText]');
   assert.equal(await jobSelection.isChecked(),false);
+  await certificate.locator('[data-staff-field=salary]').check();
   await salaryDraft.fill('가상 작성 중 임금');
+  await certificate.locator('[data-staff-field=salary]').uncheck();
   const writes=await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length);
   await p.evaluate(()=>{
    const create=document.createElement.bind(document);

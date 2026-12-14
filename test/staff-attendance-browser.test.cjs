@@ -344,6 +344,7 @@ for(const width of [390,1440])test('long leave registration uses the selected da
  await p.locator('[name=employee]').selectOption('staff');
  await p.locator('[name=from]').fill('2026-12-11');
  await p.locator('[name=to]').fill('2026-12-11');
+ await p.locator('[data-plan-excluded] summary').click();
  await p.locator('[data-plan-preview]').getByText('장기 휴직 기간',{exact:true}).waitFor();
  assert.ok(await p.locator('dialog [type=submit]').isDisabled());
 });
@@ -390,6 +391,7 @@ test('month-end schedule preview blocks a shift crossing into next month leave',
  await p.locator('[name=employee]').selectOption('staff');
  await p.locator('[name=from]').fill('2026-12-31');await p.locator('[name=to]').fill('2026-12-31');
  await p.locator('[name=start]').fill('22:00');await p.locator('[name=end]').fill('06:00');await p.locator('[name=overnight]').check();
+ await p.locator('[data-plan-excluded] summary').click();
  await p.locator('[data-plan-preview]').getByText('장기 휴직 기간',{exact:true}).waitFor();
  assert.ok(await p.locator('dialog [type=submit]').isDisabled());
 });
@@ -3942,9 +3944,21 @@ for(const width of [390,1440])for(const closeAfterPreview of [false,true])test('
   archive=await closeMonth();
   await d.locator('[type=submit]').click();
  }
+ await planReady(p);
+ const excluded=d.locator('[data-plan-excluded]'),summary=excluded.locator('summary'),target=rowFor(openDate).locator('input');
+ assert.match(await summary.innerText(),/적용 제외 1건.*마감 · 변경 불가 1건/);
+ assert.equal(await excluded.evaluate(details=>details.open),false);
+ assert.equal(await rowFor(closedDate).count(),0);
+ assert.equal(await target.isChecked(),true);
+ await target.uncheck();
+ await summary.click();
  await rowFor(closedDate).getByText('마감 · 변경 불가',{exact:true}).waitFor();
  assert.equal(await rowFor(closedDate).locator('input').count(),0);
- assert.equal(await rowFor(openDate).locator('input').isChecked(),true);
+ assert.equal(await target.isChecked(),false);
+ assert.equal(await d.locator('[type=submit]').isDisabled(),true);
+ await summary.click();
+ assert.equal(await target.isChecked(),false);
+ await target.check();
  assert.match(await d.locator('[data-targets]').innerText(),/마감 1일 제외/);
  assert.equal(await d.locator('[name=from]').inputValue(),closedDate);
  assert.equal(await d.locator('[name=to]').inputValue(),openDate);
