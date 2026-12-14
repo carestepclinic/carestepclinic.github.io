@@ -1175,6 +1175,7 @@
    if(historyView?.id===id){
     body.append(historyView.panel);
     restoreHistoryPosition(historyView.position);
+    historyView.refreshSavedPayroll();
     if(historyView.loaded&&!historyView.retry)void historyView.read(true);
     return;
    }
@@ -1185,6 +1186,7 @@
    const feed=panel.querySelector('[data-history]'),more=panel.querySelector('[data-history-more]'),status=panel.querySelector('[data-history-status]');
    const current=()=>valid(n)&&manager()&&historyView===view&&card?.card.id===id;
    let savedPayrollView=null;
+   view.refreshSavedPayroll=()=>{if(savedPayrollView)void savedPayrollView.read();};
    function showSavedPayroll(trigger){
     const previous=savedPayrollView;
     if(previous){
@@ -1201,22 +1203,31 @@
     savedPayrollView=result;
     trigger.setAttribute('aria-expanded','true');
     trigger.after(section);
-    const isCurrent=()=>current()&&savedPayrollView===result;
+    let sequence=0;
     async function read(){
+     const query=++sequence;
+     const isCurrent=()=>current()&&savedPayrollView===result&&section.isConnected&&query===sequence;
      retry.hidden=true;
+     content.hidden=true;
      status.textContent='저장된 급여 자료를 불러오는 중입니다.';
      try{
       const {html,message}=await extra.readSavedPayroll(id,month);
       if(!isCurrent())return;
       content.innerHTML=html;
+      content.hidden=!html;
       status.textContent=message;
      }catch(e){
       if(!isCurrent())return;
-      const denied=[401,403].includes(e.status||e.statusCode);
-      status.textContent=denied?'급여 자료 조회 권한을 확인해주세요.':'급여 자료를 불러오지 못했습니다.';
+      const code=Number(e.status||e.statusCode),denied=[401,403].includes(code),transient=!code||code===408||code===429||code>=500;
+      if(!transient)content.replaceChildren();
+      const previous=transient&&content.hasChildNodes();
+      content.hidden=!previous;
+      status.textContent=(denied?'급여 자료 조회 권한을 확인해주세요.':'급여 자료를 불러오지 못했습니다.')+
+       (previous?' '+month+'의 이전 조회 결과를 읽기 전용으로 표시합니다.':'');
       retry.hidden=denied;
      }
     }
+    result.read=read;
     retry.onclick=()=>void read();
     void read();
    }

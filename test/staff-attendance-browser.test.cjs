@@ -3657,6 +3657,39 @@ test('returning to a long leave edit compares changes made while the staff draft
  assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
 });
 
+for(const width of [390,1440])test('attendance history opens the past employee record and restores the calendar and history filters '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,earlier='2026-11-30',later='2026-12-01';
+ await f.post({...record(earlier),userId:'vet',note:'가상 과거 출퇴근 기록'});
+ await f.post(record(later));
+ const archived=await f.api('GET',null,'settings=operations&month=2026-11');
+ await f.post({action:'month.close',month:'2026-11',revision:archived.revision,token:archived.token,reason:'가상 마감',ackIssues:true});
+ await refreshDay(p,later);
+ await p.locator('[data-user]').selectOption('staff');
+ await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ await p.locator('[data-roster-filter]').selectOption('work');
+ await p.locator('[data-history]').click();
+ const dialog=p.getByRole('dialog'),date=dialog.getByLabel('조회 날짜'),employee=dialog.getByLabel('대상 직원');
+ await date.fill(earlier);await employee.selectOption('vet');
+ await dialog.getByRole('button',{name:earlier+' 시험 수의사 근태 기록 열기',exact:true}).click();
+ await p.locator('[data-day-details]').getByText('가상 과거 출퇴근 기록',{exact:true}).waitFor();
+ assert.equal(await p.locator('[data-month]').inputValue(),'2026-11');
+ assert.equal(await p.locator('[data-user]').inputValue(),'vet');
+ assert.equal(await p.locator('[data-day][aria-pressed=true]').getAttribute('data-day'),earlier);
+ assert.equal(await p.locator('[data-day-details] [data-edit="vet"]').isDisabled(),true);
+ await p.getByRole('button',{name:'변경 이력으로 돌아가기',exact:true}).click();
+ await dialog.locator('[data-history-employee]').getByText('대상 직원 시험 수의사',{exact:true}).waitFor();
+ assert.equal(await date.inputValue(),earlier);
+ assert.equal(await employee.inputValue(),'vet');
+ await dialog.getByRole('button',{name:'닫기',exact:true}).click();
+ assert.equal(await p.locator('[data-month]').inputValue(),'2026-12');
+ assert.equal(await p.locator('[data-day][aria-pressed=true]').getAttribute('data-day'),later);
+ assert.equal(await p.locator('[data-user]').inputValue(),'staff');
+ assert.equal(await p.locator('[data-roster-filter]').inputValue(),'work');
+ assert.equal(await p.locator('[data-history]').evaluate(el=>el===document.activeElement),true);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ assert.equal((await f.api('GET',null,'settings=operations&month=2026-11')).closed,true);
+});
+
 for(const width of [390,1440])test('attendance history restores its date and employee only for the same calendar context '+width,async t=>{
  const f=await fixture(t,width),p=f.p,initial='2026-12-07',prior='2026-12-06';
  await f.post(record(initial));await f.post({...record(prior),userId:'vet',reason:'가상 수의사 이력'});

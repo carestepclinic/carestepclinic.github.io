@@ -2572,6 +2572,57 @@ for(const width of [390,1440])test('personnel back immediately restores the filt
   assert.equal(await prior.evaluate(b=>document.activeElement===b),true);
  });
 
+ for(const width of [390,1440])test('HR history refreshes the expanded payroll with permissions and drafts intact '+width,async t=>{
+  const f=await fixture(t,width),p=f.p,id='account:staff',month='2026-09',query='id='+id+'&payroll=1&month='+month;
+  await f.post({action:'save',id,person:{name:'가상 직원'}});
+  async function save(note,amount){
+   const q=await f.api('GET',null,f.owner,query);
+   await f.post({id,action:'payroll.save',month,payrollRevision:q.revision,sourceToken:q.preparation.token,
+    draft:{employer:'가상 병원',earnings:[{name:'기본급',amount,calculation:'산출 근거'}],deductions:[],payDate:'',note}});
+  }
+  await save('가상 이전에 저장한 급여',2000000);
+  await p.reload();await card(p);
+  await p.locator('[name=phone]').fill('인사 작성 중 연락처');
+  await p.locator('[data-tab=history]').click();
+  const oldRow=p.locator('[data-history] details').filter({has:p.locator('[data-history-pay="'+month+'"]')}).last();
+  await oldRow.locator('summary').click();
+  const opened=oldRow.locator('[data-history-pay]'),result=oldRow.locator('[data-history-pay-result]');
+  await opened.click();
+  await result.getByText('가상 이전에 저장한 급여',{exact:true}).waitFor();
+  await p.locator('[data-tab=payroll]').click();
+  await p.locator('[data-extra=month]').fill('2026-10');
+  await p.locator('[data-pay-start]').click();
+  await p.locator('[data-extra=earnAmount0]').fill('2200000');
+  await p.locator('[data-extra=note]').fill('다른 달 미저장 급여');
+  await save('가상 새로 저장한 급여',2100000);
+  const routeMonth=url=>url.searchParams.get('payroll')==='1'&&url.searchParams.get('month')===month;
+  if(width===390)await p.route(routeMonth,route=>route.fulfill({status:503,json:{error:'가상 연결 오류'}}),{times:1});
+  await p.locator('[data-tab=history]').click();
+  if(width===390){
+   await oldRow.getByText(/이전 조회 결과를 읽기 전용으로 표시합니다/).waitFor();
+   await result.getByText('가상 이전에 저장한 급여',{exact:true}).waitFor();
+   await oldRow.locator('[data-history-pay-retry]').click();
+  }
+  await result.getByText('가상 새로 저장한 급여',{exact:true}).waitFor();
+  assert.equal(await opened.getAttribute('aria-expanded'),'true');
+  assert.equal(await oldRow.evaluate(el=>el.open),true);
+  assert.equal(await p.locator('[data-extra=note]').count(),0);
+  await p.locator('[data-tab=basic]').click();
+  assert.equal(await p.locator('[name=phone]').inputValue(),'인사 작성 중 연락처');
+  await p.route(routeMonth,route=>route.fulfill({status:403,json:{error:'가상 조회 권한 거부'}}),{times:1});
+  await p.locator('[data-tab=history]').click();
+  await oldRow.getByText('급여 자료 조회 권한을 확인해주세요.',{exact:true}).waitFor();
+  assert.equal(await result.isVisible(),false);
+  assert.equal(await result.innerHTML(),'');
+  assert.equal(await oldRow.locator('[data-history-pay-retry]').isVisible(),false);
+  await p.locator('[data-tab=payroll]').click();
+  assert.equal(await p.locator('[data-extra=month]').inputValue(),'2026-10');
+  assert.equal(await p.locator('[data-extra=earnAmount0]').inputValue(),'2200000');
+  assert.equal(await p.locator('[data-extra=note]').inputValue(),'다른 달 미저장 급여');
+  assert.equal(await p.locator('[data-pay-finalize]').isDisabled(),true);
+  assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
+ });
+
  for(const width of [390,1440])test('history keeps open rows, loaded pages and scroll across navigation '+width,async t=>{
   const {p}=await fixture(t,width);await card(p);
   let olderReads=0;
