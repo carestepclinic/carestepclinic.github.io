@@ -783,11 +783,25 @@
    const duplicates=defaultDeductions.filter(n=>byKey.get(n)>1);
    out.textContent=[r.wage!=null?'예상 공제 '+count+'개 · 과세 급여 '+money(r.wage)+' · '+(auto.options.mealExempt?'식대 월 20만원까지 비과세':'식대 전액 과세')+' · 가족 '+(auto.options.family??'—')+'명 · 자녀 '+(auto.options.children??'—')+'명 · '+auto.options.percent+'%':'',...r.alerts,duplicates.length?'중복 공제 항목 직접 확인 · '+duplicates.join(', '):''].filter(Boolean).join(' / ');
   }
+  function savedPayrollStatus(saved,finalized){
+   const settlement=saved.settlement;
+   const remaining=settlement?.state==='unpaid'?finalized.net:settlement?.remaining;
+   const actual=settlement?.state==='unpaid'?0:settlement?.actual;
+   const paymentInfo=Number.isSafeInteger(actual)&&Number.isSafeInteger(remaining)
+    ?'누적 실제 지급액 '+money(actual)+' · 남은 차액 '+(remaining<0?'환급 ':remaining>0?'추가 지급 ':'')+money(Math.abs(remaining))
+    :settlement?.state==='review'?'누적 실제 지급액과 차액 확인 필요':'실제 지급 상태 확인 필요';
+   const delivery=(saved.events||[]).findLast(x=>x.version===finalized.version&&
+    (x.type==='payroll.delivered'||x.type==='payroll.redelivered'));
+   const deliveryInfo=delivery
+    ?[delivery.type==='payroll.redelivered'?'명세서 재교부':'명세서 교부',delivery.date||'일자 미기록',deliveryLabels[delivery.method]||'방법 미기록'].join(' · ')
+    :'이 명세서의 교부 기록 없음';
+   return '<div class="personnel-panel" data-saved-payroll-status><h5>실제 지급·교부</h5><p>'+esc(paymentInfo)+'</p><p>'+esc(deliveryInfo)+'</p></div>';
+  }
   async function readSavedPayroll(person,month){
    const saved=await a.request('/personnel?id='+encodeURIComponent(person)+'&payroll=1&month='+month);
    if(!saved.manager||saved.month!==month)return {html:'',message:'해당 월의 급여 자료를 확인할 수 없습니다.',canRefresh:false};
    const finalized=saved.versions.at(-1),draft=saved.draft;
-   const finalHTML=finalized?'<section><h4>확정 명세서 · '+esc(finalized.version)+'차</h4>'+statementHTML(finalized)+'</section>':'';
+   const finalHTML=finalized?'<section><h4>확정 명세서 · '+esc(finalized.version)+'차</h4>'+savedPayrollStatus(saved,finalized)+statementHTML(finalized)+'</section>':'';
    const draftHTML=draft?(finalized?'<details><summary>저장된 초안 보기</summary>'+statementHTML(draft)+'</details>':'<section><h4>저장된 초안</h4>'+statementHTML(draft)+'</section>'):'';
    return {html:finalHTML+draftHTML,message:finalized||draft?month+' 저장 자료':month+'에 저장된 급여 자료가 없습니다.',canRefresh:true};
   }

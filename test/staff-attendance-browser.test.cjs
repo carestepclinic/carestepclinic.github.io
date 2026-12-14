@@ -4580,3 +4580,28 @@ for(const width of [390,1440])test('weekly schedule preview reveals a failed loo
  assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
  assert.equal(scheduleRows(f)[0].end_at,date+'T09:00:00.000Z');
 });
+
+for(const width of [390,1440])test('work time review initially compares overnight planned and actual times without changing the approval '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07';
+ const original={...record(date),inAt:date+'T11:30:00.000Z',outAt:date+'T21:15:00.000Z',breakMinutes:45};
+ await f.post({...schedule(date),startAt:date+'T11:00:00.000Z',endAt:date+'T20:00:00.000Z',breakMinutes:30});
+ await f.post(original);
+ await refreshDay(p,date);
+ await p.locator('[data-review]').click();
+ const dialog=p.locator('.att-dialog'),summary=dialog.locator('[data-review-values]');
+ const cells=label=>summary.getByRole('row').filter({has:p.getByRole('rowheader',{name:label,exact:true})}).getByRole('cell').allTextContents();
+ await summary.getByRole('columnheader',{name:'예정 근무표',exact:true}).waitFor();
+ assert.deepEqual(await cells('출근'),['2026-12-07 20:00','2026-12-07 20:30']);
+ assert.deepEqual(await cells('퇴근'),['2026-12-08 05:00','2026-12-08 06:15']);
+ assert.deepEqual(await cells('휴게'),['30분','45분']);
+ assert.equal((await f.api()).items[0].calculation.confirmed,false);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ await dialog.locator('[type=submit]').click();
+ await dialog.waitFor({state:'detached'});
+ const stored=(await f.api()).items[0];
+ assert.equal(stored.calculation.confirmed,true);
+ assert.equal(stored.in_at,original.inAt);
+ assert.equal(stored.out_at,original.outAt);
+ assert.equal(stored.break_minutes,45);
+ assert.deepEqual(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').map(x=>JSON.parse(x.o.body).action)),['record.review']);
+});

@@ -4859,3 +4859,35 @@ for(const width of [390,1440])test('renewed contract opens the correct delivery 
  assert.equal(await postCount(),2);
  assert.equal(await oldDelivery.locator('input[type=date]').inputValue(),'2026-10-09');
 });
+
+for(const width of [390,1440])test('another month shows authoritative payment and delivery status read-only and hides it on denial '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',editing='2026-11',savedMonth='2026-10';
+ await card(p);await saved(p);
+ const read=month=>f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+ await payrollRecordWrite(f,'payroll.finalize',{confirmed:true,reason:'가상 확인',draft:{employer:'가상 병원',payDate:'2026-10-25',earnings:[{name:'기본급',amount:2400000,calculation:'월 고정액'}],deductions:[]}});
+ await payrollRecordWrite(f,'payroll.paid',{date:'2026-10-21',amount:2000000});
+ await payrollRecordWrite(f,'payroll.delivered',{date:'2026-10-22',method:'electronic'});
+ await p.locator('[data-tab=payroll]').click();
+ const month=p.locator('[data-extra=month]');
+ await month.fill(editing);
+ await p.locator('[data-pay-content]').getByText(/급여 준비 자료 · 2026-11/).waitFor();
+ await p.locator('[data-pay-start]').click();
+ const note=p.locator('[data-extra=note]');await note.fill('작성 중인 가상 급여 메모');
+ const writes=await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length);
+ await month.fill(savedMonth);
+ const reference=p.locator('[data-pay-reference]'),result=reference.locator('[data-pay-reference-result]'),status=result.locator('[data-saved-payroll-status]');
+ await status.getByText('누적 실제 지급액 2,000,000원 · 남은 차액 추가 지급 400,000원',{exact:true}).waitFor();
+ await status.getByText('명세서 교부 · 2026-10-22 · 전자문서',{exact:true}).waitFor();
+ assert.equal(await status.getByRole('button').count(),0);
+ assert.equal(await status.locator('input,select').count(),0);
+ assert.equal(await month.inputValue(),editing);
+ assert.equal(await note.inputValue(),'작성 중인 가상 급여 메모');
+ const target=url=>url.searchParams.get('payroll')==='1'&&url.searchParams.get('month')===savedMonth;
+ await p.route(target,route=>route.fulfill({status:403,json:{error:'가상 조회 권한 변경'}}),{times:1});
+ await reference.getByRole('button',{name:'다시 조회',exact:true}).click();
+ await reference.getByText('급여 자료를 조회할 권한이 없습니다.',{exact:true}).waitFor();
+ assert.equal(await status.count(),0);
+ assert.equal(await note.inputValue(),'작성 중인 가상 급여 메모');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),writes);
+ assert.equal((await read(editing)).draft,null);
+});

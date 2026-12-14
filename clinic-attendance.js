@@ -2877,7 +2877,21 @@
    let r=data.items.find(x=>x.id===id),p=r&&plan(r.user_id,r.work_date);
    if(!p||!r.out_at)return;
    const uid=r.user_id,date=r.work_date,k=epoch;
-   const summary=()=>'<p>실제 근무 '+minutes(r.calculation.net)+'</p><p>계획 초과 '+minutes(r.calculation.overtime)+' · 휴무일 근무 '+minutes(r.calculation.holiday)+'</p>';
+   const timestamp=value=>value?local(value).replace('T',' '):'미기록';
+   const planned=(schedule,key,format=timestamp)=>schedule.kind==='holiday'?'휴무':
+    schedule.kind==='leave'&&!schedule[key]?'휴가':format(schedule[key]);
+   const rest=value=>Number.isInteger(value)?value+'분':'미기록';
+   const summary=()=>{
+    const hasOtherDate=[p.start_at,p.end_at,r.in_at,r.out_at].some(value=>value&&day(value)!==date);
+    const format=hasOtherDate?timestamp:time;
+    const rows=[
+     ['출근',planned(p,'start_at',format),format(r.in_at)],
+     ['퇴근',planned(p,'end_at',format),format(r.out_at)],
+     ['휴게',p.kind==='holiday'?'—':rest(p.break_minutes),rest(r.break_minutes)]
+    ];
+    return comparison(rows,'예정 근무표','실제 기록')+
+     '<p>실제 근무 '+minutes(r.calculation.net)+'</p><p>계획 초과 '+minutes(r.calculation.overtime)+' · 휴무일 근무 '+minutes(r.calculation.holiday)+'</p>';
+   };
    const d=show('근무시간 확인','<p>'+esc(name(uid))+' · '+date+'</p><div data-review-values>'+summary()+'</div><small>현재 근무표와 기록을 확인합니다. 시간이나 휴게가 변경되면 다시 확인해야 합니다.</small>',async()=>{
     try{
      await send({action:'record.review',userId:uid,date,recordId:id,revision:r.revision,scheduleRevision:p.revision});
@@ -2894,8 +2908,6 @@
    const current=()=>valid(k)&&dialog===d;
    const values=d.querySelector('[data-review-values]'),box=d.querySelector('[data-conflict]'),error=d.querySelector('[data-error]');
    const submit=d.querySelector('[type=submit]');
-   const timestamp=value=>value?local(value).replace('T',' '):'미기록';
-   const planned=(schedule,key)=>schedule.kind==='holiday'?'휴무':timestamp(schedule[key]);
    function reload(){
     return conflictLoad(d,async()=>{
      try{return await a.request(attendancePath(date.slice(0,7),uid));}
