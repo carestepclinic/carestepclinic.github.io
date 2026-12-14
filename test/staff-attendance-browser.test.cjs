@@ -1461,6 +1461,69 @@ for(const width of [390,1440])test('calendar correction badge follows the roster
  assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
 });
 
+for(const width of [390,1440])test('all staff attendance inbox keeps calendar filters and checks latest requests '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07',past='2026-11-30',calendarDate='2026-12-06';
+ const submit=async (day,reason)=>{
+  await f.post(record(day));
+  await f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({
+   ...record(day),action:'request.submit',revision:1,outAt:day+'T11:00:00.000Z',reason,requestKey:crypto.randomUUID()
+  })}),f.env,f.staff);
+ };
+ await submit(date,'가상 이번 달 정정');
+ await submit(past,'가상 이전 달 정정');
+ await refreshDay(p,calendarDate);
+ const employee=p.locator('[data-user]'),filter=p.locator('[data-roster-filter]');
+ await employee.selectOption('vet');
+ await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ await filter.selectOption('holiday');
+ const isOrigin=async()=>{
+  assert.equal(await employee.inputValue(),'vet');
+  assert.equal(await filter.inputValue(),'holiday');
+  assert.equal(await p.locator('[data-day][aria-pressed=true]').getAttribute('data-day'),calendarDate);
+ };
+ const inbox=p.locator('.att-work-inbox').first(),panel=p.locator('[data-all-inbox]');
+ await inbox.locator('summary').click();
+ assert.match(await inbox.locator('summary').innerText(),/시험 수의사.*0건/);
+ let fail=503;
+ await p.route(u=>u.pathname.endsWith('/attendance')&&u.searchParams.get('month')==='2026-12'&&!u.searchParams.has('userId'),route=>
+  route.request().method()==='GET'&&fail?route.fulfill({status:fail,json:{error:'가상 조회 실패'}}):route.continue());
+ await inbox.getByRole('button',{name:'전체 직원 업무 보기',exact:true}).click();
+ await panel.getByText('전체 직원 업무를 불러오지 못했습니다.',{exact:true}).waitFor();
+ await isOrigin();
+ fail=403;
+ await panel.locator('[data-all-inbox-retry]').click();
+ await panel.getByText('전체 직원 업무 조회 권한을 확인해주세요.',{exact:true}).waitFor();
+ assert.equal(await panel.locator('[data-all-inbox-item]').count(),0);
+ fail=0;
+ await panel.locator('[data-all-inbox-retry]').click();
+ const item=day=>panel.locator('.att-issue-list > div').filter({hasText:day}).filter({hasText:'정정 요청'}).getByRole('button');
+ await item(date).waitFor();
+ await item(past).waitFor();
+ await isOrigin();
+ const d=p.locator('dialog.att-dialog');
+ await item(past).click();
+ await d.getByText('사유: 가상 이전 달 정정',{exact:true}).waitFor();
+ await d.locator('[data-close]').click();
+ await item(date).waitFor();
+ await isOrigin();
+ await item(date).click();
+ await d.getByText('사유: 가상 이번 달 정정',{exact:true}).waitFor();
+ assert.equal(await p.evaluate(()=>calls.filter(row=>row.o.method==='POST').length),0);
+ assert.equal((await f.api()).requests[0].status,'pending');
+ await d.getByRole('button',{name:'정정 반영',exact:true}).click();
+ await panel.getByText('처리 결과를 반영했습니다.',{exact:true}).waitFor();
+ await item(past).waitFor();
+ assert.equal(await item(date).count(),0);
+ await isOrigin();
+ assert.equal((await f.api()).requests[0].status,'approved');
+ const oldRequest=(await f.api('GET',null,'month=2026-11')).requests[0];
+ await f.post({action:'request.reject',id:oldRequest.id,revision:oldRequest.revision,reason:'다른 관리자 처리'});
+ await item(past).click();
+ await panel.getByText(/이미 처리되었거나 상태가 변경된 항목.*반려/).waitFor();
+ assert.equal(await item(past).count(),0);
+ await isOrigin();
+});
+
 test('operations inbox opens the matching correction in one step',async t=>{const f=await fixture(t),p=f.p;await f.post(schedule());await f.post(record());f.actor=f.staff;await f.post({...record(),action:'request.submit',revision:1,reason:'퇴근 정정'});f.actor=f.owner;await refreshDay(p,'2026-12-07');await p.locator('.att-work-inbox summary').click();const row=p.locator('.att-issue-list>div').filter({hasText:'출퇴근 정정 요청'});await row.getByRole('button',{name:'정정 요청 검토',exact:true}).click();assert.match(await p.locator('dialog').innerText(),/퇴근 정정/);assert.equal(f.sqlite.prepare('SELECT status FROM care_staff_attendance_requests').get().status,'pending');});
 test('operations monthly close export freezes values, reopen keeps snapshot and reasons',async t=>{const f=await fixture(t),p=f.p;await f.post({...schedule('2026-11-30')});await f.post({...record('2026-11-30')});await p.locator('[data-month]').fill('2026-11');await p.locator('[data-month]').dispatchEvent('change');await refreshDay(p,'2026-11-30');await p.locator('[data-operations]').click();await p.locator('[data-ops-close]').click();await p.locator('[name=ackIssues]').check();await p.locator('[name=opsReason]').fill('월 내역 확인');await p.locator('dialog [type=submit]').click();await p.locator('[data-ops-export]').waitFor();await p.locator('dialog [data-close]').click();await p.waitForFunction(()=>!document.querySelector('dialog')&&!document.querySelector('[data-refresh]').disabled);assert.equal(await p.locator('[data-edit="staff"]').isDisabled(),true);await p.locator('[data-operations]').click();await p.locator('[data-ops-export]').waitFor();assert.match(await p.locator('[data-ops-summary]').innerText(),/마감 완료/);const dl=p.waitForEvent('download');await p.locator('[data-ops-export]').click();const download=await dl,csv=fs.readFileSync(await download.path(),'utf8');assert.match(csv,/미확정/);assert.match(csv,/540/);await p.locator('[data-ops-close]').click();await p.locator('[name=opsReason]').fill('원본 정정');await p.locator('dialog [type=submit]').click();await p.locator('[data-ops-export]').waitFor();await p.locator('dialog [data-close]').click();await p.waitForFunction(()=>!document.querySelector('dialog')&&!document.querySelector('[data-refresh]').disabled);assert.equal(await p.locator('[data-edit="staff"]').isEnabled(),true);});
 for(const width of [390,1440])test('monthly close lists blocking work and returns after existing approvals '+width,async t=>{

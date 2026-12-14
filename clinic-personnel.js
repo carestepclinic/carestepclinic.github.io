@@ -207,14 +207,47 @@
    const target=next&&next.start<=nextDay?next:current;
    return target?.end===due.date?target:null;
   }
+  function contractHistoryRow(id){
+   const panel=root.querySelector('[data-staff-person=contracts]');
+   if(!panel)return null;
+   panel.open=true;
+   return [...panel.querySelectorAll('[data-contract-record]')].find(row=>row.dataset.contractRecord===id)||null;
+  }
   function focusContractDeadline(due){
    const target=contractDeadlineTarget(card.card,due),panel=root.querySelector('[data-staff-person=contracts]');
    if(target&&!target.id)return root.querySelector('[name=contractEnd]');
    if(!panel)return null;
-   panel.open=true;
-   const row=[...panel.querySelectorAll('[data-contract-record]')].find(el=>el.dataset.contractRecord===target?.id);
+   const row=contractHistoryRow(target?.id);
    if(!row)tell('알림과 일치하는 계약을 찾지 못했습니다. 최신 계약 이력을 확인해주세요.');
    return row||panel.querySelector('summary');
+  }
+  function contractPeriods(person){
+   const records=(person.staffRecords?.contracts||[]).slice().sort((a,b)=>a.start.localeCompare(b.start)||a.signedOn.localeCompare(b.signedOn));
+   if(!records.length)return null;
+   const date=today(),left=person.profile?.left||'';
+   const current=!left||date<=left?records.filter(row=>row.start<=date&&(!row.end||row.end>=date)):[];
+   const next=records.find(row=>row.start>date&&(!left||row.start<=left));
+   return {current,next:next?records.filter(row=>row.start===next.start):[]};
+  }
+  function mountContractPeriods(body,periods){
+   const panel=document.createElement('section');
+   panel.className='personnel-panel';panel.dataset.contractPeriods='';
+   const rows=(items,verb)=>items.map(row=>{
+    const period=row.start+' ~ '+(row.end||'종료일 미정');
+    return '<div class="personnel-bar"><span>'+esc(period)+'</span><button type="button" data-open-contract-period="'+esc(row.id)+
+     '" aria-label="'+esc(verb+' '+period+' 이력 보기')+'">이력 보기</button></div>';
+   }).join('');
+   panel.innerHTML='<h3>등록된 근로계약</h3><div class="personnel-grid"><div><strong>현재 적용 계약</strong>'+
+    (periods.current.length?rows(periods.current,'현재 적용 계약'):'<p>현재 적용 기간에 해당하는 이력이 없습니다.</p>')+
+    '</div><div><strong>다음 적용 예정 계약</strong>'+
+    (periods.next.length?rows(periods.next,'다음 적용 예정 계약'):'<p>등록된 예정 계약이 없습니다.</p>')+'</div></div>'+
+    (periods.current.length>1||periods.next.length>1?'<p class="personnel-muted">같은 시기에 적용되는 계약이 여러 건입니다. 계약 이력에서 확인해주세요.</p>':'');
+   body.prepend(panel);
+   for(const button of panel.querySelectorAll('[data-open-contract-period]'))button.onclick=()=>{
+    if(!manager()||busy||loading||extra?.busy()||!button.isConnected)return;
+    const row=contractHistoryRow(button.dataset.openContractPeriod);
+    if(row)row.focus();
+   };
   }
   function focusDeadline(due){
    let el;
@@ -411,8 +444,9 @@
    };for(const b of root.querySelectorAll('[data-tab]'))b.onclick=()=>{if(busy||loading||extra?.busy())return;if(b.dataset.tab==='hr'&&checklistReturn?.id===p.id&&manager()){returnToChecklist();return;}if(b.dataset.tab!=='documents')documentFlow=null;if(b.dataset.tab!=='employment')payrollWorkOrigin=null;tab=b.dataset.tab;message='';render();};root.querySelector('[data-print]').onclick=printCard;
    root.querySelector('[data-card-retry]')?.addEventListener('click',()=>operation(refreshSavedCard));
    root.querySelector('[data-work-profile-retry]')?.addEventListener('click',()=>operation(refreshSavedProfile));
+   const periods=tab==='employment'&&manager()&&card.stored?contractPeriods(p):null;
    const body=root.querySelector('[data-card-body]');if(tab==='basic')body.innerHTML='<div class="personnel-grid">'+input('name','text','required maxlength="80"')+input('phone','tel','maxlength="50"')+input('email','email','maxlength="160"')+input('birthDate','date')+select('sex',[['','미입력'],['male','남'],['female','여'],['unspecified','미기재']])+input('address','text','maxlength="300"')+input('emergencyContact','text','maxlength="200"')+input('job','text','list="personnel-jobs" maxlength="80"')+'<datalist id="personnel-jobs"><option>수의사</option><option>동물보건사</option><option>진료 보조</option><option>접수·상담</option><option>운영·행정</option></datalist>'+input('position','text','maxlength="80"')+select('status',Object.entries(states))+textarea('career')+(manager()?textarea('managerNote'):'')+'</div>'+(manager()?'<details class="personnel-panel"><summary>계정 연결·권한 관리</summary><p>인사카드의 직무·재직 상태는 로그인 권한을 변경하지 않습니다. 퇴직 직원의 이용 중지는 병원 설정에서 별도로 처리하세요.</p><div class="personnel-bar"><button type="button" data-link '+(!card.stored?'disabled':'')+'>계정 연결 변경</button><button type="button" data-account>계정·권한 관리 열기</button></div></details>':'');
-   else if(tab==='employment')body.innerHTML='<fieldset class="personnel-panel"><legend>입사일·근무 기준</legend><p class="personnel-muted">입사일은 현재 재직 기간의 시작일입니다. 재입사는 아래 재직 이력에서 등록할 수 있습니다.</p><div class="personnel-grid">'+[['joined','입사일','date'],['left','퇴사일','date'],['reviewOn','연차 확인일','date'],['weeklyHours','주당 계약시간','number']].map(([k,l,t])=>'<label>'+l+'<input data-profile="'+k+'" type="'+t+'" value="'+esc(draft.profile[k])+'" '+(t==='number'?'min="0" max="168" step="0.5"':'')+' '+(!manager()?'readonly':'')+'></label>').join('')+'<label>구분<select data-profile="kind" '+(!manager()?'disabled':'')+'>'+[['employee','직원'],['owner','원장'],['other','기타']].map(([k,l])=>'<option value="'+k+'" '+(draft.profile.kind===k?'selected':'')+'>'+l+'</option>').join('')+'</select></label><label>주휴일<select data-profile="weeklyHoliday" '+(!manager()?'disabled':'')+'>'+['미지정','일','월','화','수','목','금','토'].map((l,i)=>'<option value="'+(i-1)+'" '+(draft.profile.weeklyHoliday===i-1?'selected':'')+'>'+l+'</option>').join('')+'</select></label><label class="wide">근무 기준 메모<textarea data-profile="note" maxlength="500" '+(!manager()?'readonly':'')+'>'+esc(draft.profile.note)+'</textarea></label></div>'+(manager()&&card.card.userId?'<label>근무 기준 적용일<input type="date" data-profile-effective value="'+esc(workDate(draft.profile))+'"></label>':'')+workHistory(card.card.profile)+(manager()?'<label>근무 기준 변경 사유<input data-profile-reason maxlength="500" placeholder="최초 등록은 자동 기록 · 기존 기준 변경 시 입력" value="'+esc(profileReason)+'"></label>':'')+'</fieldset>'+'<details class="personnel-panel" '+([draft.contractStart,draft.contractEnd,draft.probationEnd,draft.endReason].some(Boolean)?'open':'')+'><summary>현재 근로계약 · 선택 입력</summary><p class="personnel-muted">입사일과 별도로 관리합니다. 급여만 바뀌는 경우 급여 기준의 적용일을 입력하세요.</p><div class="personnel-grid">'+input('employmentType','text','placeholder="정규직·계약직·시간제 등" maxlength="80"')+input('contractStart','date')+input('contractEnd','date')+input('probationEnd','date')+textarea('endReason')+'</div></details>';
+   else if(tab==='employment')body.innerHTML='<fieldset class="personnel-panel"><legend>입사일·근무 기준</legend><p class="personnel-muted">입사일은 현재 재직 기간의 시작일입니다. 재입사는 아래 재직 이력에서 등록할 수 있습니다.</p><div class="personnel-grid">'+[['joined','입사일','date'],['left','퇴사일','date'],['reviewOn','연차 확인일','date'],['weeklyHours','주당 계약시간','number']].map(([k,l,t])=>'<label>'+l+'<input data-profile="'+k+'" type="'+t+'" value="'+esc(draft.profile[k])+'" '+(t==='number'?'min="0" max="168" step="0.5"':'')+' '+(!manager()?'readonly':'')+'></label>').join('')+'<label>구분<select data-profile="kind" '+(!manager()?'disabled':'')+'>'+[['employee','직원'],['owner','원장'],['other','기타']].map(([k,l])=>'<option value="'+k+'" '+(draft.profile.kind===k?'selected':'')+'>'+l+'</option>').join('')+'</select></label><label>주휴일<select data-profile="weeklyHoliday" '+(!manager()?'disabled':'')+'>'+['미지정','일','월','화','수','목','금','토'].map((l,i)=>'<option value="'+(i-1)+'" '+(draft.profile.weeklyHoliday===i-1?'selected':'')+'>'+l+'</option>').join('')+'</select></label><label class="wide">근무 기준 메모<textarea data-profile="note" maxlength="500" '+(!manager()?'readonly':'')+'>'+esc(draft.profile.note)+'</textarea></label></div>'+(manager()&&card.card.userId?'<label>근무 기준 적용일<input type="date" data-profile-effective value="'+esc(workDate(draft.profile))+'"></label>':'')+workHistory(card.card.profile)+(manager()?'<label>근무 기준 변경 사유<input data-profile-reason maxlength="500" placeholder="최초 등록은 자동 기록 · 기존 기준 변경 시 입력" value="'+esc(profileReason)+'"></label>':'')+'</fieldset>'+'<details class="personnel-panel" '+([draft.contractStart,draft.contractEnd,draft.probationEnd,draft.endReason].some(Boolean)?'open':'')+'><summary>'+(periods?'직접 입력한 계약 정보 · 선택 입력':'현재 근로계약 · 선택 입력')+'</summary><p class="personnel-muted">'+(periods?'계약 이력을 등록한 경우 같은 기간을 여기에 다시 입력할 필요가 없습니다.':'입사일과 별도로 관리합니다. 급여만 바뀌는 경우 급여 기준의 적용일을 입력하세요.')+'</p><div class="personnel-grid">'+input('employmentType','text','placeholder="정규직·계약직·시간제 등" maxlength="80"')+input('contractStart','date')+input('contractEnd','date')+input('probationEnd','date')+textarea('endReason')+'</div></details>';
    else if(tab==='qualifications')body.innerHTML='<p class="personnel-muted">자격·면허 번호는 본인과 관리자만 확인합니다.</p><div data-qualifications></div>'+(manager()?'<button type="button" data-add-qualification>자격 추가</button>':'');
    else if(tab==='documents')documents(body);
    else if(tab==='attendance')summary(body);
@@ -432,6 +466,7 @@
      if(payrollWorkOrigin?.id===p.id)mountPayrollWorkBasis(body,payrollWorkOrigin);
      const returning=checklistReturn?.id===p.id&&checklistReturn.task==='join.contract',resume=takeDocumentResume(p.id,'contracts');
      essentials?.person(body,p,'contracts',resume||(returning&&checklistReturn.open?{}:null));
+     if(periods&&body.querySelector('[data-staff-person=contracts]'))mountContractPeriods(body,periods);
      if(returning){
       checklistReturn.open=false;
       addChecklistReturn(body,body.querySelector('[data-staff-person=contracts]'));

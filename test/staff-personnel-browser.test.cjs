@@ -4800,6 +4800,42 @@ for(const width of [390,1440])test('HR change row loads only its audit and keeps
  await assert.rejects(f.api('GET',null,f.staff,query+'&history=1'),error=>error.statusCode===403);
 });
 
+for(const width of [390,1440])test('saved contract periods open exact history and leave manually entered values intact '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ await p.clock.setFixedTime(new Date('2026-12-14T02:00:00Z'));
+ await f.post({action:'save',id,person:{name:'가상 직원',contractStart:'2025-01-01',contractEnd:'2025-12-31'}});
+ await f.post({action:'document.add',id,name:'가상 계약서.pdf',dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 synthetic contract').toString('base64')});
+ const read=async ()=>(await f.api('GET',null,f.owner,'id='+id)).card;
+ const documentId=(await read()).documents[0].id;
+ for(const row of [{start:'2026-01-01',end:'2026-12-13'},{start:'2026-12-14',end:'2026-12-31'},
+  {start:'2027-01-01',end:'2027-12-31'},{start:'2028-01-01',end:''}]){
+  await f.post({action:'contract.record',id,contract:{...row,signedOn:'2025-12-01',documentId}});
+ }
+ await card(p,id);
+ await p.locator('[data-tab=employment]').click();
+ const periods=p.locator('[data-contract-periods]'),panel=p.locator('[data-staff-person=contracts]');
+ const current=periods.getByRole('button',{name:/현재 적용 계약 2026-12-14/});
+ const next=periods.getByRole('button',{name:/다음 적용 예정 계약 2027-01-01/});
+ assert.equal(await periods.getByRole('button').count(),2);
+ assert.equal(await p.locator('[name=contractStart]').inputValue(),'2025-01-01');
+ await p.locator('[name=contractEnd]').fill('2025-12-30');
+ await p.locator('[data-profile-reason]').fill('작성 중 가상 사유');
+ await current.click();
+ const contractId=await current.getAttribute('data-open-contract-period'),row=key=>panel.locator('[data-contract-record="'+key+'"]');
+ assert.equal(await row(contractId).evaluate(el=>document.activeElement===el),true);
+ await panel.locator('[data-staff-field=signedOn]').fill('2026-12-12');
+ await next.click();
+ assert.equal(await row(await next.getAttribute('data-open-contract-period')).evaluate(el=>document.activeElement===el),true);
+ assert.equal(await panel.locator('[data-staff-field=signedOn]').inputValue(),'2026-12-12');
+ assert.equal(await p.locator('[data-profile-reason]').inputValue(),'작성 중 가상 사유');
+ assert.equal(await p.locator('[name=contractEnd]').inputValue(),'2025-12-30');
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
+ assert.equal((await read()).contractEnd,'2025-12-31');
+ assert.equal((await read()).staffRecords.contracts.every(row=>!row.deliveries.length),true);
+ const own=await f.api('GET',null,f.staff,'id='+id);
+ assert.equal(own.card.staffRecords,undefined);
+});
+
 for(const width of [390,1440])test('contract renewal shows the previous term, preserves a new draft, and validates before saving '+width,async t=>{
  const f=await fixture(t,width),p=f.p,id='account:staff',start='2026-10-05',end='2026-12-31';
  await f.post({action:'save',id,person:{name:'가상 갱신 직원',contractStart:start,contractEnd:end}});
