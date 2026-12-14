@@ -3259,6 +3259,40 @@ for(const width of [390,1440])test('retirement confirmation displays its date an
  assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중인 가상 연락처');
 });
 
+for(const width of [390,1440])test('unchanged salary term copy cancels to source while edited values are retained '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ await card(p);await saved(p);
+ for(const [effective,amount] of [['2026-10-01',2000000],['2026-11-01',2500000]]){
+  await f.post({action:'salary.term.save',id,term:{effective,reason:'가상 기준 '+effective,lines:[{name:'기본급',amount,calculation:'월 정액'}]}});
+ }
+ await p.locator('[data-tab=salary]').click();await p.locator('[data-extra-reload]').click();
+ const previous=p.locator('[data-term-row]').filter({hasText:'2026-10-01부터'});
+ const source=p.locator('[data-term-row]').filter({hasText:'2026-11-01부터'});
+ const amount=p.locator('[data-extra=termAmount0]'),reason=p.locator('[data-extra=reason]');
+ const cancel=p.locator('[data-term-copy-cancel]');
+ await previous.locator('[data-term-edit]').click();
+ assert.equal(await amount.inputValue(),'2000000');
+ const writes=await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length);
+ await source.locator('[data-term-copy]').click();
+ await cancel.waitFor();
+ assert.equal(await amount.inputValue(),'2500000');
+ assert.equal(await p.locator('[data-term-save]').isDisabled(),true);
+ await cancel.click();
+ assert.equal(await source.locator('[data-term-copy]').evaluate(el=>el===document.activeElement),true);
+ assert.equal(await amount.inputValue(),'2000000');
+ assert.equal(await p.locator('[data-extra=effective]').inputValue(),'2026-10-01');
+ assert.equal(await cancel.isVisible(),false);
+ await source.locator('[data-term-copy]').click();
+ await amount.fill('2700000');await reason.fill('직접 작성한 가상 변경 사유');
+ assert.equal(await cancel.isVisible(),false);
+ await previous.locator('[data-term-copy]').click();
+ assert.equal(await amount.inputValue(),'2700000');
+ assert.equal(await reason.inputValue(),'직접 작성한 가상 변경 사유');
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),writes);
+ const stored=(await f.api('GET',null,f.owner,'id='+id)).card.salaryTerms;
+ assert.deepEqual(Array.from(stored,term=>term.lines[0].amount).sort(),[2000000,2500000]);
+});
+
 for(const width of [390,1440])test('saved salary calculation details open inline without changing the current draft '+width,async t=>{
  const f=await fixture(t,width),p=f.p,id='account:staff';
  await card(p);await saved(p);

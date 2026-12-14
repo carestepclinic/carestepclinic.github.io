@@ -478,6 +478,34 @@ for(const width of [390,1440])test('correction review shows old and new hours, b
 });
 
 
+for(const width of [390,1440])test('checkout offers zero rest beside total until a break interval is entered '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-08';
+ await f.post({action:'clock.in'});
+ f.setClock(date+'T10:00:00.000Z');await refreshDay(p,date);
+ await p.locator('[data-clock]').click();
+ const d=p.locator('dialog'),total=d.locator('[name=breakMinutes]');
+ const shortcut=d.locator('.att-break-control [data-break-none]'),details=d.locator('.att-break-editor');
+ await d.locator('[data-break-end]').waitFor();
+ assert.equal(await shortcut.isVisible(),true);
+ const [field,button]=await Promise.all([total.boundingBox(),shortcut.boundingBox()]);
+ assert.ok(button.x>=field.x+field.width-1&&Math.abs(button.y-field.y)<3);
+ await shortcut.click();
+ assert.equal(await total.inputValue(),'0');
+ assert.equal((await f.api()).items[0].out_at,'');
+ await d.getByRole('button',{name:'휴게 구간 추가',exact:true}).click();
+ await d.locator('[data-break-end]').fill(date+'T13:30');
+ assert.equal(await shortcut.count(),0);
+ assert.equal(await details.locator('[data-break-none]').isVisible(),true);
+ assert.equal(await total.inputValue(),'30');
+ assert.equal(await total.evaluate(e=>e.readOnly),true);
+ await d.locator('[type=submit]').click();
+ await d.waitFor({state:'detached'});
+ const saved=(await f.api()).items[0];
+ assert.equal(saved.break_minutes,30);
+ assert.equal(saved.breaks[0].end,date+'T04:30:00.000Z');
+ assert.equal(saved.reviewed_revision,0);
+});
+
 for(const width of [390,1440])test('checkout proposes editable 13 to 14 lunch and saves only the confirmed times '+width,async t=>{
  const f=await fixture(t,width),p=f.p,date='2026-12-08';
  await f.post({action:'clock.in'});
