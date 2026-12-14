@@ -668,19 +668,26 @@
    const when=new Date(doc.addedAt||'');
    return Number.isFinite(when.getTime())?new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(when):'등록일 미확인';
   }
-  function downloadPersonnelDocument(personId,documentId){
-   return operation(async n=>{
-    const r=await a.request('/personnel?id='+encodeURIComponent(personId)+'&document='+encodeURIComponent(documentId));
-    if(!valid(n)||card?.card.id!==personId)return;
-    const link=document.createElement('a');link.href=r.dataUrl;link.download=r.name;link.click();tell('다운로드를 시작했습니다.');
+  async function downloadPersonnelDocument(personId,documentId){
+   let missingSource=false;
+   await operation(async n=>{
+    try{
+     const r=await a.request('/personnel?id='+encodeURIComponent(personId)+'&document='+encodeURIComponent(documentId));
+     if(!valid(n)||card?.card.id!==personId)return;
+     const link=document.createElement('a');link.href=r.dataUrl;link.download=r.name;link.click();tell('다운로드를 시작했습니다.');
+    }catch(error){
+     if(Number(error.status||error.statusCode)!==404)throw error;
+     missingSource=valid(n)&&card?.card.id===personId;
+    }
    });
+   if(missingSource)await previewPersonnelDocument(personId,documentId,true);
   }
   let closeDocumentPreview=null;
-  async function previewPersonnelDocument(personId,documentId){
+  async function previewPersonnelDocument(personId,documentId,missingSource=false){
    const n=generation,doc=card?.card.documents?.find(item=>item.id===documentId);
    const ownDocument=doc?.employeeAccess&&!doc.archived&&card.card.userId===list?.selfId;
    if(!doc||(!manager()&&!ownDocument)||!valid(n)||card.card.id!==personId||busy||loading||dialogs.size)return;
-   const trigger=document.activeElement,d=document.createElement('dialog');
+   const originTab=tab,trigger=document.activeElement,d=document.createElement('dialog');
    d.className='personnel personnel-dialog';d.setAttribute('aria-label','선택 파일 미리보기');
    d.innerHTML='<div class="personnel-bar"><h2>선택 파일 미리보기</h2><button type="button" data-preview-close>닫기</button></div>'+
     '<p data-preview-name style="overflow-wrap:anywhere"></p><p data-preview-status role="status">파일을 불러오고 있습니다.</p><div data-preview-content></div>'+
@@ -695,9 +702,14 @@
     if(objectUrl)URL.revokeObjectURL(objectUrl);
     objectUrl='';dialogs.delete(d);d.remove();
     if(closeDocumentPreview===cleanup)closeDocumentPreview=null;
-    if(accessDenied&&currentCard()){
-     if(listRefreshed)tab='documents';
-     message=listRefreshed?'최신 문서 목록을 불러왔습니다.':'문서 조회 권한이 변경되었습니다.';
+    if((accessDenied||listRefreshed)&&currentCard()){
+     if(listRefreshed){
+      if(missingSource&&manager()&&!documentFlow&&['employment','hr'].includes(originTab)){
+       documentFlow={id:personId,kind:originTab==='employment'?'contracts':'departure',previewOnly:true};
+      }
+      tab='documents';
+     }
+     message=listRefreshed?(missingSource?'최신 문서 목록을 불러왔습니다. 선택한 파일의 원본을 찾지 못했습니다.':'최신 문서 목록을 불러왔습니다.'):'문서 조회 권한이 변경되었습니다.';
      render();
      (root.querySelector('[data-doc-query]')||root.querySelector('[data-tab="'+tab+'"]'))?.focus({preventScroll:true});
     }else if(valid(n)&&trigger?.isConnected&&[document.body,document.documentElement].includes(document.activeElement)){
@@ -706,6 +718,11 @@
    };
    closeDocumentPreview=cleanup;dialogs.add(d);document.body.append(d);
    close.onclick=()=>d.close();d.onclose=cleanup;d.showModal();
+   function showMissingSource(){
+    missingSource=true;
+    status.textContent='파일 원본을 찾지 못했습니다. 최신 문서 목록을 확인해주세요.';
+    latestList.hidden=false;
+   }
    async function read(){
     retry.hidden=true;status.textContent='파일을 불러오고 있습니다.';
     try{
@@ -732,6 +749,7 @@
       latestList.hidden=false;
       return;
      }
+     if(code===404){showMissingSource();return;}
      status.textContent=error.message||'파일을 불러오지 못했습니다.';
      retry.hidden=!!code&&code!==408&&code!==429&&code<500;
     }
@@ -742,12 +760,14 @@
     try{
      const fresh=await a.request('/personnel?id='+encodeURIComponent(personId));
      if(!d.open||!currentCard())return;
+     if(manager()&&fresh.manager===false)throw Object.assign(Error('문서 목록을 조회할 권한이 없습니다.'),{status:403});
      card.card.documents=clone(fresh.card.documents||[]);
      listRefreshed=true;
      d.close();
     }catch(error){
      if(!d.open||!currentCard())return;
      if([401,403,404].includes(Number(error.status||error.statusCode))){
+      accessDenied=true;
       card.card.documents=[];
       documentMatches.delete(personId);
       status.textContent='현재 이 직원의 문서 목록을 조회할 수 없습니다.';
@@ -758,7 +778,8 @@
      }
     }
    };
-   await read();
+   if(missingSource)showMissingSource();
+   else await read();
   }
   function documentRow(doc,canManage,canPick=false){
    const id=esc(doc.id);
@@ -799,10 +820,10 @@
    const current=docs.filter(doc=>!doc.archived&&(canManage||doc.employeeAccess));
    const archived=canManage?docs.filter(doc=>doc.archived):[];
    const flow=canManage&&documentFlow?.id===p.id?documentFlow:null,pending=documentRefresh.get(p.id);
-   const archivedEvidence=flow?.archivedEvidence,picker=flow&&!archivedEvidence;
-   const searchArchive=!flow,searchText=flow?.query??documentQueries.get(p.id)??'';
+   const archivedEvidence=flow?.archivedEvidence,picker=flow&&!archivedEvidence&&!flow.previewOnly;
+   const searchArchive=!flow||flow.previewOnly,searchText=flow?.query??documentQueries.get(p.id)??'';
    const rememberSearch=value=>{
-    if(flow){
+    if(flow&&!flow.previewOnly){
      flow.query=value;
      if(flow.queryKey)documentPickerQueries.set(flow.queryKey,value);
     }else documentQueries.set(p.id,value);
@@ -828,7 +849,7 @@
     const doc=current.find(x=>x.id===flow.documentId);
     const contract=flow.kind==='contracts';
     body.insertAdjacentHTML('afterbegin','<div class="personnel-bar"><button type="button" '+(contract?'data-contract-return':'data-departure-return')+' '+(pending?'disabled':'')+
-     '>'+(contract?'계약 이력으로 돌아가기':archivedEvidence?'후속 기록으로 돌아가기':'신고 내역 작성으로 돌아가기')+'</button>'+(doc?'<span>'+(contract?'선택할 계약서 · ':'선택할 증빙 · ')+esc(doc.name)+'</span>':'')+'</div>');
+     '>'+(flow.previewOnly?'작성 화면으로 돌아가기':contract?'계약 이력으로 돌아가기':archivedEvidence?'후속 기록으로 돌아가기':'신고 내역 작성으로 돌아가기')+'</button>'+(doc?'<span>'+(contract?'선택할 계약서 · ':'선택할 증빙 · ')+esc(doc.name)+'</span>':'')+'</div>');
     body.querySelector(contract?'[data-contract-return]':'[data-departure-return]').onclick=()=>{
      if(busy||loading||documentRefresh.has(p.id)||documentFlow!==flow)return;
      returnToStaffForm(flow,doc?.id||'');

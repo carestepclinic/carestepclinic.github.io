@@ -2737,6 +2737,63 @@ for(const width of [390,1440])test('certificate print uses the selected actual i
   assert.deepEqual((await read()).card.staffRecords.certificates,stored.card.staffRecords.certificates);
  });
 
+ for(const width of [390,1440])test('missing document source recovery refreshes the list and preserves search, drafts and saved links '+width,async t=>{
+  const f=await fixture(t,width),p=f.p,id='account:staff',original='가상 공통 원본.pdf',other='가상 공통 최신 문서.pdf';
+  const read=()=>f.api('GET',null,f.owner,'id='+id);
+  const upload=name=>f.post({action:'document.add',id,name,dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 '+name).toString('base64')});
+  await f.post({action:'save',id,person:{name:'가상 직원'}});
+  await upload(original);
+  const doc=(await read()).card.documents[0],[storedFile]=f.objects.keys();
+  await f.post({action:'contract.record',id,contract:{signedOn:'2026-10-01',start:'2026-10-02',end:'',documentId:doc.id}});
+  await p.reload();await card(p);
+  const departure=width===390,documentTab=p.locator('[data-tab=documents]'),workTab=p.locator(departure?'[data-tab=hr]':'[data-tab=employment]');
+  const pane=p.locator(departure?'[data-staff-person=departure]':'[data-staff-person=contracts]');
+  const field=key=>pane.locator('[data-staff-field="'+key+'"]'),date=field(departure?'eventOn':'signedOn'),selection=field(departure?'evidenceId':'documentId'),memo=field(departure?'reference':'start');
+  const input='2026-11-26',otherInput=departure?'가상 신고 메모 유지':'2026-11-27';
+  const search=p.getByRole('searchbox',{name:'파일명 검색'}),preview=p.getByRole('dialog',{name:'선택 파일 미리보기'});
+  const refresh=preview.getByRole('button',{name:'최신 문서 목록 열기',exact:true});
+  if(departure){await documentTab.click();await search.fill('가상 공통');}
+  await workTab.click();await pane.locator(':scope > summary').click();
+  await date.fill(input);await memo.fill(otherInput);await selection.selectOption(doc.id);
+  await upload(other);
+  const before=await read();
+  assert.equal(f.objects.delete(storedFile),true);
+  if(departure){
+   await pane.getByRole('button',{name:'선택 파일 열기',exact:true}).click();
+  }else{
+   await pane.getByRole('button',{name:'문서 탭 열기',exact:true}).click();
+   await search.fill('가상 공통');
+   await p.locator('[data-pick-preview="'+doc.id+'"]').click();
+  }
+  await preview.getByRole('status').getByText(/파일 원본을 찾지 못했습니다/).waitFor();
+  assert.equal(await preview.getByRole('link',{name:'다운로드'}).count(),0);
+  await p.route(u=>u.pathname.endsWith('/personnel')&&u.searchParams.get('id')===id&&!u.searchParams.has('document'),
+   route=>route.fulfill({status:503,json:{error:'가상 문서 목록 연결 실패'}}),{times:1});
+  await refresh.click();
+  await preview.getByRole('status').getByText(/최신 문서 목록을 불러오지 못했습니다/).waitFor();
+  await refresh.click();
+  await preview.waitFor({state:'detached'});
+  assert.equal(await documentTab.getAttribute('aria-pressed'),'true');
+  assert.equal(await search.inputValue(),'가상 공통');
+  await p.locator('[data-docs]').getByText(other,{exact:true}).waitFor();
+  await p.getByRole('button',{name:departure?'작성 화면으로 돌아가기':'계약 이력으로 돌아가기',exact:true}).click();
+  assert.equal(await date.inputValue(),input);
+  assert.equal(await memo.inputValue(),otherInput);
+  assert.equal(await selection.inputValue(),doc.id);
+  if(!departure){
+   await pane.getByRole('button',{name:'계약서 다운로드',exact:true}).click();
+   await preview.getByRole('status').getByText(/파일 원본을 찾지 못했습니다/).waitFor();
+   await refresh.click();
+   await p.getByRole('button',{name:'작성 화면으로 돌아가기',exact:true}).click();
+   assert.equal(await date.inputValue(),input);
+   assert.equal(await selection.inputValue(),doc.id);
+  }
+  assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
+  const after=await read();
+  assert.deepEqual(after.card.staffRecords,before.card.staffRecords);
+  assert.deepEqual(after.card.documents,before.card.documents);
+ });
+
  for(const width of [390,1440])test('contract history downloads the linked file even when documents share a name '+width,async t=>{
   const f=await fixture(t,width),p=f.p,id='account:staff',name='가상 계약서.pdf';
   const read=()=>f.api('GET',null,f.owner,'id='+id);

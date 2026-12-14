@@ -1327,6 +1327,40 @@ for(const width of [390,1440])test('weekly return keeps the original range and o
  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM care_staff_attendance').get().n,1);
 });
 
+for(const width of [390,1440])for(const role of ['owner','staff'])test('weekly pending attendance request opens the existing role-specific workflow '+width+' '+role,async t=>{
+ const f=await fixture(t,width,role),p=f.p,date='2026-12-07';
+ const postAs=(actor,body)=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({requestKey:crypto.randomUUID(),...body})}),f.env,actor);
+ await postAs(f.owner,schedule(date));
+ await postAs(f.staff,{action:'request.submit',date,revision:0,inAt:date+'T00:00:00.000Z',outAt:date+'T09:00:00.000Z',breakMinutes:60,reason:'가상 누락 정정 사유'});
+ await refreshDay(p,date);
+ if(role==='owner')await p.locator('[data-user]').selectOption('staff');
+ await p.locator('[data-weekly]').click();
+ const d=p.locator('dialog.att-dialog'),detail=d.locator('#att-weekly-missing-detail');
+ await d.getByRole('button',{name:/출근 미기록 1건/}).click();
+ await detail.getByText('정정 요청 승인 대기',{exact:true}).waitFor();
+ const action=detail.getByRole('button',{name:date+(role==='owner'?' 정정 요청 검토':' 내 제출 내역 보기'),exact:true});
+ await action.click();
+ await d.getByRole('heading',{name:role==='owner'?'정정 요청 검토':'제출한 정정 요청',exact:true}).waitFor();
+ await d.getByText(/가상 누락 정정 사유/).waitFor();
+ assert.equal(await d.locator('[name=inAt]').count(),0);
+ assert.equal(await d.getByRole('button',{name:'정정 반영',exact:true}).count(),role==='owner'?1:0);
+ assert.equal(await d.getByRole('button',{name:'요청 철회',exact:true}).count(),role==='staff'?1:0);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ const pending=f.sqlite.prepare('SELECT id,revision,status FROM care_staff_attendance_requests').get();
+ assert.equal(pending.status,'pending');
+ if(role==='owner'&&width===1440){
+  await d.locator('[data-close]').click();
+  await p.locator('[data-weekly-return]').click();
+  await action.waitFor();
+  await postAs(f.owner,{action:'request.reject',id:pending.id,revision:pending.revision,reason:'가상 재확인 사유'});
+  await action.click();
+  await p.locator('.att-status').getByText(/정정 요청이 이미 처리됐거나 상태가 변경되었습니다/).waitFor();
+  assert.equal(await d.count(),0);
+  assert.equal(f.sqlite.prepare('SELECT status FROM care_staff_attendance_requests').get().status,'rejected');
+ }
+ assert.equal(f.sqlite.prepare('SELECT count(*) n FROM care_staff_attendance').get().n,0);
+});
+
 for(const width of [390,1440])test('weekly missing attendance opens the latest record for the selected employee and day '+width,async t=>{
  const f=await fixture(t,width),p=f.p,date='2026-12-07';
  await f.post(schedule(date));await refreshDay(p,'2026-12-14');

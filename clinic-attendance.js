@@ -792,28 +792,38 @@
       feedback.textContent='이 직원의 근태 기록을 조회할 권한이 없습니다.';return;
      }
      const dates=[...new Set(results.flatMap(result=>(result.issues||[]).filter(issue=>issue.type==='missing'&&issue.userId===uid&&week.start<=issue.date&&issue.date<=week.end).map(issue=>issue.date)))].sort();
+     const pendingAt=(result,date)=>result?.requests?.find(row=>row.user_id===uid&&row.work_date===date&&row.status==='pending');
+     const resultByMonth=new Map(results.map(result=>[result.month,result]));
      const previouslyOpened=returnDate;
      returnDate='';
      feedback.textContent=(dates.length?'최신 출근 미기록 '+dates.length+'건':'현재 이 주에 출근 미기록이 없습니다.')+
       (previouslyOpened&&!dates.includes(previouslyOpened)?' '+previouslyOpened+' 항목은 현재 미기록 목록에서 제외되었습니다.':'');
-     days.innerHTML=dates.map(date=>'<div>'+button(esc(date+' 근태 기록 열기'),'data-weekly-attendance="'+esc(date)+'"')+'</div>').join('');
+     days.innerHTML=dates.map(date=>{
+      const result=resultByMonth.get(date.slice(0,7)),pending=pendingAt(result,date);
+      const action=pending?(result.manager?(result.monthClosed?'근태 기록 열기':'정정 요청 검토'):'내 제출 내역 보기'):'근태 기록 열기';
+      return '<div>'+button(esc(date+' '+action),'data-weekly-attendance="'+esc(date)+'"')+
+       (pending?' <span class="att-chip att-pending">정정 요청 승인 대기</span>':'')+'</div>';
+     }).join('');
      for(const control of days.querySelectorAll('[data-weekly-attendance]'))control.onclick=async()=>{
       if(!current()||busy)return;
-      const date=control.dataset.weeklyAttendance;
+      const date=control.dataset.weeklyAttendance,wasPending=!!pendingAt(resultByMonth.get(date.slice(0,7)),date);
       const weeklyOrigin={calendar:{month,selected,user,rosterFilter,inboxOpen,priorInboxOpen,personnelLink},range,list:expanded,date};
       const back=personnelLink?.user===uid?{personnelReturn:personnelLink.tab,attendanceMonth:date.slice(0,7)}:{};
       close();weeklyReturn=weeklyOrigin;
       await open(date,uid,{...back,weeklyOrigin});
       if(!valid(k)||error||selected!==date||user!==uid||dialog||(!data?.manager&&data?.userId!==uid))return;
       const unresolved=(data.issues||[]).some(issue=>issue.type==='missing'&&issue.userId===uid&&issue.date===date);
-      if(unresolved&&!data.monthClosed&&canEditAttendance(uid,date)){
-       editDialog(uid,date);
-       if(dialog){
-        dialog.trigger=root.querySelector('[data-weekly-return]');
-        dialog.triggerSelector='[data-weekly-return]';
-       }
+      const pending=pendingAt(data,date);
+      if(pending&&data.manager&&!data.monthClosed)requestDialog(pending.id);
+      else if(pending&&!data.manager)requestView(pending.id);
+      else if(!wasPending&&unresolved&&!data.monthClosed&&canEditAttendance(uid,date))editDialog(uid,date);
+      if(dialog){
+       dialog.trigger=root.querySelector('[data-weekly-return]');
+       dialog.triggerSelector='[data-weekly-return]';
       }else{
-       root.querySelector('.att-status').textContent=data.monthClosed?'마감된 달의 기록입니다.':unresolved?'해당 날짜의 근태를 조회했습니다.':'이미 처리됐거나 상태가 변경되었습니다. 해당 날짜의 최신 근태를 표시합니다.';
+       root.querySelector('.att-status').textContent=data.monthClosed?'마감된 달의 기록입니다.':
+        wasPending&&!pending?'정정 요청이 이미 처리됐거나 상태가 변경되었습니다. 해당 날짜의 최신 근태를 표시합니다.':
+        unresolved?'해당 날짜의 근태를 조회했습니다.':'이미 처리됐거나 상태가 변경되었습니다. 해당 날짜의 최신 근태를 표시합니다.';
        root.querySelector('[data-day-heading]')?.focus();
       }
      };
