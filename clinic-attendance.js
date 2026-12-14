@@ -1539,6 +1539,17 @@
     editor.replaceChildren();periodId=editingUser='';editorPeriod=editorBaseline=null;
     conflictBox.replaceChildren();d.conflicted=false;d.querySelector('[data-error]').textContent='';d.resetDirty();
    }
+   function returnToPeriodList(keep){
+    if(busy||loadingPeriods||!editorBaseline)return;
+    const id=periodId,needsRefresh=d.conflicted,hasChanges=editorDirty();
+    if(keep)parkEditor();
+    closeEditor();drawList();d.refresh();
+    const note=hasChanges?(keep?'이 휴직 기간의 작성 내용을 보관했습니다.':'이 휴직 기간의 작성 내용을 버렸습니다.'):'';
+    status.textContent=note;
+    const target=id?[...list.querySelectorAll('[data-period-edit]')].find(button=>button.dataset.periodEdit===id):list.querySelector('[data-period-new]');
+    target?.focus();
+    if(needsRefresh)void read(null,note);
+   }
    function begin(id,saved=null){
     periodId=id;editingUser=employee.value;editorPeriod=saved?saved.prior:selectedPeriod();
     editor.hidden=false;
@@ -1546,10 +1557,14 @@
     editor.innerHTML='<div class="att-form-grid">'+input('휴직 시작일','periodFrom',p?.from||initialFrom,'date','required')+input('복귀 예정일','periodReturn',p?.returnOn||'','date','required')+
      '<label>휴직 유형<select name="periodCategory">'+choices(periodLeaveTypes,p?.category)+'</select></label><label>급여 구분<select name="periodPay">'+choices(noWorkPay,p?.paid)+'</select></label></div>'+
      (canCancel?'<label>처리<select name="periodMode"><option value="update">기간·구분 수정</option><option value="cancel">이 휴직 기간 취소</option></select></label>':'')+
-     '<p>기간과 겹치는 기존 근무표와 출퇴근 기록은 확인할 근태 업무에 표시됩니다.</p><label>등록·변경 사유<textarea name="periodReason" maxlength="1000" required></textarea></label>'+button('입력 닫기','data-period-back');
-    editor.querySelector('[data-period-back]').onclick=async()=>{
-     if(editorDirty()&&!await g.ClinicDialog.confirm({message:'작성 중인 휴직 입력을 닫을까요?',confirmLabel:'입력 닫기',valid:()=>valid(key)&&dialog===d}))return;
-     if(dialog===d){const needsRefresh=d.conflicted;closeEditor();drawList();if(needsRefresh)void read();}
+     '<p>기간과 겹치는 기존 근무표와 출퇴근 기록은 확인할 근태 업무에 표시됩니다.</p><label>등록·변경 사유<textarea name="periodReason" maxlength="1000" required></textarea></label>'+button('목록으로 돌아가기','data-period-back')+' '+button('작성 내용 버리기','data-period-discard hidden');
+    editor.querySelector('[data-period-back]').onclick=()=>returnToPeriodList(true);
+    const discard=editor.querySelector('[data-period-discard]');
+    discard.onclick=async()=>{
+     if(discard.disabled||!editorDirty())return;
+     const current=()=>valid(key)&&dialog===d&&discard.isConnected;
+     const ok=await g.ClinicDialog.confirm({message:'이 휴직 기간의 작성 내용을 버릴까요?',confirmLabel:'작성 내용 버리기',valid:current});
+     if(ok&&current())returnToPeriodList(false);
     };
     editorBaseline=editorValues();d.resetDirty();
     if(saved){
@@ -1614,7 +1629,22 @@
     }finally{if(dialog===d){loadingPeriods=false;d.refresh();}}
    }
    d.canSave=()=>!!state?.manager&&!loadingPeriods&&!!field('periodReason')?.value.trim()&&(!periodId||!!selectedPeriod())&&(field('periodMode')?.value==='cancel'||!!field('periodFrom')?.value&&field('periodReturn')?.value>field('periodFrom').value);
-   d.updateFields=()=>{const editing=!!editor.childElementCount;d.querySelector('[type=submit]').hidden=!editing;employee.disabled=busy||loadingPeriods||!state?.manager;if(editing){const cancel=field('periodMode')?.value==='cancel';for(const [name] of periodFields)field(name).disabled=busy||cancel||d.conflicted;if(field('periodMode'))field('periodMode').disabled=busy||d.conflicted;}list.querySelectorAll('[data-period-edit],[data-period-new]').forEach(b=>b.disabled=busy||loadingPeriods||!state?.manager||editing&&editingUser===employee.value&&periodId===(b.dataset.periodEdit||''));list.querySelectorAll('[data-period-retry]').forEach(b=>b.disabled=busy||loadingPeriods);const apply=conflictBox.querySelector('[data-period-rebase]');if(apply)apply.disabled=busy||loadingPeriods||[...conflictBox.querySelectorAll('[data-period-choice]')].some(c=>!c.value);};
+   d.updateFields=()=>{
+    const editing=!!editor.childElementCount,waiting=busy||loadingPeriods;
+    d.querySelector('[type=submit]').hidden=!editing;
+    employee.disabled=waiting||!state?.manager;
+    if(editing){
+     const cancel=field('periodMode')?.value==='cancel',discard=editor.querySelector('[data-period-discard]');
+     for(const [name] of periodFields)field(name).disabled=busy||cancel||d.conflicted;
+     if(field('periodMode'))field('periodMode').disabled=busy||d.conflicted;
+     editor.querySelector('[data-period-back]').disabled=waiting;
+     discard.hidden=!editorDirty();discard.disabled=waiting;
+    }
+    list.querySelectorAll('[data-period-edit],[data-period-new]').forEach(b=>b.disabled=waiting||!state?.manager||editing&&editingUser===employee.value&&periodId===(b.dataset.periodEdit||''));
+    list.querySelectorAll('[data-period-retry]').forEach(b=>b.disabled=waiting);
+    const apply=conflictBox.querySelector('[data-period-rebase]');
+    if(apply)apply.disabled=waiting||[...conflictBox.querySelectorAll('[data-period-choice]')].some(c=>!c.value);
+   };
    employee.onchange=()=>selectPeriod([...drafts.get(employee.value)?.keys()||[]].at(-1));
    d.onConflict=read;void read();
   }

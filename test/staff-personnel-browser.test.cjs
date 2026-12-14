@@ -2562,6 +2562,45 @@ for(const width of [390,1440])test('personnel back immediately restores the filt
   assert.equal(await p.locator('[data-employee-access]').isChecked(),true);
  });
 
+ for(const width of [390,1440])test('certificate print uses the selected actual issue date and does not store an issue record '+width,async t=>{
+  const f=await fixture(t,width),p=f.p,id='account:staff',issuedOn='2026-10-02';
+  await f.post({action:'save',id,person:{name:'가상 직원',job:'가상 업무'}});
+  await p.reload();await card(p);await p.locator('[data-tab=hr]').click();
+  const certificate=p.locator('[data-staff-person=certificate]');
+  await certificate.locator(':scope > summary').click();
+  const date=certificate.locator('[data-staff-field=issuedOn]'),job=certificate.locator('[data-staff-field=job]');
+  const original=await date.inputValue(),print=certificate.locator('[data-staff-action=certificate-print]');
+  assert.notEqual(original,issuedOn);
+  await p.evaluate(()=>{
+   const create=document.createElement.bind(document);
+   document.createElement=(tag,...args)=>{
+    const element=create(tag,...args);
+    if(tag==='iframe')queueMicrotask(()=>{element.contentWindow.print=()=>{
+     window.printedCertificate=element.contentDocument.body.innerText;element.contentWindow.onafterprint?.();
+    };});
+    return element;
+   };
+  });
+  await job.check();await date.fill('');
+  await print.click();
+  await certificate.getByText('실제 발급일을 확인해주세요.',{exact:true}).waitFor();
+  assert.equal(await date.evaluate(input=>input===document.activeElement),true);
+  assert.equal(await job.isChecked(),true);
+  assert.equal(await p.locator('iframe[title=사용증명서]').count(),0);
+  await date.fill(issuedOn);
+  await print.click();
+  await p.waitForFunction(()=>!!window.printedCertificate);
+  const printed=await p.evaluate(()=>window.printedCertificate);
+  assert.ok(printed.includes('발급일 '+issuedOn));assert.ok(!printed.includes(original));
+  assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
+  assert.equal(await date.inputValue(),issuedOn);
+  await certificate.locator('[data-staff-action=certificate]').click();
+  await certificate.locator('[data-certificate-history] summary').filter({hasText:issuedOn}).waitFor();
+  const record=(await f.api('GET',null,f.owner,'id='+id)).card.staffRecords.certificates[0];
+  assert.equal(record.issuedOn,issuedOn);
+  assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),1);
+ });
+
  for(const width of [390,1440])test('certificate history prints a copy of the issued values without changing drafts or access '+width,async t=>{
   const f=await fixture(t,width),p=f.p,id='account:staff',date='2026-10-02';
   await card(p);await saved(p);

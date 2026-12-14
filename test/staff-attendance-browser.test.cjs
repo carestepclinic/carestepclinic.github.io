@@ -3692,6 +3692,58 @@ for(const width of [390,1440])test('settlement focus moves to the next pending r
  assert.equal(await writes(),2);
 });
 
+for(const width of [390,1440])test('long leave list return keeps drafts and only asks before discarding '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-10',other='2027-01-10';
+ const read=()=>f.api('GET',null,'settings=operations&month=2026-12');
+ for(const [from,returnOn] of [[date,'2026-12-20'],[other,'2027-01-20']]){
+  await f.post({action:'leave.period.save',revision:(await read()).profileRevision,
+   period:{userId:'staff',from,returnOn,category:'other',paid:'review'},reason:'가상 초기 기록'});
+ }
+ await refreshDay(p,date);await p.locator('[data-long-leave]').click();
+ const d=p.locator('.att-dialog'),editor=d.locator('[data-period-editor]'),reason=editor.locator('[name=periodReason]');
+ const back=editor.locator('[data-period-back]'),discard=editor.locator('[data-period-discard]'),end=editor.locator('[name=periodReturn]');
+ const row=day=>d.locator('[data-period-list] p').filter({hasText:day}).locator('[data-period-edit]');
+ await d.locator('[name=periodUser]').selectOption('staff');
+ await row(date).click();
+ assert.equal(await discard.isVisible(),false);
+ await back.click();
+ assert.equal(await p.locator('dialog[open]').count(),1);
+ assert.equal(await row(date).evaluate(el=>el===document.activeElement),true);
+ await row(date).click();
+ await end.fill('2026-12-21');await reason.fill('가상 첫 기간 사유');
+ await back.click();
+ await reason.waitFor({state:'detached'});
+ assert.equal(await p.locator('dialog[open]').count(),1);
+ assert.equal(await row(date).innerText(),'작성 이어서');
+ await row(other).click();
+ await end.fill('2027-01-22');await reason.fill('가상 두 번째 기간 사유');
+ await back.click();
+ await row(date).click();
+ await back.waitFor();
+ await d.getByText('이 휴직 기간의 작성 내용을 이어서 작성합니다.',{exact:true}).waitFor();
+ assert.equal(await end.inputValue(),'2026-12-21');
+ assert.equal(await reason.inputValue(),'가상 첫 기간 사유');
+ await discard.click();
+ await p.getByText('이 휴직 기간의 작성 내용을 버릴까요?',{exact:true}).waitFor();
+ await p.getByRole('button',{name:'취소',exact:true}).click();
+ assert.equal(await reason.inputValue(),'가상 첫 기간 사유');
+ await discard.click();
+ await p.locator('dialog').last().getByRole('button',{name:'작성 내용 버리기',exact:true}).click();
+ await reason.waitFor({state:'detached'});
+ assert.equal(await row(date).innerText(),'수정');
+ assert.equal(await row(other).innerText(),'작성 이어서');
+ await d.locator('[data-close]').click();
+ await p.getByText('작성한 내용을 닫을까요?',{exact:true}).waitFor();
+ await p.getByRole('button',{name:'취소',exact:true}).click();
+ await row(other).click();
+ await d.getByText('이 휴직 기간의 작성 내용을 이어서 작성합니다.',{exact:true}).waitFor();
+ assert.equal(await end.inputValue(),'2027-01-22');
+ assert.equal(await reason.inputValue(),'가상 두 번째 기간 사유');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ assert.equal((await read()).staffLeavePeriods.find(row=>row.from===date).returnOn,'2026-12-20');
+ assert.equal((await read()).staffLeavePeriods.find(row=>row.from===other).returnOn,'2027-01-20');
+});
+
 for(const width of [390,1440])test('long leave keeps separate drafts for periods of the same employee '+width,async t=>{
  const f=await fixture(t,width),p=f.p,month='2026-12';
  const read=()=>f.api('GET',null,'settings=operations&month='+month);

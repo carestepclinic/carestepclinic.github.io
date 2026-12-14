@@ -787,8 +787,16 @@
      const fields=Object.keys(certificateLabels).filter(k=>values[k]),profile=p.profile||{};
      const facts={service:profile.joined&&(profile.left||p.status!=='retired')?profile.joined+' ~ '+(profile.left||'재직 중'):'',job:p.job,position:p.position,salary:values.salaryText?.trim()};
      if(!fields.length||fields.some(k=>!facts[k])){state.input=values;state.note='직원이 요청한 항목을 선택하고 해당 값을 확인해주세요.';paint();return;}
-     if(action==='certificate-print'){print('사용증명서',a.clinicName(),table([['항목','내용'],['성명',p.name],...fields.map(k=>[certificateLabels[k],facts[k]])]));return;}
-     payload={action:'staff.certificate',certificate:{fields,salary:values.salaryText,issuedOn:values.issuedOn}};
+     const issuedOn=values.issuedOn;
+     if(!issuedOn||!body.querySelector('[data-staff-field=issuedOn]').validity.valid){
+      state.input=values;state.note='실제 발급일을 확인해주세요.';paint();
+      body.querySelector('[data-staff-field=issuedOn]').focus();return;
+     }
+     if(action==='certificate-print'){
+      print('사용증명서',a.clinicName(),table([['항목','내용'],['성명',p.name],...fields.map(k=>[certificateLabels[k],facts[k]])]),false,'발급일 '+issuedOn);
+      return;
+     }
+     payload={action:'staff.certificate',certificate:{fields,salary:values.salaryText,issuedOn}};
     }
     if(!payload)return;
     const savedDeparture=departure?departureKey():null,savedExit=kind==='exit'?exit.left:null;
