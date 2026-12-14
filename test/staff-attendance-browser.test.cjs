@@ -187,7 +187,7 @@ test('closed attendance rounds display and download their own frozen values on m
  const cases=[{i:0,hours:7,mins:420},{i:1,hours:5,mins:300}];
  for(const {i,hours,mins} of cases){
   const button=p.locator('[data-ops-archive="'+i+'"]'),archive=button.locator('xpath=..');
-  await archive.locator('summary').click();
+  await archive.locator(':scope > summary').click();
   await archive.getByRole('cell',{name:hours+'시간 0분',exact:true}).waitFor();
   const received=p.waitForEvent('download');await button.click();const download=await received;
   assert.equal(download.suggestedFilename(),'근태-마감 '+(i+1)+'차-'+month+'.csv');
@@ -3447,4 +3447,66 @@ for(const width of [390,1440])test('settlement reference shows overnight times a
  const state=await f.api('GET',null,'month=2026-12&settings=operations');
  assert.equal(state.items[0].review.overtime,15);
  assert.equal(state.items[0].breaks[0].start,breaks[0].start);
+});
+
+for(const width of [390,1440])test('closed settlement details show only the selected frozen round '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-11',date=month+'-27';
+ const read=()=>f.api('GET',null,'settings=operations&month='+month);
+ const close=async()=>{
+  const state=await read();
+  await f.post({action:'month.close',month,revision:state.revision,token:state.token,reason:'가상 마감',ackIssues:true});
+  return await read();
+ };
+ const firstBreak={start:date+'T16:30:00.000Z',end:date+'T17:00:00.000Z'};
+ const secondBreak={start:date+'T17:20:00.000Z',end:date+'T17:50:00.000Z'};
+ await f.post({...schedule(date),startAt:date+'T13:00:00.000Z',endAt:date+'T21:00:00.000Z',breakMinutes:30});
+ const firstRecord={...record(date),inAt:date+'T13:10:00.000Z',outAt:date+'T21:30:00.000Z',breakMinutes:30,breaks:[firstBreak]};
+ await f.post(firstRecord);
+ const first=await close();
+ await f.post({action:'month.reopen',month,revision:first.revision,reason:'가상 마감 해제'});
+ await f.post({...firstRecord,outAt:date+'T21:45:00.000Z',breaks:[secondBreak],revision:1});
+ const latest=await close();
+ await p.locator('[data-month]').fill(month);
+ await p.locator('[data-month]').dispatchEvent('change');
+ await refreshDay(p,date);
+ await p.locator('[data-operations]').click();
+ const d=p.locator('dialog'),live=d.locator('[data-ops-settlement-rows] [data-ops-frozen-detail]');
+ assert.equal(await d.locator('[data-ops-record]').count(),0);
+ await live.locator('summary').click();
+ await live.getByText(/2026-11-28 06:45/).waitFor();
+ await live.getByText(/2026-11-28 02:20 ~ 2026-11-28 02:50/).waitFor();
+ const archives=d.locator('[data-ops-archives]');
+ await archives.locator(':scope > summary').click();
+ const older=archives.locator('[data-ops-archive-version="0"]');
+ await older.locator(':scope > summary').click();
+ const detail=older.locator('[data-ops-frozen-detail]');
+ await detail.locator('summary').click();
+ await detail.getByText(/예정 근무 2026-11-27 22:00 ~ 2026-11-28 06:00/).waitFor();
+ await detail.getByText(/2026-11-28 06:30/).waitFor();
+ await detail.getByText(/2026-11-28 01:30 ~ 2026-11-28 02:00/).waitFor();
+ assert.doesNotMatch(await detail.innerText(),/06:45|02:50/);
+ assert.equal(await d.locator('[type=submit]').isVisible(),false);
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call.o.method==='POST').length),0);
+ assert.deepEqual((await read()).snapshot,latest.snapshot);
+});
+test('employee can read only their own frozen settlement detail',async t=>{
+ const f=await fixture(t,390,'staff'),p=f.p,month='2026-11',date=month+'-27';
+ const query='https://test.invalid/attendance?settings=operations&month='+month;
+ const post=body=>f.c.staffAttendance(new Request(query,{method:'POST',body:JSON.stringify({requestKey:'frozen-seed-'+crypto.randomUUID(),...body})}),f.env,f.owner);
+ for(const userId of ['staff','vet']){
+  await post({...schedule(date),userId});
+  await post({...record(date),userId});
+ }
+ const state=await f.c.staffAttendance(new Request(query),f.env,f.owner);
+ await post({action:'month.close',month,revision:state.revision,token:state.token,reason:'가상 마감',ackIssues:true});
+ await p.locator('[data-month]').fill(month);
+ await p.locator('[data-month]').dispatchEvent('change');
+ await refreshDay(p,date);
+ await p.locator('[data-operations]').click();
+ const d=p.locator('dialog'),details=d.locator('[data-ops-frozen-detail]');
+ await details.locator('summary').click();
+ await details.getByText(/실제 출퇴근/).waitFor();
+ assert.equal(await details.count(),1);
+ assert.doesNotMatch(await d.innerText(),/시험 수의사/);
+ assert.equal(await d.locator('[data-ops-close],[data-ops-archives]').count(),0);
 });

@@ -1040,6 +1040,29 @@
    const name=id=>members.find(m=>m.id===id)?.name||'직원';
    return '<details><summary>장기 휴직 기간 · '+rows.length+'건</summary>'+rows.map(p=>'<p>'+esc([name(p.userId),p.from+' ~ '+p.to,periodLeaveTypes[p.category],noWorkPay[p.paid],'복귀 '+p.returnOn].join(' · '))+'</p>').join('')+'</details>';
   }
+  function settlementTimes(source,record){
+   const scheduled=source.plans.find(p=>p.userId===record.userId&&p.date===record.date);
+   const at=value=>value?local(value).replace('T',' '):'미기록';
+   const span=(start,end)=>at(start)+' ~ '+at(end);
+   const planText=!scheduled?'근무표 미등록':scheduled.kind==='work'?span(scheduled.startAt,scheduled.endAt)+' · 예정 휴게 '+minutes(scheduled.rest):scheduled.kind==='holiday'?'휴무':'휴가';
+   return '<p><strong>예정 근무</strong> '+esc(planText)+'</p><p><strong>실제 출퇴근</strong> '+esc(span(record.inAt,record.outAt))+'</p>'+
+    (record.segments?.length?'<p><strong>기록된 근무 구간</strong></p><pre>'+esc(segmentSummary(record.segments))+'</pre>':'')+
+    '<p><strong>기록된 휴게 구간</strong></p><pre>'+esc(breakSummary(record.breaks))+'</pre>';
+  }
+  function frozenSettlementDisclosure(index,date,employee){
+   return '<details data-ops-frozen-detail="'+index+'"><summary aria-label="'+esc(date+' '+(employee||'직원')+' 마감 정산 상세')+'">상세 보기</summary><div></div></details>';
+  }
+  function bindFrozenSettlements(container,snapshot,rows){
+   for(const disclosure of container.querySelectorAll('[data-ops-frozen-detail]')){
+    disclosure.ontoggle=()=>{
+     if(!disclosure.isConnected||!disclosure.open)return;
+     const detail=disclosure.lastElementChild;
+     if(detail.hasChildNodes())return;
+     const record=rows[Number(disclosure.dataset.opsFrozenDetail)];
+     detail.innerHTML='<p>마감본에 저장된 기록 · 읽기 전용</p>'+settlementTimes(snapshot,record);
+    };
+   }
+  }
   function closingArchives(state){
    return [...state.history.filter(h=>h.action==='month.close'&&h.before?.snapshot).map(h=>h.before.snapshot),...(state.snapshot?[state.snapshot]:[])];
   }
@@ -1047,9 +1070,9 @@
    if(!archives.length)return '';
    return '<details data-ops-archives '+(opened?'open':'')+'><summary>월 마감본 · '+archives.length+'차</summary>'+archives.map((snapshot,i)=>{
     const label='마감 '+(i+1)+'차',member=id=>snapshot.members.find(m=>m.id===id)?.name||'직원';
-    return '<details><summary>'+label+' · '+esc(local(snapshot.at).replace('T',' '))+' · 기록 '+snapshot.items.length+'건</summary>'+
+    return '<details data-ops-archive-version="'+i+'"><summary>'+label+' · '+esc(local(snapshot.at).replace('T',' '))+' · 기록 '+snapshot.items.length+'건</summary>'+
      '<p>근무표 '+snapshot.plans.length+'건 · 휴가 '+snapshot.leaves.length+'건 · 확인할 업무 '+snapshot.issues.length+'건</p>'+
-     '<div class="att-table-wrap"><table><thead><tr><th>날짜</th><th>직원</th><th>출퇴근</th><th>실제 근무</th><th>정산 상태</th></tr></thead><tbody>'+snapshot.items.map(r=>'<tr><td>'+esc(r.date)+'</td><th scope="row">'+esc(member(r.userId))+'</th><td>'+esc([r.inAt,r.outAt].filter(Boolean).map(x=>local(x).replace('T',' ')).join(' ~ '))+'</td><td>'+minutes(r.net)+'</td><td>'+esc(r.review?.current?settlementLabels[r.review.dayType]:'미확정')+'</td></tr>').join('')+'</tbody></table></div>'+
+     '<div class="att-table-wrap"><table><thead><tr><th>날짜</th><th>직원</th><th>출퇴근</th><th>실제 근무</th><th>정산 상태</th><th>상세</th></tr></thead><tbody>'+snapshot.items.map((r,index)=>'<tr><td>'+esc(r.date)+'</td><th scope="row">'+esc(member(r.userId))+'</th><td>'+esc([r.inAt,r.outAt].filter(Boolean).map(x=>local(x).replace('T',' ')).join(' ~ '))+'</td><td>'+minutes(r.net)+'</td><td>'+esc(r.review?.current?settlementLabels[r.review.dayType]:'미확정')+'</td><td>'+frozenSettlementDisclosure(index,r.date,member(r.userId))+'</td></tr>').join('')+'</tbody></table></div>'+
      leaveOverlapSummary(snapshot.issues,snapshot.members)+button(label+' CSV 내려받기','data-ops-archive="'+i+'"')+'</details>';
    }).reverse().join('')+'</details>';
   }
@@ -1065,16 +1088,10 @@
    let baseline='';const draftState=()=>{const p=payload();delete p.reason;return JSON.stringify(p);};d.canSave=()=>!!mode&&!reading&&!!value('opsReason').trim()&&(mode==='month.close'?!state?.pendingOvernight?.length:mode==='month.reopen'||draftState()!==baseline);d.updateFields=()=>{d.querySelector('[type=submit]').hidden=!mode;d.querySelector('[data-ops-retry]').disabled=reading||busy||!!mode;
     const exportList=content.querySelector('[data-ops-list-export]');if(exportList)exportList.disabled=busy||!settlementItems.length;};
    function settlementReference(record,expanded=false){
-    const scheduled=state.plans.find(p=>p.userId===record.userId&&p.date===record.date);
-    const at=value=>value?local(value).replace('T',' '):'미기록';
-    const span=(start,end)=>at(start)+' ~ '+at(end);
-    const planText=!scheduled?'근무표 미등록':scheduled.kind==='work'?span(scheduled.startAt,scheduled.endAt)+' · 예정 휴게 '+minutes(scheduled.rest):scheduled.kind==='holiday'?'휴무':'휴가';
     return '<p>실제 근무 '+minutes(record.net)+' · 계획 초과 '+minutes(record.plannedExtra)+' · 휴무일 근무 '+minutes(record.offday)+'</p>'+
      '<p>22시–06시 구간 '+minutes(record.nightWindow)+' · 실제 휴게 '+record.rest+'분</p>'+
      '<details data-ops-time-details '+(expanded?'open':'')+'><summary>예정 근무·실제 출퇴근·휴게 시각</summary>'+
-     '<p><strong>예정 근무</strong> '+esc(planText)+'</p><p><strong>실제 출퇴근</strong> '+esc(span(record.inAt,record.outAt))+'</p>'+
-     (record.segments?.length?'<p><strong>기록된 근무 구간</strong></p><pre>'+esc(segmentSummary(record.segments))+'</pre>':'')+
-     '<p><strong>기록된 휴게 구간</strong></p><pre>'+esc(breakSummary(record.breaks))+'</pre></details>';
+     settlementTimes(state,record)+'</details>';
    }
    function edit(action,id){listScroll=d.scrollTop;profilesOpen=content.querySelector('[data-ops-profiles]')?.open||false;mode=action;target=id||'';content.hidden=true;let html='';if(action==='profile.save'){const x=state.profiles.find(p=>p.userId===id)||{kind:'employee',joined:'',left:'',weeklyHours:0,weeklyHoliday:-1,reviewOn:'',note:''},today=day(state.serverNow),effective=x.left&&x.left<today?x.left:today;html='<h4>'+esc(state.members.find(m=>m.id===id)?.name)+' · 재직·근무 기준</h4><div class="att-form-grid">'+input('근무 기준 적용일','workEffective',effective,'date','required')+'<label>구분<select name="profileKind">'+[['employee','직원'],['owner','원장·사업주'],['other','기타']].map(([v,l])=>'<option value="'+v+'" '+(x.kind===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+input('입사일','joined',x.joined,'date')+input('퇴사일 · 마지막 재직일','left',x.left,'date')+input('주당 계약 근무시간','weeklyHours',x.weeklyHours,'number','min="0" max="168" step="0.5" required')+'<label>약정 주휴일<select name="weeklyHoliday">'+['미지정','일','월','화','수','목','금','토'].map((l,i)=>'<option value="'+(i-1)+'" '+(x.weeklyHoliday===i-1?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+input('다음 연차 부여 확인일','reviewOn',x.reviewOn,'date')+'</div><label>근무 기준 메모<textarea name="profileNote" maxlength="500">'+esc(x.note)+'</textarea></label>'+workTermsHTML(x)+'<small>계약시간과 주휴일은 적용일 이후의 근태·급여 준비에 표시됩니다.</small>';
     }else if(action==='settlement.save'){const r=state.items.find(x=>x.id===id),x=r.review,work=state.workBasis?.find(x=>x.userId===r.userId)?.periods.find(x=>x.from<=r.date&&r.date<=x.to);html='<h4>'+esc(state.members.find(m=>m.id===r.userId)?.name)+' · '+r.date+'</h4>'+(work?'<p>해당일 기준 · 주 '+work.weeklyHours+'시간 · 주휴일 '+(weekDayNames[work.weeklyHoliday]||'미지정')+'</p>':'')+'<div data-ops-settlement-reference>'+settlementReference(r)+'</div><label>이 날의 정산 구분<select name="dayType"><option value="">선택해주세요</option>'+Object.entries(settlementLabels).map(([v,l])=>'<option value="'+v+'" '+(x?.dayType===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label><div class="att-form-grid">'+input('정산 대상 연장(분)','overtime',x?.overtime??'','number','min="0" max="'+r.net+'" required')+input('정산 대상 휴일(분)','holiday',x?.holiday??'','number','min="0" max="'+r.net+'" required')+input('휴게 제외 실제 야간(분)','night',x?.night??r.nightExact??(r.nightWindow===0?0:''),'number','min="0" max="'+r.nightWindow+'" required')+'</div><small>병원 적용 기준과 실제 근무를 확인한 시간을 입력합니다. 연장·휴일 시간은 중복 합산하지 않으며 야간은 함께 해당할 수 있습니다. 야간 휴게 위치를 확인하고 입력하세요. 수당 금액은 계산하지 않습니다.</small>';}
@@ -1108,6 +1125,10 @@
    function draw(){const members=employee?state.members.filter(m=>m.id===employee):state.members,archives=state.manager&&!employee?closingArchives(state):[];content.innerHTML='<p class="att-ops-status">'+(state.closed?'마감 완료 · 고정된 자료를 내려받을 수 있습니다.':'미마감 · 현재 기록 기준')+'</p><div class="att-toolbar">'+(employee?'':button(state.closed?'마감 자료 CSV':state.manager?'월 전체 정산 CSV':'현재 정산 자료 CSV','data-ops-export'))+(state.manager&&!employee?button(state.closed?'마감 해제':'월 마감','data-ops-close '+(!state.closed&&(month>=day(state.serverNow).slice(0,7)||state.pendingOvernight?.length)?'disabled':'')):'')+'</div>'+(!employee?pendingOvernightHTML():'')+closingArchivesHTML(archives,archivesOpen)+absenceOverlapSummary(state.issues,members,employee)+leaveOverlapSummary(state.issues,members,employee)+periodsSummary(state.closed?state.snapshot?.leavePeriods:state.leavePeriods,members,employee)+'<small>계획 초과·휴무일 근무는 근무표 대비 집계입니다. 정산 대상은 관리자가 별도로 확인합니다. 미확정 항목은 0으로 바꾸지 않습니다.</small>'+settlementFilters(members)+'<div class="att-table-wrap"><table><thead><tr><th>직원·날짜</th><th>실제 근무</th><th>정산 상태</th><th>정산 연장·휴일·야간</th><th></th></tr></thead><tbody data-ops-settlement-rows></tbody></table></div>'+((state.absences||[]).some(x=>!employee||x.userId===employee)?'<details><summary>미출근 처리 내역</summary>'+(state.absences||[]).filter(x=>!employee||x.userId===employee).map(x=>'<p>'+esc([x.date,state.members.find(m=>m.id===x.userId)?.name,absenceText(x)].filter(Boolean).join(' · '))+'</p>').join('')+'</details>':'')+'<details data-ops-profiles '+(profilesOpen?'open':'')+'><summary>직원 재직·근무 기준</summary>'+members.map(m=>{const p=state.profiles.find(p=>p.userId===m.id);return '<div class="att-profile-row"><div><b>'+esc(m.name)+'</b><p>'+esc(p?(p.joined||'입사일 미등록')+' ~ '+(p.left||'재직 중')+' · 주 '+p.weeklyHours+'시간':'기준 미등록')+'</p>'+(p?.reviewOn?'<small>연차 부여 확인일 '+p.reviewOn+(p.reviewOn<=day()?' · 확인 필요':'')+'</small>':'')+'</div>'+(state.manager?button('기준 설정','data-ops-profile="'+esc(m.id)+'"'):'')+'</div>';}).join('')+'</details>'+(!employee&&state.history.length?'<details><summary>정산·마감 이력</summary>'+state.history.map(h=>'<p>'+esc(local(h.at).replace('T',' ')+' · '+({'settlement.save':'정산 확인','month.close':'월 마감','month.reopen':'마감 해제'}[h.action]||h.action)+' · '+h.reason)+'</p>').join('')+'</details>':'');
     const archiveList=content.querySelector('[data-ops-archives]');
     if(archiveList)archiveList.ontoggle=()=>{if(archiveList.isConnected)archivesOpen=archiveList.open;};
+    for(const archive of content.querySelectorAll('[data-ops-archive-version]')){
+     const snapshot=archives[Number(archive.dataset.opsArchiveVersion)];
+     bindFrozenSettlements(archive,snapshot,snapshot.items);
+    }
     content.querySelectorAll('[data-ops-archive]').forEach(b=>b.onclick=()=>{const i=Number(b.dataset.opsArchive);exportOperations(archives[i],'마감 '+(i+1)+'차');});
     content.querySelector('[data-ops-export]')?.addEventListener('click',()=>exportOperations(state.closed?state.snapshot:state,state.closed?'마감':'현재'));content.querySelector('[data-ops-close]')?.addEventListener('click',()=>edit(state.closed?'month.reopen':'month.close'));content.querySelectorAll('[data-ops-profile]').forEach(b=>b.onclick=()=>edit('profile.save',b.dataset.opsProfile));const employeeSelect=content.querySelector('[data-ops-employee]'),pendingCheck=content.querySelector('[data-ops-pending-only]');
     if(employeeSelect)employeeSelect.onchange=()=>{employeeFilter=employeeSelect.value;rememberFilters();drawSettlementRows();};
@@ -1127,15 +1148,18 @@
    }
    function drawSettlementRows(){
     const filter=employee||(state.manager?employeeFilter:'');
-    const rows=settlementItems=state.items.filter(r=>(!filter||r.userId===filter)&&(!pendingOnly||r.outAt&&!r.review?.current));
+    const snapshot=state.closed?state.snapshot:null,source=snapshot||state;
+    const member=id=>source.members.find(m=>m.id===id)?.name;
+    const rows=settlementItems=source.items.filter(r=>(!filter||r.userId===filter)&&(!pendingOnly||r.outAt&&!r.review?.current));
     const exportList=content.querySelector('[data-ops-list-export]');
-    if(exportList)exportList.onclick=()=>{if(!busy&&rows.length)exportOperations(state,'정산 목록',rows);};
+    if(exportList)exportList.onclick=()=>{if(!busy&&rows.length)exportOperations(source,'정산 목록',rows);};
     const list=content.querySelector('[data-ops-settlement-rows]');
-    list.innerHTML=rows.map(r=>'<tr><th>'+esc(state.members.find(m=>m.id===r.userId)?.name)+'<br>'+r.date+'</th><td>'+minutes(r.net)+'</td><td>'+
+    list.innerHTML=rows.map((r,index)=>'<tr><th>'+esc(member(r.userId))+'<br>'+r.date+'</th><td>'+minutes(r.net)+'</td><td>'+
      (!r.outAt?'미퇴근':r.review?.current?settlementLabels[r.review.dayType]:r.review?'기록 변경 · 재확인':'미확정')+'</td><td>'+
      (r.review?.current?[r.review.overtime,r.review.holiday,r.review.night].map(minutes).join(' / '):'미확정')+'</td><td>'+
-     (state.manager&&r.outAt&&!state.closed?button('정산 확인','data-ops-record="'+esc(r.id)+'"'):'')+'</td></tr>').join('')||
+     (snapshot?frozenSettlementDisclosure(index,r.date,member(r.userId)):state.manager&&r.outAt&&!state.closed?button('정산 확인','data-ops-record="'+esc(r.id)+'"'):'')+'</td></tr>').join('')||
      '<tr><td colspan="5">'+(pendingOnly?'미확정·재확인할 정산 기록이 없습니다.':'이 달에 정산할 근태 기록이 없습니다.')+'</td></tr>';
+    if(snapshot)bindFrozenSettlements(list,snapshot,rows);
     for(const action of list.querySelectorAll('[data-ops-record]'))action.onclick=()=>edit('settlement.save',action.dataset.opsRecord);
     d.refresh();
    }

@@ -349,6 +349,23 @@
     save.disabled=!!issue||!!state.deliveryResult&&receipt.has(key);
     return !save.disabled;
    }
+   function syncContractDelivery(row,contract){
+    const date=row.querySelector('[data-staff-field^="delivery-"]');
+    const method=row.querySelector('[data-staff-field^="method-"]');
+    const save=row.querySelector('[data-staff-action^="deliver:"]');
+    const notice=row.querySelector('[data-delivery-validation]');
+    const dateIssue=!date.value?'실제 교부일을 입력해주세요.':
+     date.value<contract.signedOn?'실제 교부일은 체결일과 같거나 이후여야 합니다.':
+     date.value>day()?'오늘까지의 실제 교부일을 입력해주세요.':'';
+    const methodIssue=!['paper','electronic'].includes(method.value)?'교부 방법을 선택해주세요.':'';
+    const duplicate=!dateIssue&&!methodIssue&&contract.deliveries?.some(x=>x.date===date.value&&x.method===method.value);
+    const issue=dateIssue||methodIssue||(duplicate?'같은 날짜와 방법의 교부 기록이 이미 있습니다.':'');
+    if(notice.textContent!==issue)notice.textContent=issue;
+    notice.hidden=!issue;
+    date.setAttribute('aria-invalid',String(!!date.value&&!!dateIssue));
+    save.disabled=!!issue||!!state.deliveryResult&&receipt.has(key);
+    return !save.disabled;
+   }
    function paint(){
     const current=a.current()||p,records=current.staffRecords||{};
     const delivery=state.deliveryResult,deliveryPending=!!delivery&&receipt.has(key);
@@ -367,7 +384,7 @@
        notice+(c.deliveries||[]).map(x=>'<p>'+esc(x.date)+' · '+(x.method==='paper'?'종이':'전자문서')+' 교부</p>').join('')+
        '<details '+(state.openDeliveries.has(c.id)?'open':'')+'><summary>실제 교부 기록</summary>'+field('교부일','delivery-'+c.id,v('delivery-'+c.id),'date','max="'+day()+'"')+
        '<label>교부 방법<select data-staff-field="method-'+esc(c.id)+'"><option value="">선택</option><option value="paper" '+(v('method-'+c.id)==='paper'?'selected':'')+'>종이</option><option value="electronic" '+(v('method-'+c.id)==='electronic'?'selected':'')+'>전자문서</option></select></label>'+
-       btn('교부 기록 저장','deliver:'+c.id)+'</details></article>';
+       '<p data-delivery-validation role="status" hidden></p>'+btn('교부 기록 저장','deliver:'+c.id)+'</details></article>';
       }).join('');
     }else if(kind==='exit'){
      const periods=state.exitPeriods||[],selected=state.exitLeft||state.exitDefaultLeft;
@@ -514,6 +531,11 @@
        if(details.open)state.openDeliveries.add(id);
        else state.openDeliveries.delete(id);
       };
+      const contract=(a.current()||p).staffRecords?.contracts?.find(item=>item.id===id);
+      const sync=()=>syncContractDelivery(row,contract);
+      details.addEventListener('input',sync);
+      details.addEventListener('change',sync);
+      sync();
      }
      if(delivery&&receipt.has(key))body.querySelectorAll('[data-staff-action="contract"],[data-staff-action^="deliver:"]').forEach(control=>control.disabled=true);
      if(delivery?.focus){
@@ -660,7 +682,11 @@
      payload={action:'contract.record',contract:{signedOn:values.signedOn,start:values.start,end:values.end,documentId:values.documentId}};
     }
     else if(action.startsWith('deliver:')){
-     const id=action.slice(8);payload={action:'contract.deliver',contractId:id,date:values['delivery-'+id],method:values['method-'+id]};
+     const id=action.slice(8);
+     const contract=(a.current()||p).staffRecords?.contracts?.find(item=>item.id===id);
+     const row=[...body.querySelectorAll('[data-contract-record]')].find(item=>item.dataset.contractRecord===id);
+     if(!contract||!row||!syncContractDelivery(row,contract))return;
+     payload={action:'contract.deliver',contractId:id,date:values['delivery-'+id],method:values['method-'+id]};
     }else if(action==='exit'&&canSaveExit(values))payload={action:'exit.review',left:exit.left,review:values};
     else if(action==='rehire'){
      const previousLeft=(a.current()||p).profile?.left;
