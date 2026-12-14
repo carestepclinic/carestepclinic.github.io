@@ -88,13 +88,15 @@
   const status=()=>root.querySelector('[data-personnel-status]');
   function tell(text){message=text;const el=status();if(el)el.textContent=text;}
   async function open(){if(identity!==a.identity()){closeDocumentPreview?.();extra?.reset();essentials?.reset();identity=a.identity();generation++;registerBack=false;ledgerReturn=null;exitReturn=exitResume=documentFlow=documentResume=contractReturn=null;historyView=null;card=draft=baseline=list=null;query='';filter='active';requestCache=null;deadlineReads.clear();cardReads.clear();documentChoices.clear();documentQueries.clear();documentPickerQueries.clear();documentMatches.clear();openDocumentArchives.clear();openLeavePeriods.clear();documentRefresh.clear();summaryMonths.clear();summaryCache.clear();trainingCache.clear();staffDrafts.clear();}disposed=false;if(g.ClinicDemo?.active()){root.innerHTML='<p>직원 인사정보는 병원 계정에서 관리합니다. 체험 화면에서는 실제 직원 정보를 조회하지 않습니다.</p>';return;}if(card){summaryCache.clear();render();return;}await loadList();}
-  let listLoading;
+  let listLoading,rosterAccessRevision=0;
   async function loadList({registerPanel=null,ledgerPanel=null}={}){
    const n=generation;
    if(listLoading===n)return;
    listLoading=n;
    const previousList=list;
-   if(!list)root.innerHTML='<p role="status">직원 명단을 불러오는 중입니다…</p>';
+   const retry=!list&&root.querySelector('[data-retry]');
+   if(retry){retry.disabled=true;tell('직원 명단을 불러오는 중입니다…');}
+   else if(!list)root.innerHTML='<p role="status">직원 명단을 불러오는 중입니다…</p>';
    else tell('명단을 새로 확인하고 있습니다…');
    try{
     const latest=await a.request('/personnel');
@@ -103,24 +105,34 @@
     for(const reads of [deadlineReads,cardReads])for(const [key,read] of reads)if(read==='denied')reads.delete(key);
     if(card||loading)return;
     const active=document.activeElement;
-    const focusTarget=['data-query','data-filter','data-refresh','data-new'].find(attr=>root.contains(active)&&active?.hasAttribute(attr));
+    const focusTarget=['data-query','data-filter','data-refresh','data-new','data-retry'].find(attr=>root.contains(active)&&active?.hasAttribute(attr));
     const retainedRegister=manager()&&registerPanel?.isConnected&&root.contains(registerPanel)?registerPanel:null;
     const retainedLedger=manager()&&ledgerPanel?.isConnected&&root.contains(ledgerPanel)?ledgerPanel:null;
     const activeInReport=retainedRegister?.contains(active)||retainedLedger?.contains(active)?active:null;
     const activeRegister=root.contains(active)&&active?.matches('[data-staff-export="register"] summary');
     const activePerson=root.contains(active)?active?.dataset.person:null;
     const selection=focusTarget==='data-query'?[active.selectionStart,active.selectionEnd]:null;
+    if(!manager()&&filter==='pending')filter='active';
     message='';render({registerPanel:retainedRegister,ledgerPanel:retainedLedger});
-    const focus=activeInReport||(focusTarget?root.querySelector('['+focusTarget+']'):activeRegister?root.querySelector('[data-staff-export="register"] summary'):activePerson?[...root.querySelectorAll('[data-person]')].find(button=>button.dataset.person===activePerson):null);
+    const refreshedControl=focusTarget==='data-retry'?'data-refresh':focusTarget;
+    const focus=activeInReport||(refreshedControl?root.querySelector('['+refreshedControl+']'):activeRegister?root.querySelector('[data-staff-export="register"] summary'):activePerson?[...root.querySelectorAll('[data-person]')].find(button=>button.dataset.person===activePerson):null);
     focus?.focus({preventScroll:true});
     if(selection)focus?.setSelectionRange(...selection);
    }catch(e){
-    if(!valid(n)||card||loading)return;
-    if(!list)root.innerHTML='<p data-personnel-status role="status"></p><button data-retry>다시 불러오기</button>';
-    tell((e.message||'직원 명단을 불러오지 못했습니다.')+(list?' · 마지막으로 불러온 명단을 표시합니다.':''));
+    if(!valid(n)||card)return;
+    const denied=[401,403].includes(Number(e.status||e.statusCode));
+    if(loading&&!denied)return;
+    if(denied){list=null;rosterAccessRevision++;loading=false;deadlineReads.clear();cardReads.clear();}
+    if(!list){
+     const restoreFocus=root.contains(document.activeElement)||!!retry;
+     root.innerHTML='<h2>직원 명단</h2><p data-personnel-status role="status"></p><button type="button" data-retry>다시 불러오기</button>';
+     const reload=root.querySelector('[data-retry]');
+     reload.onclick=()=>void loadList();
+     if(restoreFocus)reload.focus({preventScroll:true});
+    }
+    tell(denied?'직원 명단 조회 권한을 확인해주세요.':(e.message||'직원 명단을 불러오지 못했습니다.')+(list?' · 마지막으로 불러온 명단을 표시합니다.':''));
     const refresh=root.querySelector('[data-refresh]');
     if(refresh)refresh.textContent='다시 불러오기';
-    root.querySelector('[data-retry]')?.addEventListener('click',loadList,{once:true});
    }finally{if(listLoading===n)listLoading=undefined;}
   }
   const changeNames={job:'직무',position:'직책',employmentType:'고용 형태',leave:'휴직',return:'복직',retire:'퇴직'};
@@ -181,12 +193,12 @@
     const id=button.dataset.person,label=button.textContent;
     paintCardRow(button,label,cardReads.get(id));
     button.onclick=async()=>{
-     const n=generation;
+     const n=generation,access=rosterAccessRevision;
      if(!valid(n)||card||loading||busy||cardReads.get(id)==='denied')return;
      cardReads.set(id,'loading');
      paintCardRow(button,label,'loading');
      const result=await readCard(id,null,null,true);
-     if(!valid(n))return;
+     if(!valid(n)||access!==rosterAccessRevision)return;
      if(result?.opened){cardReads.delete(id);return;}
      const state=result?.denied?'denied':'failed';
      cardReads.set(id,state);
@@ -213,12 +225,12 @@
     const label=button.textContent;
     paintDeadline(button,label,deadlineReads.get(key));
     button.onclick=async()=>{
-     const n=generation;
+     const n=generation,access=rosterAccessRevision;
      if(!valid(n)||!manager()||card||loading||busy||deadlineReads.get(key)==='denied')return;
      deadlineReads.set(key,'loading');
      paintDeadline(button,label,'loading');
      const result=await readCard(employee,due);
-     if(!valid(n))return;
+     if(!valid(n)||access!==rosterAccessRevision)return;
      if(result?.opened){deadlineReads.delete(key);return;}
      const state=result?.denied?'denied':'failed';
      deadlineReads.set(key,state);
@@ -287,7 +299,8 @@
    ledgerPanel?.querySelector('summary')?.focus();
    void loadList({ledgerPanel});
   }
-  async function readCard(id,due,payrollMonth,row=false,ledger=null){if(loading||busy)return;const n=generation,deadline=due&&!due.fromRegister;loading=true;if(!row)tell(deadline?'':'인사카드를 불러오는 중입니다…');try{const r=await a.request('/personnel?id='+encodeURIComponent(id));if(!valid(n))return;
+  async function readCard(id,due,payrollMonth,row=false,ledger=null){if(loading||busy)return;const n=generation,access=rosterAccessRevision,deadline=due&&!due.fromRegister;loading=true;if(!row)tell(deadline?'':'인사카드를 불러오는 중입니다…');try{const r=await a.request('/personnel?id='+encodeURIComponent(id));if(!valid(n))return;
+   if(access!==rosterAccessRevision||!list)return {opened:false,denied:true};
    if((ledger||due?.fromRegister)&&(!manager()||!r.manager))return {opened:false,denied:true};
    if(payrollMonth)parkStaffDraft();
    const key=staffDraftKey(r.card),cached=r.stored&&r.manager&&list?.manager?staffDrafts.get(key):null;
@@ -313,9 +326,9 @@
    if(manager()&&due)focusDeadline(due);
    return {opened:true};
   }catch(e){
-   if(valid(n)&&!row&&!deadline)tell(payrollMonth?'':e.message||'인사카드를 불러오지 못했습니다. 다시 열어주세요.');
+   if(valid(n)&&access===rosterAccessRevision&&!row&&!deadline)tell(payrollMonth?'':e.message||'인사카드를 불러오지 못했습니다. 다시 열어주세요.');
    return {opened:false,denied:[401,403].includes(e.status||e.statusCode)};
-  }finally{loading=false;}}
+  }finally{if(access===rosterAccessRevision)loading=false;}}
   function input(k,type='text',extra=''){return '<label>'+esc(labels[k]||k)+'<input name="'+k+'" type="'+type+'" value="'+esc(draft[k])+'" '+extra+' '+(!manager()?'readonly':'')+'></label>';}
   function select(k,opts){return '<label>'+esc(labels[k]||k)+'<select name="'+k+'" '+(!manager()?'disabled':'')+'>'+opts.map(([v,l])=>'<option value="'+esc(v)+'" '+(draft[k]===v?'selected':'')+'>'+esc(l)+'</option>').join('')+'</select></label>';}
   function textarea(k){return '<label class="wide">'+esc(labels[k])+'<textarea name="'+k+'" rows="3" '+(!manager()?'readonly':'')+'>'+esc(draft[k])+'</textarea></label>';}

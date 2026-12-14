@@ -1514,7 +1514,7 @@
   }
   function leaveReview(group,pendingOnly=false){
    const closedMonth=!!data.monthClosed;
-   const d=show('휴가 상세·처리','<div data-leave-detail></div><label data-leave-action-label hidden>처리<select name="leaveAction"></select></label><label data-leave-approval-pay hidden>급여 구분<select name="approvalPay"><option value="review">급여 정산에서 확인</option><option value="paid">유급</option><option value="unpaid">무급</option></select></label><label data-leave-decision-label hidden><span data-leave-decision-title>반려 사유</span><textarea name="decisionReason" maxlength="1000"></textarea></label><fieldset data-adjust-leave hidden><legend>선택한 날짜 정정</legend><div data-adjust-dates></div><label>정정 항목<select name="leaveDisposition"><option value="">선택</option><option value="cancel">선택한 휴가 취소·근무표 복원</option><option value="pay">급여 구분 정정</option></select></label><label data-adjust-pay hidden>정정 급여 구분<select name="leavePay"><option value="">선택</option><option value="paid">유급</option><option value="unpaid">무급</option><option value="review">급여 정산에서 확인</option></select></label></fieldset><div data-leave-collisions></div><p data-leave-review-error role="status"></p>'+button('최신 내용 다시 조회','data-leave-review-retry'),async()=>{const selected=adjusts()?detail.leaves.filter(l=>adjustable(l)&&adjustedDates.get(l.id)===l.revision):detail.leaves;const result=await send({action:el('leaveAction').value,groupId:group,versions:selected.map(l=>({id:l.id,revision:l.revision})),...(adjusts()?{disposition:el('leaveDisposition').value,paid:el('leavePay').value}:{}),schedules:detail.plans.map(p=>({date:p.work_date,revision:p.revision})),reason:rejects()||adjusts()?el('decisionReason').value.trim():'',...(el('leaveAction').value==='leave.approve'&&detail.leaves[0].category?{paid:el('approvalPay').value}:{})});
+   const d=show('휴가 상세·처리','<div data-leave-detail></div><label data-leave-action-label hidden>처리<select name="leaveAction"></select></label><label data-leave-approval-pay hidden>급여 구분<select name="approvalPay"><option value="review">급여 정산에서 확인</option><option value="paid">유급</option><option value="unpaid">무급</option></select></label><label data-leave-decision-label hidden><span data-leave-decision-title>반려 사유</span><textarea name="decisionReason" maxlength="1000"></textarea></label><fieldset data-adjust-leave hidden><legend>선택한 날짜 정정</legend><div class="att-actions" data-adjust-selection hidden>'+button('정정 가능한 날짜 모두 선택','data-adjust-all')+button('선택 해제','data-adjust-none')+'<small data-adjust-count role="status"></small></div><div data-adjust-dates></div><label>정정 항목<select name="leaveDisposition"><option value="">선택</option><option value="cancel">선택한 휴가 취소·근무표 복원</option><option value="pay">급여 구분 정정</option></select></label><label data-adjust-pay hidden>정정 급여 구분<select name="leavePay"><option value="">선택</option><option value="paid">유급</option><option value="unpaid">무급</option><option value="review">급여 정산에서 확인</option></select></label></fieldset><div data-leave-collisions></div><p data-leave-review-error role="status"></p>'+button('최신 내용 다시 조회','data-leave-review-retry'),async()=>{const selected=adjusts()?detail.leaves.filter(l=>adjustable(l)&&adjustedDates.get(l.id)===l.revision):detail.leaves;const result=await send({action:el('leaveAction').value,groupId:group,versions:selected.map(l=>({id:l.id,revision:l.revision})),...(adjusts()?{disposition:el('leaveDisposition').value,paid:el('leavePay').value}:{}),schedules:detail.plans.map(p=>({date:p.work_date,revision:p.revision})),reason:rejects()||adjusts()?el('decisionReason').value.trim():'',...(el('leaveAction').value==='leave.approve'&&detail.leaves[0].category?{paid:el('approvalPay').value}:{})});
     rememberLeavePanel(true);
     processedLeave={key:leavePanelKey(),group:result?.groupId||group};
    });
@@ -1524,6 +1524,19 @@
    const adjustable=x=>x.status==='approved'&&!dateClosed(x);
    submit.hidden=true;
    const adjustedDates=new Map(),adjusts=()=>el('leaveAction').value==='leave.adjust';
+   const targets=d.querySelector('[data-adjust-dates]');
+   const selection=d.querySelector('[data-adjust-selection]');
+   const selectAll=selection.querySelector('[data-adjust-all]'),clearSelection=selection.querySelector('[data-adjust-none]');
+   const selectedCount=selection.querySelector('[data-adjust-count]');
+   function selectDates(checked){
+    if(!detail||pending||busy||readOnly||!adjusts())return;
+    adjustedDates.clear();
+    if(checked)for(const row of detail.leaves.filter(adjustable))adjustedDates.set(row.id,row.revision);
+    for(const box of targets.querySelectorAll('[data-adjust-date]'))box.checked=checked;
+    d.refresh();
+   }
+   selectAll.onclick=()=>selectDates(true);
+   clearSelection.onclick=()=>selectDates(false);
    const rejects=()=>['leave.reject','leave.cancelReject'].includes(el('leaveAction').value);
    const restoring=()=>['leave.cancel','leave.cancelApprove'].includes(el('leaveAction').value)||adjusts()&&el('leaveDisposition').value==='cancel';
    const restoreConflicts=()=>{
@@ -1533,7 +1546,16 @@
     return (detail.restoreConflicts||[]).filter(x=>dates.has(x.date)&&(x.kind!=='restore'||dates.has(x.recordDate)));
    };
    d.canSave=()=>!readOnly&&!pending&&!!detail&&!!el('leaveAction').value&&(!(rejects()||adjusts())||!!el('decisionReason').value.trim())&&(!adjusts()||adjustedDates.size>0&&!!el('leaveDisposition').value&&(el('leaveDisposition').value!=='pay'||!!el('leavePay').value))&&(el('leaveAction').value!=='leave.approve'||!detail.approvalConflicts?.length)&&!restoreConflicts().length;
-   d.updateFields=()=>{const reject=rejects()||adjusts(),reason=el('decisionReason');d.querySelector('[data-leave-collisions]').innerHTML=neighboringWorkTable(restoreConflicts());d.querySelector('[data-adjust-leave]').hidden=!adjusts();d.querySelector('[data-adjust-pay]').hidden=el('leaveDisposition').value!=='pay';d.querySelector('[data-leave-decision-label]').hidden=!reject&&!reason.value;d.querySelector('[data-leave-decision-title]').textContent=adjusts()?'정정 사유':reject?'반려 사유':'작성한 사유 · 보관';reason.required=reject;reason.readOnly=!reject;d.querySelector('[data-leave-approval-pay]').hidden=el('leaveAction').value!=='leave.approve'||!detail?.leaves[0]?.category;el('approvalPay').disabled=pending||busy;el('leaveAction').disabled=pending||busy;d.querySelector('[data-leave-review-retry]').disabled=pending||busy;};
+   d.updateFields=()=>{const reject=rejects()||adjusts(),reason=el('decisionReason');d.querySelector('[data-leave-collisions]').innerHTML=neighboringWorkTable(restoreConflicts());d.querySelector('[data-adjust-leave]').hidden=!adjusts();d.querySelector('[data-adjust-pay]').hidden=el('leaveDisposition').value!=='pay';d.querySelector('[data-leave-decision-label]').hidden=!reject&&!reason.value;d.querySelector('[data-leave-decision-title]').textContent=adjusts()?'정정 사유':reject?'반려 사유':'작성한 사유 · 보관';reason.required=reject;reason.readOnly=!reject;d.querySelector('[data-leave-approval-pay]').hidden=el('leaveAction').value!=='leave.approve'||!detail?.leaves[0]?.category;el('approvalPay').disabled=pending||busy;el('leaveAction').disabled=pending||busy;d.querySelector('[data-leave-review-retry]').disabled=pending||busy;
+    const inputs=targets.querySelectorAll('[data-adjust-date]'),count=adjustedDates.size;
+    const locked=!detail||pending||busy||readOnly;
+    selection.hidden=inputs.length<2;
+    selectAll.disabled=locked||count===inputs.length;
+    clearSelection.disabled=locked||count===0;
+    const label=count+'일 선택';
+    if(selectedCount.textContent!==label)selectedCount.textContent=label;
+    for(const input of inputs)input.disabled=locked;
+   };
    async function loadReview(){if(pending)return;pending=true;d.querySelector('[data-leave-review-error]').textContent='확인 중…';d.refresh();try{const r=await readAttendance('/attendance?leaveGroup='+encodeURIComponent(group));if(!valid(k)||dialog!==d)return;
      const wasDirty=d.dataset.dirty==='true';detail=r;
      const hasClosedDates=r.leaves.some(dateClosed);
@@ -1543,7 +1565,6 @@
      const l=r.leaves[0],labels={'leave.approve':'승인·근무표 반영','leave.reject':'반려','leave.withdraw':'신청 취소','leave.cancel':'휴가 취소·원래 근무표 복원','leave.cancelRequest':'휴가 취소 신청','leave.cancelApprove':'취소 승인·원래 근무표 복원','leave.cancelReject':'취소 반려','leave.adjust':'선택한 날짜 정정'},options=readOnly?[]:hasClosedDates?['leave.adjust']:l.status==='pending'?(data.manager?['leave.approve','leave.reject']:['leave.withdraw']):l.status==='approved'?(data.manager?['leave.cancel','leave.adjust']:['leave.cancelRequest']):l.status==='cancel_pending'&&data.manager?['leave.cancelApprove','leave.cancelReject']:[];
      const previous=el('leaveAction').value,needsChoice=reviewed&&!options.includes(previous);reviewed=true;el('leaveAction').innerHTML=(needsChoice&&options.length?'<option value="">처리를 선택해주세요</option>':'')+options.map(a=>'<option value="'+a+'">'+labels[a]+'</option>').join('');if(options.includes(previous))el('leaveAction').value=previous;else if(needsChoice)el('leaveAction').value='';d.querySelector('[data-leave-action-label]').hidden=!options.length;submit.hidden=!options.length;
      for(const [id,revision] of adjustedDates)if(!r.leaves.some(x=>adjustable(x)&&x.id===id&&x.revision===revision))adjustedDates.delete(id);
-     const targets=d.querySelector('[data-adjust-dates]');
      targets.innerHTML=readOnly?'':r.leaves.filter(adjustable).map(x=>'<label class="att-check"><input type="checkbox" name="adjust-'+esc(x.id)+'" data-adjust-date="'+esc(x.id)+'" '+(adjustedDates.has(x.id)?'checked':'')+'> '+esc(x.date+(x.paid?' · '+noWorkPay[x.paid]:''))+'</label>').join('');
      targets.querySelectorAll('[data-adjust-date]').forEach(b=>b.onchange=()=>{
       const row=r.leaves.find(x=>x.id===b.dataset.adjustDate);

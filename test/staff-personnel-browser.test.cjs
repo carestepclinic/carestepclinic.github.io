@@ -3589,3 +3589,69 @@ for(const width of [390,1440])test('payroll roster can view the selected month w
  assert.equal(await p.locator('[data-extra=note]').inputValue(),'가상 다른 달 초안');
  assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),before);
 });
+
+for(const [width,denial] of [[390,401],[1440,403]])test('denied roster refresh clears cached results and authorized retry restores filters and draft '+width,async t=>{
+ const f=await fixture(t,width),p=f.p;
+ const query=p.locator('[data-query]'),filter=p.locator('[data-filter]'),entry=p.locator('[data-person="account:staff"]');
+ const staffName=await entry.locator('xpath=ancestor::tr/th').innerText();
+ await query.fill(staffName);
+ await filter.selectOption('all');
+ await card(p);
+ await saved(p);
+ await p.locator('[name=phone]').fill('010-0000-9999');
+ const writes=await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length);
+ let requested=0;
+ await p.route(/\/personnel$/,route=>{
+  const status=[denial,503][requested++];
+  return status?route.fulfill({status,json:{error:status===503?'가상 연결 오류':'가상 권한 오류'}}):route.continue();
+ });
+ await p.locator('[data-back]').click();
+ const status=p.locator('[data-personnel-status]'),retry=p.locator('[data-retry]');
+ await status.filter({hasText:'직원 명단 조회 권한을 확인해주세요.'}).waitFor();
+ assert.equal(await p.locator('[data-people],[data-staff-export],[data-new]').count(),0);
+ assert.equal(await p.getByText(staffName,{exact:true}).count(),0);
+ assert.equal(await retry.evaluate(node=>node===document.activeElement),true);
+ await retry.click();
+ await status.filter({hasText:'가상 연결 오류'}).waitFor();
+ assert.equal(await entry.count(),0);
+ await retry.click();
+ await entry.waitFor();
+ assert.equal(await query.inputValue(),staffName);
+ assert.equal(await filter.inputValue(),'all');
+ assert.equal(requested,3);
+ await entry.click();
+ assert.equal(await p.locator('[name=phone]').inputValue(),'010-0000-9999');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),writes);
+});
+test('a stale card response cannot reopen after a roster denial and successful retry',async t=>{
+ const f=await fixture(t),p=f.p;
+ const entry=p.locator('[data-person="account:staff"]'),refresh=p.locator('[data-refresh]');
+ let denyRoster,releaseCard,markCardStarted;
+ const rosterWait=new Promise(resolve=>denyRoster=resolve),cardWait=new Promise(resolve=>releaseCard=resolve);
+ const cardStarted=new Promise(resolve=>markCardStarted=resolve);
+ await p.route(/\/personnel$/,async route=>{
+  await rosterWait;
+  await route.fulfill({status:403,json:{error:'가상 권한 변경'}});
+ },{times:1});
+ await p.route(url=>url.searchParams.get('id')==='account:staff',async route=>{
+  const response=await route.fetch();
+  markCardStarted();
+  await cardWait;
+  await route.fulfill({response});
+ },{times:1});
+ await refresh.click();
+ await entry.click();
+ await cardStarted;
+ try{
+  denyRoster();
+  await p.locator('[data-retry]').click();
+  await entry.waitFor();
+  const arrived=p.waitForResponse(url=>new URL(url.url()).searchParams.get('id')==='account:staff');
+  releaseCard();
+  await arrived;
+  await p.waitForFunction(()=>document.querySelector('[data-person="account:staff"]')?.getAttribute('aria-disabled')!=='true');
+  assert.equal(await p.locator('[data-card-form]').count(),0);
+  await entry.click();
+  await p.locator('[data-card-form]').waitFor();
+ }finally{denyRoster();releaseCard();}
+});
