@@ -156,7 +156,11 @@
     rosterFilter='';personnelLink={user:targetUser,month,tab:options.personnelReturn,epoch,pending:options.personnelReturn==='payroll'&&!hasDate};
    }
    pendingIssue=options.priorIssue?{issue:options.priorIssue,prior:true,month,user,selected}:null;
+   const k=epoch;
    await load('both',hasDate?targetDate:'');
+   if(options.attendanceAllowance===true&&options.personnelReturn==='attendance'&&valid(k)&&!dialog&&!error&&
+    month===options.attendanceMonth&&user===targetUser&&data?.month===month&&dataUser===user&&
+    data.allowanceEnabled&&(data.manager||data.userId===user))allowanceDialog(true);
   }
   async function send(body){const clean=JSON.stringify(body);if(!retry||retry.clean!==clean)retry={clean,key:crypto.randomUUID()};const k=epoch;const r=await a.request('/attendance',{method:'POST',body:JSON.stringify({...body,requestKey:retry.key})});if(!valid(k))throw Error('계정이 변경되었습니다.');retry=null;pendingReads.clear();return r;}
   function button(label,attrs='',kind=''){return '<button type="button" '+attrs+' class="'+kind+'">'+label+'</button>';}
@@ -462,10 +466,14 @@
    };
    update();
   }
-  function allowanceDialog(){
+  function allowanceDialog(linked=false){
    const k=epoch;let source=null,sourceYear='',sourceFresh=false,reading=false,editing=false,rechecking=false,old=null,year=month.slice(0,4),latest=null,listScroll=0,savedNotice=false,allowanceUser=user;
    const d=show(data.manager?'연차 부여·잔여 관리':'내 연차·잔여 확인','<div class="att-toolbar"><label>조회 연도<input name="allowanceYear" data-dirty-ignore type="number" min="2000" max="2199" value="'+year+'"></label>'+button('다시 조회','data-allowance-refresh')+'</div><p data-allowance-state role="status"></p><div data-allowance-content></div><div data-allowance-editor hidden></div>',async()=>{await send({action:'allowance.save',revision:source.revision,accounts:drafts()});});
    if(!d)return;d.classList.add('att-allowance-dialog');const content=d.querySelector('[data-allowance-content]'),editor=d.querySelector('[data-allowance-editor]'),yearInput=d.querySelector('[name=allowanceYear]'),state=d.querySelector('[data-allowance-state]'),submit=d.querySelector('[type=submit]');
+   if(linked===true){
+    d.querySelector('[data-close]').textContent=returnLabel();
+    d.onReturn=()=>returnPersonnel();
+   }
    const canEditList=()=>sourceFresh&&!reading&&!busy;
    let activeGrant=null;
    const grantKey=account=>JSON.stringify([year,account?.id||'']);
@@ -2531,22 +2539,46 @@
    }
    d.resetDirty();
   }
-  function voidOrRestoreDialog(id,restore){
-   let row=restore?(data.voided||[]).find(item=>item.id===id):data.items.find(item=>item.id===id);
+  function voidOrRestoreDialog(id,restore,resumedReason='',previousRow=null){
+   let row=restore?(data.voided||[]).find(item=>item.id===id):previousRow||data.items.find(item=>item.id===id);
    if(!row||!data.manager||data.monthClosed)return;
    const employee=row.userId||row.user_id,date=row.date||row.work_date;
    const times=r=>archivedRecordTimes(restore?r:{inAt:r.in_at,outAt:r.out_at,originalIn:r.original_in,originalOut:r.original_out});
    const label=restore?'기록 복원':'기록 무효 처리';
    const guide=restore?'복원한 기록을 근태 집계에 다시 포함합니다. 근무시간은 다시 확인할 수 있습니다.':'출퇴근 시각은 이력에 보관하고, 이 기록은 근태 집계에서 제외합니다.';
-   const d=show(label,'<p><strong>'+esc(name(employee))+' · '+esc(date)+'</strong></p><p data-void-times>'+esc(times(row))+'</p><p>'+esc(guide)+'</p><label>'+label+' 사유<textarea name="attendanceReason" maxlength="1000" required></textarea></label>',form=>send({
+   const d=show(label,'<p><strong>'+esc(name(employee))+' · '+esc(date)+'</strong></p><p data-void-times>'+(restore?esc(times(row)):'')+'</p><p>'+esc(guide)+'</p><label data-void-reason>'+label+' 사유<textarea name="attendanceReason" maxlength="1000" required></textarea></label>',form=>send({
     action:restore?'record.restore':'record.void',id,...(restore?{}:{revision:row.revision}),reason:form.querySelector('[name=attendanceReason]').value.trim()
    }));
    if(!d)return;
-   const submit=d.querySelector('[type=submit]'),summary=d.querySelector('[data-void-times]');
-   d.canSave=()=>!!d.querySelector('[name=attendanceReason]').value.trim();
+   const submit=d.querySelector('[type=submit]'),summary=d.querySelector('[data-void-times]'),reason=d.querySelector('[name=attendanceReason]');
+   reason.value=resumedReason;
+   d.canSave=()=>!!reason.value.trim();
    submit.textContent=label;
    if(!restore){
+    const k=epoch;
+    let opening=true;
+    d.conflicted=true;
     d.refreshOnMissing=true;
+    d.updateFields=()=>{
+     reason.readOnly=!!d.conflicted;
+     d.querySelector('[data-void-reason]').hidden=!!d.conflicted&&!reason.value;
+     submit.hidden=!!d.conflicted;
+    };
+    function reviewPending(pending,latest){
+     if(busy||!valid(k)||dialog!==d)return;
+     const draft=reason.value,origin={month,selected,user};
+     close();
+     const resume=async()=>{
+      if(!valid(k)||dialog||month!==origin.month||selected!==origin.selected||user!==origin.user)return;
+      await load('month');
+      if(!valid(k)||dialog||month!==origin.month||selected!==origin.selected||user!==origin.user||error||!data?.manager)return;
+      root.querySelector('[data-att-void="'+CSS.escape(id)+'"]')?.focus({preventScroll:true});
+      voidOrRestoreDialog(id,false,draft,row);
+     };
+     requestDialog(pending.id,true,latest);
+     if(dialog)dialog.onReturn=resume;
+     else void resume();
+    }
     d.onConflict=()=>conflictLoad(d,async()=>{
      try{return await readAttendance('/attendance?month='+date.slice(0,7)+'&userId='+encodeURIComponent(employee));}
      catch(error){
@@ -2555,12 +2587,14 @@
      }
     },(latest,box)=>{
      const current=latest.manager?latest.items.find(item=>item.id===id&&item.user_id===employee&&item.work_date===date):null;
-     const pending=latest.requests?.some(item=>item.user_id===employee&&item.work_date===date&&item.status==='pending');
+     const pending=latest.manager&&!latest.monthClosed&&latest.requests?.find(item=>item.user_id===employee&&item.work_date===date&&item.status==='pending');
      const blocked=!latest.manager?'근태 관리 권한을 확인해주세요.':latest.monthClosed?'마감된 달입니다.':!current?'이 출퇴근 기록은 이미 처리되었거나 다른 기록으로 바뀌었습니다.':pending?'승인 대기 중인 정정 요청을 먼저 처리해주세요.':'';
      d.querySelector('[data-error]').textContent='';
      summary.textContent=current?times(current):'';
      if(blocked){
-      box.textContent=blocked+' 작성한 사유는 유지했습니다.';
+      box.innerHTML='<p role="status">'+esc(blocked+(reason.value?' 작성한 사유는 유지했습니다.':''))+'</p>'+
+       (pending&&current?button('정정 요청 검토 열기','data-void-review-request'):'');
+      box.querySelector('[data-void-review-request]')?.addEventListener('click',()=>reviewPending(pending,latest));
       d.refresh();return;
      }
      const changes=[
@@ -2570,10 +2604,15 @@
       ['근무 구간',segmentSummary(row.segments||[]),segmentSummary(current.segments||[])],
       ['메모',row.note||'',current.note||'']
      ].filter(([,before,after])=>before!==after);
-     box.innerHTML='<p role="status">최신 기록을 확인한 뒤 다시 무효 처리할 수 있습니다. 작성한 사유는 유지했습니다.</p>'+
-      (changes.length?comparison(changes,'이전 출퇴근 기록','최신 출퇴근 기록'):'');
-     row=current;d.conflicted=false;submit.textContent='최신 기록 무효 처리';d.refresh();
+     if(opening&&!changes.length)box.replaceChildren();
+     else{
+      box.innerHTML='<p role="status">'+esc('최신 출퇴근 기록을 확인한 뒤 무효 처리할 수 있습니다.'+(reason.value?' 작성한 사유는 유지했습니다.':''))+'</p>'+
+       (changes.length?comparison(changes,'이전 출퇴근 기록','최신 출퇴근 기록'):'');
+      submit.textContent='최신 기록 무효 처리';
+     }
+     opening=false;row=current;d.conflicted=false;d.refresh();
     });
+    void d.onConflict();
    }
    d.refresh();
   }
@@ -2811,9 +2850,9 @@
    });
    draw();
   }
-  function requestDialog(id,checkLatest=false){
-   let r=data.requests.find(x=>x.id===id);if(!r)return;const uid=r.user_id,date=r.work_date;
-   let current=record(uid,date),opening=checkLatest,allowed=!checkLatest,canApprove=allowed&&(r.recordMatches??((current?.revision||0)===r.record_revision));
+  function requestDialog(id,checkLatest=false,source=data){
+   let r=source.requests.find(x=>x.id===id);if(!r)return;const uid=r.user_id,date=r.work_date;
+   let current=source.items.find(x=>x.user_id===uid&&x.work_date===date),opening=checkLatest,allowed=!checkLatest,canApprove=allowed&&(r.recordMatches??((current?.revision||0)===r.record_revision));
    const preview=(expanded=false)=>{
     const p=r.proposal,old=recordValues(current),proposed={inAt:local(p.inAt),outAt:local(p.outAt),breakMinutes:String(p.breakMinutes),note:p.note||'',breaks:JSON.stringify(p.breaks||[])};
     const fields=recordFields.map(([n,l])=>[l,n==='breaks'?breakSummary(JSON.parse(old[n])):old[n],n==='breaks'?breakSummary(JSON.parse(proposed[n])):proposed[n]]);

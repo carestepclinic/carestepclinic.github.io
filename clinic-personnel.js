@@ -69,9 +69,10 @@
   }
   async function refreshExtra(){const id=card.card.id,n=generation,r=await a.request('/personnel?id='+encodeURIComponent(id));if(!valid(n)||card?.card.id!==id)throw Error('직원 화면이 변경되었습니다.');for(const k of ['salaryTerms','hrChanges','hrChecklist'])card.card[k]=clone(r.card[k]|| (k==='hrChecklist'?{}:[]));for(const k of ['job','position','employmentType','status']){if(same(draft[k],baseline[k]))draft[k]=baseline[k]=r.card[k]||'';card.card[k]=r.card[k]||'';}return r;}
   function related(view,options){if(busy||loading||extra?.busy()||dialogs.size||!valid(generation))return;relatedHop=true;try{a.navigate(view,options);}finally{relatedHop=false;}}
-  function openAttendance(month,settlement=false,date=''){
+  function openAttendance(month,settlement=false,date='',allowance=false){
    if(!card?.card.userId||!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))return;
-   related('practice',{practiceTab:'attendance',attendanceUser:card.card.userId,attendanceMonth:date?date.slice(0,7):month,...(date?{attendanceDate:date}:{}),personnelReturn:settlement?'payroll':'attendance'});
+   related('practice',{practiceTab:'attendance',attendanceUser:card.card.userId,attendanceMonth:date?date.slice(0,7):month,
+    ...(date?{attendanceDate:date}:{}),...(allowance?{attendanceAllowance:true}:{}),personnelReturn:settlement?'payroll':'attendance'});
   }
   function extraNavigate(next,payrollMonth,task=''){
    if(extra?.busy())return;
@@ -1098,9 +1099,14 @@
       let html=entry.html;
       if(entry.pending)html+='<p role="status">'+section.name+' 최신 내용을 불러오는 중입니다…</p>';
       else if(entry.failed)html+='<p role="status">'+section.name+' 조회에 실패했습니다.'+(entry.html?' 이전 조회 결과입니다.':'')+'</p><button type="button" data-summary-retry>'+section.name+' 다시 불러오기</button>';
-      section.el.innerHTML=html;
+      const canOpenAllowance=section.name==='연차'&&entry.html&&!entry.pending&&!entry.failed&&
+       (list?.attendanceManager!==false||list?.selfId===userId);
+      section.el.innerHTML=html+(canOpenAllowance?'<button type="button" data-summary-open-allowance>연차 부여·잔여 열기</button>':'');
       const retry=section.el.querySelector('[data-summary-retry]');
       if(retry)retry.onclick=()=>readSummary(true,section);
+      section.el.querySelector('[data-summary-open-allowance]')?.addEventListener('click',()=>{
+       if(current(path,entry))openAttendance(month,false,'',true);
+      });
      };
      paint();
      if(entry.pending)void entry.pending.then(()=>{if(current(path,entry)){paint();updateRefresh();}});

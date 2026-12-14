@@ -665,6 +665,34 @@ for(const width of [390,1440])test('personnel annual leave shares same-year read
  assert.deepEqual(await p.evaluate(()=>annualReads),['2026','2026','2027']);
 });
 
+for(const width of [390,1440])test('personnel opens the selected employee allowance and year directly '+width,async t=>{
+ const f=await fixture(t,width,'owner',true),p=f.p,id='account:staff',month='2027-02',year='2027';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({action:'allowance.save',requestKey:crypto.randomUUID(),revision:0,accounts:[
+  {userId:'staff',year,from:year+'-01-01',to:year+'-12-31',base:15,carry:0,adjustment:0,reason:'가상 연차 부여'},
+  {userId:'vet',year,from:year+'-02-01',to:year+'-12-31',base:10,carry:0,adjustment:0,reason:'가상 다른 직원 연차'}
+ ]})}),f.env,f.owner);
+ await p.reload();await card(p);await p.addScriptTag({url:url+'/clinic-attendance.js'});
+ await p.evaluate(()=>{adapter.navigate=(name,opts)=>{if(name==='practice'&&view.prepareTab(opts.practiceTab))void view.open(opts);};});
+ await p.locator('[name=phone]').fill('가상 연락처 초안');
+ await p.locator('.personnel [data-tab=attendance]').click();
+ await p.locator('.personnel [data-month]').fill(month);
+ const summary=p.locator('[data-summary-allowance]');
+ await summary.getByRole('row',{name:/2027-01-01 ~ 2027-12-31/}).waitFor();
+ await summary.getByRole('button',{name:'연차 부여·잔여 열기',exact:true}).click();
+ const dialog=p.locator('dialog.att-allowance-dialog');
+ await dialog.getByText(/2027-01-01 ~ 2027-12-31/).first().waitFor();
+ assert.equal(await dialog.locator('[name=allowanceYear]').inputValue(),year);
+ assert.equal(await dialog.locator('[data-allowance-user]').inputValue(),'staff');
+ assert.doesNotMatch(await dialog.locator('[data-allowance-content]').innerText(),/2027-02-01 ~ 2027-12-31/);
+ await dialog.getByRole('button',{name:'인사카드로 돌아가기',exact:true}).click();
+ await p.locator('.personnel [data-summary-allowance]').waitFor();
+ assert.equal(await p.locator('.personnel [data-month]').inputValue(),month);
+ await p.locator('.personnel [data-tab=basic]').click();
+ assert.equal(await p.locator('[name=phone]').inputValue(),'가상 연락처 초안');
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
+});
+
 for(const [width,failed] of [[390,'attendance'],[1440,'allowance']])test('personnel summary refresh keeps the successful result and retries only '+failed,async t=>{
  const {p}=await fixture(t,width);
  await card(p);

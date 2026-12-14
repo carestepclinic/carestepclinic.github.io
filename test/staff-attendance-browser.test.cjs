@@ -2692,6 +2692,48 @@ for(const width of [390,1440])test('workday reassignment compares both dates and
  await dialog.getByText('근무일 정정',{exact:true}).waitFor();
  assert.match(await dialog.innerText(),/연결 근무일 2026-12-01[\s\S]*연결 근무일 2026-11-30/);
 });
+for(const width of [390,1440])test('void preflight opens pending correction review and keeps any reason on return '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07';
+ await f.post(record(date));
+ const request=()=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({action:'request.submit',requestKey:crypto.randomUUID(),date,revision:1,inAt:date+'T00:00:00.000Z',outAt:date+'T11:00:00.000Z',breakMinutes:60,reason:'가상 정정 요청'})}),f.env,f.staff);
+ if(width===390)await request();
+ await refreshDay(p,date);
+ const initial=(await f.api()).items[0],d=p.locator('dialog.att-dialog'),reason=d.locator('[name=attendanceReason]');
+ await p.locator('[data-day-details] [data-att-void]').click();
+ if(width===1440){
+  await reason.fill('작성 중 가상 무효 사유');
+  await request();
+  await d.getByRole('button',{name:'기록 무효 처리',exact:true}).click();
+ }
+ const review=d.getByRole('button',{name:'정정 요청 검토 열기',exact:true});
+ await review.waitFor();
+ assert.equal(await d.locator('[type=submit]').isVisible(),false);
+ assert.equal(await reason.isVisible(),width===1440);
+ assert.equal(await reason.inputValue(),width===1440?'작성 중 가상 무효 사유':'');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),width===1440?1:0);
+ await review.click();
+ await d.getByText('사유: 가상 정정 요청',{exact:true}).waitFor();
+ assert.equal((await f.api()).requests[0].status,'pending');
+ if(width===390){
+  await d.locator('[name=decision]').selectOption('reject');
+  await d.locator('[name=reason]').fill('가상 정정 반려 사유');
+  await d.getByRole('button',{name:'반려 확정',exact:true}).click();
+ }else await d.getByRole('button',{name:'정정 반영',exact:true}).click();
+ await reason.waitFor({state:'visible'});
+ assert.equal(await reason.inputValue(),width===1440?'작성 중 가상 무효 사유':'');
+ assert.equal(await d.locator('[type=submit]').isEnabled(),width===1440);
+ assert.equal(await p.locator('[data-day][aria-pressed=true]').getAttribute('data-day'),date);
+ const after=await f.api();
+ assert.equal(after.items[0].revision,initial.revision+(width===1440?1:0));
+ assert.equal(after.requests[0].status,width===1440?'approved':'rejected');
+ if(width===1440){
+  const compare=d.locator('[data-conflict]');
+  await compare.getByRole('columnheader',{name:'이전 출퇴근 기록',exact:true}).waitFor();
+  assert.match(await compare.innerText(),/19:00[\s\S]+20:00/);
+ }
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),width===1440?2:1);
+});
+
 for(const width of [390,1440])test('attendance void and restore show audit and preserve punches '+width,async t=>{
  const f=await fixture(t,width),p=f.p;
  await f.post(record());
