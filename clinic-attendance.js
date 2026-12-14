@@ -2401,6 +2401,7 @@
    if(reassigned)reassignReturn=null;
    else ownReturn=null;
    render();
+   if(context.afterReturn){context.afterReturn();return;}
    (root.querySelector('[data-day="'+context.selected+'"]')||root.querySelector('[data-month]'))?.focus();
   }
   function checkout(r){
@@ -2554,7 +2555,88 @@
    reason.value=resumedReason;
    d.canSave=()=>!!reason.value.trim();
    submit.textContent=label;
-   if(!restore){
+   if(restore){
+    const k=epoch,box=d.querySelector('[data-conflict]'),status=d.querySelector('[data-error]');
+    let checking=false;
+    const label=d.querySelector('[data-void-reason]');
+    const origin={month,selected,user,rosterFilter,inboxOpen,priorInboxOpen};
+    d.conflicted=true;
+    d.refreshOnMissing=true;
+    d.updateFields=()=>{
+     reason.readOnly=checking||d.conflicted;
+     label.hidden=d.conflicted&&!reason.value;
+     submit.hidden=!!d.conflicted;
+    };
+    function resumeRestore(draft){
+     if(!valid(k)||dialog||!data?.manager||data.monthClosed||!(data.voided||[]).some(x=>x.id===id))return;
+     root.querySelector('[data-att-restore="'+CSS.escape(id)+'"]')?.focus({preventScroll:true});
+     voidOrRestoreDialog(id,true,draft);
+    }
+    async function openExisting(overlap){
+     if(busy||checking||!valid(k)||dialog!==d)return;
+     const draft=reason.value;
+     close();
+     ownReturn={...origin,afterReturn:()=>resumeRestore(draft)};
+     month=overlap.date.slice(0,7);selected=overlap.date;user=employee;rosterFilter='';
+     await load('month',selected);
+     if(!valid(k)||error||selected!==overlap.date||user!==employee)return;
+     root.querySelector('[data-day-heading]')?.focus();
+    }
+    async function openRequest(requestId){
+     if(busy||checking||!valid(k)||dialog!==d)return;
+     checking=true;d.refresh();
+     let latest;
+     try{latest=await readAttendance(attendancePath(date.slice(0,7),employee));}
+     catch(error){if(valid(k)&&dialog===d)status.textContent=error.message||'정정 요청을 불러오지 못했습니다.';}
+     finally{checking=false;if(dialog===d)d.refresh();}
+     if(!valid(k)||dialog!==d||!latest)return;
+     if(!latest.manager||!latest.requests?.some(x=>x.id===requestId&&x.status==='pending')){await read();return;}
+     const draft=reason.value;
+     close();
+     requestDialog(requestId,true,latest);
+     const resume=async()=>{
+      if(!valid(k)||dialog||month!==origin.month||selected!==origin.selected||user!==origin.user)return;
+      await load('month');
+      if(!error)resumeRestore(draft);
+     };
+     if(dialog)dialog.onReturn=resume;
+     else await resume();
+    }
+    async function read(){
+     if(checking)return;
+     checking=true;d.conflicted=true;d.refresh();
+     box.innerHTML='<p role="status">복원할 수 있는지 최신 기록을 확인하고 있습니다.</p>';
+     try{
+      const result=await readAttendance('/attendance?settings=record-restore&id='+encodeURIComponent(id));
+      if(!valid(k)||dialog!==d)return;
+      if(result.ok!==true||typeof result.closed!=='boolean')throw Error('복원 가능 여부를 확인하지 못했습니다. 잠시 후 다시 조회해주세요.');
+      summary.textContent=times(row);
+      status.textContent='';
+      const {overlap,pendingId,closed,restored}=result;
+      d.conflicted=closed||restored||!!overlap||!!pendingId;
+      box.innerHTML=(closed?'<p>마감된 달입니다. 마감 해제 후 복원할 수 있습니다.</p>':'')+
+       (restored?'<p>이미 복원된 기록입니다.</p>':'')+
+       (overlap?'<p><strong>'+esc(overlap.date)+' · 현재 출퇴근 기록</strong><br>'+esc(archivedRecordTimes(overlap))+'</p>'+button('현재 출퇴근 기록 열기','data-restore-existing'):'')+
+       (pendingId&&!closed&&!restored?'<p>승인 대기 중인 정정 요청을 먼저 처리해주세요.</p>'+button('정정 요청 검토 열기','data-restore-request'):'')+
+       (d.conflicted?button('복원 가능 여부 다시 확인','data-restore-retry'):'');
+      box.querySelector('[data-restore-existing]')?.addEventListener('click',()=>void openExisting(overlap));
+      box.querySelector('[data-restore-request]')?.addEventListener('click',()=>void openRequest(pendingId));
+     }catch(error){
+      if(!valid(k)||dialog!==d)return;
+      const code=Number(error.status||error.statusCode);
+      if([401,403,404].includes(code))summary.textContent='';
+      box.innerHTML='<p role="status">'+esc(error.message||'복원 가능 여부를 확인하지 못했습니다.')+'</p>'+button('복원 가능 여부 다시 확인','data-restore-retry');
+     }finally{
+      checking=false;
+      if(valid(k)&&dialog===d){
+       box.querySelector('[data-restore-retry]')?.addEventListener('click',()=>void read());
+       d.refresh();
+      }
+     }
+    }
+    d.onConflict=read;
+    void read();
+   }else{
     const k=epoch;
     let opening=true;
     d.conflicted=true;

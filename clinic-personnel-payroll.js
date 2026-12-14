@@ -13,8 +13,10 @@
   const freshForms=()=>({term:{effective:today(),reason:'',lines:defaultEarnings.map(name=>line(name))},change:{effective:today(),kind:'job',value:'',reason:''},checkNotes:{},reason:'',correctionReason:''});
   const stateKey=(id,manager)=>JSON.stringify([id,!!manager]);
   function state(c){const key=stateKey(c.person.id,c.manager);if(!states.has(key))states.set(key,{person:copy(c.person),revision:c.revision,forms:freshForms(),baseline:null,month:today().slice(0,7),payroll:null,payDraft:null,payBase:null,payRevision:null,messages:{salary:'',hr:'',payroll:''},pending:false,cache:null});const s=states.get(key);if(!s.baseline)s.baseline=copy(s.forms);return s;}
+  const changeValues=({effective,kind,value})=>({effective,kind,value:value.trim()});
+  const changeEdited=draft=>!!draft.reason.trim()||draft.mode==='update'&&!same(changeValues(draft),changeValues(draft.base));
   const correctionDirty=draft=>draft[draft.kind]!==String(draft.previous)||!!draft.reason.trim();
-  function dirty(person){const drafts=person?[states.get(stateKey(person.id,true))]:[...states.values()];return drafts.some(s=>s&&(!same(s.forms,s.baseline)||payNavigationDirty(s)||!!s.termWithdrawal?.reason.trim()||Object.values(s.paymentCorrections||{}).some(({drafts})=>[...drafts.values()].some(correctionDirty))));}
+  function dirty(person){const drafts=person?[states.get(stateKey(person.id,true))]:[...states.values()];return drafts.some(s=>s&&(!same(s.forms,s.baseline)||payNavigationDirty(s)||!!s.termWithdrawal?.reason.trim()||[...s.hrEdits?.values()||[]].some(changeEdited)||Object.values(s.paymentCorrections||{}).some(({drafts})=>[...drafts.values()].some(correctionDirty))));}
   const basisContent=b=>b?{at:b.at?{effective:b.at.effective,lines:cleanLines(b.at.lines)}:null,legacy:b.legacy??null,changes:(b.changes||[]).map(t=>({effective:t.effective,lines:cleanLines(t.lines)}))}:null;
   const basisLines=b=>b?.at?copy(b.at.lines):b?.legacy!=null?[line('세전 월급 · 구성 확인 필요',b.legacy,'')]:[];
   const payContent=d=>d?{month:d.month,employer:(d.employer||'').trim(),payDate:d.payDate||'',earnings:cleanLines(d.earnings),deductions:cleanLines(d.deductions),estimateActive:estimateMode(d),pendingDeductions:pendingNames(d),note:(d.note||'').trim()}:null;
@@ -201,7 +203,21 @@
    active.messages.payroll=(active.pending?'저장은 완료됐습니다. ':'')+'급여 자료를 조회할 권한이 없습니다. 권한을 확인한 뒤 다시 조회해주세요.';
    return true;
   }
-  async function reload(fresh=null,onSuccess){if(working)return;const n=serial;locked(true);try{const r=fresh?.card?fresh:await a.refresh();if(!valid(n))return;setPerson(r.card,r.revision);if(ctx.kind==='payroll'){const p=await a.request('/personnel?id='+encodeURIComponent(active.person.id)+'&payroll=1&month='+active.month);if(!valid(n))return;acceptPay(p);}active.pending=false;active.messages[ctx.kind]='최신 자료를 확인했습니다. 작성 중인 내용은 유지됩니다.';if(ctx.kind==='hr'&&active.hrChangeRequest)await refreshHrChange(n);if(valid(n))onSuccess?.();}catch(e){if(valid(n)&&!denyPayrollRead(e)){if(ctx.kind==='payroll')active.payStale=true;active.messages[ctx.kind]=friendlyError(e,ctx.kind==='payroll'?'월별 급여 자료를 불러오지 못했습니다. 같은 화면에서 다시 조회해주세요.':'최신 자료를 불러오지 못했습니다. 같은 화면에서 다시 조회해주세요.');}}finally{
+  function checkHrRead(r){
+   if(ctx.kind==='hr'&&r.manager===false)throw Object.assign(Error('인사 변동을 조회할 권한이 없습니다.'),{status:403});
+   if(ctx.kind==='hr')active.hrDenied=false;
+  }
+  function denyHrRead(error){
+   if(ctx.kind!=='hr'||![401,403].includes(Number(error.status||error.statusCode)))return false;
+   active.hrDenied=true;
+   active.messages.hr='인사 변동을 조회할 권한이 없습니다. 권한을 확인한 뒤 다시 조회해주세요.';
+   return true;
+  }
+  async function reload(fresh=null,onSuccess){if(working)return;const n=serial;locked(true);try{const r=fresh?.card?fresh:await a.refresh();if(!valid(n))return;checkHrRead(r);setPerson(r.card,r.revision);if(ctx.kind==='payroll'){const p=await a.request('/personnel?id='+encodeURIComponent(active.person.id)+'&payroll=1&month='+active.month);if(!valid(n))return;acceptPay(p);}active.pending=false;active.messages[ctx.kind]='최신 자료를 확인했습니다. 작성 중인 내용은 유지됩니다.';if(ctx.kind==='hr'){
+     for(const draft of active.hrEdits?.values()||[])if(draft.needsReload){draft.needsReload=false;draft.error='';}
+     if(active.hrChangeRequest)await refreshHrChange(n);
+    }
+    if(valid(n))onSuccess?.();}catch(e){if(valid(n)&&!denyPayrollRead(e)&&!denyHrRead(e)){if(ctx.kind==='payroll')active.payStale=true;active.messages[ctx.kind]=friendlyError(e,ctx.kind==='payroll'?'월별 급여 자료를 불러오지 못했습니다. 같은 화면에서 다시 조회해주세요.':'최신 자료를 불러오지 못했습니다. 같은 화면에서 다시 조회해주세요.');}}finally{
    working=false;
    if(valid(n)){
     draw();
@@ -221,7 +237,7 @@
     }
    }
   }}
-  async function mutate(payload,onAck,onFailure){if(working||ctx.kind==='payroll'&&active.payStale)return;const n=serial;locked(true);try{await send({...payload,id:active.person.id,revision:active.revision});if(!valid(n))return;active.cache=null;if(payload.action.startsWith('salary.term.'))active.payStale=true;const savedMessage=payload.action==='hr.change.save'&&!acknowledgeHrChange()?'이전 인사 변동을 저장했습니다. 새로 작성한 내용은 유지됩니다.':'저장했습니다.';onAck?.();active.pending=true;active.messages[ctx.kind]='저장은 완료됐습니다. 최신 자료를 확인하고 있습니다.';const r=await a.refresh();if(!valid(n))return;setPerson(r.card,r.revision);if(ctx.kind==='payroll'){const p=await a.request('/personnel?id='+encodeURIComponent(active.person.id)+'&payroll=1&month='+active.month);if(!valid(n))return;acceptPay(p);}active.pending=false;active.messages[ctx.kind]=savedMessage;}catch(e){if(valid(n)&&!(active.pending&&denyPayrollRead(e))){if(ctx.kind==='payroll'&&(e.status||e.statusCode)===409){active.payStale=true;active.confirmed=null;}if(!active.pending&&onFailure)onFailure(e);else active.messages[ctx.kind]=(active.pending?'저장은 완료됐습니다. 목록만 다시 불러와주세요. ':'')+friendlyError(e,active.pending?'안내에 따라 최신 자료를 다시 조회해주세요.':'처리하지 못했습니다. 작성 내용은 유지됩니다.');}}finally{working=false;if(valid(n))draw();}}
+  async function mutate(payload,onAck,onFailure){if(working||ctx.kind==='payroll'&&active.payStale)return;const n=serial;locked(true);try{await send({...payload,id:active.person.id,revision:active.revision});if(!valid(n))return;active.cache=null;if(payload.action.startsWith('salary.term.'))active.payStale=true;const savedMessage=payload.action==='hr.change.save'&&!acknowledgeHrChange()?'이전 인사 변동을 저장했습니다. 새로 작성한 내용은 유지됩니다.':'저장했습니다.';onAck?.();active.pending=true;active.messages[ctx.kind]='저장은 완료됐습니다. 최신 자료를 확인하고 있습니다.';const r=await a.refresh();if(!valid(n))return;checkHrRead(r);setPerson(r.card,r.revision);if(ctx.kind==='payroll'){const p=await a.request('/personnel?id='+encodeURIComponent(active.person.id)+'&payroll=1&month='+active.month);if(!valid(n))return;acceptPay(p);}active.pending=false;active.messages[ctx.kind]=savedMessage;}catch(e){if(valid(n)&&!denyHrRead(e)&&!(active.pending&&denyPayrollRead(e))){if(ctx.kind==='payroll'&&(e.status||e.statusCode)===409){active.payStale=true;active.confirmed=null;}if(!active.pending&&onFailure)onFailure(e);else active.messages[ctx.kind]=(active.pending?'저장은 완료됐습니다. 목록만 다시 불러와주세요. ':'')+friendlyError(e,active.pending?'안내에 따라 최신 자료를 다시 조회해주세요.':'처리하지 못했습니다. 작성 내용은 유지됩니다.');}}finally{working=false;if(valid(n))draw();}}
   function adoptPay(p){active.payConflict=false;active.payDraft=p.draft?copy(p.draft):null;active.payBase=copy(active.payDraft);if(active.payDraft){restorePending(active.payDraft);active.payBase=copy(active.payDraft);}active.payInitial=null;active.payBasis=copy(p.draft?.preparation?.basis||p.preparation?.basis||null);active.basisReview=null;active.payRevision=p.revision;if(!active.payDraft){active.confirmed=null;active.forms.reason='';active.baseline.reason='';}}
   function movePayrollMonth(month){if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||month===active.month)return false;if(payNavigationDirty(active)||active.forms.reason!==active.baseline.reason||active.forms.correctionReason!==active.baseline.correctionReason){tell('현재 월과 작성 내용은 유지됩니다. 다른 달의 저장본은 아래 급여 조회에서 확인할 수 있습니다.');return false;}active.month=month;active.payReference=null;active.payroll=active.payDraft=active.payBase=active.payInitial=active.payBasis=active.basisReview=active.confirmed=null;active.forms.reason=active.baseline.reason='';active.forms.correctionReason=active.baseline.correctionReason='';active.payStale=!!active.payDenied;active.payConflict=false;return true;}
   function render(target,c){if(identity!==a.identity()){reset();identity=a.identity();}body=target;ctx=c;serial++;active=state(c);if(c.kind!=='salary')active.returnToPayroll='';if(active.revision<=c.revision)setPerson(c.person,c.revision);const blockedMonthChange=c.kind==='payroll'&&c.requestedMonth&&c.requestedMonth!==active.month&&(c.fromLedger&&active.pending||!movePayrollMonth(c.requestedMonth));if(blockedMonthChange&&c.fromLedger){active.payReference={month:c.requestedMonth,open:true,loaded:false,html:'',message:''};}if(c.showPayrollRoster)active.rosterOpen=true;if(c.focusDelivery&&!blockedMonthChange)active.focusDelivery=c.requestedMonth;if(c.focusPayrollReview&&!blockedMonthChange)active.focusPayrollReview=c.requestedMonth;draw();if(c.kind==='payroll'&&c.stored&&!blockedMonthChange)void reload(c.freshPayrollPerson);}
@@ -234,7 +250,7 @@
      body.querySelector('[data-term-payroll-return]').onclick=()=>a.navigateTab('payroll',month);
     }
     salary();
-   }else if(ctx.kind==='hr')hr();
+   }else if(ctx.kind==='hr'){if(ctx.manager&&!active.hrDenied)hr();}
    else if(active.payDenied){
     body.insertAdjacentHTML('beforeend','<div class="personnel-bar" data-pay-denied><span>'+esc(active.month)+' 급여</span>'+button('급여 자료 다시 조회','data-extra-reload data-pay-month')+'</div>');
     body.querySelector('[data-pay-month]').onclick=()=>void reload();
@@ -436,7 +452,94 @@
     if(hrSave.disabled)return;
     void mutate({action:'hr.change.save',applyCurrent:f.effective<=today(),change:{effective:f.effective,kind:f.kind,value:f.value},reason:f.reason});
    };
-   body.querySelector('[data-changes]').innerHTML=(p.hrChanges||[]).slice().sort((a,b)=>b.effective.localeCompare(a.effective)).map(x=>'<article class="personnel-panel" data-hr-change="'+esc(x.id)+'" tabindex="-1"><strong>'+esc(x.effective)+' · '+esc(kinds[x.kind])+' · '+(x.appliedAt?'현재 정보 반영 완료':x.effective>today()?'예정':'반영 대기')+'</strong><p>'+esc(x.value)+'</p><p>'+esc(x.reason)+'</p>'+(!x.appliedAt&&x.effective<=today()?button('현재 정보에 반영','data-hr-apply="'+esc(x.id)+'"'):'')+'</article>').join('');for(const b of body.querySelectorAll('[data-hr-apply]'))b.onclick=()=>void mutate({action:'hr.change.apply',changeId:b.dataset.hrApply});
+   renderHrChanges(body.querySelector('[data-changes]'),p.hrChanges||[]);
+  }
+  function renderHrChanges(box,changes){
+   const edits=active.hrEdits??=new Map(),openable=x=>!x.appliedAt&&!x.withdrawnAt;
+   const summary=x=>[x.effective,kinds[x.kind],x.value].join(' · ');
+   for(const change of changes.slice().sort((a,b)=>b.effective.localeCompare(a.effective))){
+    const {id}=change,available=openable(change),version=change.changeVersion||0;
+    const status=change.withdrawnAt?'철회':change.appliedAt?'현재 정보 반영 완료':change.effective>today()?'예정':'반영 대기';
+    const row=document.createElement('article');
+    row.className='personnel-panel';row.dataset.hrChange=id;row.tabIndex=-1;
+    row.innerHTML='<strong>'+esc(change.effective+' · '+kinds[change.kind]+' · '+status)+'</strong><p>'+esc(change.value)+'</p><p>'+esc(change.reason)+'</p>'+
+     (change.updateReason?'<p>최근 수정 사유 · '+esc(change.updateReason)+'</p>':'')+
+     (change.withdrawReason?'<p>철회 사유 · '+esc(change.withdrawReason)+'</p>':'')+
+     (available?'<div class="personnel-bar">'+button('수정','data-hr-edit')+button('철회','data-hr-withdraw')+
+      (change.effective<=today()?button('현재 정보에 반영','data-hr-apply="'+esc(id)+'"'):'')+'</div>':'');
+    box.append(row);
+    function open(mode){
+     const key=id+'|'+mode;
+     if(!edits.has(key))edits.set(key,{...changeValues(change),base:copy(change),reason:'',mode});
+     active.hrEdit=key;draw();
+     body.querySelector('[data-hr-change="'+CSS.escape(id)+'"] [data-hr-change-editor] input')?.focus();
+    }
+    if(available){
+     row.querySelector('[data-hr-edit]').onclick=()=>open('update');
+     row.querySelector('[data-hr-withdraw]').onclick=()=>open('withdraw');
+     const apply=row.querySelector('[data-hr-apply]');
+     if(apply)apply.onclick=()=>void mutate({action:'hr.change.apply',changeId:id,changeVersion:version});
+    }
+    const key=active.hrEdit,draft=edits.get(key);
+    if(!draft||key!==id+'|'+draft.mode)continue;
+    const updating=draft.mode==='update',changed=version!==(draft.base.changeVersion||0);
+    const editor=document.createElement('div');editor.className='personnel-panel';editor.dataset.hrChangeEditor='';
+    editor.innerHTML=(!available?'<p role="status">이미 처리된 인사 변동입니다. 작성한 내용은 아래에서 확인할 수 있습니다.</p>':
+     changed?'<p role="status">다른 곳에서 이 인사 변동을 변경했습니다.</p><p>작성 시작 시 · '+esc(summary(draft.base))+
+      '</p><p>최신 저장 내용 · '+esc(summary(change))+'</p>'+button('최신 내용 확인','data-hr-edit-rebase'):'')+
+     '<div class="personnel-grid">'+(updating?field('적용일','effective',draft.effective,'date')+
+      '<label>변동 항목<select data-extra="kind">'+Object.entries(kinds).map(([k,l])=>'<option value="'+k+'" '+(draft.kind===k?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+
+      field('변경 내용','value',draft.value,'text','maxlength="300"'):'')+
+     field(updating?'수정 사유':'철회 사유','reason',draft.reason,'text','maxlength="500"')+'</div>'+
+     (draft.error?'<p role="status" data-hr-edit-error>'+esc(draft.error)+'</p>':'')+
+     '<div class="personnel-bar">'+button('닫기','data-hr-edit-close')+
+     (draft.needsReload?button('최신 인사 변동 다시 조회','data-hr-edit-reload'):'')+
+     (available?button(updating?'수정 저장':'철회 저장','data-hr-edit-save class="primary"'):'')+'</div>';
+    row.append(editor);
+    const save=editor.querySelector('[data-hr-edit-save]');
+    const sync=()=>{if(save)save.disabled=changed||draft.needsReload||working||active.pending||!draft.reason.trim()||
+     (updating&&(!draft.effective||!draft.value.trim()||same(changeValues(draft),changeValues(change))));};
+    formBind(editor,draft,sync);sync();
+    if(!available)for(const input of editor.querySelectorAll('input,select'))input.disabled=true;
+    editor.querySelector('[data-hr-edit-close]').onclick=()=>{
+     active.hrEdit=null;
+     if(!changeEdited(draft))edits.delete(key);
+     draw();
+     const row=body.querySelector('[data-hr-change="'+CSS.escape(id)+'"]');
+     (row?.querySelector(updating?'[data-hr-edit]':'[data-hr-withdraw]')||row)?.focus();
+    };
+    const reloadChange=editor.querySelector('[data-hr-edit-reload]');
+    if(reloadChange)reloadChange.onclick=async()=>{
+     const owner=active;
+     await reload();
+     if(active===owner&&ctx.kind==='hr'){
+      const current=body.querySelector('[data-hr-change="'+CSS.escape(id)+'"]');
+      (current?.querySelector('[data-hr-edit-rebase],[data-hr-edit-reload],[data-hr-edit-save]')||current)?.focus();
+     }
+    };
+    const rebase=editor.querySelector('[data-hr-edit-rebase]');
+    if(rebase)rebase.onclick=()=>{
+     for(const name of ['effective','kind','value'])if(draft[name]===draft.base[name])draft[name]=change[name];
+     draft.base=copy(change);draw();
+     body.querySelector('[data-hr-change="'+CSS.escape(id)+'"] [data-hr-change-editor] [data-extra=reason]')?.focus();
+    };
+    if(save)save.onclick=async()=>{
+     if(save.disabled)return;
+     const owner=active;
+     await mutate({action:'hr.change.'+draft.mode,changeId:id,changeVersion:version,reason:draft.reason.trim(),...(updating?{change:changeValues(draft)}:{})},()=>{
+      edits.delete(key);owner.hrEdit=null;
+     },error=>{
+      draft.needsReload=Number(error.status||error.statusCode)===409;
+      draft.error=friendlyError(error,'처리하지 못했습니다. 입력한 내용을 유지했습니다.');
+      tell(draft.error);
+     });
+     if(active===owner&&ctx.kind==='hr'){
+      const selector='[data-hr-change="'+CSS.escape(id)+'"]';
+      const current=body.querySelector(selector);
+      (current?.querySelector('[data-hr-edit-reload]')||current?.querySelector('[data-hr-edit-save]')||current)?.focus({preventScroll:true});
+     }
+    };
+   }
   }
   const absencePayLabels={paid:'유급',unpaid:'무급',review:'급여 정산에서 확인'};
   const absenceKindLabels={absent:'결근',excused:'기타 미근무 승인'};

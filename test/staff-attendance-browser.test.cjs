@@ -4437,3 +4437,31 @@ for(const width of [390,1440])test('long leave keeps separate drafts for periods
  assert.equal(final.find(row=>row.from===second.from).returnOn,'2027-01-22');
  assert.equal(await p.evaluate(()=>calls.filter(call=>call.o.method==='POST').length),1);
 });
+
+for(const width of [390,1440])test('restoration checks collision before asking for a reason and keeps a draft through comparison '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07',replacement={...record(date),outAt:date+'T11:00:00.000Z',recordId:null};
+ await f.post(record(date));
+ const original=(await f.api()).items[0];
+ await f.post({action:'record.void',id:original.id,revision:original.revision,reason:'가상 무효 사유'});
+ await refreshDay(p,date);
+ await p.locator('[data-att-restore]').click();
+ const dialog=p.locator('dialog.att-dialog'),reason=dialog.locator('[name=attendanceReason]'),submit=dialog.locator('[type=submit]');
+ await reason.fill('가상 복원 사유');
+ const writes=()=>p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length);
+ assert.equal(await writes(),0);
+ await f.post(replacement);
+ const before=await f.api();
+ await submit.click();
+ await dialog.getByText('2026-12-07 · 현재 출퇴근 기록',{exact:true}).waitFor();
+ assert.match(await dialog.locator('[data-conflict]').innerText(),/20:00/);
+ assert.equal(await reason.inputValue(),'가상 복원 사유');
+ assert.equal(await submit.isVisible(),false);
+ await dialog.getByRole('button',{name:'현재 출퇴근 기록 열기',exact:true}).click();
+ await p.locator('[data-day-details]').getByText(/퇴근.*20:00/).waitFor();
+ await p.locator('[data-own-return]').click();
+ await dialog.getByText('2026-12-07 · 현재 출퇴근 기록',{exact:true}).waitFor();
+ assert.equal(await reason.inputValue(),'가상 복원 사유');
+ assert.equal(await writes(),1);
+ assert.deepEqual((await f.api()).items,before.items);
+ assert.deepEqual((await f.api()).voided,before.voided);
+});
