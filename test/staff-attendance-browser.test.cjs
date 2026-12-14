@@ -4698,3 +4698,40 @@ for(const width of [390,1440])test('CLINIC notice acknowledges only after its at
  assert.match(await p.locator('#practice [data-day-heading]').innerText(),/12-07/);
  assert.deepEqual(await p.evaluate(()=>noticePosts.map(({id,action})=>({id,action}))),[{id:notice.id,action:'notice.read'}]);
 });
+
+for(const width of [390,1440])test('settlement refresh keeps same-month results read-only on connection failure and removes them when denied '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-11-29';
+ for(const userId of ['staff','vet']){
+  await f.post({...schedule(date),userId});await f.post({...record(date),userId});
+ }
+ await p.locator('[data-month]').fill(date.slice(0,7));
+ await p.locator('[data-month]').dispatchEvent('change');
+ await p.locator('[data-day="'+date+'"]').waitFor();
+ await refreshDay(p,date);
+ await p.locator('[data-operations]').click();
+ const d=p.locator('dialog'),employee=d.locator('[data-ops-employee]'),rows=d.locator('[data-ops-settlement-rows]');
+ const status=d.locator('[data-ops-state]'),retry=d.locator('[data-ops-retry]');
+ await employee.selectOption('staff');
+ await d.locator('[data-ops-pending-only]').check();
+ const isList=url=>url.pathname.endsWith('/attendance')&&url.searchParams.get('settings')==='operations';
+ await p.route(isList,route=>route.fulfill({status:503,json:{error:'가상 연결 실패'}}),{times:1});
+ await retry.click();
+ await status.getByText(/이전 결과를 읽기 전용으로 표시합니다.*조회 시각/).waitFor();
+ assert.match(await rows.innerText(),/시험 직원.*[\s\S]*2026-11-29/);
+ assert.doesNotMatch(await rows.innerText(),/시험 수의사/);
+ assert.equal(await employee.inputValue(),'staff');
+ assert.equal(await d.locator('[data-ops-pending-only]').isChecked(),true);
+ for(const action of ['record','close','export','list-export']){
+  assert.equal(await d.locator('[data-ops-'+action+']').isDisabled(),true);
+ }
+ await retry.click();
+ await p.waitForFunction(()=>document.querySelector('[data-ops-retry]').textContent==='최신 내용 조회'&&!document.querySelector('[data-ops-record]').disabled);
+ assert.equal(await employee.inputValue(),'staff');
+ assert.equal(await d.locator('[data-ops-pending-only]').isChecked(),true);
+ await p.route(isList,route=>route.fulfill({status:403,json:{error:'가상 조회 권한 거부'}}),{times:1});
+ await retry.click();
+ await status.getByText('정산 목록을 조회할 권한이 없습니다.',{exact:true}).waitFor();
+ assert.equal(await d.locator('[data-ops-settlement-rows],[data-ops-close],[data-ops-export],[data-ops-list-export]').count(),0);
+ assert.doesNotMatch(await d.locator('[data-ops-summary]').innerText(),/시험 직원|시험 수의사/);
+ assert.equal(await p.evaluate(()=>calls.filter(row=>row.o.method==='POST').length),0);
+});

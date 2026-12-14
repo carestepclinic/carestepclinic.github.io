@@ -1424,8 +1424,10 @@
    const filterScope=JSON.stringify([month,employee,initialEmployee]),previousFilters=settlementFiltersByScope.get(filterScope);
    let employeeFilter=previousFilters?.employeeFilter??(employee||initialEmployee),pendingOnly=previousFilters?.pendingOnly??false,settlementItems=[];
    const rememberFilters=()=>settlementFiltersByScope.set(filterScope,{employeeFilter,pendingOnly});
-   let state=null,mode='',target='',reading=false,latest=null,listScroll=0,profilesOpen=initial==='profiles',archivesOpen=false;const d=show(employee?'직원 근태 정산':'근태 정산·마감 및 직원 기준',(employee?button(returnLabel(),'data-linked-return'):'')+'<p>'+month+' · '+(employee?esc(name(employee)):data.manager?'전체 직원':'내 기록')+'</p><div data-ops-state role="status"></div><div data-ops-summary></div><div data-ops-editor></div>'+button('최신 내용 조회','data-ops-retry'),async()=>{await send(payload());});if(!d)return;d.classList.add('att-ops-dialog');const k=epoch,el=n=>d.querySelector('[name="'+n+'"]'),value=n=>el(n)?.value||'',content=d.querySelector('[data-ops-summary]'),editor=d.querySelector('[data-ops-editor]');d.querySelector('[data-linked-return]')?.addEventListener('click',returnPersonnel);
+   let state=null,mode='',target='',reading=false,listStale=false,listReadAt='',latest=null,listScroll=0,profilesOpen=initial==='profiles',archivesOpen=false;const d=show(employee?'직원 근태 정산':'근태 정산·마감 및 직원 기준',(employee?button(returnLabel(),'data-linked-return'):'')+'<p>'+month+' · '+(employee?esc(name(employee)):data.manager?'전체 직원':'내 기록')+'</p><div data-ops-state role="status"></div><div data-ops-summary></div><div data-ops-editor></div>'+button('최신 내용 조회','data-ops-retry'),async()=>{await send(payload());});if(!d)return;d.classList.add('att-ops-dialog');const k=epoch,el=n=>d.querySelector('[name="'+n+'"]'),value=n=>el(n)?.value||'',content=d.querySelector('[data-ops-summary]'),editor=d.querySelector('[data-ops-editor]');d.querySelector('[data-linked-return]')?.addEventListener('click',returnPersonnel);
    const operationsPath='/attendance?settings=operations&month='+month;
+   const listActionsLocked=()=>reading||busy||listStale||!state;
+   const closeUnavailable=()=>!state.closed&&(month>=day(state.serverNow).slice(0,7)||state.pendingOvernight?.length||closeBlockers(state).length);
    function closeBlockers(source){
     return [...source.items.filter(row=>!row.outAt).map(row=>({...row,type:'open',label:'퇴근 미기록'})),
      ...source.issues.filter(row=>row.type==='request'||row.type==='leave')].sort((a,b)=>a.date.localeCompare(b.date));
@@ -1445,7 +1447,7 @@
     }
    }
    async function openCloseBlocker(blocker){
-    if(!blocker||reading||busy||!valid(k)||dialog!==d||!state?.manager||state.closed)return;
+    if(!blocker||listActionsLocked()||!valid(k)||dialog!==d||!state?.manager||state.closed)return;
     const origin={month,selected,user,rosterFilter};
     const closing=mode==='month.close'?{reason:value('opsReason'),ack:!!el('ackIssues')?.checked,token:state.token}:null;
     rememberFilters();
@@ -1502,7 +1504,7 @@
    function payload(){const common={action:mode,month,revision:mode==='profile.save'?state.profileRevision:state.revision,reason:value('opsReason')};if(mode==='profile.save')return {...common,profile:{userId:target,kind:value('profileKind'),joined:value('joined'),left:value('left'),weeklyHours:Number(value('weeklyHours')),weeklyHoliday:Number(value('weeklyHoliday')),reviewOn:value('reviewOn'),note:value('profileNote'),...(Object.keys(basisControls).some(k=>value(k)!==savedBasis[k])?{effectiveOn:value('workEffective')}: {})}};if(mode==='settlement.save'){const r=state.items.find(x=>x.id===target);return {...common,id:r.id,recordRevision:r.recordRevision,scheduleRevision:r.scheduleRevision,dayType:value('dayType'),overtime:Number(value('overtime')),holiday:Number(value('holiday')),night:Number(value('night'))};}return {...common,token:state.token,ackIssues:!!el('ackIssues')?.checked};}
    const closeNeedsAck=()=>!!state?.issues.length||!!state?.items.some(row=>!row.review?.current);
    let baseline='';const draftState=()=>{const p=payload();delete p.reason;return JSON.stringify(p);};
-   d.canSave=()=>!!mode&&!reading&&!!value('opsReason').trim()&&(mode==='month.close'?
+   d.canSave=()=>!!mode&&!!state&&!reading&&!listStale&&!!value('opsReason').trim()&&(mode==='month.close'?
     state?.manager&&!state.closed&&!state.pendingOvernight?.length&&!closeBlockers(state).length&&(!closeNeedsAck()||!!el('ackIssues')?.checked):
     mode==='month.reopen'||draftState()!==baseline);
    d.updateFields=()=>{d.querySelector('[type=submit]').hidden=!mode;d.querySelector('[data-ops-retry]').disabled=reading||busy||!!mode;
@@ -1512,8 +1514,11 @@
      ack.closest('[data-close-ack]').hidden=!needed;
      ack.disabled=!needed||busy||!!d.conflicted;
     }
-    const exportList=content.querySelector('[data-ops-list-export]');if(exportList)exportList.disabled=busy||!settlementItems.length;
-    for(const control of content.querySelectorAll('[data-ops-record],[data-ops-profile]'))control.disabled=reading||busy;
+    const locked=listActionsLocked(),exportList=content.querySelector('[data-ops-list-export]');
+    if(exportList)exportList.disabled=locked||!settlementItems.length;
+    const closeControl=content.querySelector('[data-ops-close]');
+    if(closeControl)closeControl.disabled=locked||closeUnavailable();
+    for(const control of content.querySelectorAll('[data-ops-record],[data-ops-profile],[data-ops-export],[data-ops-archive],[data-ops-blocker]'))control.disabled=locked;
     trackSettlementDraft();
    };
    function settlementReference(record,expanded=false){
@@ -1522,7 +1527,7 @@
      '<details data-ops-time-details '+(expanded?'open':'')+'><summary>예정 근무·실제 출퇴근·휴게 시각</summary>'+
      settlementTimes(state,record)+'</details>';
    }
-   function edit(action,id){listScroll=d.scrollTop;profilesOpen=content.querySelector('[data-ops-profiles]')?.open||false;mode=action;target=id||'';content.hidden=true;let html='';if(action==='profile.save'){const x=state.profiles.find(p=>p.userId===id)||{kind:'employee',joined:'',left:'',weeklyHours:0,weeklyHoliday:-1,reviewOn:'',note:''},today=day(state.serverNow),effective=x.left&&x.left<today?x.left:today;html='<h4>'+esc(state.members.find(m=>m.id===id)?.name)+' · 재직·근무 기준</h4><div class="att-form-grid">'+input('근무 기준 적용일','workEffective',effective,'date','required')+'<label>구분<select name="profileKind">'+[['employee','직원'],['owner','원장·사업주'],['other','기타']].map(([v,l])=>'<option value="'+v+'" '+(x.kind===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+input('입사일','joined',x.joined,'date')+input('퇴사일 · 마지막 재직일','left',x.left,'date')+input('주당 계약 근무시간','weeklyHours',x.weeklyHours,'number','min="0" max="168" step="0.5" required')+'<label>약정 주휴일<select name="weeklyHoliday">'+['미지정','일','월','화','수','목','금','토'].map((l,i)=>'<option value="'+(i-1)+'" '+(x.weeklyHoliday===i-1?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+input('다음 연차 부여 확인일','reviewOn',x.reviewOn,'date')+'</div><label>근무 기준 메모<textarea name="profileNote" maxlength="500">'+esc(x.note)+'</textarea></label>'+workTermsHTML(x)+'<small>계약시간과 주휴일은 적용일 이후의 근태·급여 준비에 표시됩니다.</small>';
+   function edit(action,id){if(!state||reading||listStale)return;listScroll=d.scrollTop;profilesOpen=content.querySelector('[data-ops-profiles]')?.open||false;mode=action;target=id||'';content.hidden=true;let html='';if(action==='profile.save'){const x=state.profiles.find(p=>p.userId===id)||{kind:'employee',joined:'',left:'',weeklyHours:0,weeklyHoliday:-1,reviewOn:'',note:''},today=day(state.serverNow),effective=x.left&&x.left<today?x.left:today;html='<h4>'+esc(state.members.find(m=>m.id===id)?.name)+' · 재직·근무 기준</h4><div class="att-form-grid">'+input('근무 기준 적용일','workEffective',effective,'date','required')+'<label>구분<select name="profileKind">'+[['employee','직원'],['owner','원장·사업주'],['other','기타']].map(([v,l])=>'<option value="'+v+'" '+(x.kind===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+input('입사일','joined',x.joined,'date')+input('퇴사일 · 마지막 재직일','left',x.left,'date')+input('주당 계약 근무시간','weeklyHours',x.weeklyHours,'number','min="0" max="168" step="0.5" required')+'<label>약정 주휴일<select name="weeklyHoliday">'+['미지정','일','월','화','수','목','금','토'].map((l,i)=>'<option value="'+(i-1)+'" '+(x.weeklyHoliday===i-1?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+input('다음 연차 부여 확인일','reviewOn',x.reviewOn,'date')+'</div><label>근무 기준 메모<textarea name="profileNote" maxlength="500">'+esc(x.note)+'</textarea></label>'+workTermsHTML(x)+'<small>계약시간과 주휴일은 적용일 이후의 근태·급여 준비에 표시됩니다.</small>';
     }else if(action==='settlement.save'){const r=state.items.find(x=>x.id===id),x=r.review,work=state.workBasis?.find(x=>x.userId===r.userId)?.periods.find(x=>x.from<=r.date&&r.date<=x.to);html='<h4>'+esc(state.members.find(m=>m.id===r.userId)?.name)+' · '+r.date+'</h4>'+(work?'<p>해당일 기준 · 주 '+work.weeklyHours+'시간 · 주휴일 '+(weekDayNames[work.weeklyHoliday]||'미지정')+'</p>':'')+'<div data-ops-settlement-reference>'+settlementReference(r)+'</div><label>이 날의 정산 구분<select name="dayType"><option value="">선택해주세요</option>'+Object.entries(settlementLabels).map(([v,l])=>'<option value="'+v+'" '+(x?.dayType===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label><div class="att-form-grid">'+input('정산 대상 연장(분)','overtime',x?.overtime??'','number','min="0" max="'+r.net+'" required')+input('정산 대상 휴일(분)','holiday',x?.holiday??'','number','min="0" max="'+r.net+'" required')+input('휴게 제외 실제 야간(분)','night',x?.night??r.nightExact??(r.nightWindow===0?0:''),'number','min="0" max="'+r.nightWindow+'" required')+'</div><small>병원 적용 기준과 실제 근무를 확인한 시간을 입력합니다. 연장·휴일 시간은 중복 합산하지 않으며 야간은 함께 해당할 수 있습니다. 야간 휴게 위치를 확인하고 입력하세요. 수당 금액은 계산하지 않습니다.</small>';}
     else if(action==='month.close'){html='<h4>'+month+' 월 마감</h4><p>근태 '+state.items.length+'건 · 확인할 업무 '+state.issues.length+'건 · 정산 미확정 '+state.items.filter(x=>!x.review?.current).length+'건</p>'+leaveOverlapSummary(state.issues,state.members)+'<div data-close-editor-blockers hidden></div><p>마감 시 현재 근태·근무표·휴가·정산 값을 고정합니다.</p><label class="att-check" data-close-ack hidden><input type="checkbox" name="ackIssues">남은 미확인 항목을 확인했습니다. 미확정 표시를 유지한 채 마감합니다.</label>';}
     else html='<h4>'+month+' 마감 해제</h4><p>수정이 가능해지며 기존 마감 자료와 해제 이력은 보존됩니다.</p>';
@@ -1586,7 +1591,7 @@
    function pendingOvernightHTML(){
     return state.pendingOvernight?.length&&!state.closed?'<div data-pending-overnight role="status"><b>전월 야간 근무 종료 후 마감할 수 있습니다.</b>'+state.pendingOvernight.map(x=>'<p>'+esc(state.members.find(m=>m.id===x.userId)?.name+' · '+x.date+' 근무표 · 종료 예정 '+local(x.endAt).replace('T',' '))+'</p>').join('')+'</div>':'';
    }
-   function draw(){const members=employee?state.members.filter(m=>m.id===employee):state.members,archives=state.manager&&!employee?closingArchives(state):[];content.innerHTML='<p class="att-ops-status">'+(state.closed?'마감 완료 · 고정된 자료를 내려받을 수 있습니다.':'미마감 · 현재 기록 기준')+'</p><div class="att-toolbar">'+(employee?'':button(state.closed?'마감 자료 CSV':state.manager?'월 전체 정산 CSV':'현재 정산 자료 CSV','data-ops-export'))+(state.manager&&!employee?button(state.closed?'마감 해제':'월 마감','data-ops-close '+(!state.closed&&(month>=day(state.serverNow).slice(0,7)||state.pendingOvernight?.length||closeBlockers(state).length)?'disabled':'')):'')+'</div>'+(!employee?pendingOvernightHTML():'')+(state.manager&&!employee&&!state.closed&&month<day(state.serverNow).slice(0,7)?'<div data-close-list-blockers hidden></div>':'')+closingArchivesHTML(archives,archivesOpen)+absenceOverlapSummary(state.issues,members,employee)+leaveOverlapSummary(state.issues,members,employee)+periodsSummary(state.closed?state.snapshot?.leavePeriods:state.leavePeriods,members,employee)+'<small>계획 초과·휴무일 근무는 근무표 대비 집계입니다. 정산 대상은 관리자가 별도로 확인합니다. 미확정 항목은 0으로 바꾸지 않습니다.</small>'+settlementFilters(members)+'<div class="att-table-wrap"><table><thead><tr><th>직원·날짜</th><th>실제 근무</th><th>정산 상태</th><th>정산 연장·휴일·야간</th><th></th></tr></thead><tbody data-ops-settlement-rows></tbody></table></div>'+((state.absences||[]).some(x=>!employee||x.userId===employee)?'<details><summary>미출근 처리 내역</summary>'+(state.absences||[]).filter(x=>!employee||x.userId===employee).map(x=>'<p>'+esc([x.date,state.members.find(m=>m.id===x.userId)?.name,absenceText(x)].filter(Boolean).join(' · '))+'</p>').join('')+'</details>':'')+'<details data-ops-profiles '+(profilesOpen?'open':'')+'><summary>직원 재직·근무 기준</summary>'+members.map(m=>{const p=state.profiles.find(p=>p.userId===m.id);return '<div class="att-profile-row"><div><b>'+esc(m.name)+'</b><p>'+esc(p?(p.joined||'입사일 미등록')+' ~ '+(p.left||'재직 중')+' · 주 '+p.weeklyHours+'시간':'기준 미등록')+'</p>'+(p?.reviewOn?'<small>연차 부여 확인일 '+p.reviewOn+(p.reviewOn<=day()?' · 확인 필요':'')+'</small>':'')+'</div>'+(state.manager?button('기준 설정','data-ops-profile="'+esc(m.id)+'"'):'')+'</div>';}).join('')+'</details>'+(!employee&&state.history.length?'<details><summary>정산·마감 이력</summary>'+state.history.map(h=>'<p>'+esc(local(h.at).replace('T',' ')+' · '+({'settlement.save':'정산 확인','month.close':'월 마감','month.reopen':'마감 해제'}[h.action]||h.action)+' · '+h.reason)+'</p>').join('')+'</details>':'');
+   function draw(){const members=employee?state.members.filter(m=>m.id===employee):state.members,archives=state.manager&&!employee?closingArchives(state):[];content.innerHTML='<p class="att-ops-status">'+(state.closed?'마감 완료 · 고정된 자료를 내려받을 수 있습니다.':'미마감 · 현재 기록 기준')+'</p><div class="att-toolbar">'+(employee?'':button(state.closed?'마감 자료 CSV':state.manager?'월 전체 정산 CSV':'현재 정산 자료 CSV','data-ops-export'))+(state.manager&&!employee?button(state.closed?'마감 해제':'월 마감','data-ops-close '+(closeUnavailable()?'disabled':'')):'')+'</div>'+(!employee?pendingOvernightHTML():'')+(state.manager&&!employee&&!state.closed&&month<day(state.serverNow).slice(0,7)?'<div data-close-list-blockers hidden></div>':'')+closingArchivesHTML(archives,archivesOpen)+absenceOverlapSummary(state.issues,members,employee)+leaveOverlapSummary(state.issues,members,employee)+periodsSummary(state.closed?state.snapshot?.leavePeriods:state.leavePeriods,members,employee)+'<small>계획 초과·휴무일 근무는 근무표 대비 집계입니다. 정산 대상은 관리자가 별도로 확인합니다. 미확정 항목은 0으로 바꾸지 않습니다.</small>'+settlementFilters(members)+'<div class="att-table-wrap"><table><thead><tr><th>직원·날짜</th><th>실제 근무</th><th>정산 상태</th><th>정산 연장·휴일·야간</th><th></th></tr></thead><tbody data-ops-settlement-rows></tbody></table></div>'+((state.absences||[]).some(x=>!employee||x.userId===employee)?'<details><summary>미출근 처리 내역</summary>'+(state.absences||[]).filter(x=>!employee||x.userId===employee).map(x=>'<p>'+esc([x.date,state.members.find(m=>m.id===x.userId)?.name,absenceText(x)].filter(Boolean).join(' · '))+'</p>').join('')+'</details>':'')+'<details data-ops-profiles '+(profilesOpen?'open':'')+'><summary>직원 재직·근무 기준</summary>'+members.map(m=>{const p=state.profiles.find(p=>p.userId===m.id);return '<div class="att-profile-row"><div><b>'+esc(m.name)+'</b><p>'+esc(p?(p.joined||'입사일 미등록')+' ~ '+(p.left||'재직 중')+' · 주 '+p.weeklyHours+'시간':'기준 미등록')+'</p>'+(p?.reviewOn?'<small>연차 부여 확인일 '+p.reviewOn+(p.reviewOn<=day()?' · 확인 필요':'')+'</small>':'')+'</div>'+(state.manager?button('기준 설정','data-ops-profile="'+esc(m.id)+'"'):'')+'</div>';}).join('')+'</details>'+(!employee&&state.history.length?'<details><summary>정산·마감 이력</summary>'+state.history.map(h=>'<p>'+esc(local(h.at).replace('T',' ')+' · '+({'settlement.save':'정산 확인','month.close':'월 마감','month.reopen':'마감 해제'}[h.action]||h.action)+' · '+h.reason)+'</p>').join('')+'</details>':'');
     const blockers=content.querySelector('[data-close-list-blockers]');
     if(blockers)drawCloseBlockers(blockers,state);
     const archiveList=content.querySelector('[data-ops-archives]');
@@ -1618,7 +1623,7 @@
     const member=id=>source.members.find(m=>m.id===id)?.name;
     const rows=settlementItems=source.items.filter(r=>(!filter||r.userId===filter)&&(!pendingOnly||r.outAt&&!r.review?.current));
     const exportList=content.querySelector('[data-ops-list-export]');
-    if(exportList)exportList.onclick=()=>{if(!busy&&rows.length)exportOperations(source,'정산 목록',rows);};
+    if(exportList)exportList.onclick=()=>{if(!listActionsLocked()&&rows.length)exportOperations(source,'정산 목록',rows);};
     const list=content.querySelector('[data-ops-settlement-rows]');
     list.innerHTML=rows.map((r,index)=>'<tr><th>'+esc(member(r.userId))+'<br>'+r.date+'</th><td>'+minutes(r.net)+'</td><td>'+
      (!r.outAt?'미퇴근':r.review?.current?settlementLabels[r.review.dayType]:r.review?'기록 변경 · 재확인':'미확정')+'</td><td>'+
@@ -1631,13 +1636,13 @@
     d.refresh();
    }
    async function openSettlement(id){
-    if(reading||busy||mode||!state?.manager||state.closed)return;
+    if(listActionsLocked()||mode||!state?.manager||state.closed)return;
     if(!settlementDrafts.has(id)){edit('settlement.save',id);return;}
     reading=true;status.textContent='최신 정산 기록을 확인하고 있습니다.';d.refresh();
     try{
      const fresh=await readAttendance(operationsPath);
      if(!valid(k)||dialog!==d)return;
-     state=fresh;draw();
+     useList(fresh);
      if(!fresh.manager||fresh.closed||!fresh.items.some(r=>r.id===id&&r.outAt)){
       status.textContent=!fresh.manager?'정산 기록을 조회할 권한이 없습니다.':fresh.closed?'마감된 달입니다.':'이 정산 기록의 상태가 변경되었습니다.';
       return;
@@ -1647,7 +1652,7 @@
     }catch(error){
      if(!valid(k)||dialog!==d)return;
      const denied=[401,403].includes(Number(error.status||error.statusCode));
-     if(denied){state=null;content.replaceChildren();settlementItems=[];}
+     if(denied)clearList();
      status.textContent=denied?'정산 기록을 조회할 권한이 없습니다.':'최신 정산 기록을 불러오지 못했습니다. 같은 기록을 다시 열어주세요.';
     }finally{if(dialog===d){reading=false;d.refresh();if(!mode)focusSettlement(id);}}
    }
@@ -1670,15 +1675,29 @@
     if(settlementSaved)retryList.focus({preventScroll:true});
     else if(!settling)d.scrollTop=listScroll;
    };
-   async function read(){
+   function clearList(){
+    state=null;listStale=false;listReadAt='';settlementItems=[];content.replaceChildren();
+   }
+   function useList(result){
+    reading=false;state=result;listStale=false;
+    listReadAt=local(new Date().toISOString()).replace('T',' ');
+    draw();
+   }
+   async function read(keepPrevious=false){
     if(reading)return;
-    reading=true;state=null;content.replaceChildren();
-    status.textContent=settlementSaved?'정산은 저장됐습니다. 목록을 다시 불러오고 있습니다.':'정산·재직 기준을 확인하고 있습니다.';
+    const previous=keepPrevious&&!!state&&!!listReadAt,scroll=d.scrollTop;
+    const previousLabel=previous?' 같은 달의 이전 결과를 읽기 전용으로 표시합니다. 조회 시각 '+listReadAt+'.':'';
+    reading=true;
+    if(previous)listStale=true;
+    else clearList();
+    status.textContent=settlementSaved?'정산은 저장됐습니다. 목록을 다시 불러오고 있습니다.':
+     '정산·재직 기준을 확인하고 있습니다.'+previousLabel;
     d.refresh();
     try{
-     const r=await a.request('/attendance?settings=operations&month='+month);
+     const r=await a.request(operationsPath);
      if(!valid(k)||dialog!==d)return;
-     reading=false;state=r;draw();
+     useList(r);
+     if(previous)d.scrollTop=scroll;
      status.textContent=settlementSaved?'정산을 저장했습니다. 목록을 갱신했습니다.':'';
      if(settlementSaved){
       d.scrollTop=listScroll;
@@ -1711,16 +1730,19 @@
       }
      }
     }catch(e){if(valid(k)&&dialog===d){
-     const denied=[401,403].includes(Number(e.status||e.statusCode));
+     const code=Number(e.status||e.statusCode||0),denied=code===401||code===403;
+     const canRetain=previous&&(!code||code===408||code===429||code>=500);
+     if(!canRetain)clearList();
      if(denied){settlementFiltersByScope.clear();employeeFilter=employee||initialEmployee;pendingOnly=false;}
      status.textContent=settlementSaved?
       (denied?'정산은 저장됐습니다. 목록 조회 권한을 확인해주세요.':'정산은 저장됐습니다. 목록만 다시 불러와 주세요.'):
-      e.message||'불러오지 못했습니다. 같은 창에서 다시 조회해주세요.';
-     if(settlementSaved)retryList.textContent='목록 다시 불러오기';
+      denied?'정산 목록을 조회할 권한이 없습니다.':
+      (e.message||'불러오지 못했습니다. 같은 창에서 다시 조회해주세요.')+(canRetain?previousLabel:'');
+     if(settlementSaved||canRetain)retryList.textContent='목록 다시 불러오기';
     }}
     finally{if(dialog===d){reading=false;d.refresh();}}
    }
-   retryList.onclick=()=>void read();
+   retryList.onclick=()=>void read(true);
    function operationDifferences(fresh,previous=state,onlyChanges=false){
     const rows=[],readOnly=Symbol(),text=v=>v==null?'':String(v);
     const add=(label,before,after,draft=readOnly,format=text)=>{

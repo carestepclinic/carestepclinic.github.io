@@ -1253,34 +1253,38 @@
    details.innerHTML='<summary>이 변동의 변경 이력</summary><p role="status" data-hr-history-status></p><div data-hr-history-items></div><button type="button" data-hr-history-more hidden>이전 이력 더 보기</button>';
    row.append(details);
    const status=details.querySelector('[data-hr-history-status]'),items=details.querySelector('[data-hr-history-items]'),more=details.querySelector('button');
-   let cursor='',sequence=0,reading=false,displayed=new Set();
+   let cursor='',sequence=0,reading=false;
+   const displayed=new Set(),visited=new Set();
    const current=()=>details.isConnected&&valid(session)&&manager()&&card?.card.id===id;
    async function read(){
     if(reading||!current()||!details.open)return;
     reading=true;more.disabled=true;status.textContent='이 인사 변동의 변경 이력을 확인하고 있습니다…';
     const ticket=++sequence,isCurrent=()=>current()&&details.open&&ticket===sequence;
     try{
-     const result=await readStaffHistory(id,cursor);
-     if(!isCurrent())return;
-     if(result.next&&result.next===cursor)throw Error();
      const page=[];
-     for(const event of result.items){
-      const target=hrHistoryChanges(event).find(item=>item.id===change.id);
-      if(!target||displayed.has(event.key))continue;
-      displayed.add(event.key);page.push([event,target]);
-     }
+     do{
+      const result=await readStaffHistory(id,cursor);
+      if(!isCurrent())return;
+      if(result.next&&(result.next===cursor||visited.has(result.next)))throw Error();
+      for(const event of result.items){
+       const target=hrHistoryChanges(event).find(item=>item.id===change.id);
+       if(!target||displayed.has(event.key))continue;
+       displayed.add(event.key);page.push([event,target]);
+      }
+      const beforeCreation=change.at&&result.next&&result.next.split('|')[0]<change.at;
+      visited.add(cursor);
+      cursor=page.some(([,entry])=>entry.created)||beforeCreation?'':result.next||'';
+     }while(!page.length&&cursor);
      page.sort(([a],[b])=>b.at.localeCompare(a.at));
      for(const [event,target] of page)items.insertAdjacentHTML('beforeend',
       '<article class="personnel-panel" data-hr-history-entry><strong>'+esc(historyHeading(event))+'</strong>'+
       (event.reason?'<p>처리 사유 · '+esc(event.reason)+'</p>':'')+historyTable(target.rows)+'</article>');
-     const beforeCreation=change.at&&result.next&&result.next.split('|')[0]<change.at;
-     cursor=page.some(([,entry])=>entry.created)||beforeCreation?'':result.next||'';
-     status.textContent=displayed.size?'':cursor?'불러온 범위에 해당 이력이 없습니다. 이전 이력을 더 볼 수 있습니다.':'표시할 변경 이력이 없습니다.';
+     status.textContent=displayed.size?'':'표시할 변경 이력이 없습니다.';
      more.hidden=!cursor;more.textContent='이전 이력 더 보기';
     }catch(error){
      if(!isCurrent())return;
      if([401,403,404].includes(Number(error.status||error.statusCode))){
-      displayed.clear();items.replaceChildren();cursor='';
+      displayed.clear();visited.clear();items.replaceChildren();cursor='';
       status.textContent='이 인사 변동의 변경 이력을 조회할 권한을 확인해주세요.';
      }else{
       status.textContent='변경 이력을 불러오지 못했습니다.';
@@ -1294,7 +1298,7 @@
     if(!current())return;
     onToggle(details.open);
     if(details.open){void read();return;}
-    sequence++;reading=false;cursor='';displayed.clear();items.replaceChildren();more.hidden=true;status.textContent='';
+    sequence++;reading=false;cursor='';displayed.clear();visited.clear();items.replaceChildren();more.hidden=true;status.textContent='';
    };
   }
   function historyEntry(h){

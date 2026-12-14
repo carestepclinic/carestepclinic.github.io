@@ -4755,15 +4755,32 @@ for(const width of [390,1440])test('HR change row loads only its audit and keeps
  await row.getByRole('button',{name:'수정',exact:true}).click();
  const input=row.locator('[data-hr-change-editor] [data-extra=value]');
  await input.fill('작성 중 가상 직책');
- await p.evaluate(()=>failGet=true);
+ const matchHistory=url=>url.searchParams.get('history')==='1';
+ const actual=await f.api('GET',null,f.owner,query+'&history=1');
+ const first='2099-12-31T00:00:00.000Z|rx_personnel_audit_first',second='2099-12-30T00:00:00.000Z|rx_personnel_audit_second',last='2099-12-29T00:00:00.000Z|rx_personnel_audit_last';
+ const requests=[];
+ const pageHistory=route=>{
+  const cursor=new URL(route.request().url()).searchParams.get('cursor');
+  requests.push(cursor);
+  if(!cursor){const unrelated=actual.items.find(row=>row.reason==='가상 두 번째 등록');return route.fulfill({json:{items:[unrelated],next:first}});}
+  if(cursor===first&&requests.filter(x=>x===first).length===1)return route.fulfill({status:503,json:{error:'가상 연결 오류'}});
+  if(cursor===first)return route.fulfill({json:{items:[],next:second}});
+  if(cursor===second)return route.fulfill({json:{...actual,next:last}});
+  throw Error('등록 시점 이전의 이력을 요청했습니다.');
+ };
+ await p.route(matchHistory,pageHistory);
  await history.locator('summary').click();
  await history.getByText('변경 이력을 불러오지 못했습니다.',{exact:true}).waitFor();
+ assert.deepEqual(requests,['',first]);
  await history.getByRole('button',{name:'이력 조회 다시 시도'}).click();
  const entry=history.locator('[data-hr-history-entry]').filter({hasText:'가상 수정 사유'});
  await entry.waitFor();
  assert.match(await entry.innerText(),/시험 원장[\s\S]*가상 기존 직책[\s\S]*가상 최신 직책/);
  assert.doesNotMatch(await entry.innerText(),/별도의 가상 직무|2099-01-15/);
  assert.equal(await history.locator('[data-hr-history-entry]').count(),2);
+ assert.deepEqual(requests,['',first,first,second]);
+ assert.equal(await history.locator('[data-hr-history-more]').isVisible(),false);
+ await p.unroute(matchHistory,pageHistory);
  assert.equal(await input.inputValue(),'작성 중 가상 직책');
  await p.locator('[data-tab=history]').click();
  const global=p.locator('[data-history] details').filter({has:p.getByText(/예정 인사 변동 수정$/)});
