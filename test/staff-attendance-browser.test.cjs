@@ -1285,6 +1285,48 @@ test('operations bulk plans exclude dates outside employment without erasing exi
 
 for(const width of [390,1440])test('continuity difference acknowledgment is one step, survives reload, and preserves records '+width,async t=>{const f=await fixture(t,width),p=f.p;await f.post(schedule());await f.post({...record(),inAt:'2026-12-07T01:00:00.000Z'});await refreshDay(p);const original=JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all());await p.locator('.att-work-inbox summary').click();await p.locator('.att-issue-list>div').filter({hasText:'예정 출퇴근과 차이'}).getByRole('button',{name:'차이 사유 확인',exact:true}).click();await p.locator('[name=differenceReason]').fill('확인한 개인 일정');await p.evaluate(()=>failPost=true);await p.locator('dialog [type=submit]').click();await p.locator('[data-error]').filter({hasText:'시험 연결 실패'}).waitFor();assert.equal(await p.locator('[name=differenceReason]').inputValue(),'확인한 개인 일정');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));await refreshDay(p);assert.equal(await p.locator('.att-issue-list>div').filter({hasText:'예정 출퇴근과 차이'}).count(),0);assert.match(await p.locator('[data-day-details]').innerText(),/근태 차이 확인 완료/);assert.equal(JSON.stringify(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all()),original);});
 
+for(const width of [390,1440])test('weekly return keeps the original range and open list and refreshes completed work '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,first='2026-12-07',second='2026-12-08',origin='2026-12-14';
+ f.setClock('2026-12-10T00:00:00.000Z');
+ await f.post(schedule(first));await f.post(schedule(second));await refreshDay(p,origin);
+ await p.locator('[data-user]').selectOption('staff');
+ await p.locator('[data-roster-filter]').selectOption('work');
+ await p.locator('[data-weekly]').click();
+ const d=p.locator('dialog.att-dialog'),detail=d.locator('#att-weekly-missing-detail');
+ const all=d.getByRole('button',{name:'전체 주',exact:true});
+ await all.click();
+ const week=d.locator('tbody tr').filter({hasText:'2026-12-07 ~ 2026-12-13'}),day=date=>detail.getByRole('button',{name:date+' 근태 기록 열기',exact:true});
+ await week.getByRole('button',{name:/출근 미기록 2건/}).click();
+ await day(first).click();
+ await d.getByRole('heading',{name:'출퇴근 기록 보완',exact:true}).waitFor();
+ const reason=d.locator('[name=reason]');
+ await reason.fill('가상 누락 기록 보완');
+ await d.locator('[data-close]').click();
+ await p.locator('[data-dialog-cancel]').click();
+ assert.equal(await reason.inputValue(),'가상 누락 기록 보완');
+ await d.locator('[name=outAt]').fill(first+'T18:00');
+ await d.locator('button[type=submit]').click();
+ await d.waitFor({state:'detached'});
+ const back=p.getByRole('button',{name:'주간 요약으로 돌아가기',exact:true});
+ await back.click();
+ await day(second).waitFor();
+ assert.equal(await all.getAttribute('aria-pressed'),'true');
+ assert.equal(await p.locator('[data-user]').inputValue(),'staff');
+ assert.equal(await p.locator('[data-roster-filter]').inputValue(),'work');
+ assert.equal(await p.locator('[data-day][aria-pressed=true]').getAttribute('data-day'),origin);
+ assert.equal(await week.getByRole('button',{name:/출근 미기록 1건/}).getAttribute('aria-expanded'),'true');
+ assert.equal(await day(first).count(),0);
+ assert.match(await detail.innerText(),/2026-12-07 항목은 현재 미기록 목록에서 제외/);
+ await day(second).click();
+ await d.getByRole('heading',{name:'출퇴근 기록 보완',exact:true}).waitFor();
+ await d.locator('[data-close]').click();
+ await back.click();
+ await day(second).waitFor();
+ assert.equal(await all.getAttribute('aria-pressed'),'true');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
+ assert.equal(f.sqlite.prepare('SELECT count(*) n FROM care_staff_attendance').get().n,1);
+});
+
 for(const width of [390,1440])test('weekly missing attendance opens the latest record for the selected employee and day '+width,async t=>{
  const f=await fixture(t,width),p=f.p,date='2026-12-07';
  await f.post(schedule(date));await refreshDay(p,'2026-12-14');

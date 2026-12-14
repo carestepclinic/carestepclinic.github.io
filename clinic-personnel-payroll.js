@@ -197,7 +197,7 @@
   function denyPayrollRead(error){
    if(ctx.kind!=='payroll'||![401,403].includes(Number(error.status||error.statusCode)))return false;
    active.payDenied=active.payStale=true;
-   if(active.payReference)Object.assign(active.payReference,{loaded:false,html:'',message:'',canRefresh:false});
+   if(active.payReference)Object.assign(active.payReference,{loaded:false,html:'',message:'',canRefresh:false,lastResult:null});
    active.messages.payroll=(active.pending?'저장은 완료됐습니다. ':'')+'급여 자료를 조회할 권한이 없습니다. 권한을 확인한 뒤 다시 조회해주세요.';
    return true;
   }
@@ -590,7 +590,9 @@
     const month=monthInput.value;
     if(!valid(n)||!panel.isConnected||loadingMonth&&loadingMonth===month)return;
     const request=++ticket;
+    if(lookup.month!==month)lookup.lastResult=null;
     lookup.month=month;
+    const previous=lookup.lastResult?.person===person&&lookup.lastResult.month===month?lookup.lastResult:null;
     if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||month===editingMonth){
      loadingMonth='';lookup.loaded=true;show('',month===editingMonth?'작성 중인 월입니다. 다른 달을 선택해주세요.':'조회할 월을 선택해주세요.');return;
     }
@@ -598,20 +600,25 @@
     try{
      const {html,message,canRefresh}=await readSavedPayroll(person,month);
      if(!valid(n)||!panel.isConnected||request!==ticket)return;
+     lookup.lastResult=canRefresh&&html?{person,month,html}:null;
      show(html,message,canRefresh);
     }catch(e){
      if(!valid(n)||!panel.isConnected||request!==ticket)return;
      const code=Number(e?.status||e?.statusCode||0);
-     if(code===401||code===403)show('','급여 자료를 조회할 권한이 없습니다.');
-     else if(!code||code===408||code===429||code>=500)show('','급여 자료를 불러오지 못했습니다. 다시 조회해주세요.',true);
-     else show('',friendlyError(e,'급여 자료를 불러오지 못했습니다.'));
+     if(!code||code===408||code===429||code>=500){
+      show(previous?.html||'','급여 자료를 불러오지 못했습니다. 다시 조회해주세요.'+
+       (previous?' '+month+' 이전 조회 결과를 읽기 전용으로 표시합니다.':''),true);
+     }else{
+      lookup.lastResult=null;
+      show('',code===401||code===403?'급여 자료를 조회할 권한이 없습니다.':friendlyError(e,'급여 자료를 불러오지 못했습니다.'));
+     }
     }finally{if(request===ticket){loadingMonth='';if(valid(n)&&panel.isConnected)lookup.loaded=true;}}
    }
    panel.ontoggle=()=>{if(!panel.isConnected)return;lookup.open=panel.open;if(panel.open&&!lookup.loaded&&!loadingMonth)void read();};
    if(panel.open&&!lookup.loaded)queueMicrotask(()=>{if(panel.isConnected&&!lookup.loaded&&!loadingMonth)void read();});
    monthInput.oninput=()=>{
     if(lookup.month===monthInput.value)return;
-    ticket++;loadingMonth='';lookup.month=monthInput.value;lookup.loaded=true;show('','');
+    ticket++;loadingMonth='';lookup.month=monthInput.value;lookup.lastResult=null;lookup.loaded=true;show('','');
    };
    monthInput.onchange=()=>void read();
    monthInput.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();void read();}};

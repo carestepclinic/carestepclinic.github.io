@@ -3332,6 +3332,54 @@ test('a resumed work-basis draft preserves the reason and compares the changed b
  assert.equal(fresh.note,'최신 근무 메모');
 });
 
+for(const width of [390,1440])test('reference payroll keeps only the same month on a temporary failure and clears it on denial '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',editing='2026-10',reference='2026-11';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ const query='id='+id+'&payroll=1&month='+reference;
+ const prepared=await f.api('GET',null,f.owner,query);
+ await f.post({action:'payroll.finalize',id,month:reference,payrollRevision:prepared.revision,sourceToken:prepared.preparation.token,confirmed:true,reason:'가상 검증',draft:{employer:'가상 병원',payDate:'2026-11-25',earnings:[{name:'가상 기본급',amount:3100000,calculation:'가상 금액'}],deductions:[]}});
+ await p.reload();await card(p);
+ await p.locator('[data-tab=payroll]').click();
+ await p.locator('[data-extra=month]').fill(editing);
+ await p.locator('[data-pay-content]').filter({hasText:'급여 준비 자료 · '+editing}).waitFor();
+ await p.locator('[data-pay-start]').click();
+ const draft=p.locator('[data-extra=note]');
+ await draft.fill('가상 급여 메모 유지');
+ const panel=p.locator('[data-pay-reference]'),result=panel.locator('[data-pay-reference-result]'),status=panel.locator('[data-pay-reference-status]'),month=panel.locator('[data-pay-reference-month]');
+ await panel.locator('summary').click();
+ await status.filter({hasText:'2026-09에 저장된 급여 자료가 없습니다.'}).waitFor();
+ await month.fill(reference);
+ const statement=result.getByText('확정 명세서 · 1차',{exact:true});
+ await statement.waitFor();
+ const retry=panel.getByRole('button',{name:'다시 조회',exact:true}),match=m=>url=>url.searchParams.get('payroll')==='1'&&url.searchParams.get('month')===m;
+ const fail=(m,code)=>p.route(match(m),route=>route.fulfill({status:code,json:{error:'가상 조회 오류'}}),{times:1});
+ await fail(reference,503);
+ await retry.click();
+ await status.filter({hasText:reference+' 이전 조회 결과를 읽기 전용으로 표시합니다.'}).waitFor();
+ assert.match(await result.innerText(),/3,100,000원/);
+ assert.equal(await result.getByRole('button').count(),0);
+ await retry.click();
+ await status.getByText(reference+' 저장 자료',{exact:true}).waitFor();
+ await fail('2026-12',503);
+ await month.fill('2026-12');
+ await status.getByText('급여 자료를 불러오지 못했습니다. 다시 조회해주세요.',{exact:true}).waitFor();
+ assert.equal(await result.innerText(),'');
+ await month.fill(reference);await statement.waitFor();
+ await fail(reference,403);
+ await retry.click();
+ await status.getByText('급여 자료를 조회할 권한이 없습니다.',{exact:true}).waitFor();
+ assert.equal(await result.innerText(),'');
+ await month.fill('2026-12');await status.getByText('2026-12에 저장된 급여 자료가 없습니다.',{exact:true}).waitFor();
+ await fail(reference,503);
+ await month.fill(reference);
+ await status.getByText('급여 자료를 불러오지 못했습니다. 다시 조회해주세요.',{exact:true}).waitFor();
+ assert.equal(await result.innerText(),'');
+ assert.equal(await draft.inputValue(),'가상 급여 메모 유지');
+ assert.equal(await p.locator('[data-pay-confirm]').isChecked(),false);
+ assert.equal(await p.locator('[data-pay-finalize]').isDisabled(),true);
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
+});
+
 for(const width of [390,1440])test('reference payroll automatically loads the selected month, retries and preserves the edited payroll '+width,async t=>{
  const f=await fixture(t,width),p=f.p,id='account:staff',editing='2026-10',reference='2026-11';
  await f.post({action:'save',id,person:{name:'가상 직원'}});
