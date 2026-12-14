@@ -30,25 +30,32 @@
      try{r=await post({...payload,id,revision:card.revision});}
      catch(error){
       if(!onConflict||Number(error.status||error.statusCode)!==409)throw error;
-      if(!await refreshStaffRecords(n,id))return;
+      if(!await refreshStaffRecords(n,id,{departure:payload.action==='staff.departure'}))return;
       if(!onConflict())throw error;
       requestCache=null;result={pending:false};render();return;
      }
      if(!valid(n)||card?.card.id!==id)return;
      card.revision=r.revision??card.revision;requestCache=null;onAck(r);result={pending:true};
-     try{if(await refreshStaffRecords(n,id,payload.action==='employment.rehire')){result.pending=false;render();}}catch(e){tell('저장은 완료됐습니다. 최신 내역을 다시 조회해주세요.');}
+     try{if(await refreshStaffRecords(n,id,{employment:payload.action==='employment.rehire'})){result.pending=false;render();}}catch(e){tell('저장은 완료됐습니다. 최신 내역을 다시 조회해주세요.');}
     });
     return result;
    },
    async refresh(employment=false){
     let ok=false;
-    await operation(async n=>{ok=await refreshStaffRecords(n,card.card.id,employment);if(ok&&employment)render();});
+    await operation(async n=>{ok=await refreshStaffRecords(n,card.card.id,{employment});if(ok&&employment)render();});
     return ok;
    }
   });
-  async function refreshStaffRecords(n,id,employment=false){
+  async function refreshStaffRecords(n,id,{employment=false,departure=false}={}){
    const latest=await a.request('/personnel?id='+encodeURIComponent(id));
    if(!valid(n)||card?.card.id!==id)return false;
+   if(departure){
+    if(!latest.manager)throw Error('4대보험 신고 기록을 조회할 권한이 없습니다.');
+    if((latest.card.userId||'')!==(card.card.userId||''))throw Error('연결된 직원 계정이 변경되었습니다. 작성 내용은 유지했습니다.');
+    card.draftRevision??=card.revision;
+    card.revision=latest.revision;
+    card.card.documents=clone(latest.card.documents||[]);
+   }
    card.card.staffRecords=clone(latest.card.staffRecords||{});
    if(employment){
     if(latest.card.profile.joined!==card.card.profile.joined)delete draft.profile.effectiveOn;

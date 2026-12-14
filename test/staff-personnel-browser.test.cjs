@@ -2562,7 +2562,50 @@ for(const width of [390,1440])test('personnel back immediately restores the filt
   assert.equal(await p.locator('[data-employee-access]').isChecked(),true);
  });
 
- for(const width of [390,1440])test('certificate print uses the selected actual issue date and does not store an issue record '+width,async t=>{
+ for(const width of [390,1440])for(const completedElsewhere of [false,true])test('insurance follow-up compares only changed fields and '+(completedElsewhere?'shows the completed result ':'retains eligible inputs ')+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',eventOn='2026-10-02',completedOn='2026-10-05';
+ const read=()=>f.api('GET',null,f.owner,'id='+id);
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ const entry={kind:'enroll',type:'health',status:'submitted',eventOn,submittedOn:'2026-10-03',reference:'가상 기존 접수번호',evidenceId:''};
+ await f.post({action:'staff.departure',id,entry});
+ await p.reload();await card(p);await p.locator('[name=phone]').fill('가상 다른 작성 값');
+ await p.locator('[data-tab=hr]').click();
+ const panel=p.locator('[data-staff-person=departure]');
+ await panel.locator(':scope > summary').click();
+ await panel.getByRole('button',{name:'후속 기록 작성',exact:true}).click();
+ const status=panel.getByLabel('새 처리 상태'),date=panel.getByLabel('접수 완료일');
+ await status.selectOption('completed');await date.fill(completedOn);
+ const updated=completedElsewhere?{...entry,status:'completed',completedOn:'2026-10-06'}:{...entry,reference:'가상 최신 접수번호'};
+ await f.post({action:'staff.departure',id,entry:updated});
+ const save=panel.getByRole('button',{name:'후속 기록 저장',exact:true});
+ await save.click();
+ const comparison=panel.locator('[data-followup-comparison]');
+ await comparison.waitFor();
+ const comparisonFields=await comparison.locator('tbody tr').evaluateAll(rows=>rows.map(row=>Array.from(row.cells,cell=>cell.textContent)));
+ assert.equal((await read()).card.staffRecords.departure.length,2);
+ assert.equal(await p.locator('dialog').count(),0);
+ if(completedElsewhere){
+  assert.deepEqual(comparisonFields,[['처리 상태','전달·신고함','완료'],['접수 완료일','미입력','2026-10-06']]);
+  assert.match(await panel.locator('[data-followup-result]').innerText(),/이미 완료된 신고.*2026-10-06/);
+  assert.equal(await save.count(),0);
+  await panel.getByRole('button',{name:'신고 기록 목록으로',exact:true}).click();
+  assert.equal(await panel.getByRole('button',{name:'후속 기록 작성',exact:true}).count(),0);
+  assert.equal((await read()).card.staffRecords.departure.length,2);
+ }else{
+  assert.deepEqual(comparisonFields,[['접수번호·증빙 설명','가상 기존 접수번호','가상 최신 접수번호']]);
+  assert.equal(await status.inputValue(),'completed');assert.equal(await date.inputValue(),completedOn);
+  await save.click();
+  await panel.getByRole('cell',{name:completedOn,exact:true}).waitFor();
+  const records=(await read()).card.staffRecords.departure;
+  assert.equal(records.length,3);
+  assert.equal(records.at(-1).completedOn,completedOn);
+  assert.equal(records.at(-1).reference,'가상 최신 접수번호');
+ }
+ await p.locator('[data-tab=basic]').click();
+ assert.equal(await p.locator('[name=phone]').inputValue(),'가상 다른 작성 값');
+});
+
+for(const width of [390,1440])test('certificate print uses the selected actual issue date and does not store an issue record '+width,async t=>{
   const f=await fixture(t,width),p=f.p,id='account:staff',issuedOn='2026-10-02';
   await f.post({action:'save',id,person:{name:'가상 직원',job:'가상 업무'}});
   await p.reload();await card(p);await p.locator('[data-tab=hr]').click();

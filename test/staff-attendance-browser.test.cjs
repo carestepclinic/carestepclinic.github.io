@@ -1398,6 +1398,40 @@ for(const width of [390,1440])test('swapflow exchanges four cells once and prese
 test('swapflow conflict refresh preserves selections and blocks newly recorded dates',async t=>{const f=await fixture(t),p=f.p;await prepareSwap(f,p);await p.locator('[name=swapReason]').fill('유지 메모');f.setClock('2026-12-10T12:00:00.000Z');await f.post(record('2026-12-10'));await p.locator('dialog [type=submit]').click();await p.locator('[data-swap-state]').filter({hasText:'교환할 수 없는'}).waitFor();assert.equal(await p.locator('[name=swapReason]').inputValue(),'유지 메모');assert.equal(await p.locator('[name=swapA]').inputValue(),'staff');assert.equal(await p.locator('dialog [type=submit]').isEnabled(),false);assert.ok((await f.api()).plans.every(x=>x.revision===1));});
 test('swapflow employees have no exchange control',async t=>{const f=await fixture(t,390,'staff');assert.equal(await f.p.locator('[data-swap]').count(),0);});
 
+for(const width of [390,1440])test('swapflow blocks an overlap across months and refresh retains both staff and the draft '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-31',next='2027-01-01';
+ await f.post({...schedule(date),userId:'owner',startAt:date+'T14:00:00.000Z',endAt:next+'T00:00:00.000Z'});
+ await f.post({...schedule(date),userId:'staff',kind:'holiday',startAt:'',endAt:'',breakMinutes:0});
+ await f.post({...schedule(next),userId:'staff',startAt:date+'T22:00:00.000Z',endAt:next+'T07:00:00.000Z'});
+ await refreshDay(p,date);await p.locator('[data-swap]').click();
+ const d=p.locator('dialog'),first=d.locator('[name=swapA]'),partner=d.locator('[name=swapB]');
+ const day=d.locator('[name=swapDateA]'),note=d.locator('[name=swapReason]'),save=d.locator('[type=submit]');
+ await partner.selectOption('staff');await note.fill('가상 야간 교환');
+ const overlap=d.locator('[data-shift-overlaps]');
+ await overlap.waitFor();
+ const message=await overlap.innerText();
+ assert.ok(message.includes(date)&&message.includes(next));
+ assert.equal(await save.isDisabled(),true);
+ await d.locator('form').evaluate(form=>form.requestSubmit());
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ const assertInputs=async()=>{
+  assert.equal(await first.inputValue(),'owner');assert.equal(await partner.inputValue(),'staff');
+  assert.equal(await day.inputValue(),date);assert.equal(await note.inputValue(),'가상 야간 교환');
+ };
+ await assertInputs();
+ await f.post({...schedule(next),userId:'staff',revision:1,startAt:next+'T01:00:00.000Z',endAt:next+'T09:00:00.000Z'});
+ await d.locator('[data-swap-retry]').click();
+ await save.evaluate(button=>new Promise(resolve=>{
+  if(!button.disabled)return resolve();
+  const observer=new MutationObserver(()=>{if(!button.disabled){observer.disconnect();resolve();}});
+  observer.observe(button,{attributeFilter:['disabled']});
+ }));
+ assert.equal(await overlap.count(),0);await assertInputs();
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ await save.click();await d.waitFor({state:'detached'});
+ assert.equal((await f.api()).plans.find(x=>x.user_id==='staff'&&x.work_date===date).kind,'work');
+});
+
 for(const width of [390,1440])test('swapflow partner options show date status and blocks before the comparison '+width,async t=>{
  const f=await fixture(t,width),p=f.p,first='2026-12-10',second='2026-12-12';
  for(const date of [first,second]){

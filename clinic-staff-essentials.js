@@ -546,22 +546,37 @@
     return values;
    }
    function hasDepartureDrafts(){
-    return departure.drafts.size>0||[...departure.followups.values()].some(draft=>draft.status||draft.completedOn);
+    return departure.drafts.size>0||[...departure.followups.values()].some(draft=>!draft.resolved&&(draft.status||draft.completedOn));
    }
    function paintDepartureFollowup(current,entries,note){
     const active=departure.activeFollowup,draft=departure.followups.get(active);
-    const entry=entries.find(item=>departureCase(item)===draft.group);
+    const entry=entries.find(item=>departureCase(item)===active);
     const back=btn('신고 기록 목록으로','departure-followup-back');
-    const ready=entry&&departureVersion(entry)===active&&canFollowDeparture(entry);
-    if(!ready){
-     body.innerHTML=note+back+'<p role="status">신고 기록이 변경됐습니다. 목록에서 최신 기록을 열어주세요.</p>';
+    if(!entry){
+     body.innerHTML=note+back+'<p role="status">이 신고의 최신 기록을 찾지 못했습니다. 작성 내용은 유지됩니다.</p>';
      bind();return;
     }
-    const doc=(current.documents||[]).find(item=>item.id===entry.evidenceId),evidenceBlocked=!!entry.evidenceId&&(!doc||doc.archived);
-    body.innerHTML=note+back+'<h4>4대보험 후속 기록</h4>'+
+    const documents=current.documents||[],doc=documents.find(item=>item.id===entry.evidenceId),evidenceBlocked=!!entry.evidenceId&&(!doc||doc.archived);
+    const evidenceName=id=>documents.find(item=>item.id===id)?.name||(id?'문서 확인 필요':'등록된 증빙 없음');
+    const changed=[['전달·신고일','submittedOn'],['처리 상태','status',value=>departureStates[value]],
+     ['접수번호·증빙 설명','reference'],['증빙','evidenceId',evidenceName],['접수 완료일','completedOn']]
+     .filter(([,field])=>(draft.entry[field]||'')!==(entry[field]||''))
+     .map(([label,field,format=value=>value])=>[label,format(draft.entry[field])||'미입력',format(entry[field])||'미입력']);
+    const identity=[departureKinds[entry.kind],departureTypes[entry.type],entry.eventOn].join(' · ');
+    const comparison=changed.length?'<div data-followup-comparison><h4>달라진 신고 내용</h4>'+table([['항목','이전 기록','최신 기록'],...changed])+'</div>':'';
+    draft.resolved=['completed','notApplicable'].includes(entry.status);
+    state.changed=hasDepartureDrafts();
+    if(!canFollowDeparture(entry)){
+     const result=(entry.status==='completed'?'이미 완료된 신고입니다.':entry.status==='notApplicable'?'이미 해당 없음으로 처리된 신고입니다.':'후속 기록을 추가할 수 없는 상태입니다.')+
+      (entry.completedOn?' 접수 완료일 '+entry.completedOn:'');
+     body.innerHTML=note+back+'<h4>4대보험 후속 기록</h4><p>'+esc(identity)+'</p>'+comparison+'<p role="status" data-followup-result>'+esc(result)+'</p>';
+     bind();return;
+    }
+    const source=changed.length?'<p>'+esc(identity)+'</p>'+comparison:
      table([['항목','기존 신고 정보'],['업무',departureKinds[entry.kind]+' · '+departureTypes[entry.type]],
       ['기준일',entry.eventOn],['전달·신고일',entry.submittedOn],['현재 상태',departureStates[entry.status]],
-      ['접수번호·증빙 설명',entry.reference||'미입력'],['증빙',doc?.name||(evidenceBlocked?'문서 확인 필요':'등록된 증빙 없음')]])+
+      ['접수번호·증빙 설명',entry.reference||'미입력'],['증빙',evidenceName(entry.evidenceId)]]);
+    body.innerHTML=note+back+'<h4>4대보험 후속 기록</h4>'+source+
      (doc?doc.archived?btn('보관 증빙 보기','departure-followup-archive'):btn('증빙 파일 열기','departure-followup-preview'):'')+
      '<div class="personnel-grid"><label>새 처리 상태<select data-followup-status><option value="">선택</option>'+
      Object.entries(departureStates).filter(([status])=>status!==entry.status).map(([status,label])=>
@@ -578,7 +593,8 @@
      date.disabled=!completed;date.required=completed;
      const warning=evidenceBlocked?(doc?'증빙이 보관 중입니다. 복원한 뒤 후속 기록을 저장할 수 있습니다.':'연결된 증빙을 확인한 뒤 저장해주세요.'):
       completed&&!entry.reference&&!doc?'기존 신고에 접수번호나 증빙이 필요합니다.':
-      draft.status==='notApplicable'&&!entry.reference?'해당 없음으로 기록하려면 신고 화면에서 사유를 입력해주세요.':'';
+      draft.status==='notApplicable'&&!entry.reference?'해당 없음으로 기록하려면 신고 화면에서 사유를 입력해주세요.':
+      completed&&date.value&&!date.validity.valid?'접수 완료일은 최신 전달·신고일과 같거나 이후여야 합니다.':'';
      message.textContent=warning;
      save.disabled=!draft.status||!!warning||completed&&(!date.value||!date.checkValidity())||receipt.has(key);
     }
@@ -590,6 +606,9 @@
       completedOn:draft.status==='completed'?draft.completedOn:''}},()=>{
       departure.followups.delete(active);departure.activeFollowup='';state.changed=hasDepartureDrafts();
       state.note='후속 기록을 저장했습니다.';receipt.delete(key);
+     },()=>{
+      state.note='최신 신고를 확인했습니다.';
+      return true;
      });
      if(!panel.isConnected||!ack)return;
      if(ack.pending){state.note='저장은 완료됐습니다. 최신 내역만 다시 불러오세요.';receipt.set(key,true);}
@@ -691,13 +710,14 @@
      const version=action.slice('departure-followup:'.length);
      const entry=entries.find(item=>encodeURIComponent(departureVersion(item))===version);
      if(!entry||!canFollowDeparture(entry)||entries.find(item=>departureCase(item)===departureCase(entry))!==entry||receipt.has(key))return;
-     const active=departureVersion(entry);
-     if(!departure.followups.has(active))departure.followups.set(active,{group:departureCase(entry),status:'',completedOn:''});
+     const active=departureCase(entry);
+     if(!departure.followups.has(active))departure.followups.set(active,{entry,status:'',completedOn:''});
      departure.activeFollowup=active;state.note='';paint();
      body.querySelector('[data-followup-status]')?.focus();
      return;
     }
     if(departure&&action==='departure-followup-back'){
+     if(departure.followups.get(departure.activeFollowup)?.resolved)departure.followups.delete(departure.activeFollowup);
      departure.activeFollowup='';paint();return;
     }
     if(departure&&action.startsWith('departure-evidence:')){
@@ -709,15 +729,14 @@
     }
     if(departure&&action==='departure-followup-archive'){
      const current=a.current(),followup=departure.activeFollowup;
-     const entry=current?.staffRecords?.departure?.findLast(item=>departureVersion(item)===followup);
+     const entry=current?.staffRecords?.departure?.findLast(item=>departureCase(item)===followup);
      const doc=current?.documents?.find(item=>item.id===entry?.evidenceId&&item.archived);
-     if(current?.id===p.id&&doc&&departure.followups.has(followup))a.openDocuments?.('departure',null,{id:doc.id,followup});
+     if(current?.id===p.id&&entry&&canFollowDeparture(entry)&&doc&&departure.followups.has(followup))a.openDocuments?.('departure',null,{id:doc.id,followup});
      return;
     }
     if(departure&&action==='departure-followup-preview'){
-     const draft=departure.followups.get(departure.activeFollowup);
-     const entry=a.current()?.staffRecords?.departure?.findLast(item=>departureCase(item)===draft?.group);
-     if(entry&&departureVersion(entry)===departure.activeFollowup&&entry.evidenceId)await a.previewDocument?.(p.id,entry.evidenceId);
+     const entry=a.current()?.staffRecords?.departure?.findLast(item=>departureCase(item)===departure.activeFollowup);
+     if(entry&&canFollowDeparture(entry)&&entry.evidenceId)await a.previewDocument?.(p.id,entry.evidenceId);
      return;
     }
     if(action.startsWith('contract-download:')){

@@ -650,7 +650,7 @@
    });d.refresh();
   }
   function differenceNote(id){const x=data.differenceReviews?.find(x=>x.id===id);return x?'<p class="att-difference-note">'+(x.current?'근태 차이 확인 완료':'근태 차이 변경 · 재확인 필요')+' · '+esc(x.reason)+'</p>':'';}
-  function weeklySchedulePreview(d){
+  function weeklySchedulePreview(d,atomic=false){
    const area=document.createElement('details');area.className='att-allowance-unmatched';
    area.innerHTML='<summary>변경 후 주간 근무시간</summary><div role="status"></div>';const output=area.lastElementChild;
    d.querySelector('[type=submit]').parentElement.before(area);
@@ -670,7 +670,7 @@
      }
     }
     const ordered=[],waiting=[...changes];
-    if(!conflicts.size){
+    if(!atomic&&!conflicts.size){
      while(waiting.length){
       const i=waiting.findIndex(x=>x.kind!=='work'||![...saved.values()].some(y=>overlaps(x,y)));
       if(i<0)break;
@@ -678,9 +678,10 @@
       if(x.kind==='work')saved.set(keyFor(x),x);else saved.delete(keyFor(x));
      }
     }
-    return {pairs:[...conflicts.values()],ordered,needsSeparate:!conflicts.size&&waiting.length>0};
+    return {pairs:[...conflicts.values()],ordered,needsSeparate:!atomic&&!conflicts.size&&waiting.length>0};
    }
    const update=async(changes,force=false)=>{
+    if(force)cache.clear();
     latest=changes;area.hidden=!changes.length;
     const keys=JSON.stringify(changes);if(!force&&last===keys)return;last=keys;const serial=++sequence;
     checking=changes.length>0;blocked=false;sequenceOrder=[];
@@ -714,7 +715,7 @@
     }catch(e){
      if(!d.isConnected||sequence!==serial)return;
      output.innerHTML='<p>주간 근무시간을 조회하지 못했습니다. '+button('다시 확인','data-weekly-plan-retry')+'</p>';
-     output.querySelector('button').onclick=()=>{cache.clear();void update(latest,true);};
+     output.querySelector('button').onclick=()=>void update(latest,true);
     }finally{
      if(d.isConnected&&sequence===serial){checking=false;d.refresh();}
     }
@@ -725,7 +726,7 @@
     const order=new Map(sequenceOrder.map((key,i)=>[key,i]));
     return [...rows].sort((a,b)=>(order.get(a.key)??0)-(order.get(b.key)??0));
    };
-   update.reload=()=>{cache.clear();return update(latest,true);};
+   update.reload=()=>update(latest,true);
    return update;
   }
   function weeklyDialog(){
@@ -2646,8 +2647,8 @@
    const sig=()=>JSON.stringify([users(),dates()]);
    let source=null,months=null,reading=false,ticket=0;
    d.querySelector('[type=submit]').textContent='근무표 교환';
-   const updateWeekly=weeklySchedulePreview(d);
-   d.canSave=()=>!reading&&!!source&&source.signature===sig();
+   const updateWeekly=weeklySchedulePreview(d,true);
+   d.canSave=()=>!reading&&!!source&&source.signature===sig()&&updateWeekly.canSave(source.changes);
    d.hasDraft=()=>el('swapExtra').checked&&!!el('swapDateB').value;
    d.updateFields=()=>{
     const extra=el('swapExtra').checked;
@@ -2727,13 +2728,13 @@
      }
     }
     preview.innerHTML=comparison(rows,'현재 근무표','교환 후');
-    state.textContent=blocked?'교환할 수 없는 날짜가 있습니다. 기존 기록은 유지됩니다.':!changed?'같은 근무표여서 변경할 내용이 없습니다.':'교환 후 근무표를 확인하고 아래 버튼을 눌러주세요.';
-    if(!blocked&&changed)source={signature:sig(),users:[firstId,secondId],dates:selectedDates,versions};
-    void updateWeekly(source?changes:[]);
+    state.textContent=blocked?'교환할 수 없는 날짜가 있습니다. 기존 기록은 유지됩니다.':!changed?'같은 근무표여서 변경할 내용이 없습니다.':'';
+    if(!blocked&&changed)source={signature:sig(),users:[firstId,secondId],dates:selectedDates,versions,changes};
+    void updateWeekly(source?.changes||[]);
    }
    async function read(){
     const turn=++ticket,selectedDates=dates();
-    months=null;paint();void updateWeekly([]);
+    months=null;paint();void updateWeekly([],true);
     let issue='';
     if(selectedDates.some(x=>!/^\d{4}-\d{2}-\d{2}$/.test(x)))issue=selectedDates.length===2?'교환할 날짜 두 개를 입력해주세요.':'교환 날짜를 입력해주세요.';
     else if(selectedDates.length===2&&selectedDates[0]===selectedDates[1])issue='두 번째 교환 날짜는 첫 날짜와 다르게 선택해주세요.';
