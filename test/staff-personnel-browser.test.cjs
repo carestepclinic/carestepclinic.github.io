@@ -957,6 +957,45 @@ for(const width of [390,1440]){
   }
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  });
+ test('personnel deadline return focuses the same alert after refresh or falls back to the employee row '+width,async t=>{
+  const f=await fixture(t,width),p=f.p,id='account:staff',date=new Date(Date.now()+32400000+86400000).toISOString().slice(0,10),name='가상 인사 일정 직원';
+  const read=()=>f.api('GET',null,f.owner,'id='+id);
+  await f.post({action:'save',id,person:{name,probationEnd:date}});
+  await p.reload();
+  const reminder=p.locator('[data-deadline="probationEnd"][data-employee="'+id+'"]');
+  const search=p.locator('[data-query]'),filter=p.locator('[data-filter]');
+  await search.fill(name);await filter.selectOption('all');
+  await reminder.click();
+  const dateInput=p.locator('[name=probationEnd]');
+  await dateInput.waitFor();
+  assert.equal(await dateInput.evaluate(el=>document.activeElement===el),true);
+  const draft=p.locator('[data-profile="note"]');
+  await draft.fill('가상 근무 기준 작성 메모');
+  let release,start;
+  const gate=new Promise(resolve=>release=resolve),started=new Promise(resolve=>start=resolve);
+  t.after(release);
+  await p.route(u=>u.pathname.endsWith('/personnel')&&!u.search,async route=>{start();await gate;await route.fallback();},{times:1});
+  await p.locator('[data-back]').click();
+  await started;
+  assert.equal(await reminder.evaluate(el=>document.activeElement===el),true);
+  if(width===1440)await f.post({action:'save',id,person:{...(await read()).card,probationEnd:''}});
+  release();
+  await p.waitForFunction(()=>!document.querySelector('[data-personnel-status]').textContent.trim());
+  const employee=p.locator('[data-person="'+id+'"]');
+  if(width===1440){
+   assert.equal(await reminder.count(),0);
+   assert.equal(await employee.evaluate(el=>document.activeElement===el),true);
+   await employee.click();
+  }else{
+   assert.equal(await reminder.evaluate(el=>document.activeElement===el),true);
+   await reminder.click();
+  }
+  assert.equal(await draft.inputValue(),'가상 근무 기준 작성 메모');
+  await p.locator('[data-back]').click();
+  assert.equal(await search.inputValue(),name);
+  assert.equal(await filter.inputValue(),'all');
+  assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
+ });
  test('personnel agreement start and renewal expiry open the matching signed contract '+width,async t=>{
   const f=await fixture(t,width),p=f.p,id='account:staff';
   const date=n=>new Date(Date.now()+32400000+n*86400000).toISOString().slice(0,10);
