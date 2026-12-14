@@ -1237,6 +1237,73 @@ async function allowanceOpen(p){await p.locator('[data-allowance]').click();awai
 for(const width of [390,1440])test('allowance bulk grants chosen staff only and existing schedules and leave are retained '+width,async t=>{
  const f=await fixture(t,width),p=f.p;await f.post(schedule());const before=scheduleRows(f);await allowanceOpen(p);await p.locator('[data-allowance-new]').click();await p.locator('[data-allowance-none]').click();await p.locator('[data-allowance-row="staff"] [data-allowance-chosen]').check();await p.locator('[name=bulkDays]').fill('15');await p.locator('[data-allowance-fill]').click();await p.locator('[data-allowance-row="staff"] [data-carry]').fill('2');await p.locator('[name=grantReason]').fill('연차 확정 부여');assert.equal(await p.locator('dialog [type=submit]').isEnabled(),true);assert.ok(await p.locator('dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1));if(process.env.ATT_SHOTS)await p.screenshot({path:path.join(process.env.ATT_SHOTS,'allowance-'+width+'.png')});await p.locator('dialog [type=submit]').click();await allowanceListReady(p);const r=await f.api('GET',null,'settings=allowance&year=2026');assert.equal(r.accounts.length,1);assert.equal(r.accounts[0].userId,'staff');assert.equal(r.accounts[0].remaining,17);assert.deepEqual(scheduleRows(f),before);assert.match(await p.locator('[data-allowance-content]').innerText(),/17일/);await p.locator('[data-allowance-edit]').click();assert.equal(await p.locator('dialog [type=submit]').isDisabled(),true);await p.locator('[data-adjustment]').fill('0.5');await p.locator('[name=grantReason]').fill('추가 부여');await p.locator('dialog [type=submit]').click();await allowanceListReady(p);assert.equal((await f.api('GET',null,'settings=allowance&year=2026')).accounts[0].remaining,17.5);
 });
+for(const width of [390,1440])test('allowance drafts survive the list and compare saved adjustments before another write '+width,async t=>{
+ const f=await fixture(t,width),p=f.p;
+ await f.post({action:'allowance.save',revision:0,accounts:[allowanceAccount(),allowanceAccount({userId:'vet',base:11,carry:0})]});
+ const read=()=>f.api('GET',null,'settings=allowance&year=2026'),original=await read();
+ const id=userId=>original.accounts.find(row=>row.userId===userId).id;
+ await allowanceOpen(p);
+ const d=p.locator('dialog.att-dialog'),reason=d.locator('[name=grantReason]'),base=d.locator('[data-base]'),back=d.locator('[data-allowance-back]');
+ const edit=userId=>d.locator('[data-allowance-edit="'+id(userId)+'"]'),confirm=p.locator('dialog.cs-action-dialog');
+ const writes=()=>p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length);
+ await edit('staff').click();
+ await base.fill('20');await reason.fill('가상 직원 조정 사유');
+ await back.click();
+ assert.equal(await confirm.count(),0);
+ await edit('vet').click();
+ await base.fill('12');await reason.fill('가상 수의사 조정 사유');
+ await back.click();
+
+ await d.locator('[data-allowance-new]').click();
+ const vet=d.locator('[data-allowance-row="vet"]');
+ await d.locator('[data-allowance-none]').click();
+ await vet.locator('[data-allowance-chosen]').check();
+ await vet.locator('[data-base]').fill('9');
+ await d.locator('[name=grantFrom]').fill('2026-12-20');
+ await reason.fill('가상 신규 부여 사유');
+ await back.click();
+ await d.locator('[data-allowance-new]').click();
+ await vet.locator('[data-base]').waitFor();
+ assert.equal(await vet.locator('[data-allowance-chosen]').isChecked(),true);
+ assert.equal(await vet.locator('[data-base]').inputValue(),'9');
+ assert.equal(await d.locator('[name=grantFrom]').inputValue(),'2026-12-20');
+ assert.equal(await reason.inputValue(),'가상 신규 부여 사유');
+ await back.click();
+
+ await f.post({action:'allowance.save',revision:original.revision,accounts:[allowanceAccount({id:id('staff'),base:18,reason:'가상 다른 관리자 변경'})]});
+ await edit('staff').click();
+ const compare=d.locator('[data-conflict]'),apply=d.locator('[data-allowance-rebase]');
+ await apply.waitFor();
+ const cells=await compare.getByRole('cell').allTextContents();
+ assert.match(cells[0],/기본 15/);
+ assert.match(cells[1],/기본 18/);
+ assert.match(cells[2],/기본 20/);
+ assert.equal(await reason.inputValue(),'가상 직원 조정 사유');
+ assert.equal(await d.locator('button[type=submit]').isDisabled(),true);
+ assert.equal(await writes(),0);
+ await apply.click();
+ await d.locator('button[type=submit]').click();
+ await allowanceListReady(p);
+ assert.equal((await read()).accounts.find(row=>row.id===id('staff')).base,20);
+ await edit('vet').click();
+ await reason.waitFor();
+ assert.equal(await reason.inputValue(),'가상 수의사 조정 사유');
+ assert.equal(await base.inputValue(),'12');
+ const discard=d.locator('[data-allowance-discard]');
+ await discard.click();await confirm.getByRole('button',{name:'취소',exact:true}).click();
+ assert.equal(await reason.inputValue(),'가상 수의사 조정 사유');
+ await discard.click();await confirm.getByRole('button',{name:'작성 내용 버리기',exact:true}).click();
+ await edit('vet').click();
+ assert.equal(await base.inputValue(),'11');
+ assert.equal(await reason.inputValue(),'');
+ await back.click();
+ await d.locator('[data-allowance-new]').click();
+ await reason.waitFor();
+ assert.equal(await reason.inputValue(),'가상 신규 부여 사유');
+ assert.equal(await writes(),1);
+ assert.equal((await read()).accounts.find(row=>row.id===id('vet')).base,11);
+});
+
 test('allowance failed save retains checked employees, days and reason and retry grants once',async t=>{const f=await fixture(t),p=f.p;await allowanceOpen(p);await p.locator('[data-allowance-new]').click();await p.locator('[data-allowance-all]').click();await p.locator('[name=bulkDays]').fill('12.5');await p.locator('[data-allowance-fill]').click();await p.locator('[name=grantReason]').fill('모두 부여');await p.evaluate(()=>failPost=true);await p.locator('dialog [type=submit]').click();await p.locator('[data-error]').filter({hasText:'시험 연결 실패'}).waitFor();assert.equal(await p.locator('[data-allowance-chosen]:checked').count(),3);assert.equal(await p.locator('[name=grantReason]').inputValue(),'모두 부여');await p.locator('dialog [type=submit]').click();await allowanceListReady(p);assert.equal((await f.api('GET',null,'settings=allowance&year=2026')).accounts.length,3);});
 test('allowance concurrent edit shows latest values without overwriting typed draft',async t=>{const f=await fixture(t),p=f.p;await f.post({action:'allowance.save',revision:0,accounts:[allowanceAccount()]});await allowanceOpen(p);await p.locator('[data-allowance-edit]').click();await p.locator('[data-base]').fill('20');await p.locator('[name=grantReason]').fill('내 추가 부여');const r=await f.api('GET',null,'settings=allowance&year=2026');await f.post({action:'allowance.save',revision:r.revision,accounts:[allowanceAccount({id:r.accounts[0].id,base:18,reason:'다른 관리자 변경'})]});await p.locator('dialog [type=submit]').click();await p.locator('[data-allowance-rebase]').waitFor();assert.equal(await p.locator('[data-base]').inputValue(),'20');assert.equal(await p.locator('[name=grantReason]').inputValue(),'내 추가 부여');assert.match(await p.locator('[data-conflict]').innerText(),/기본 18/);assert.equal(await p.locator('dialog [type=submit]').isDisabled(),true);await p.locator('[data-allowance-rebase]').click();await p.locator('dialog [type=submit]').click();await allowanceListReady(p);assert.equal((await f.api('GET',null,'settings=allowance&year=2026')).accounts[0].base,20);});
 for(const width of [390,1440])test('allowance starts with the calendar employee and can show all without changing records '+width,async t=>{
@@ -2816,7 +2883,7 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
   assert.equal(r.items.length,0);
  });
 
- for(const width of [390,1440])test('allowance query year alone never prompts to discard, but actual edits do '+width,async t=>{
+ for(const width of [390,1440])test('allowance query year alone closes freely and an edited grant only confirms explicit discard '+width,async t=>{
   const f=await fixture(t,width),p=f.p;
   await allowanceOpen(p);
   const d=p.locator('.att-allowance-dialog'),prompt=p.getByText('작성한 내용을 닫을까요?',{exact:true});
@@ -2834,8 +2901,16 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
   await d.locator('[data-allowance-new]').click();
   await d.locator('[name=grantReason]').fill('작성 중인 가상 사유');
   await d.locator('[data-close]').click();
-  await prompt.waitFor();
+  await d.waitFor({state:'detached'});
+  assert.equal(await prompt.count(),0);
+  await allowanceOpen(p);
+  await d.locator('[data-allowance-new]').click();
+  await d.locator('[data-allowance-discard]').waitFor();
   assert.equal(await d.locator('[name=grantReason]').inputValue(),'작성 중인 가상 사유');
+  await d.locator('[data-allowance-discard]').click();
+  const discard=p.locator('dialog.cs-action-dialog');
+  await discard.getByText('이 연차 부여·조정의 작성 내용을 버릴까요?',{exact:true}).waitFor();
+  await discard.getByRole('button',{name:'작성 내용 버리기',exact:true}).click();
   assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
  });
 

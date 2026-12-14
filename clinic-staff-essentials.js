@@ -427,6 +427,17 @@
    }
    function paint(){
     const current=a.current()||p,records=current.staffRecords||{};
+    if(kind==='certificate'&&state.certificateResult&&!receipt.has(key)){
+     const result=state.certificateResult;
+     const matches=(records.certificates||[]).filter(row=>row.id&&row.issuedOn===result.date&&
+      (result.unchanged||!result.before.has(row.id))&&Object.keys(row.facts||{}).length===result.fields.length&&
+      result.fields.every(field=>Object.hasOwn(row.facts,field))&&(!result.fields.includes('salary')||row.facts.salary===result.salary));
+     if(matches.length===1){
+      state.openCertificate=state.focusCertificate=matches[0].id;
+      if(result.unchanged)state.note='동일한 발급 이력이 이미 저장되어 있습니다.';
+     }else state.note='발급 이력을 확인했습니다. 발급일과 항목을 확인해 열어주세요.';
+     state.certificateResult=null;
+    }
     const delivery=state.deliveryResult,deliveryPending=!!delivery&&receipt.has(key);
     const note='<p data-staff-person-state role="status">'+esc(state.note)+'</p>'+(receipt.has(key)&&!deliveryPending?btn('저장된 내역 다시 불러오기','refresh'):'');
     if(kind==='contracts'){
@@ -533,7 +544,7 @@
       '<div class="personnel-bar">'+btn('증명서 인쇄·PDF','certificate-print')+btn('발급 기록 저장','certificate')+'</div>'+
       (records.certificates||[]).slice().reverse().map(c=>{
        const facts=issuedCertificateFacts(c);
-       return '<details class="personnel-panel" data-certificate-history><summary>'+esc([c.issuedOn,...facts.map(([label])=>label)].join(' · '))+'</summary>'+
+       return '<details class="personnel-panel" data-certificate-history="'+esc(c.id||'')+'" '+(c.id&&state.openCertificate===c.id?'open':'')+'><summary>'+esc([c.issuedOn,...facts.map(([label])=>label)].join(' · '))+'</summary>'+
         table([['항목','발급 당시 내용'],['성명',c.name||'미기록'],...facts])+
          (c.id?btn('사본 인쇄·PDF','certificate-copy:'+esc(c.id)):'')+'</details>';
       }).join('');
@@ -621,6 +632,17 @@
     state.changed=true;
    }
    function bind(){
+    if(kind==='certificate'){
+     body.querySelector('[data-staff-action=certificate]').disabled=receipt.has(key);
+     const rows=[...body.querySelectorAll('[data-certificate-history]')];
+     for(const row of rows)row.ontoggle=()=>{
+      if(row.isConnected&&!row.open&&state.openCertificate===row.dataset.certificateHistory)state.openCertificate='';
+     };
+     if(state.focusCertificate&&panel.open){
+      const target=rows.find(row=>row.dataset.certificateHistory===state.focusCertificate)?.querySelector('[data-staff-action^="certificate-copy:"]');
+      if(target){target.focus();state.focusCertificate='';}
+     }
+    }
     if(kind==='contracts'){
      const rows=[...body.querySelectorAll('[data-contract-record]')],delivery=state.deliveryResult;
      for(const row of rows){
@@ -820,7 +842,9 @@
     if(!payload)return;
     const savedDeparture=departure?departureKey():null,savedExit=kind==='exit'?exit.left:null;
     const deliveryId=payload.contractId;
-    if(kind==='contracts'&&receipt.has(key))return;
+    if(['contracts','certificate'].includes(kind)&&receipt.has(key))return;
+    const certificate=payload.certificate?{date:payload.certificate.issuedOn,fields:payload.certificate.fields,
+     salary:String(payload.certificate.salary||'').trim(),before:new Set(((a.current()||p).staffRecords?.certificates||[]).map(row=>row.id))}:null;
     if(departure)retainDeparture(values);else if(savedExit)state.exitDrafts.set(savedExit,values);else if(kind!=='contracts')state.input=values;
     const recordingContract=payload.action==='contract.record';
     let duplicateContract=false;
@@ -840,6 +864,10 @@
       state.deliveryResult=deliveryId?{id:deliveryId,date:payload.date,method:payload.method,focus:true}:null;
       if(deliveryId)state.openDeliveries.add(deliveryId);
      }else{state.changed=false;state.input={};}
+     if(certificate){
+      state.openCertificate=state.focusCertificate='';
+      state.certificateResult={...certificate,unchanged:!!result.unchanged};
+     }
      state.note=deliveryId?'':'저장했습니다.';receipt.delete(key);
     },recordingContract?()=>{
      if(!matchingContract(values))return false;

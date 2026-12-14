@@ -2727,6 +2727,64 @@ for(const width of [390,1440])test('certificate print uses the selected actual i
   assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),1);
  });
 
+ for(const width of [390,1440])test('certificate receipt opens just the saved issue and offers printing separately after a list retry '+width,async t=>{
+  const f=await fixture(t,width),p=f.p,id='account:staff',issuedOn='2026-10-02';
+  const read=()=>f.api('GET',null,f.owner,'id='+id);
+  await f.post({action:'save',id,person:{name:'가상 직원',job:'가상 업무',position:'가상 직책'}});
+  await f.post({action:'staff.certificate',id,certificate:{fields:['position'],issuedOn}});
+  const prior=(await read()).card.staffRecords.certificates[0];
+  await p.reload();await card(p);
+  await p.locator('[name=phone]').fill('가상 작성 중 연락처');
+  await p.locator('[data-tab=hr]').click();
+  const certificate=p.locator('[data-staff-person=certificate]'),history=certificate.locator('[data-certificate-history]');
+  await certificate.locator(':scope > summary').click();
+  await certificate.locator('[data-staff-field=job]').check();
+  await certificate.locator('[data-staff-field=issuedOn]').fill(issuedOn);
+  await p.evaluate(failRefresh=>{
+   const create=document.createElement.bind(document),request=adapter.request;
+   document.createElement=(tag,...args)=>{
+    const node=create(tag,...args);
+    if(tag==='iframe')queueMicrotask(()=>{node.contentWindow.print=()=>{
+     window.printedSavedCertificate=node.contentDocument.body.innerText;node.contentWindow.onafterprint?.();
+    };});
+    return node;
+   };
+   adapter.request=async(url,options={})=>{
+    const response=await request(url,options);
+    if(failRefresh&&options.method==='POST'&&JSON.parse(options.body).action==='staff.certificate')failGet=true;
+    return response;
+   };
+  },width===390);
+  await certificate.locator('[data-staff-action=certificate]').click();
+  if(width===390){
+   const retry=certificate.getByRole('button',{name:'저장된 내역 다시 불러오기',exact:true});
+   await retry.waitFor();
+   assert.equal(await certificate.locator('[data-staff-action=certificate]').isDisabled(),true);
+   assert.equal(await history.locator(':scope[open]').count(),0);
+   await retry.click();
+  }
+  const open=certificate.locator('[data-certificate-history][open]');
+  const print=open.getByRole('button',{name:'사본 인쇄·PDF',exact:true});
+  await print.waitFor();
+  const stored=(await read()).card.staffRecords.certificates;
+  assert.equal(stored.length,2);
+  assert.equal(await history.count(),2);
+  assert.equal(await open.count(),1);
+  assert.equal(await open.getAttribute('data-certificate-history'),stored[1].id);
+  assert.notEqual(stored[1].id,prior.id);
+  assert.equal(await print.evaluate(el=>el===document.activeElement),true);
+  assert.equal(await p.evaluate(()=>!!window.printedSavedCertificate),false);
+  await print.click();
+  await p.waitForFunction(()=>!!window.printedSavedCertificate);
+  const printed=await p.evaluate(()=>window.printedSavedCertificate);
+  assert.ok(printed.includes(issuedOn)&&printed.includes('가상 업무'));
+  assert.doesNotMatch(printed,/가상 직책/);
+  assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),1);
+  assert.deepEqual((await read()).card.staffRecords.certificates,stored);
+  await p.locator('[data-tab=basic]').click();
+  assert.equal(await p.locator('[name=phone]').inputValue(),'가상 작성 중 연락처');
+ });
+
  for(const width of [390,1440])test('certificate history prints a copy of the issued values without changing drafts or access '+width,async t=>{
   const f=await fixture(t,width),p=f.p,id='account:staff',date='2026-10-02';
   await card(p);await saved(p);

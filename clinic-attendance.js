@@ -14,7 +14,7 @@
   root.classList.add('att');let scope='',epoch=0,seq=0,data=null,month=day().slice(0,7),selected=day(),user='',rosterFilter='',inboxOpen=false,priorInboxOpen=false,loading=false,dialog=null,busy=false,disposed=false,error='',retry=null,selfToday=null,selfDate='',selfClock=null,clockChoice='';
   let priorReturn=null,pendingIssue=null,ownReturn=null,reassignReturn=null,weeklyReturn=null,processedIssue=null,clockRecovery=false,clockStatus='';
   let dataUser='',clockSeq=0,clockLoading=false,clockError='',ownAfterDenial='';
-  const calendarDates=new Map(),leavePanelStates=new Map(),pendingLeaveViews=new Set(),settlementFiltersByScope=new Map(),settlementDrafts=new Map();let leavePanelView=null,processedLeave=null;
+  const calendarDates=new Map(),leavePanelStates=new Map(),pendingLeaveViews=new Set(),settlementFiltersByScope=new Map(),settlementDrafts=new Map(),allowanceDrafts=new Map();let leavePanelView=null,processedLeave=null;
   const historyFilters=new Map();
   let breakFieldSerial=0;
   const leavePanelKey=()=>month+'|'+user;
@@ -40,7 +40,7 @@
    return {kind:'empty',label:'기록 없음'};
   }
   function visibleStats(t){const opened=data.items.filter(r=>r.user_id===t.userId&&!r.out_at),running=opened.filter(r=>attendanceStatus(r,plan(r.user_id,r.work_date),r.work_date).kind==='running').length;return {...t,running,pending:Math.max(0,t.pending-opened.length),needsCheck:t.missing+opened.length-running};}
-  function dispose(){priorReturn=pendingIssue=ownReturn=reassignReturn=weeklyReturn=processedIssue=null;personnelLink=null;disposed=true;epoch++;seq++;pendingReads.clear();calendarDates.clear();settlementFiltersByScope.clear();settlementDrafts.clear();historyFilters.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;dialog?.remove();dialog=null;data=null;retry=null;root.replaceChildren();}
+  function dispose(){priorReturn=pendingIssue=ownReturn=reassignReturn=weeklyReturn=processedIssue=null;personnelLink=null;disposed=true;epoch++;seq++;pendingReads.clear();calendarDates.clear();settlementFiltersByScope.clear();settlementDrafts.clear();allowanceDrafts.clear();historyFilters.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;dialog?.remove();dialog=null;data=null;retry=null;root.replaceChildren();}
   function close(force=false){if(busy&&!force)return false;if(dialog){dialog.remove();dialog=null;}return true;}
   function restoreDialogFocus(d){
    if(![document.body,document.documentElement].includes(document.activeElement))return;
@@ -140,7 +140,7 @@
    if(scope!==a.identity()){
     epoch++;priorReturn=pendingIssue=ownReturn=reassignReturn=weeklyReturn=processedIssue=null;pendingReads.clear();scope=a.identity();data=null;dataUser=ownAfterDenial='';
     selfToday=null;selfDate='';selfClock=null;clockChoice='';clockRecovery=false;clockStatus='';clockError='';clockLoading=false;
-    retry=null;user='';rosterFilter='';inboxOpen=false;priorInboxOpen=false;calendarDates.clear();settlementFiltersByScope.clear();settlementDrafts.clear();historyFilters.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;month=day().slice(0,7);selected=day();close(true);
+    retry=null;user='';rosterFilter='';inboxOpen=false;priorInboxOpen=false;calendarDates.clear();settlementFiltersByScope.clear();settlementDrafts.clear();allowanceDrafts.clear();historyFilters.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;month=day().slice(0,7);selected=day();close(true);
    }
    disposed=false;if(dialog)return;
    if(options.weeklyOrigin!==weeklyReturn)weeklyReturn=null;
@@ -452,6 +452,29 @@
    const d=show(data.manager?'연차 부여·잔여 관리':'내 연차·잔여 확인','<div class="att-toolbar"><label>조회 연도<input name="allowanceYear" data-dirty-ignore type="number" min="2000" max="2199" value="'+year+'"></label>'+button('다시 조회','data-allowance-refresh')+'</div><p data-allowance-state role="status"></p><div data-allowance-content></div><div data-allowance-editor hidden></div>',async()=>{await send({action:'allowance.save',revision:source.revision,accounts:drafts()});});
    if(!d)return;d.classList.add('att-allowance-dialog');const content=d.querySelector('[data-allowance-content]'),editor=d.querySelector('[data-allowance-editor]'),yearInput=d.querySelector('[name=allowanceYear]'),state=d.querySelector('[data-allowance-state]'),submit=d.querySelector('[type=submit]');
    const canEditList=()=>sourceFresh&&!reading&&!busy;
+   let activeGrant=null;
+   const grantKey=account=>JSON.stringify([year,account?.id||'']);
+   const grantFields=()=>[...editor.querySelectorAll('[name]')];
+   const grantValues=()=>Object.fromEntries(grantFields().map(input=>[input.name,input.type==='checkbox'?input.checked:input.value]));
+   const grantBasis=result=>({accounts:result.accounts,carrySources:result.carrySources||[]});
+   const accountMatches=(result,draft)=>result.accounts.filter(row=>draft.id?row.id===draft.id:
+    row.userId===draft.userId&&row.from<=draft.to&&row.to>=draft.from);
+   const carryMatch=(result,draft)=>result.carrySources?.find(row=>row.id===draft.carrySourceId&&row.userId===draft.userId);
+   const carryStamp=row=>row&&[row.id,row.from,row.to,row.remaining];
+   const accountStamp=row=>[row.id,row.year,row.from,row.to,row.base,row.carry,row.adjustment,row.remaining,row.employmentScope,row.carrySourceId,row.disposition];
+   function grantChanged(draft,before,after){
+    return !fieldEqual(accountMatches(before,draft).map(accountStamp),accountMatches(after,draft).map(accountStamp))||
+     !fieldEqual(carryStamp(carryMatch(before,draft)),carryStamp(carryMatch(after,draft)));
+   }
+   function trackGrantDraft(){
+    if(!activeGrant)return;
+    const values=grantValues(),changed=!fieldEqual(values,activeGrant.initial);
+    activeGrant.values=values;
+    if(changed)allowanceDrafts.set(activeGrant.key,activeGrant);
+    else allowanceDrafts.delete(activeGrant.key);
+    const discard=editor.querySelector('[data-allowance-discard]');
+    discard.hidden=!changed;discard.disabled=busy;
+   }
    const syncListActions=()=>{
     for(const button of content.querySelectorAll('[data-allowance-new],[data-allowance-edit],[data-allowance-settlement-review]'))button.disabled=!canEditList();
    };
@@ -479,7 +502,7 @@
    d.canSave=()=>{
     if(!editing||!canEditList()||!source||!value('grantReason').trim())return false;
     if(rechecking)return old.settlement.state==='changed'||old.settlement.state==='legacy'&&!!value('settledDays')&&field('settledDays').checkValidity();
-    return drafts().length>0&&changed()&&(!settling()||!!value('dispositionDate')&&(!value('actualSettlementDays')||field('actualSettlementDays').checkValidity()))&&allowanceRows().every(r=>[...r.querySelectorAll('input[type=number]')].every(x=>x.value!==''&&x.checkValidity())&&(!requireCarry(r)||!!r.querySelector('[data-carry-source]')?.value&&(!carryChanged(r)||r.querySelector('[data-carry-confirm]').checked)));
+    return drafts().length>0&&changed()&&(!settling()||!!value('dispositionDate')&&(!value('actualSettlementDays')||field('actualSettlementDays').checkValidity()))&&allowanceRows().every(r=>[...r.querySelectorAll('input[type=number]')].every(x=>x.value!==''&&x.checkValidity())&&(!requireCarry(r)||!!r.querySelector('[data-carry-source]')?.value&&(!carryChanged(r)||!r.querySelector('[data-carry-source]').selectedOptions[0]?.disabled&&r.querySelector('[data-carry-confirm]').checked)));
    };
    d.updateFields=()=>{submit.hidden=!editing;yearInput.disabled=busy||editing||reading;d.querySelector('[data-allowance-refresh]').disabled=busy||reading||editing;syncListActions();
     if(rechecking)field('settledDays').disabled=busy||old.settlement.state!=='legacy';
@@ -487,7 +510,9 @@
     if(preview){preview.hidden=projected===null;preview.textContent=projected===null?'':value('actualSettlementDays')!==''?'현재 잔여 '+projected+'일 · 실제 처리 '+value('actualSettlementDays')+'일':'이번 처리 시 보존할 잔여 '+projected+'일';}
     const actual=editor.querySelector('[data-allowance-settlement-actual]');
     if(actual){actual.hidden=!settling();field('actualSettlementDays').disabled=busy||!settling();}
-    editor.querySelectorAll('[data-allowance-row]').forEach(r=>{const selected=r.querySelector('[data-allowance-chosen]').checked;r.querySelector('[data-allowance-chosen]').disabled=busy||!!old;r.querySelector('.att-form-grid').hidden=!selected;r.querySelectorAll('input[type=number]').forEach(x=>{x.required=selected;x.disabled=busy||!selected;});const carry=r.querySelector('[data-carry-panel]');if(carry){const visible=selected&&requireCarry(r);r.querySelector('[data-carry]').step=visible?'0.0001':'0.5';carry.hidden=!visible;carry.querySelectorAll('select,input').forEach(x=>x.disabled=busy||!visible);}});};
+    editor.querySelectorAll('[data-allowance-row]').forEach(r=>{const selected=r.querySelector('[data-allowance-chosen]').checked;r.querySelector('[data-allowance-chosen]').disabled=busy||!!old;r.querySelector('.att-form-grid').hidden=!selected;r.querySelectorAll('input[type=number]').forEach(x=>{x.required=selected;x.disabled=busy||!selected;});const carry=r.querySelector('[data-carry-panel]');if(carry){const visible=selected&&requireCarry(r);r.querySelector('[data-carry]').step=visible?'0.0001':'0.5';carry.hidden=!visible;carry.querySelectorAll('select,input').forEach(x=>x.disabled=busy||!visible);}});
+    trackGrantDraft();
+   };
    const settlementLabel=x=>x?.choice==='pay'?'지급':x?.choice==='carry'?'이월':'';
    function settlementDetails(account){
     const s=account.settlement;if(!s)return '';
@@ -508,16 +533,32 @@
     const accounts=source.accounts.filter(visible),unallocated=source.unallocated.filter(visible);
     const employeeFilter=source.manager?'<label>직원<select data-allowance-user><option value="">전체 직원</option>'+
      source.members.map(m=>'<option value="'+esc(m.id)+'" '+(m.id===allowanceUser?'selected':'')+'>'+esc(m.name)+'</option>').join('')+'</select></label>':'';
-    content.innerHTML='<div class="att-actions">'+employeeFilter+(source.manager?button('연차 부여','data-allowance-new','att-primary'):'')+
-     '</div><p>승인된 연차·반차를 사용일과 재직 차수에 맞춰 연결합니다. 승인된 예정 휴가도 차감하며, 취소 승인 시 복원됩니다.</p><div class="att-allowance-list">'+accounts.map(x=>'<article><div class="att-toolbar"><div><b>'+esc(memberName(x.userId))+'</b><small>'+esc(x.year)+'년 · '+esc(x.from)+' ~ '+esc(x.to)+(x.priorEmployment?' · 이전 재직':'')+(x.periodStatus==='expired'?' · 기간 종료':x.periodStatus==='upcoming'?' · 사용 기간 전':'')+'</small></div>'+(source.manager?button('부여 내역 수정','data-allowance-edit="'+esc(x.id)+'"'):'')+'</div><div class="att-allowance-numbers"><span>부여 <b>'+days(x.total)+'</b></span><span>승인 사용·예정 <b>'+days(x.used)+'</b></span><span>승인 대기 <b>'+days(x.pending)+'</b></span><span class="'+(x.remaining<0?'att-allowance-over':'')+'">'+(x.periodStatus==='expired'?'기간 종료 미사용':'잔여')+' <b>'+days(x.remaining)+'</b>'+(x.remaining<0?' · 부여 초과':'')+'</span></div><small>기본 '+days(x.base)+' · 이월 '+days(x.carry)+' · 조정 '+days(x.adjustment)+(x.transferred?' · 승계한 일수 '+days(x.transferred):'')+(x.carrySourceId?' · 이전 재직 잔여 승계 확인':'')+((x.periodStatus==='expired'||x.priorEmployment)?' · 미사용 '+({carry:'이월 확인',pay:'지급 확인'}[x.disposition?.choice]||'확인 대기')+(x.disposition?.date?' '+esc(x.disposition.date):''):'')+'</small>'+settlementDetails(x)+(source.manager&&['legacy','changed'].includes(x.settlement?.state)?button(x.settlement.state==='legacy'?'당시 일수 확인':'정산 차이 확인','data-allowance-settlement-review="'+esc(x.id)+'"'):'')+'<details><summary>부여·조정 이력</summary>'+[...(x.history||[])].reverse().map(h=>'<p><b>'+esc(local(h.at).replace('T',' '))+' · '+esc(h.by)+'</b><br>'+esc(h.reason)+'<br>'+esc(h.before?line(h.before)+' → '+line(h.after):line(h.after))+settlementHistory(h.before,h.after)+'</p>').join('')+'</details></article>').join('')+'</div>'+(!accounts.length?'<p>'+(allowanceUser?'선택한 직원에게 이 연도에 부여된 연차가 없습니다.':'조회 연도에 부여된 연차가 없습니다.')+'</p>':'')+(unallocated.length?'<div class="att-allowance-unmatched"><b>부여 기간에 연결되지 않은 연차</b>'+unallocated.map(x=>'<p>'+esc(memberName(x.userId))+' · 승인 사용·예정 '+days(x.used)+' · 대기 '+days(x.pending)+'</p>').join('')+'<small>해당 사용 날짜를 포함하도록 연차를 부여하면 자동 연결됩니다. 기존 휴가 기록은 유지됩니다.</small></div>':'')+'<small>일반 휴무·병가·기타 휴가는 차감하지 않습니다. 승인 대기는 별도 표시하며, 연차 발생일수·이월일수는 관리자가 확정해 입력합니다.</small>';
+    content.innerHTML='<div class="att-actions">'+employeeFilter+(source.manager?button('연차 부여','data-allowance-new','att-primary')+(allowanceDrafts.has(grantKey(null))?' <small>작성 중</small>':''):'')+
+     '</div><p>승인된 연차·반차를 사용일과 재직 차수에 맞춰 연결합니다. 승인된 예정 휴가도 차감하며, 취소 승인 시 복원됩니다.</p><div class="att-allowance-list">'+accounts.map(x=>'<article><div class="att-toolbar"><div><b>'+esc(memberName(x.userId))+'</b><small>'+esc(x.year)+'년 · '+esc(x.from)+' ~ '+esc(x.to)+(x.priorEmployment?' · 이전 재직':'')+(x.periodStatus==='expired'?' · 기간 종료':x.periodStatus==='upcoming'?' · 사용 기간 전':'')+'</small></div>'+(source.manager?button('부여 내역 수정','data-allowance-edit="'+esc(x.id)+'"')+(allowanceDrafts.has(grantKey(x))?' <small>작성 중</small>':''):'')+'</div><div class="att-allowance-numbers"><span>부여 <b>'+days(x.total)+'</b></span><span>승인 사용·예정 <b>'+days(x.used)+'</b></span><span>승인 대기 <b>'+days(x.pending)+'</b></span><span class="'+(x.remaining<0?'att-allowance-over':'')+'">'+(x.periodStatus==='expired'?'기간 종료 미사용':'잔여')+' <b>'+days(x.remaining)+'</b>'+(x.remaining<0?' · 부여 초과':'')+'</span></div><small>기본 '+days(x.base)+' · 이월 '+days(x.carry)+' · 조정 '+days(x.adjustment)+(x.transferred?' · 승계한 일수 '+days(x.transferred):'')+(x.carrySourceId?' · 이전 재직 잔여 승계 확인':'')+((x.periodStatus==='expired'||x.priorEmployment)?' · 미사용 '+({carry:'이월 확인',pay:'지급 확인'}[x.disposition?.choice]||'확인 대기')+(x.disposition?.date?' '+esc(x.disposition.date):''):'')+'</small>'+settlementDetails(x)+(source.manager&&['legacy','changed'].includes(x.settlement?.state)?button(x.settlement.state==='legacy'?'당시 일수 확인':'정산 차이 확인','data-allowance-settlement-review="'+esc(x.id)+'"'):'')+'<details><summary>부여·조정 이력</summary>'+[...(x.history||[])].reverse().map(h=>'<p><b>'+esc(local(h.at).replace('T',' '))+' · '+esc(h.by)+'</b><br>'+esc(h.reason)+'<br>'+esc(h.before?line(h.before)+' → '+line(h.after):line(h.after))+settlementHistory(h.before,h.after)+'</p>').join('')+'</details></article>').join('')+'</div>'+(!accounts.length?'<p>'+(allowanceUser?'선택한 직원에게 이 연도에 부여된 연차가 없습니다.':'조회 연도에 부여된 연차가 없습니다.')+'</p>':'')+(unallocated.length?'<div class="att-allowance-unmatched"><b>부여 기간에 연결되지 않은 연차</b>'+unallocated.map(x=>'<p>'+esc(memberName(x.userId))+' · 승인 사용·예정 '+days(x.used)+' · 대기 '+days(x.pending)+'</p>').join('')+'<small>해당 사용 날짜를 포함하도록 연차를 부여하면 자동 연결됩니다. 기존 휴가 기록은 유지됩니다.</small></div>':'')+'<small>일반 휴무·병가·기타 휴가는 차감하지 않습니다. 승인 대기는 별도 표시하며, 연차 발생일수·이월일수는 관리자가 확정해 입력합니다.</small>';
     const filter=content.querySelector('[data-allowance-user]');
     if(filter)filter.onchange=()=>{
      allowanceUser=filter.value;draw();
      content.querySelector('[data-allowance-user]')?.focus({preventScroll:true});
     };
-    content.querySelector('[data-allowance-new]')?.addEventListener('click',()=>edit(null));content.querySelectorAll('[data-allowance-edit]').forEach(b=>b.onclick=()=>edit(source.accounts.find(x=>x.id===b.dataset.allowanceEdit)));
+    content.querySelector('[data-allowance-new]')?.addEventListener('click',()=>void openGrant(null));
+    content.querySelectorAll('[data-allowance-edit]').forEach(b=>b.onclick=()=>void openGrant(source.accounts.find(x=>x.id===b.dataset.allowanceEdit)));
     content.querySelectorAll('[data-allowance-settlement-review]').forEach(b=>b.onclick=()=>editSettlement(source.accounts.find(x=>x.id===b.dataset.allowanceSettlementReview)));
     syncListActions();
+   }
+   function focusGrant(account){
+    const control=account?content.querySelector('[data-allowance-edit="'+CSS.escape(account.id)+'"]'):content.querySelector('[data-allowance-new]');
+    (control||d.querySelector('[data-allowance-refresh]'))?.focus({preventScroll:true});
+   }
+   async function openGrant(account){
+    if(!canEditList()||!source?.manager)return;
+    if(!allowanceDrafts.has(grantKey(account))){edit(account);return;}
+    await read();
+    if(!valid(k)||dialog!==d||!canEditList()||!source?.manager)return;
+    const current=account&&source.accounts.find(row=>row.id===account.id&&row.userId===account.userId);
+    if(account&&!current){
+     state.textContent='이 연차 부여 내역을 찾지 못했습니다. 최신 목록을 확인해주세요.';focusGrant(account);return;
+    }
+    edit(current);
    }
    function editSettlement(account){
     if(!canEditList())return;
@@ -532,7 +573,15 @@
     const legacy=old.settlement.state==='legacy';editor.querySelector('[data-allowance-settlement-manual]').hidden=!legacy;field('settledDays').disabled=!legacy;field('settledDays').required=legacy;
    }
    function bindBack(){
-    editor.querySelector('[data-allowance-back]').onclick=async()=>{if(d.dataset.dirty==='true'&&!await g.ClinicDialog.confirm({message:'작성한 연차 내용을 닫을까요?',confirmLabel:'입력 닫기',valid:()=>valid(k)}))return;if(!valid(k)||dialog!==d)return;returnToList();};
+    editor.querySelector('[data-allowance-back]').onclick=async()=>{
+     if(!valid(k)||dialog!==d||busy)return;
+     if(!rechecking){
+      const account=old;
+      trackGrantDraft();returnToList();draw();focusGrant(account);return;
+     }
+     if(d.dataset.dirty==='true'&&!await g.ClinicDialog.confirm({message:'작성한 연차 내용을 닫을까요?',confirmLabel:'입력 닫기',valid:()=>valid(k)&&dialog===d}))return;
+     if(valid(k)&&dialog===d)returnToList();
+    };
    }
    function edit(account){
     if(!canEditList())return;
@@ -551,11 +600,48 @@
      for(const input of [row.querySelector('[data-carry]'),row.querySelector('[data-carry-source]')])input.addEventListener('input',()=>{row.querySelector('[data-carry-confirm]').checked=false;d.refresh();});
     }
     if(!account&&g.ClinicStaffEssentials?.leaveEstimate)mountLeaveEstimate(editor,source,members,d);
+    bindGrantDraft(account);
     if(!account){let previousYear=value('grantYear');field('grantYear').addEventListener('change',()=>{const y=value('grantYear');if(/^\d{4}$/.test(y)){if(value('grantFrom')===previousYear+'-01-01')field('grantFrom').value=y+'-01-01';if(value('grantTo')===previousYear+'-12-31')field('grantTo').value=y+'-12-31';previousYear=y;}d.refresh();});}
     d.resetDirty();
    }
-   function returnToList(){editing=false;rechecking=false;old=null;latest=null;editor.hidden=true;editor.replaceChildren();content.hidden=false;d.querySelector('[data-conflict]').replaceChildren();d.conflicted=false;d.querySelector('[data-error]').textContent='';d.resetDirty();d.scrollTop=listScroll;}
-   d.afterSave=async()=>{if(!rechecking)year=value('grantYear');yearInput.value=year;savedNotice=true;returnToList();await read();};
+   function bindGrantDraft(account){
+    const id=grantKey(account),cached=allowanceDrafts.get(id);
+    activeGrant=cached||{key:id,basis:grantBasis(source),initial:grantValues()};
+    for(const input of grantFields()){
+     input.setAttribute('data-dirty-ignore','');
+     if(cached&&Object.hasOwn(cached.values,input.name)){
+      const saved=cached.values[input.name];
+      if(input.type==='checkbox')input.checked=saved;
+      else{
+       if(saved&&input.hasAttribute('data-carry-source')&&![...input.options].some(option=>option.value===saved)){
+        const unavailable=new Option('이전 선택 · 최신 목록에서 다시 선택해주세요.',saved);
+        unavailable.disabled=true;input.append(unavailable);
+       }
+       input.value=saved;
+      }
+     }
+    }
+    editor.insertAdjacentHTML('beforeend',button('작성 내용 버리기','data-allowance-discard hidden'));
+    editor.querySelector('[data-allowance-discard]').onclick=async()=>{
+     const current=()=>valid(k)&&dialog===d&&activeGrant?.key===id&&!busy;
+     if(!current()||!allowanceDrafts.has(id))return;
+     const confirmed=await g.ClinicDialog.confirm({message:'이 연차 부여·조정의 작성 내용을 버릴까요?',confirmLabel:'작성 내용 버리기',destructive:true,valid:current});
+     if(!confirmed||!current())return;
+     allowanceDrafts.delete(id);returnToList();draw();focusGrant(account);
+    };
+    if(!cached)return;
+    field('estimateMode')?.dispatchEvent(new Event('change',{bubbles:true}));
+    if(drafts().some(draft=>grantChanged(draft,cached.basis,source))){
+     d.conflicted=true;
+     showAllowanceComparison(source,d.querySelector('[data-conflict]'),cached.basis);
+    }
+   }
+   function returnToList(){editing=false;rechecking=false;old=null;latest=null;activeGrant=null;editor.hidden=true;editor.replaceChildren();content.hidden=false;d.querySelector('[data-conflict]').replaceChildren();d.conflicted=false;d.querySelector('[data-error]').textContent='';d.resetDirty();d.scrollTop=listScroll;}
+   d.afterSave=async()=>{
+    if(activeGrant)allowanceDrafts.delete(activeGrant.key);
+    if(!rechecking)year=value('grantYear');
+    yearInput.value=year;savedNotice=true;returnToList();await read();
+   };
    async function read(){
     if(reading||editing||busy)return;
     const requestedYear=year;
@@ -581,21 +667,66 @@
     }
    }
    d.querySelector('[data-allowance-refresh]').onclick=()=>void read();yearInput.onchange=()=>{if(yearInput.checkValidity()&&/^\d{4}$/.test(yearInput.value)){year=yearInput.value;savedNotice=false;listScroll=0;void read();}};
-   d.onConflict=async()=>{await conflictLoad(d,()=>a.request('/attendance?settings=allowance&year='+(value('grantYear')||year)+(old?'&accountId='+encodeURIComponent(old.id):'')),(r,box)=>{latest=r;
+   function showAllowanceComparison(r,box,previous=activeGrant?.basis||grantBasis(source)){
+    latest=r;
+    if(!r.manager){
+     returnToList();source=r;sourceFresh=false;content.replaceChildren();
+     state.textContent='연차 관리 권한을 확인해주세요.';return;
+    }
+    const accept=()=>{
+     source.revision=latest.revision;
+     if(activeGrant)activeGrant.basis=grantBasis(latest);
+     if(old)old=latest.accounts.find(row=>row.id===old.id)||old;
+     d.conflicted=false;box.replaceChildren();
+    };
     if(rechecking){
      const account=r.accounts.find(x=>x.id===old.id);
      if(!account?.settlement){box.textContent='지급·이월 상태가 변경되었습니다. 목록에서 최신 상태를 확인해주세요.';return;}
      box.innerHTML='<b>최신 정산 내용</b>'+settlementDetails(account)+button('최신 일수로 비교','data-allowance-rebase');
-     box.querySelector('[data-allowance-rebase]').onclick=()=>{source.revision=r.revision;old=account;d.conflicted=false;box.replaceChildren();d.querySelector('[data-error]').textContent='최신 일수를 표시했습니다. 작성한 사유는 유지했습니다.';updateSettlementEditor();d.refresh();};
+     box.querySelector('[data-allowance-rebase]').onclick=()=>{accept();d.querySelector('[data-error]').textContent='최신 일수를 표시했습니다. 작성한 사유는 유지했습니다.';updateSettlementEditor();d.refresh();};
      return;
     }
     if(old&&settling()){
      const account=r.accounts.find(x=>x.id===old.id);
      if(!account){box.textContent='최신 연차 내역을 찾지 못했습니다.';return;}
-     box.innerHTML='<b>최신 연차 잔여</b><p>이전에 표시된 잔여 '+days(old.remaining)+' → 현재 '+days(account.remaining)+'</p>'+settlementDetails(account)+button('최신 내역 확인 · 입력 유지','data-allowance-rebase');
-     box.querySelector('[data-allowance-rebase]').onclick=()=>{source.revision=r.revision;old=account;d.conflicted=false;box.replaceChildren();d.querySelector('[data-error]').textContent='최신 잔여에 맞춰 보존할 일수를 다시 표시했습니다.';d.refresh();};
+     const prior=previous.accounts.find(row=>row.id===old.id)||old;
+     box.innerHTML='<b>최신 연차 잔여</b><p>이전에 표시된 잔여 '+days(prior.remaining)+' → 현재 '+days(account.remaining)+'</p>'+settlementDetails(account)+button('최신 내역 확인 · 입력 유지','data-allowance-rebase');
+     box.querySelector('[data-allowance-rebase]').onclick=()=>{accept();d.querySelector('[data-error]').textContent='최신 잔여에 맞춰 보존할 일수를 다시 표시했습니다.';d.refresh();};
      return;
-    }box.innerHTML='<b>최신 부여 내역과 비교</b><p>입력 내용은 유지했습니다. 최신 내역을 확인한 후 다시 저장할 수 있습니다.</p>'+drafts().map(x=>{const current=r.accounts.find(a=>a.id===x.id)||r.accounts.find(a=>a.userId===x.userId&&a.from<=x.to&&a.to>=x.from);return comparison([[memberName(x.userId),line(current),line(x)]],'현재 저장 내용','작성한 내용');}).join('')+button('최신 내역 확인 · 입력 유지','data-allowance-rebase');box.querySelector('[data-allowance-rebase]').onclick=()=>{source.revision=latest.revision;d.conflicted=false;box.replaceChildren();d.querySelector('[data-error]').textContent='작성 내용을 유지했습니다. 필요한 값을 수정한 뒤 저장하세요.';d.refresh();};});};
+    }
+    if(old&&!r.accounts.some(account=>account.id===old.id)){
+     box.textContent='최신 연차 내역을 찾지 못했습니다. 목록으로 돌아가 확인해주세요.';return;
+    }
+    const describe=(result,draft)=>accountMatches(result,draft).map(account=>line(account)+' · 잔여 '+account.remaining+'일').join('\n')||'미등록';
+    const claims=drafts(),changedClaims=claims.filter(draft=>grantChanged(draft,previous,r));
+    const rows=changedClaims.map(draft=>[memberName(draft.userId),describe(previous,draft),describe(r,draft),line(draft)]);
+    const carryChanged=changedClaims.filter(draft=>!fieldEqual(carryStamp(carryMatch(previous,draft)),carryStamp(carryMatch(r,draft))));
+    const carryLabel=row=>row?row.from+' ~ '+row.to+' · 잔여 '+row.remaining+'일':'확인할 내역 없음';
+    for(const draft of carryChanged)rows.push([memberName(draft.userId)+' · 이전 연차',carryLabel(carryMatch(previous,draft)),carryLabel(carryMatch(r,draft)),days(draft.carry)]);
+    box.innerHTML='<b>최신 부여 내역과 비교</b><p>입력 내용은 유지했습니다. 최신 내역을 확인한 후 저장할 수 있습니다.</p>'+
+     (rows.length?comparison(rows,'기존 값','최신 값','작성한 내용'):'<p>선택한 부여 내역의 값은 같습니다.</p>')+
+     button('최신 내역 확인 · 입력 유지','data-allowance-rebase');
+    box.querySelector('[data-allowance-rebase]').onclick=()=>{
+     accept();
+     for(const draft of carryChanged){
+      const confirm=field('carry-confirm-'+draft.userId);
+      if(confirm)confirm.checked=false;
+     }
+     d.querySelector('[data-error]').textContent='작성 내용을 유지했습니다. 필요한 값을 확인한 뒤 저장하세요.';
+     d.refresh();
+    };
+   }
+   d.onConflict=()=>conflictLoad(d,async()=>{
+    try{return await a.request('/attendance?settings=allowance&year='+(value('grantYear')||year)+(old?'&accountId='+encodeURIComponent(old.id):''));}
+    catch(error){
+     if(valid(k)&&dialog===d&&[401,403].includes(Number(error.status||error.statusCode))){
+      returnToList();source=null;sourceYear='';sourceFresh=false;content.replaceChildren();
+      state.textContent='연차 관리 권한을 확인해주세요.';
+      return null;
+     }
+     throw error;
+    }
+   },(r,box)=>{if(r)showAllowanceComparison(r,box);});
    d.refresh();void read();
   }
 
