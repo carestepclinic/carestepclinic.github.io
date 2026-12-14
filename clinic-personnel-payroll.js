@@ -456,6 +456,7 @@
   }
   function renderHrChanges(box,changes){
    const edits=active.hrEdits??=new Map(),openable=x=>!x.appliedAt&&!x.withdrawnAt;
+   const openHistories=active.openHrHistories??=new Set();
    const summary=x=>[x.effective,kinds[x.kind],x.value].join(' · ');
    for(const change of changes.slice().sort((a,b)=>b.effective.localeCompare(a.effective))){
     const {id}=change,available=openable(change),version=change.changeVersion||0;
@@ -468,6 +469,7 @@
      (available?'<div class="personnel-bar">'+button('수정','data-hr-edit')+button('철회','data-hr-withdraw')+
       (change.effective<=today()?button('현재 정보에 반영','data-hr-apply="'+esc(id)+'"'):'')+'</div>':'');
     box.append(row);
+    a.mountHrHistory?.(row,change,openHistories.has(id),opened=>{if(opened)openHistories.add(id);else openHistories.delete(id);});
     function open(mode){
      const key=id+'|'+mode;
      if(!edits.has(key))edits.set(key,{...changeValues(change),base:copy(change),reason:'',mode});

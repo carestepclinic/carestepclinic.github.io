@@ -4465,3 +4465,48 @@ for(const width of [390,1440])test('restoration checks collision before asking f
  assert.deepEqual((await f.api()).items,before.items);
  assert.deepEqual((await f.api()).voided,before.voided);
 });
+
+for(const width of [390,1440])test('rejected correction starts from latest punches and submits only selected changes for approval '+width,async t=>{
+ const f=await fixture(t,width,'staff'),p=f.p,date='2026-12-07';
+ const asOwner=body=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({requestKey:crypto.randomUUID(),...body})}),f.env,f.owner);
+ await asOwner(record(date));
+ await f.post({...record(date),action:'request.submit',revision:1,outAt:date+'T12:00:00.000Z',note:'가상 기존 요청 메모',reason:'가상 최초 사유'});
+ const first=(await f.api()).requests[0];
+ await asOwner({action:'request.reject',id:first.id,revision:first.revision,reason:'가상 퇴근 확인 요청'});
+ await refreshDay(p,date);
+ await p.locator('[data-request-view]').click();
+ const dialog=p.getByRole('dialog');
+ await dialog.getByText('처리 안내: 가상 퇴근 확인 요청',{exact:true}).waitFor();
+ await asOwner({...record(date),revision:1,outAt:date+'T11:00:00.000Z',note:'가상 최신 기록 메모'});
+ await p.evaluate(()=>{const fetcher=window.fetch;let once=true;window.fetch=(url,options)=>{
+  if(once&&String(url).includes('/attendance?month=')){once=false;return Promise.reject(Error('가상 연결 오류'));}
+  return fetcher(url,options);
+ };});
+ const reuse=dialog.getByRole('button',{name:'최신 기록으로 다시 작성'});
+ await reuse.click();
+ await dialog.locator('[data-own-request-status]').filter({hasText:'가상 연결 오류'}).waitFor();
+ await reuse.click();
+ await dialog.getByText('반려된 요청과 최신 기록 비교',{exact:true}).waitFor();
+ assert.match(await dialog.locator('[data-withdrawn-comparison]').innerText(),/가상 퇴근 확인 요청/);
+ assert.equal(await dialog.locator('[name=outAt]').inputValue(),date+'T20:00');
+ assert.equal(await dialog.locator('[name=note]').inputValue(),'가상 최신 기록 메모');
+ assert.equal(await dialog.locator('[name=reason]').inputValue(),'');
+ const importButton=dialog.getByRole('button',{name:'선택 항목 가져오기'});
+ assert.equal(await importButton.isDisabled(),true);
+ await dialog.getByRole('checkbox',{name:'퇴근 일시',exact:true}).check();
+ await importButton.click();
+ assert.equal(await dialog.locator('[name=outAt]').inputValue(),date+'T21:00');
+ assert.equal(await dialog.locator('[name=note]').inputValue(),'가상 최신 기록 메모');
+ await dialog.locator('[name=reason]').fill('가상 새 요청 사유');
+ await dialog.locator('[type=submit]').click();
+ await dialog.waitFor({state:'detached'});
+ const result=await f.api(),next=result.requests.find(request=>request.status==='pending'),prior=result.requests.find(request=>request.id===first.id);
+ assert.equal(prior.status,'rejected');
+ assert.equal(prior.reason,'가상 최초 사유');
+ assert.equal(prior.decision,'가상 퇴근 확인 요청');
+ assert.equal(next.reason,'가상 새 요청 사유');
+ assert.equal(next.proposal.outAt,date+'T12:00:00.000Z');
+ assert.equal(next.proposal.note,'가상 최신 기록 메모');
+ assert.equal(result.items[0].out_at,date+'T11:00:00.000Z');
+ assert.deepEqual(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').map(x=>JSON.parse(x.o.body).action)),['request.submit']);
+});

@@ -4720,3 +4720,45 @@ for(const width of [390,1440])test('planned HR maintenance compares stale rows a
  assert.equal(await p.locator('[data-hr-form] [data-extra=value]').inputValue(),'별도로 작성 중인 가상 변동');
  assert.ok(!(await get()).card.hrChanges[0].appliedAt);
 });
+
+for(const width of [390,1440])test('HR change row loads only its audit and keeps the editor and authorization boundaries '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ const original={effective:'2099-01-15',kind:'position',value:'가상 기존 직책'};
+ await f.post({action:'hr.change.save',id,change:original,reason:'가상 첫 등록'});
+ await f.post({action:'hr.change.save',id,change:{effective:'2099-02-01',kind:'job',value:'별도의 가상 직무'},reason:'가상 두 번째 등록'});
+ const query='id='+id,changeId=(await f.api('GET',null,f.owner,query)).card.hrChanges[0].id;
+ await f.post({action:'hr.change.update',id,changeId,changeVersion:0,change:{...original,value:'가상 최신 직책'},reason:'가상 수정 사유'});
+ await card(p);
+ await p.locator('[data-tab=hr]').click();
+ const row=p.locator('[data-hr-change="'+changeId+'"]'),history=row.locator('[data-hr-change-history]');
+ await row.getByRole('button',{name:'수정',exact:true}).click();
+ const input=row.locator('[data-hr-change-editor] [data-extra=value]');
+ await input.fill('작성 중 가상 직책');
+ await p.evaluate(()=>failGet=true);
+ await history.locator('summary').click();
+ await history.getByText('변경 이력을 불러오지 못했습니다.',{exact:true}).waitFor();
+ await history.getByRole('button',{name:'이력 조회 다시 시도'}).click();
+ const entry=history.locator('[data-hr-history-entry]').filter({hasText:'가상 수정 사유'});
+ await entry.waitFor();
+ assert.match(await entry.innerText(),/시험 원장[\s\S]*가상 기존 직책[\s\S]*가상 최신 직책/);
+ assert.doesNotMatch(await entry.innerText(),/별도의 가상 직무|2099-01-15/);
+ assert.equal(await history.locator('[data-hr-history-entry]').count(),2);
+ assert.equal(await input.inputValue(),'작성 중 가상 직책');
+ await p.locator('[data-tab=history]').click();
+ const global=p.locator('[data-history] details').filter({has:p.getByText(/예정 인사 변동 수정$/)});
+ await global.locator('summary').click();
+ assert.doesNotMatch(await global.innerText(),/별도의 가상 직무/);
+ await p.locator('[data-tab=hr]').click();
+ await entry.waitFor();
+ assert.equal(await input.inputValue(),'작성 중 가상 직책');
+ await history.locator('summary').click();
+ await p.evaluate(()=>{const fetcher=window.fetch;window.fetch=(url,options)=>String(url).includes('history=1')?
+  Promise.resolve(new Response(JSON.stringify({error:'가상 권한 거부'}),{status:403})):fetcher(url,options);});
+ await history.locator('summary').click();
+ await history.getByText('이 인사 변동의 변경 이력을 조회할 권한을 확인해주세요.',{exact:true}).waitFor();
+ assert.equal(await history.locator('[data-hr-history-entry]').count(),0);
+ assert.equal(await input.inputValue(),'작성 중 가상 직책');
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
+ await assert.rejects(f.api('GET',null,f.staff,query+'&history=1'),error=>error.statusCode===403);
+});

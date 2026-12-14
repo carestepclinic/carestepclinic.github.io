@@ -13,7 +13,7 @@
   const emptyNewQualification=q=>q.newRow&&!qualificationFields.some(field=>String(q[field]??'').trim());
   const editableValue=(person,field)=>field==='qualifications'?(person.qualifications||[]).filter(q=>!q.removed&&!emptyNewQualification(q)).map(({removed,newRow,...q})=>q):person[field];
   function comparable(p){const r={};for(const k of Object.keys(labels))if(k!=='profile'||!card?.card.userId)r[k]=editableValue(p,k);return JSON.stringify(r);}
-  const extra=g.ClinicPersonnelPayroll?.create({identity:a.identity,ready:a.ready,request:a.request,refresh:refreshExtra,navigateTab:extraNavigate,openAttendance,openPayrollEmployee:(id,month)=>readCard(id,null,month)});
+  const extra=g.ClinicPersonnelPayroll?.create({identity:a.identity,ready:a.ready,request:a.request,refresh:refreshExtra,navigateTab:extraNavigate,openAttendance,mountHrHistory,openPayrollEmployee:(id,month)=>readCard(id,null,month)});
   const essentials=g.ClinicStaffEssentials?.create({
    openDocuments:openStaffDocuments,
    downloadDocument:downloadPersonnelDocument,
@@ -1173,16 +1173,101 @@
    if(k==='hrChanges')return (v||[]).map(x=>[x.effective,({job:'직무',position:'직책',employmentType:'고용 형태',leave:'휴직',return:'복직',retire:'퇴직'})[x.kind],x.value,x.reason,x.withdrawnAt?'철회':x.appliedAt?'반영 완료':'반영 전',x.updateReason,x.withdrawReason].filter(Boolean).join(' · ')).join('\n');
    return display(v);
   }
+  const hrKindNames={job:'직무',position:'직책',employmentType:'고용 형태',leave:'휴직',return:'복직',retire:'퇴직'};
+  const hrState=x=>x.withdrawnAt?'철회':x.appliedAt?'반영 완료':'반영 전';
+  function hrHistoryChanges(event){
+   if(!event.action?.startsWith('hr.change.'))return [];
+   const before=new Map((event.before?.hrChanges||[]).map(change=>[change.id,change]));
+   const after=new Map((event.after?.hrChanges||[]).map(change=>[change.id,change]));
+   const changes=[];
+   for(const id of new Set([...before.keys(),...after.keys()])){
+    const previous=before.get(id),current=after.get(id);
+    if(same(previous,current))continue;
+    const rows=[
+     ['적용일',previous?.effective,current?.effective],
+     ['변동 항목',hrKindNames[previous?.kind],hrKindNames[current?.kind]],
+     ['변경 내용',previous?.value,current?.value],
+     ['처리 상태',previous&&hrState(previous),current&&hrState(current)]
+    ];
+    changes.push({id,created:!previous&&!!current,rows:rows.filter(([,oldValue,newValue])=>oldValue!==newValue)});
+   }
+   return changes;
+  }
+  function historyHeading(h,monthLabel=''){
+   const actor=(card.members||[]).find(m=>m.id===h.actorId)?.name||'관리자';
+   return [new Date(h.at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}),actor,monthLabel,eventNames[h.action]||'인사정보 변경'].filter(Boolean).join(' · ');
+  }
+  function historyTable(rows){
+   return rows.length?'<table><thead><tr><th scope="col">항목</th><th scope="col">변경 전</th><th scope="col">변경 후</th></tr></thead><tbody>'+
+    rows.map(([label,oldValue,newValue])=>'<tr><th scope="row">'+esc(label)+'</th><td><pre>'+esc(oldValue||'미입력')+'</pre></td><td><pre>'+esc(newValue||'미입력')+'</pre></td></tr>').join('')+
+    '</tbody></table>':'';
+  }
+  function readStaffHistory(id,cursor){
+   return a.request('/personnel?id='+encodeURIComponent(id)+'&history=1&cursor='+encodeURIComponent(cursor));
+  }
+  function mountHrHistory(row,change,open,onToggle){
+   if(!manager()||!card.stored)return;
+   const id=card.card.id,session=generation,details=document.createElement('details');
+   details.dataset.hrChangeHistory='';
+   details.className='personnel-panel';
+   details.innerHTML='<summary>이 변동의 변경 이력</summary><p role="status" data-hr-history-status></p><div data-hr-history-items></div><button type="button" data-hr-history-more hidden>이전 이력 더 보기</button>';
+   row.append(details);
+   const status=details.querySelector('[data-hr-history-status]'),items=details.querySelector('[data-hr-history-items]'),more=details.querySelector('button');
+   let cursor='',sequence=0,reading=false,displayed=new Set();
+   const current=()=>details.isConnected&&valid(session)&&manager()&&card?.card.id===id;
+   async function read(){
+    if(reading||!current()||!details.open)return;
+    reading=true;more.disabled=true;status.textContent='이 인사 변동의 변경 이력을 확인하고 있습니다…';
+    const ticket=++sequence,isCurrent=()=>current()&&details.open&&ticket===sequence;
+    try{
+     const result=await readStaffHistory(id,cursor);
+     if(!isCurrent())return;
+     if(result.next&&result.next===cursor)throw Error();
+     const page=[];
+     for(const event of result.items){
+      const target=hrHistoryChanges(event).find(item=>item.id===change.id);
+      if(!target||displayed.has(event.key))continue;
+      displayed.add(event.key);page.push([event,target]);
+     }
+     page.sort(([a],[b])=>b.at.localeCompare(a.at));
+     for(const [event,target] of page)items.insertAdjacentHTML('beforeend',
+      '<article class="personnel-panel" data-hr-history-entry><strong>'+esc(historyHeading(event))+'</strong>'+
+      (event.reason?'<p>처리 사유 · '+esc(event.reason)+'</p>':'')+historyTable(target.rows)+'</article>');
+     const beforeCreation=change.at&&result.next&&result.next.split('|')[0]<change.at;
+     cursor=page.some(([,entry])=>entry.created)||beforeCreation?'':result.next||'';
+     status.textContent=displayed.size?'':cursor?'불러온 범위에 해당 이력이 없습니다. 이전 이력을 더 볼 수 있습니다.':'표시할 변경 이력이 없습니다.';
+     more.hidden=!cursor;more.textContent='이전 이력 더 보기';
+    }catch(error){
+     if(!isCurrent())return;
+     if([401,403,404].includes(Number(error.status||error.statusCode))){
+      displayed.clear();items.replaceChildren();cursor='';
+      status.textContent='이 인사 변동의 변경 이력을 조회할 권한을 확인해주세요.';
+     }else{
+      status.textContent='변경 이력을 불러오지 못했습니다.';
+     }
+     more.hidden=false;more.textContent='이력 조회 다시 시도';
+    }finally{if(ticket===sequence){reading=false;more.disabled=false;}}
+   }
+   more.onclick=()=>void read();
+   details.open=open;
+   details.ontoggle=()=>{
+    if(!current())return;
+    onToggle(details.open);
+    if(details.open){void read();return;}
+    sequence++;reading=false;cursor='';displayed.clear();items.replaceChildren();more.hidden=true;status.textContent='';
+   };
+  }
   function historyEntry(h){
    const pay=h.action?.startsWith('payroll.'),target=h.action==='payroll.preference'?(h.effectiveMonth||h.month):h.month,month=pay&&/^\d{4}-(0[1-9]|1[0-2])$/.test(target)?target:'',monthLabel=month?Number(month.slice(0,4))+'년 '+Number(month.slice(5))+'월 급여':'';
-   const heading=[new Date(h.at).toLocaleString('ko-KR'),(card.members||[]).find(m=>m.id===h.actorId)?.name||'관리자',monthLabel,eventNames[h.action]||'인사정보 변경'].filter(Boolean).join(' · ');
-   const rows=[],before=h.before||{},after=h.after||{};
+   const heading=historyHeading(h,monthLabel);
+   const rows=[],before=h.before||{},after=h.after||{},changes=hrHistoryChanges(h);
    if(!pay){
-    if(h.action!=='hr.check.save')for(const [k,l] of [...Object.entries(labels),['userId','연결 계정'],['documents','문서'],['salaryTerms','적용일별 급여'],['hrChanges','인사 변동']])if(!same(before[k],after[k]))rows.push([l,historyValue(k,before[k]),historyValue(k,after[k])]);
+    if(h.action!=='hr.check.save')for(const [k,l] of [...Object.entries(labels),['userId','연결 계정'],['documents','문서'],['salaryTerms','적용일별 급여'],['hrChanges','인사 변동']])if(!same(before[k],after[k])&&!(k==='hrChanges'&&changes.length))rows.push([l,historyValue(k,before[k]),historyValue(k,after[k])]);
+    for(const {rows:fields} of changes)rows.push(...fields);
     const from=before.hrChecklist||{},to=after.hrChecklist||{},format=x=>(x?.done?'완료':'미완료')+(x?.note?' · '+x.note:'');
     for(const [key,name] of Object.entries(taskNames))if(format(from[key])!==format(to[key]))rows.push([name,format(from[key]),format(to[key])]);
    }
-   return '<details class="personnel-panel"><summary>'+esc(heading)+'</summary>'+(h.reason?'<p>'+esc(h.reason)+'</p>':'')+(rows.length?'<table><thead><tr><th>항목</th><th>변경 전</th><th>변경 후</th></tr></thead><tbody>'+rows.map(([name,b,a])=>'<tr><th>'+esc(name)+'</th><td><pre>'+esc(b||'미입력')+'</pre></td><td><pre>'+esc(a||'미입력')+'</pre></td></tr>').join('')+'</tbody></table>':'')+(month?'<button type="button" data-history-pay="'+esc(month)+'" aria-expanded="false">'+esc(monthLabel)+' 저장 자료 열기</button>':!rows.length&&!h.reason?'<p>별도로 기록된 변경 내용이 없습니다.</p>':'')+'</details>';
+   return '<details class="personnel-panel"><summary>'+esc(heading)+'</summary>'+(h.reason?'<p>'+esc(h.reason)+'</p>':'')+historyTable(rows)+(month?'<button type="button" data-history-pay="'+esc(month)+'" aria-expanded="false">'+esc(monthLabel)+' 저장 자료 열기</button>':!rows.length&&!h.reason?'<p>별도로 기록된 변경 내용이 없습니다.</p>':'')+'</details>';
   }
   function historyPosition(panel){
    const scrolls=[];
@@ -1283,7 +1368,7 @@
     try{
      let r,cursor=latest?'':view.cursor;
      do{
-      r=await a.request('/personnel?id='+encodeURIComponent(id)+'&history=1&cursor='+encodeURIComponent(cursor));
+      r=await readStaffHistory(id,cursor);
       if(!current())return;
       if(r.next&&r.next===cursor)throw Error('이전 변경 이력에 접근하지 못했습니다. 다시 시도해주세요.');
       cursor=r.next;
