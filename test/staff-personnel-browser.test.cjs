@@ -3534,6 +3534,60 @@ for(const width of [390,1440])test('retirement confirmation displays its date an
  assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중인 가상 연락처');
 });
 
+for(const width of [390,1440])test('salary term discard returns to its source row and preserves other drafts and stored standards '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ await card(p);await saved(p);
+ const read=()=>f.api('GET',null,f.owner,'id='+id);
+ for(const [effective,amount] of [['2026-10-01',2000000],['2026-11-01',2500000]]){
+  await f.post({action:'salary.term.save',id,term:{effective,reason:'가상 급여 기준',lines:[{name:'기본급',amount,calculation:'월 정액'}]}});
+ }
+ const stored=(await read()).card.salaryTerms;
+ const writes=await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length);
+ await p.locator('[name=phone]').fill('가상 작성 중 연락처');
+ await p.locator('[data-tab=payroll]').click();
+ await p.locator('[data-pay-start]').click();
+ const note=p.locator('[data-extra=note]');
+ await note.fill('가상 작성 중 급여 비고');
+ await p.locator('[data-tab=salary]').click();
+ const previous=p.locator('[data-term-row]').filter({hasText:'2026-10-01부터'}),source=p.locator('[data-term-row]').filter({hasText:'2026-11-01부터'});
+ const formAmount=p.locator('[data-extra=termAmount0]'),reason=p.locator('[data-extra=reason]'),discard=p.getByRole('button',{name:'작성 취소',exact:true}),confirmation=p.locator('dialog');
+ await previous.locator('[data-term-edit]').click();
+ await source.locator('[data-term-copy]').click();
+ assert.equal(await discard.isVisible(),false);
+ await formAmount.fill('2700000');
+ await reason.fill('가상 작성 중 변경 사유');
+ await discard.click();
+ await confirmation.getByText('작성 중인 이 급여 기준을 버릴까요?',{exact:true}).waitFor();
+ await confirmation.getByRole('button',{name:'취소',exact:true}).click();
+ assert.equal(await formAmount.inputValue(),'2700000');
+ assert.equal(await reason.inputValue(),'가상 작성 중 변경 사유');
+ await discard.click();
+ await confirmation.getByRole('button',{name:'작성 내용 버리기',exact:true}).click();
+ await p.locator('[data-extra-status]').getByText('작성 중인 급여 기준을 취소했습니다.',{exact:true}).waitFor();
+ assert.equal(await source.locator('[data-term-copy]').evaluate(el=>el===document.activeElement),true);
+ assert.equal(await formAmount.inputValue(),'2000000');
+ assert.equal(await p.locator('[data-extra=effective]').inputValue(),'2026-10-01');
+ assert.equal(await reason.inputValue(),'');
+
+ await formAmount.fill('2100000');
+ await discard.click();
+ await confirmation.getByRole('button',{name:'작성 내용 버리기',exact:true}).click();
+ assert.equal(await previous.locator('[data-term-edit]').evaluate(el=>el===document.activeElement),true);
+ assert.equal(await formAmount.inputValue(),'');
+ await reason.fill('가상 새 기준 사유');
+ await discard.click();
+ await confirmation.getByRole('button',{name:'작성 내용 버리기',exact:true}).click();
+ assert.equal(await p.locator('[data-term-new]').evaluate(el=>el===document.activeElement),true);
+ assert.equal(await reason.inputValue(),'');
+ await p.locator('[data-tab=payroll]').click();
+ await note.waitFor();
+ assert.equal(await note.inputValue(),'가상 작성 중 급여 비고');
+ await p.locator('[data-tab=basic]').click();
+ assert.equal(await p.locator('[name=phone]').inputValue(),'가상 작성 중 연락처');
+ assert.deepEqual((await read()).card.salaryTerms,stored);
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),writes);
+});
+
 for(const width of [390,1440])test('unchanged salary term copy cancels to source while edited values are retained '+width,async t=>{
  const f=await fixture(t,width),p=f.p,id='account:staff';
  await card(p);await saved(p);

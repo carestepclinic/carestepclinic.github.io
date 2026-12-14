@@ -3,6 +3,57 @@ const root=path.resolve(__dirname,'..'),apiRoot=process.env.TRAINING_WORKER_ROOT
 test('leave preview retry preserves reason and unselected unchanged dates; refreshed changed schedules require reselection',async t=>{
  const f=await fixture(t),p=f.p;await f.post(schedule('2026-12-10'));await f.post(schedule('2026-12-11'));await refreshDay(p,'2026-12-10');await p.locator('[data-leave-new]').click();await p.locator('[name=employee]').selectOption('staff');await p.locator('[name=to]').fill('2026-12-11');await p.locator('[name=to]').dispatchEvent('change');await p.locator('[data-leave-day="2026-12-11"]').waitFor();await p.locator('[data-leave-day="2026-12-11"]').uncheck();await p.locator('[name=leaveReason]').fill('입력 유지');await f.post({...schedule('2026-12-10'),revision:1,breakMinutes:30});await p.locator('dialog [type=submit]').click();await p.locator('[data-leave-load-error]').filter({hasText:'최신 상태'}).waitFor();assert.equal(await p.locator('[name=leaveReason]').inputValue(),'입력 유지');assert.equal(await p.locator('[data-leave-day]:checked').count(),0);assert.equal(await p.locator('dialog [type=submit]').isEnabled(),false);await p.locator('[data-leave-day="2026-12-10"]').check();await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));assert.equal((await f.api()).leaves[0].minutes,510);
 });
+for(const width of [390,1440])test('leave close confirmation tracks real edits through failed reads and restores choices on retry '+width,async t=>{
+ const f=await fixture(t,width,'staff'),p=f.p,date='2026-12-10';
+ await f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({requestKey:'pristine-leave-retry',...schedule(date)})}),f.env,f.owner);
+ await refreshDay(p,date);
+ const d=p.locator('dialog.att-dialog'),retry=d.locator('[data-leave-refresh]'),day=d.locator('[data-leave-day="'+date+'"]'),reason=d.locator('[name=leaveReason]');
+ await p.evaluate(()=>{
+  const original=adapter.request;window.leaveReadFailure=false;
+  adapter.request=(path,options)=>{
+   if(window.leaveReadFailure&&path.includes('leavePreview=1'))throw Object.assign(Error('가상 근무표 연결 실패'),{status:503});
+   return original(path,options);
+  };
+ });
+ const open=async()=>{
+  await p.locator('[data-leave-new]').click();
+  await d.locator('[data-leave-day="'+date+'"]:checked').waitFor();
+  assert.equal(await d.getAttribute('data-dirty'),'false');
+ };
+ const failRead=async()=>{
+  await p.evaluate(()=>window.leaveReadFailure=true);
+  await retry.click();
+  await d.locator('[data-leave-load-error]').getByText('가상 근무표 연결 실패',{exact:true}).waitFor();
+  await p.evaluate(()=>window.leaveReadFailure=false);
+  assert.equal(await d.locator('[type=submit]').isDisabled(),true);
+ };
+ await open();await failRead();
+ assert.equal(await d.getAttribute('data-dirty'),'false');
+ await d.locator('[data-close]').click();
+ assert.equal(await p.locator('dialog').count(),0);
+
+ await open();
+ await day.uncheck();
+ assert.equal(await d.getAttribute('data-dirty'),'true');
+ await failRead();
+ assert.equal(await d.getAttribute('data-dirty'),'true');
+ await d.locator('[data-close]').click();
+ await p.getByText('작성한 내용을 닫을까요?',{exact:true}).waitFor();
+ await p.locator('[data-dialog-cancel]').click();
+ await reason.fill('가상 작성 중 휴가 사유');
+ await retry.click();
+ await day.waitFor();
+ assert.equal(await day.isChecked(),false);
+ assert.equal(await reason.inputValue(),'가상 작성 중 휴가 사유');
+ await day.check();
+ await reason.clear();
+ assert.equal(await d.getAttribute('data-dirty'),'false');
+ await d.locator('[data-close]').click();
+ assert.equal(await p.locator('dialog').count(),0);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ assert.equal((await f.api()).leaves.length,0);
+});
+
 for(const width of [390,1440])test('leave colleague roster shares only availability and keeps leave filter and stats readable '+width,async t=>{
  const f=await fixture(t,width,'vet'),p=f.p;const post=b=>f.c.staffAttendance(new Request('https://test.invalid/attendance',{method:'POST',body:JSON.stringify({requestKey:'shared-leave-'+crypto.randomUUID(),...b})}),f.env,f.owner);await post(schedule('2026-12-10'));await post({action:'leave.submit',userId:'staff',type:'sick',part:'full',reason:'PRIVATE_REASON',days:[{date:'2026-12-10',scheduleRevision:1}]});await refreshDay(p,'2026-12-10');await p.locator('[data-roster-filter]').selectOption('leave');const txt=await p.locator('[data-roster]').innerText();assert.match(txt,/시험 직원/);assert.match(txt,/휴가/);assert.doesNotMatch(await p.locator('#root').innerText(),/PRIVATE_REASON|병가 ·|시험 직원 · 병가/);assert.equal(await p.locator('[data-leave-group]').count(),0);assert.ok(await p.locator('#root').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
 });
