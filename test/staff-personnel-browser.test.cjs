@@ -2225,6 +2225,50 @@ for(const [width,kind] of [[390,'absence'],[1440,'longLeave']])test('retirement 
  assert.equal(pay.versions.length,0);
 });
 
+for(const width of [390,1440])test('payroll denial removes old content and a fresh retry restores unsaved amounts and confirmation '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await p.reload();await card(p);await openMonthlyDraft(p);
+ const note=p.locator('[data-extra=note]'),earn=p.locator('[data-extra=earnAmount0]'),status=p.locator('[data-extra-status]');
+ const month=await p.locator('[data-extra=month]').inputValue();
+ await p.locator('[data-extra=payDate]').fill(month+'-20');
+ await earn.fill('2876123');await note.fill('작성 중 가상 급여 메모');
+ await p.locator('[data-pay-confirm]').check();
+ let code=width===390?401:403,releaseRead;
+ await p.route(/\/personnel\?.*&payroll=1&month=/,async route=>{
+  if(code)return route.fulfill({status:code,contentType:'application/json',body:JSON.stringify({error:'가상 급여 연결 또는 권한 오류'})});
+  await new Promise(resolve=>{releaseRead=resolve;});
+  return route.continue();
+ });
+ await p.locator('[data-pay-month]').click();
+ await status.filter({hasText:'급여 자료를 조회할 권한이 없습니다.'}).waitFor();
+ assert.equal(await p.locator('[data-pay-denied]').isVisible(),true);
+ assert.equal(await p.locator('[data-pay-content],[data-pay-reference],[data-pay-save],[data-pay-finalize],[data-slip-print]').count(),0);
+ assert.equal(await earn.count(),0);assert.equal(await note.count(),0);
+ code=500;
+ await p.locator('[data-pay-month]').click();
+ await status.filter({hasText:'가상 급여 연결 또는 권한 오류'}).waitFor();
+ assert.equal(await p.locator('[data-pay-denied]').isVisible(),true);
+ assert.equal(await p.locator('[data-pay-month]').isEnabled(),true);
+ assert.equal(await earn.count(),0);
+ code=0;
+ await p.locator('[data-pay-month]').click();
+ await p.waitForFunction(()=>document.querySelector('[data-pay-month]')?.disabled===true);
+ for(let i=0;!releaseRead&&i<100;i++)await new Promise(resolve=>setTimeout(resolve,10));
+ assert.equal(typeof releaseRead,'function');
+ assert.equal(await note.count(),0);
+ releaseRead();
+ await status.filter({hasText:'최신 자료를 확인했습니다.'}).waitFor();
+ assert.equal(await earn.inputValue(),'2876123');
+ assert.equal(await note.inputValue(),'작성 중 가상 급여 메모');
+ assert.equal(await p.locator('[data-pay-confirm]').isChecked(),true);
+ await note.fill('변경된 가상 급여 메모');
+ assert.equal(await p.locator('[data-pay-confirm]').isChecked(),false);
+ assert.equal(await p.locator('[data-pay-finalize]').isDisabled(),true);
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
+ assert.equal((await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month)).draft,null);
+});
+
 for(const width of [390,1440])test('monthly payroll query errors stay in that tab and keep salary terms and the in-progress draft '+width,async t=>{
  const f=await fixture(t,width),p=f.p,id='account:staff';
  await f.post({action:'save',id,person:{name:'가상 직원'}});

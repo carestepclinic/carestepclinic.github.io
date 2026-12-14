@@ -478,6 +478,43 @@ for(const width of [390,1440])test('correction review shows old and new hours, b
 });
 
 
+for(const width of [390,1440])test('split shift correction links each break error without a checkout shortcut '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,date='2026-12-07';
+ await f.post({...record(date),segments:[
+  {id:'first',inAt:date+'T00:00:00.000Z',outAt:date+'T03:00:00.000Z',breakMinutes:0,breaks:[]},
+  {id:'second',inAt:date+'T05:00:00.000Z',outAt:date+'T09:00:00.000Z',breakMinutes:0,breaks:[]}
+ ]});
+ await refreshDay(p,date);await p.locator('[data-edit=staff]').click();
+ const d=p.locator('dialog'),segments=d.locator('[data-work-segment]');
+ assert.equal(await segments.count(),2);
+ assert.equal(await d.locator('[data-break-none]').count(),0);
+ for(const segment of await segments.all()){
+  await segment.locator('.att-break-editor summary').click();
+  await segment.locator('[data-break-add]').click();
+ }
+ const first=segments.nth(0),second=segments.nth(1);
+ await first.locator('[data-break-start]').fill(date+'T10:00');
+ await first.locator('[data-break-end]').fill(date+'T10:30');
+ await second.locator('[data-break-start]').fill(date+'T17:00');
+ await second.locator('[data-break-end]').fill(date+'T16:30');
+ const result=await second.locator('[data-break-end]').evaluate(input=>{
+  const id=input.getAttribute('aria-describedby'),description=document.getElementById(id);
+  return {id,count:[...document.querySelectorAll('[id]')].filter(node=>node.id===id).length,
+   sameSegment:description?.closest('[data-work-segment]')===input.closest('[data-work-segment]'),
+   linked:description?.textContent,inline:input.closest('[data-work-segment]').querySelector('[data-break-error]').textContent};
+ });
+ assert.equal(result.count,1);assert.equal(result.sameSegment,true);
+ assert.match(result.linked,/종료 시각/);assert.equal(result.linked,result.inline);
+ assert.equal(await first.locator('[data-break-end]').getAttribute('aria-invalid'),'false');
+ assert.equal(await second.locator('[data-break-end]').getAttribute('aria-invalid'),'true');
+ assert.equal(await d.locator('[type=submit]').isDisabled(),true);
+ await second.locator('[data-break-end]').fill(date+'T17:30');
+ assert.equal(await second.locator('[data-break-error]').textContent(),'');
+ assert.equal(await second.locator('[name=breakMinutes]').inputValue(),'30');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+ assert.deepEqual(Array.from((await f.api()).items[0].segments,segment=>segment.breakMinutes),[0,0]);
+});
+
 for(const width of [390,1440])test('checkout offers zero rest beside total until a break interval is entered '+width,async t=>{
  const f=await fixture(t,width),p=f.p,date='2026-12-08';
  await f.post({action:'clock.in'});

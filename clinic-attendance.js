@@ -16,6 +16,7 @@
   let dataUser='',clockSeq=0,clockLoading=false,clockError='',ownAfterDenial='';
   const calendarDates=new Map(),leavePanelStates=new Map(),pendingLeaveViews=new Set(),settlementFiltersByScope=new Map();let leavePanelView=null,processedLeave=null;
   const historyFilters=new Map();
+  let breakFieldSerial=0;
   const leavePanelKey=()=>month+'|'+user;
   function rememberLeavePanel(force=false){
    if(!leavePanelView?.el.isConnected)return;
@@ -601,27 +602,29 @@
    return start<=lunch.start&&lunch.end<=end&&Date.parse(end)-Date.parse(start)>3600000?lunch:null;
   }
   function breakSummary(list){return (list||[]).map(b=>local(b.start).replace('T',' ')+' ~ '+local(b.end).replace('T',' ')).join('\n')||'구간 미등록';}
-  function breakEditor(d,initial=[],bounds=()=>({start:utc(d.querySelector('[name=inAt]')?.value),end:utc(d.querySelector('[name=outAt]')?.value)}),quickNoBreak=false){
-   const rest=d.querySelector('[name=breakMinutes]'),section=document.createElement('details');section.className='att-break-editor';section.open=initial.length>0;section.innerHTML='<summary>휴게 시작·종료 시각 · 선택 입력</summary><p>시각을 입력하면 총 휴게시간이 계산됩니다. 마지막 구간의 시각만 지우면 총 시간은 유지됩니다.</p><input type="hidden" name="breaks"><div data-break-rows></div>'+ '<div class="att-actions">'+button('휴게 구간 추가','data-break-add')+button('휴게 없음(0분)','data-break-none')+'</div><small data-break-total></small>';
-   const label=rest.closest('label'),withoutRest=section.querySelector('[data-break-none]'),actions=withoutRest.parentElement;
+  function breakEditor(d,initial=[],bounds=()=>({start:utc(d.querySelector('[name=inAt]')?.value),end:utc(d.querySelector('[name=outAt]')?.value)}),checkout=false){
+   const rest=d.querySelector('[name=breakMinutes]'),section=document.createElement('details');section.className='att-break-editor';section.open=initial.length>0;section.innerHTML='<summary>휴게 시작·종료 시각 · 선택 입력</summary><p>시각을 입력하면 총 휴게시간이 계산됩니다. 마지막 구간의 시각만 지우면 총 시간은 유지됩니다.</p><input type="hidden" name="breaks"><div data-break-rows></div>'+ '<div class="att-actions">'+button('휴게 구간 추가','data-break-add')+(checkout?button('휴게 없음(0분)','data-break-none'):'')+'</div><small data-break-total></small>';
+   const label=rest.closest('label'),withoutRest=section.querySelector('[data-break-none]'),actions=withoutRest?.parentElement;
    let control=label;
-   if(quickNoBreak){
+   if(checkout){
     control=document.createElement('div');control.className='att-break-control';
     label.before(control);control.append(label);
    }
    control.after(section);
-   const hidden=section.querySelector('[name=breaks]'),rows=section.querySelector('[data-break-rows]');let serial=0,proposedLunch=false;
+   const hidden=section.querySelector('[name=breaks]'),rows=section.querySelector('[data-break-rows]');let proposedLunch=false;
    function read(){return [...rows.children].map(r=>({start:utc(r.querySelector('[data-break-start]').value),end:utc(r.querySelector('[data-break-end]').value)}));}
    function sync(){const list=read(),limit=bounds(),errors=list.map(b=>!b.start||!b.end?'시작·종료 시각을 입력해주세요.':b.end<=b.start?'종료 시각은 시작보다 뒤여야 합니다.':!limit.end?'퇴근 시각을 입력한 뒤 휴게 구간을 확인해주세요.':limit.start&&b.start<limit.start||limit.end&&b.end>limit.end?'실제 근무시간 안의 휴게 구간을 입력해주세요.':'');
     for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++)if(list[i].start&&list[i].end&&list[j].start&&list[j].end&&list[i].start<list[j].end&&list[j].start<list[i].end){errors[i]='다른 휴게 구간과 시간이 겹칩니다.';errors[j]=errors[i];}
     hidden.value=JSON.stringify(list);const valid=!errors.some(Boolean);if(list.length&&valid)rest.value=String(list.reduce((n,b)=>n+(Date.parse(b.end)-Date.parse(b.start))/60000,0));
     [...rows.children].forEach((row,i)=>{row.querySelector('[data-break-error]').textContent=errors[i];row.querySelectorAll('[data-break-start],[data-break-end]').forEach(x=>{x.setAttribute('aria-invalid',String(!!errors[i]));x.setCustomValidity(errors[i]);});});
     section.querySelector('[data-break-total]').textContent=list.length?(valid?'휴게 구간 합계 '+rest.value+'분':'표시된 휴게 구간을 수정해주세요. 합계는 유효한 구간으로만 갱신됩니다.'):'총 휴게시간 입력값을 유지합니다.';rest.readOnly=list.length>0&&!proposedLunch;
-    const target=quickNoBreak&&!rest.readOnly?control:actions;
-    if(withoutRest.parentElement!==target)target.append(withoutRest);
+    if(withoutRest){
+     const target=rest.readOnly?actions:control;
+     if(withoutRest.parentElement!==target)target.append(withoutRest);
+    }
     return valid;
    }
-   function append(b){const r=document.createElement('div'),id=++serial;r.className='att-break-row';r.innerHTML=input('휴게 시작','breakStart'+id,local(b.start),'datetime-local','data-break-start required')+input('휴게 종료','breakEnd'+id,local(b.end),'datetime-local','data-break-end required')+button('시각만 지우기','data-break-remove')+'<small data-break-error role="status" id="att-break-error-'+id+'"></small>';rows.append(r);r.querySelectorAll('input').forEach(x=>x.setAttribute('aria-describedby','att-break-error-'+id));r.querySelector('[data-break-remove]').onclick=()=>{proposedLunch=false;r.remove();sync();d.refresh();if(!rows.children.length)rest.focus();};}
+   function append(b){const r=document.createElement('div'),id=++breakFieldSerial;r.className='att-break-row';r.innerHTML=input('휴게 시작','breakStart'+id,local(b.start),'datetime-local','data-break-start required')+input('휴게 종료','breakEnd'+id,local(b.end),'datetime-local','data-break-end required')+button('시각만 지우기','data-break-remove')+'<small data-break-error role="status" id="att-break-error-'+id+'"></small>';rows.append(r);r.querySelectorAll('input').forEach(x=>x.setAttribute('aria-describedby','att-break-error-'+id));r.querySelector('[data-break-remove]').onclick=()=>{proposedLunch=false;r.remove();sync();d.refresh();if(!rows.children.length)rest.focus();};}
    function restore(list,suggestLunch=false){proposedLunch=suggestLunch;rows.replaceChildren();for(const b of list)append(b);sync();}
    restore(initial);
    rest.addEventListener('input',()=>{if(proposedLunch)restore([]);});
@@ -630,10 +633,10 @@
     const suggested=!rows.children.length&&[0,60].includes(Number(rest.value))?lunchBreak(bounds()):null;
     proposedLunch=false;append(suggested||{});sync();section.open=true;d.refresh();
    };
-   withoutRest.onclick=()=>{rest.value='0';restore([]);d.refresh();rest.focus();};
+   if(withoutRest)withoutRest.onclick=()=>{rest.value='0';restore([]);d.refresh();rest.focus();};
    section.addEventListener('input',()=>{proposedLunch=false;sync();d.refresh();});
    const canSave=d.canSave;d.canSave=()=>sync()&&(!canSave||canSave());
-   d.breaks=()=>JSON.parse(hidden.value);d.restoreBreaks=(list,suggestLunch)=>{restore(list,suggestLunch);if(list.length)section.open=true;};const update=d.updateFields;d.updateFields=()=>{update?.();const unavailable=busy||!!d.conflicted||rest.disabled;section.querySelectorAll('input,button').forEach(x=>x.disabled=unavailable);withoutRest.disabled=unavailable;section.querySelector('[data-break-add]').disabled=unavailable||rows.children.length>=12;};d.resetDirty();
+   d.breaks=()=>JSON.parse(hidden.value);d.restoreBreaks=(list,suggestLunch)=>{restore(list,suggestLunch);if(list.length)section.open=true;};const update=d.updateFields;d.updateFields=()=>{update?.();const unavailable=busy||!!d.conflicted||rest.disabled;section.querySelectorAll('input,button').forEach(x=>x.disabled=unavailable);if(withoutRest)withoutRest.disabled=unavailable;section.querySelector('[data-break-add]').disabled=unavailable||rows.children.length>=12;};d.resetDirty();
   }
   function differenceDialog(id){let r=data.items.find(r=>r.id===id),p=r&&plan(r.user_id,r.work_date),revision=data.differenceRevision;const targetMonth=month;if(!r||!p)return;
    const content=()=>comparison([['출근',local(p.start_at),local(r.in_at)],['퇴근',local(p.end_at),local(r.out_at)],['휴게시간',minutes(p.break_minutes),minutes(r.break_minutes)]],'근무표','실제 기록');
@@ -1992,7 +1995,7 @@
     rows.append(row);
     row.refresh=()=>d.refresh();
     row.resetDirty=()=>{};
-    breakEditor(row,x.breaks||[],()=>readTimes(row),x.id);
+    breakEditor(row,x.breaks||[],()=>readTimes(row));
     row.querySelector('[data-segment-remove]').onclick=()=>{if(rows.children.length>1){row.remove();d.refresh();}};
     return row;
    }

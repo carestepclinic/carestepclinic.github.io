@@ -24,13 +24,16 @@
   function confirmationStamp(s){const p=s.payroll?.preparation;return JSON.stringify({draft:payContent(s.payDraft),preparation:p?{...p,token:undefined,basis:basisContent(p.basis)}:null});}
   function checkConfirmation(){if(active.confirmed&&active.confirmed!==confirmationStamp(active))active.confirmed=null;}
   function setPerson(person,revision){const relevant=p=>({salaryTerms:p.salaryTerms,salaries:p.salaries,profile:p.profile,name:p.name,userId:p.userId});if(!same(relevant(active.person),relevant(person)))active.payStale=true;active.person=copy(person);active.revision=revision;}
-  function acceptPay(p){const prior=active.payroll;active.payroll=p;active.payStale=false;if(!active.payDraft)adoptPay(p);else if(active.payRevision!==p.revision){
+  function acceptPay(p){
+   if(ctx.manager&&p.manager===false)throw Object.assign(Error('급여 자료를 조회할 권한이 없습니다.'),{status:403});
+   const prior=active.payroll;active.payroll=p;active.payStale=false;if(!active.payDraft)adoptPay(p);else if(active.payRevision!==p.revision){
    if(prior?.draft&&active.payRevision===prior.revision&&!active.payConflict&&p.versions.at(-1)?.version===prior.versions.at(-1)?.version&&same(p.draft,prior.draft))active.payRevision=p.revision;
    else if(!payNavigationDirty(active))adoptPay(p);
    else reconcilePayrollDraft(p);
   }
    if(active.payDraft&&!active.payConflict){const from=active.payBasis||active.payDraft.preparation?.basis||prior?.preparation?.basis||p.preparation.basis,to=p.preparation.basis;if(!same(basisContent(from),basisContent(to))||legacyComposition()){if(!active.basisReview||!same(basisContent(active.basisReview.to),basisContent(to)))active.basisReview={from:copy(from),to:copy(to),choices:{}};if(!basisRows().length){active.basisReview=null;active.payBasis=copy(to);}}else{active.basisReview=null;active.payBasis=copy(to);}}
    checkConfirmation();
+   active.payDenied=false;
   }
   function comparableLine(row){
    return row?{name:row.name.trim(),amount:row.amount,calculation:row.calculation.trim()}:null;
@@ -190,7 +193,14 @@
     ?(acknowledgeHrChange()?'인사 변동 저장을 확인했습니다.':'이전 인사 변동 저장을 확인했습니다. 새로 작성한 내용은 유지됩니다.')
     :'최신 자료를 확인했습니다. 인사 변동 저장 여부는 확인되지 않았습니다. 이전 저장 요청을 다시 시도할 수 있습니다.';
   }
-  async function reload(fresh=null,onSuccess){if(working)return;const n=serial;locked(true);try{const r=fresh?.card?fresh:await a.refresh();if(!valid(n))return;setPerson(r.card,r.revision);if(ctx.kind==='payroll'){const p=await a.request('/personnel?id='+encodeURIComponent(active.person.id)+'&payroll=1&month='+active.month);if(!valid(n))return;acceptPay(p);}active.pending=false;active.messages[ctx.kind]='최신 자료를 확인했습니다. 작성 중인 내용은 유지됩니다.';if(ctx.kind==='hr'&&active.hrChangeRequest)await refreshHrChange(n);if(valid(n))onSuccess?.();}catch(e){if(valid(n)){if(ctx.kind==='payroll')active.payStale=true;active.messages[ctx.kind]=friendlyError(e,ctx.kind==='payroll'?'월별 급여 자료를 불러오지 못했습니다. 급여 자료 새로고침으로 다시 시도해주세요.':'최신 자료를 불러오지 못했습니다. 같은 화면에서 다시 조회해주세요.');}}finally{
+  function denyPayrollRead(error){
+   if(ctx.kind!=='payroll'||![401,403].includes(Number(error.status||error.statusCode)))return false;
+   active.payDenied=active.payStale=true;
+   if(active.payReference)Object.assign(active.payReference,{loaded:false,html:'',message:'',canRefresh:false});
+   active.messages.payroll=(active.pending?'저장은 완료됐습니다. ':'')+'급여 자료를 조회할 권한이 없습니다. 권한을 확인한 뒤 다시 조회해주세요.';
+   return true;
+  }
+  async function reload(fresh=null,onSuccess){if(working)return;const n=serial;locked(true);try{const r=fresh?.card?fresh:await a.refresh();if(!valid(n))return;setPerson(r.card,r.revision);if(ctx.kind==='payroll'){const p=await a.request('/personnel?id='+encodeURIComponent(active.person.id)+'&payroll=1&month='+active.month);if(!valid(n))return;acceptPay(p);}active.pending=false;active.messages[ctx.kind]='최신 자료를 확인했습니다. 작성 중인 내용은 유지됩니다.';if(ctx.kind==='hr'&&active.hrChangeRequest)await refreshHrChange(n);if(valid(n))onSuccess?.();}catch(e){if(valid(n)&&!denyPayrollRead(e)){if(ctx.kind==='payroll')active.payStale=true;active.messages[ctx.kind]=friendlyError(e,ctx.kind==='payroll'?'월별 급여 자료를 불러오지 못했습니다. 같은 화면에서 다시 조회해주세요.':'최신 자료를 불러오지 못했습니다. 같은 화면에서 다시 조회해주세요.');}}finally{
    working=false;
    if(valid(n)){
     draw();
@@ -202,9 +212,9 @@
     }
    }
   }}
-  async function mutate(payload,onAck,onFailure){if(working||ctx.kind==='payroll'&&active.payStale)return;const n=serial;locked(true);try{await send({...payload,id:active.person.id,revision:active.revision});if(!valid(n))return;active.cache=null;if(payload.action.startsWith('salary.term.'))active.payStale=true;const savedMessage=payload.action==='hr.change.save'&&!acknowledgeHrChange()?'이전 인사 변동을 저장했습니다. 새로 작성한 내용은 유지됩니다.':'저장했습니다.';onAck?.();active.pending=true;active.messages[ctx.kind]='저장은 완료됐습니다. 최신 자료를 확인하고 있습니다.';const r=await a.refresh();if(!valid(n))return;setPerson(r.card,r.revision);if(ctx.kind==='payroll'){const p=await a.request('/personnel?id='+encodeURIComponent(active.person.id)+'&payroll=1&month='+active.month);if(!valid(n))return;acceptPay(p);}active.pending=false;active.messages[ctx.kind]=savedMessage;}catch(e){if(valid(n)){if(ctx.kind==='payroll'&&(e.status||e.statusCode)===409){active.payStale=true;active.confirmed=null;}if(!active.pending&&onFailure)onFailure(e);else active.messages[ctx.kind]=(active.pending?'저장은 완료됐습니다. 목록만 다시 불러와주세요. ':'')+friendlyError(e,active.pending?'안내에 따라 최신 자료를 다시 조회해주세요.':'처리하지 못했습니다. 작성 내용은 유지됩니다.');}}finally{working=false;if(valid(n))draw();}}
+  async function mutate(payload,onAck,onFailure){if(working||ctx.kind==='payroll'&&active.payStale)return;const n=serial;locked(true);try{await send({...payload,id:active.person.id,revision:active.revision});if(!valid(n))return;active.cache=null;if(payload.action.startsWith('salary.term.'))active.payStale=true;const savedMessage=payload.action==='hr.change.save'&&!acknowledgeHrChange()?'이전 인사 변동을 저장했습니다. 새로 작성한 내용은 유지됩니다.':'저장했습니다.';onAck?.();active.pending=true;active.messages[ctx.kind]='저장은 완료됐습니다. 최신 자료를 확인하고 있습니다.';const r=await a.refresh();if(!valid(n))return;setPerson(r.card,r.revision);if(ctx.kind==='payroll'){const p=await a.request('/personnel?id='+encodeURIComponent(active.person.id)+'&payroll=1&month='+active.month);if(!valid(n))return;acceptPay(p);}active.pending=false;active.messages[ctx.kind]=savedMessage;}catch(e){if(valid(n)&&!(active.pending&&denyPayrollRead(e))){if(ctx.kind==='payroll'&&(e.status||e.statusCode)===409){active.payStale=true;active.confirmed=null;}if(!active.pending&&onFailure)onFailure(e);else active.messages[ctx.kind]=(active.pending?'저장은 완료됐습니다. 목록만 다시 불러와주세요. ':'')+friendlyError(e,active.pending?'안내에 따라 최신 자료를 다시 조회해주세요.':'처리하지 못했습니다. 작성 내용은 유지됩니다.');}}finally{working=false;if(valid(n))draw();}}
   function adoptPay(p){active.payConflict=false;active.payDraft=p.draft?copy(p.draft):null;active.payBase=copy(active.payDraft);if(active.payDraft){restorePending(active.payDraft);active.payBase=copy(active.payDraft);}active.payInitial=null;active.payBasis=copy(p.draft?.preparation?.basis||p.preparation?.basis||null);active.basisReview=null;active.payRevision=p.revision;if(!active.payDraft){active.confirmed=null;active.forms.reason='';active.baseline.reason='';}}
-  function movePayrollMonth(month){if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||month===active.month)return false;if(payNavigationDirty(active)||active.forms.reason!==active.baseline.reason||active.forms.correctionReason!==active.baseline.correctionReason){tell('현재 월과 작성 내용은 유지됩니다. 다른 달의 저장본은 아래 급여 조회에서 확인할 수 있습니다.');return false;}active.month=month;active.payReference=null;active.payroll=active.payDraft=active.payBase=active.payInitial=active.payBasis=active.basisReview=active.confirmed=null;active.forms.reason=active.baseline.reason='';active.forms.correctionReason=active.baseline.correctionReason='';active.payStale=false;active.payConflict=false;return true;}
+  function movePayrollMonth(month){if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||month===active.month)return false;if(payNavigationDirty(active)||active.forms.reason!==active.baseline.reason||active.forms.correctionReason!==active.baseline.correctionReason){tell('현재 월과 작성 내용은 유지됩니다. 다른 달의 저장본은 아래 급여 조회에서 확인할 수 있습니다.');return false;}active.month=month;active.payReference=null;active.payroll=active.payDraft=active.payBase=active.payInitial=active.payBasis=active.basisReview=active.confirmed=null;active.forms.reason=active.baseline.reason='';active.forms.correctionReason=active.baseline.correctionReason='';active.payStale=!!active.payDenied;active.payConflict=false;return true;}
   function render(target,c){if(identity!==a.identity()){reset();identity=a.identity();}body=target;ctx=c;serial++;active=state(c);if(c.kind!=='salary')active.returnToPayroll='';if(active.revision<=c.revision)setPerson(c.person,c.revision);const blockedMonthChange=c.kind==='payroll'&&c.requestedMonth&&c.requestedMonth!==active.month&&(c.fromLedger&&active.pending||!movePayrollMonth(c.requestedMonth));if(blockedMonthChange&&c.fromLedger){active.payReference={month:c.requestedMonth,open:true,loaded:false,html:'',message:''};}if(c.showPayrollRoster)active.rosterOpen=true;if(c.focusDelivery&&!blockedMonthChange)active.focusDelivery=c.requestedMonth;if(c.focusPayrollReview&&!blockedMonthChange)active.focusPayrollReview=c.requestedMonth;draw();if(c.kind==='payroll'&&c.stored&&!blockedMonthChange)void reload(c.freshPayrollPerson);}
   function draw(){if(!body?.isConnected||!active)return;checkConfirmation();body.innerHTML='<div class="personnel-bar"><span data-extra-status role="status">'+esc(active.messages[ctx.kind])+'</span>'+(ctx.kind==='payroll'&&ctx.stored?'':button(active.pending?'저장된 자료 다시 불러오기':'최신 자료 조회','data-extra-reload'))+'</div>'+(active.pending?'<p>추가 저장 전에 저장된 자료를 다시 확인해주세요. 작성 중인 다른 항목은 유지됩니다.</p>':'');body.querySelector('[data-extra-reload]')?.addEventListener('click',reload);
    if(!ctx.stored){body.insertAdjacentHTML('beforeend','<p>기본 인사정보를 먼저 저장해주세요.</p>');return;}
@@ -215,7 +225,11 @@
      body.querySelector('[data-term-payroll-return]').onclick=()=>a.navigateTab('payroll',month);
     }
     salary();
-   }else if(ctx.kind==='hr')hr();else payroll();
+   }else if(ctx.kind==='hr')hr();
+   else if(active.payDenied){
+    body.insertAdjacentHTML('beforeend','<div class="personnel-bar" data-pay-denied><span>'+esc(active.month)+' 급여</span>'+button('급여 자료 다시 조회','data-extra-reload data-pay-month')+'</div>');
+    body.querySelector('[data-pay-month]').onclick=()=>void reload();
+   }else payroll();
    if(active.pending||working)for(const e of body.querySelectorAll('input,textarea,select,button:not([data-extra-reload])'))e.disabled=true;
    if(ctx.kind==='payroll'&&active.payStale)for(const control of body.querySelectorAll('[data-pay-content] button'))control.disabled=true;
   }
