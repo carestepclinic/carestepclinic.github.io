@@ -3296,3 +3296,28 @@ for(const width of [390,1440])test('allowance temporary refresh shows same-year 
  await note.getByText('가상 연차 조회 연결 실패',{exact:false}).waitFor();
  assert.equal(await cards.count(),0);
 });
+
+for(const width of [390,1440])test('swap close ignores a deselected second date and protects an actual draft '+width,async t=>{
+ const f=await fixture(t,width),p=f.p;
+ await refreshDay(p,'2026-12-10');await p.locator('[data-swap]').click();
+ const dialog=p.locator('dialog.att-dialog'),extra=dialog.getByRole('checkbox',{name:'다른 날짜도 교환'}),second=dialog.locator('[name=swapDateB]');
+ await extra.check();await second.fill('2026-12-12');await extra.uncheck();
+ assert.equal(await second.isVisible(),false);
+ await extra.check();assert.equal(await second.inputValue(),'2026-12-12');await extra.uncheck();
+ await dialog.locator('[data-close]').click();
+ await dialog.waitFor({state:'detached'});
+ await p.locator('[data-swap]').click();
+ await extra.check();assert.equal(await second.inputValue(),'');
+ await second.fill('2026-12-12');await dialog.locator('[data-close]').click();
+ const confirmation=p.locator('.cs-action-dialog');
+ await confirmation.getByRole('button',{name:'취소',exact:true}).click();
+ assert.equal(await second.inputValue(),'2026-12-12');
+ await extra.uncheck();
+ const memo=dialog.locator('[name=swapReason]');
+ await memo.fill('가상 교환 메모');await dialog.locator('[data-close]').click();
+ await confirmation.getByRole('button',{name:'취소',exact:true}).click();
+ assert.equal(await memo.inputValue(),'가상 교환 메모');
+ await memo.fill('');await dialog.locator('[data-close]').click();
+ await dialog.waitFor({state:'detached'});
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+});

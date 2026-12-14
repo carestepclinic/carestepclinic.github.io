@@ -3486,3 +3486,33 @@ for(const width of [390,1440])for(const fromPayroll of [false,true])test('wage l
   assert.equal(await p.locator('[data-extra=note]').inputValue(),'가상 작성 중인 급여 초안');
  }
 });
+
+for(const width of [390,1440])test('payment correction keeps date and amount drafts separate through saves '+width,async t=>{
+ const f=await fixture(t,width),p=f.p;await prepareRecordedStatement(f,p);
+ await p.locator('[data-extra=paidDate]').fill('2026-10-20');await p.locator('[data-pay-paid]').click();
+ await p.getByText('지급 완료 · 2026-10-20',{exact:true}).waitFor();
+ await p.getByText('지급·교부 이력',{exact:true}).click();
+ const date=p.locator('[data-extra=eventCorrectionDate]'),reason=p.locator('[data-extra=eventCorrectionReason]');
+ const dateEdit=p.locator('[data-pay-date-edit="0"]'),amountEdit=p.locator('[data-pay-amount-edit="0"]');
+ const before=await f.api('GET',null,f.owner,recordQuery),posts=await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length);
+ await dateEdit.click();await date.fill('2026-10-21');await reason.fill('가상 이체 날짜 확인');
+ await amountEdit.click();await p.locator('[data-extra=eventCorrectionAmount]').fill('1000000');await reason.fill('가상 이체 금액 확인');
+ await dateEdit.click();
+ const actual={date:await date.inputValue(),reason:await reason.inputValue()};
+ assert.deepEqual((await f.api('GET',null,f.owner,recordQuery)).events,before.events);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),posts);
+ assert.deepEqual(actual,{date:'2026-10-21',reason:'가상 이체 날짜 확인'});
+ await p.locator('[data-date-save]').click();
+ await p.getByText('지급 완료 · 2026-10-21',{exact:true}).waitFor();
+ await amountEdit.click();
+ assert.equal(await p.locator('[data-extra=eventCorrectionAmount]').inputValue(),'1000000');
+ assert.equal(await reason.inputValue(),'가상 이체 금액 확인');
+ await p.locator('[data-amount-save]').click();
+ await p.locator('[data-payment-history]').getByText(/실제 금액 정정.*가상 이체 금액 확인/).waitFor();
+ const after=await f.api('GET',null,f.owner,recordQuery);
+ assert.deepEqual(after.versions,before.versions);
+ assert.equal(after.events.filter(x=>x.type==='payroll.paid').length,1);
+ assert.equal(after.events.find(x=>x.type==='payroll.paid').date,'2026-10-21');
+ assert.equal(after.events.find(x=>x.type==='payroll.paid').amount,1000000);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),posts+2);
+});

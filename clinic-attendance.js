@@ -2434,7 +2434,7 @@
    if(members.length<2)return;
    const first=members.find(m=>m.id===(user||data.userId))?.id||members[0].id;
    const options=id=>members.map(m=>'<option value="'+esc(m.id)+'" '+(m.id===id?'selected':'')+'>'+esc(m.name)+'</option>').join('');
-   const d=show('직원 근무일 교환','<div class="att-form-grid"><label>첫 번째 직원<select name="swapA">'+options(first)+'</select></label>'+input('교환 날짜','swapDateA',selected,'date','required')+'</div><label>교환 상대<select name="swapB"><option value="">직원 선택</option>'+options('')+'</select></label><label class="att-check"><input type="checkbox" name="swapExtra"> 다른 날짜도 교환</label><div data-swap-extra-date hidden>'+input('두 번째 교환 날짜','swapDateB','','date','required disabled')+'</div><div data-swap-state role="status"></div><div data-swap-preview></div><label>교환 메모 · 선택 입력<textarea name="swapReason" maxlength="500"></textarea></label>'+button('최신 근무표 다시 조회','data-swap-retry')+'<small>출퇴근 기록·휴가 신청·정정 대기·마감된 날짜는 교환하지 않습니다. 두 직원의 변경은 함께 저장되며 변경 이력과 개인 알림에 남습니다.</small>',()=>send({action:'schedule.swap',users:source.users,dates:source.dates,versions:source.versions,reason:el('swapReason').value}));
+   const d=show('직원 근무일 교환','<div class="att-form-grid"><label>첫 번째 직원<select name="swapA">'+options(first)+'</select></label>'+input('교환 날짜','swapDateA',selected,'date','required')+'</div><label>교환 상대<select name="swapB"><option value="">직원 선택</option>'+options('')+'</select></label><label class="att-check"><input type="checkbox" name="swapExtra" data-dirty-ignore> 다른 날짜도 교환</label><div data-swap-extra-date hidden>'+input('두 번째 교환 날짜','swapDateB','','date','required disabled data-dirty-ignore')+'</div><div data-swap-state role="status"></div><div data-swap-preview></div><label>교환 메모 · 선택 입력<textarea name="swapReason" maxlength="500"></textarea></label>'+button('최신 근무표 다시 조회','data-swap-retry')+'<small>출퇴근 기록·휴가 신청·정정 대기·마감된 날짜는 교환하지 않습니다. 두 직원의 변경은 함께 저장되며 변경 이력과 개인 알림에 남습니다.</small>',()=>send({action:'schedule.swap',users:source.users,dates:source.dates,versions:source.versions,reason:el('swapReason').value}));
    if(!d)return;
    d.classList.add('att-ops-dialog');
    const k=epoch,el=n=>d.querySelector('[name='+n+']'),partner=el('swapB');
@@ -2446,6 +2446,7 @@
    d.querySelector('[type=submit]').textContent='근무표 교환';
    const updateWeekly=weeklySchedulePreview(d);
    d.canSave=()=>!reading&&!!source&&source.signature===sig();
+   d.hasDraft=()=>el('swapExtra').checked&&!!el('swapDateB').value;
    d.updateFields=()=>{
     const extra=el('swapExtra').checked;
     d.querySelector('[data-swap-extra-date]').hidden=!extra;

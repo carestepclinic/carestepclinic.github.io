@@ -764,8 +764,8 @@
    const again=delivered&&!busyDraft?'<details data-redeliver-panel '+(editing.redeliveryOpen||active.focusDelivery===active.month?'open':'')+'><summary>명세서 재교부 기록</summary>'+field('실제 재교부일','redeliveredDate',editing.redelivered,'date','max="'+today()+'"')+deliveryMethod('redeliveredMethod',editing.redeliveredMethod,canUsePortal)+field('재교부 사유','redeliveryReason',editing.redeliveryReason,'text','maxlength="500"')+button('재교부 기록 저장','data-pay-redeliver')+'</details>':'';
    const settlementInfo=paymentStatus(settlement,record,editing,busyDraft,last.net,p.events.some(event=>event.type==='payroll.adjusted'));
    const focusDelivery=active.focusDelivery===active.month;
-   const dateForm=(active.dateCorrections??={})[active.month];
-   const showHistory=!!dateForm||!!active.paymentHistoryOpen?.[active.month];
+   const correctionForm=active.paymentCorrections?.[active.month];
+   const showHistory=!!correctionForm?.selected||!!active.paymentHistoryOpen?.[active.month];
    const published=p.publishedVersion;
    const publication='<p>직원 공개 상태 · '+(published?published+'차 명세서 공개 중':'공개된 명세서 없음')+'</p>';
    const showLatest=!busyDraft&&active.person.userId&&published!==last.version;
@@ -865,10 +865,11 @@
    const panel=el.querySelector('[data-payment-history]');
    if(!panel)return;
    const month=active.month,owner=active,host=panel.querySelector('[data-pay-date-form]');
-   const forms=owner.dateCorrections,opened=owner.paymentHistoryOpen??={};
+   const corrections=owner.paymentCorrections??={},opened=owner.paymentHistoryOpen??={};
+   const forms=corrections[month]??={selected:null,drafts:new Map()};
    panel.ontoggle=()=>{if(panel.isConnected)opened[month]=panel.open;};
    const show=focus=>{
-    const f=forms[month];host.replaceChildren();if(!f)return;
+    const draftKey=forms.selected,f=forms.drafts.get(draftKey);host.replaceChildren();if(!f)return;
     const event=p.events.find(row=>row.eventIndex===f.index);
     if(!event)return;
     host.className='personnel-panel';
@@ -889,11 +890,15 @@
     };
     input.oninput=reason.oninput=sync;sync();
     host.querySelector('[data-date-latest]')?.addEventListener('click',()=>{f.previous=current;show(true);});
-    host.querySelector('[data-date-close]').onclick=()=>{delete forms[month];host.className='';show(false);};
+    const clearDraft=()=>{
+     forms.drafts.delete(draftKey);
+     if(forms.selected===draftKey)forms.selected=null;
+    };
+    host.querySelector('[data-date-close]').onclick=()=>{clearDraft();host.className='';show(false);};
     save.onclick=()=>{
      sync();if(save.disabled)return;
      const correction=amount?{previousAmount:f.previous,amount:Number(f.amount)}:{previousDate:f.previous,date:f.date};
-     sendAction(amount?'amount_corrected':'date_corrected',{eventIndex:f.index,...correction,reason:f.reason.trim()},()=>{delete forms[month];opened[month]=true;});
+     sendAction(amount?'amount_corrected':'date_corrected',{eventIndex:f.index,...correction,reason:f.reason.trim()},()=>{clearDraft();opened[month]=true;});
     };
     if(focus){input.focus();host.scrollIntoView({block:'nearest'});}
    };
@@ -902,10 +907,12 @@
      const amount=edit.hasAttribute('data-pay-amount-edit'),key=amount?'amount':'date';
      const index=Number(amount?edit.dataset.payAmountEdit:edit.dataset.payDateEdit),event=p.events.find(row=>row.eventIndex===index);
      if(!event)return;
-     if(forms[month]?.index!==index||forms[month]?.kind!==key){
+     const draftKey=key+'|'+index;
+     if(!forms.drafts.has(draftKey)){
       const previous=amount?paymentEventAmount(event,p.versions):event.date;
-      forms[month]={kind:key,index,previous,[key]:String(previous),reason:''};
+      forms.drafts.set(draftKey,{kind:key,index,previous,[key]:String(previous),reason:''});
      }
+     forms.selected=draftKey;
      show(true);
     };
    }
