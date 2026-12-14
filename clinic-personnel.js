@@ -1121,20 +1121,24 @@
    trainingCache.set(key,entry);
 
    const canReport=a.can?.('training.manage'),own=list.selfId===userId&&a.can?.('training.read');
-   body.innerHTML='<div data-training role="status"></div><div class="personnel-bar"><button type="button" data-training-retry>새로고침</button>'+
-    (canReport||own?'<button type="button" data-training-open>'+(canReport?'이 직원 교육 현황 열기':'내 교육 열기')+'</button>':'')+'</div>';
+   body.innerHTML='<div class="personnel-bar"><div data-training-filter hidden><label><input type="checkbox" data-training-incomplete> 미이수만 보기 · 기한순</label></div><button type="button" data-training-retry>새로고침</button>'+
+    (canReport||own?'<button type="button" data-training-open>'+(canReport?'이 직원 교육 현황 열기':'내 교육 열기')+'</button>':'')+'</div><div data-training role="status"></div>';
    body.querySelector('[data-training-open]')?.addEventListener('click',()=>{
     trainingCache.delete(key);
     related('training',{trainingSection:'education',trainingPerson:{id:userId,name}});
    });
-   const el=body.querySelector('[data-training]'),retry=body.querySelector('[data-training-retry]');
+   const el=body.querySelector('[data-training]'),retry=body.querySelector('[data-training-retry]'),filter=body.querySelector('[data-training-incomplete]');
+   filter.checked=!!entry.onlyIncomplete;
    const current=()=>valid(n)&&el.isConnected&&card?.card.id===id&&card.card.userId===userId&&trainingCache.get(key)===entry;
 
    function paint(){
-    const {items,pending,failure}=entry;
-    el.innerHTML=items?.length?'<div class="personnel-table"><table><thead><tr><th>교육·업무지침</th><th>기한</th><th>이수</th><th>점수</th></tr></thead><tbody>'+
-     items.map(x=>'<tr><td>'+esc(x.title)+'</td><td>'+esc(x.due_date||'미지정')+'</td><td>'+esc(x.completed_at?x.completed_at.slice(0,10):'미이수')+'</td><td>'+esc(x.score??'—')+'</td></tr>').join('')+
-     '</tbody></table></div>':items?'<p>배정된 교육이 없습니다.</p>':'';
+    const {items,pending,failure,onlyIncomplete}=entry;
+    filter.closest('[data-training-filter]').hidden=!items?.length;
+    const visible=onlyIncomplete?items?.filter(item=>!item.completed_at)
+     .sort((a,b)=>(a.due_date||'9999-12-31').localeCompare(b.due_date||'9999-12-31')):items;
+    el.innerHTML=visible?.length?'<div class="personnel-table"><table><thead><tr><th>교육·업무지침</th><th>기한</th><th>이수</th><th>점수</th></tr></thead><tbody>'+
+     visible.map(x=>'<tr><td>'+esc(x.title)+'</td><td>'+esc(x.due_date||'미지정')+'</td><td>'+esc(x.completed_at?x.completed_at.slice(0,10):'미이수')+'</td><td>'+esc(x.score??'—')+'</td></tr>').join('')+
+     '</tbody></table></div>':items?'<p>'+(items.length&&onlyIncomplete?'미이수 교육이 없습니다.':'배정된 교육이 없습니다.')+'</p>':'';
     const message=pending?'교육 이수를 불러오는 중입니다…':
      failure==='denied'?'교육 이수 결과를 조회할 권한이 없습니다.':
      failure==='missing'?'이 직원의 교육 이수 정보를 찾지 못했습니다.':
@@ -1161,6 +1165,7 @@
     paint();
     if(entry.pending)void entry.pending.then(()=>{if(current())paint();});
    }
+   filter.onchange=()=>{entry.onlyIncomplete=filter.checked;paint();};
    retry.onclick=()=>read(true);
    read();
   }

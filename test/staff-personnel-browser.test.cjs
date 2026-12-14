@@ -4891,3 +4891,41 @@ for(const width of [390,1440])test('another month shows authoritative payment an
  assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),writes);
  assert.equal((await read(editing)).draft,null);
 });
+
+for(const width of [390,1440])test('training card filters incomplete assignments by due date without changing access or the card draft '+width,async t=>{
+ const f=await fixture(t,width),p=f.p;
+ await card(p);
+ await p.locator('[name=phone]').fill('가상 작성 중 연락처');
+ const items=[
+  {title:'기한 없는 가상 교육',due_date:'',completed_at:'',score:null},
+  {title:'완료한 가상 교육',due_date:'2026-12-06',completed_at:'2026-12-05',score:98},
+  {title:'다음 달 가상 교육',due_date:'2027-01-03',completed_at:null,score:null},
+  {title:'기한 임박 가상 교육',due_date:'2026-12-16',completed_at:null,score:null}
+ ];
+ let status=200,reads=0;
+ await p.route(u=>u.searchParams.get('training')==='1',route=>{
+  reads++;
+  return route.fulfill(status===200?{status,json:{items}}:{status,json:{error:'가상 교육 조회 오류'}});
+ });
+ const tab=p.locator('[data-tab=training]'),panel=p.locator('[data-training]');
+ const filter=p.getByRole('checkbox',{name:/미이수만 보기/}),refresh=p.locator('[data-training-retry]');
+ const titles=()=>panel.locator('tbody tr td:first-child').allTextContents();
+ await tab.click();await panel.getByText('완료한 가상 교육',{exact:true}).waitFor();
+ assert.equal(await filter.isChecked(),false);
+ await filter.check();
+ const filtered=['기한 임박 가상 교육','다음 달 가상 교육','기한 없는 가상 교육'];
+ assert.deepEqual(await titles(),filtered);
+ assert.equal(reads,1);
+ await p.locator('[data-tab=basic]').click();
+ assert.equal(await p.locator('[name=phone]').inputValue(),'가상 작성 중 연락처');
+ await tab.click();
+ assert.ok(await filter.isChecked());
+ status=503;await refresh.click();
+ await panel.getByText(/이전 조회 결과입니다/).waitFor();
+ assert.deepEqual(await titles(),filtered);
+ status=403;await refresh.click();
+ await panel.getByText('교육 이수 결과를 조회할 권한이 없습니다.',{exact:true}).waitFor();
+ assert.deepEqual(await titles(),[]);
+ assert.equal(await filter.isVisible(),false);
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
+});
