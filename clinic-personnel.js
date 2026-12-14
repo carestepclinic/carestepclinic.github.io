@@ -4,7 +4,7 @@
  const profile=()=>({kind:'employee',joined:'',left:'',reviewOn:'',weeklyHours:0,weeklyHoliday:-1,note:''}),blank=()=>({...Object.fromEntries(Object.keys(labels).map(k=>[k,''])),status:'active',qualifications:[],salaries:{},profile:profile()});
  function mount(root,a){
   root.classList.add('personnel');let identity='',generation=0,list=null,card=null,draft=null,baseline=null,tab='basic',query='',filter='active',busy=false,loading=false,message='',disposed=false,requestCache=null,profileReason='',historyView=null,salaryYear=today().slice(0,4),salaryOpen=false;const dialogs=new Set(),documentChoices=new Map(),documentRefresh=new Map(),summaryMonths=new Map(),summaryCache=new Map(),trainingCache=new Map(),staffDrafts=new Map(),documentMatches=new Map(),openDocumentArchives=new Set();let relatedHop=false;
-  let registerBack=false,exitReturn=null,exitResume=null,documentFlow=null,documentResume=null,checklistReturn=null,ledgerReturn=null,rosterDeadlineReturn=null;
+  let registerBack=false,exitReturn=null,exitResume=null,documentFlow=null,documentResume=null,checklistReturn=null,ledgerReturn=null,rosterDeadlineReturn=null,payrollWorkOrigin=null;
   const openLeavePeriods=new Set(),deadlineReads=new Map(),cardReads=new Map();
   const documentQueries=new Map(),documentPickerQueries=new Map();
   const valid=n=>!disposed&&n===generation&&identity===a.identity()&&a.ready(),manager=()=>!!list?.manager&&card?.manager!==false;
@@ -13,7 +13,7 @@
   const emptyNewQualification=q=>q.newRow&&!qualificationFields.some(field=>String(q[field]??'').trim());
   const editableValue=(person,field)=>field==='qualifications'?(person.qualifications||[]).filter(q=>!q.removed&&!emptyNewQualification(q)).map(({removed,newRow,...q})=>q):person[field];
   function comparable(p){const r={};for(const k of Object.keys(labels))if(k!=='profile'||!card?.card.userId)r[k]=editableValue(p,k);return JSON.stringify(r);}
-  const extra=g.ClinicPersonnelPayroll?.create({identity:a.identity,ready:a.ready,request:a.request,refresh:refreshExtra,navigateTab:extraNavigate,openAttendance,mountHrHistory,openPayrollEmployee:(id,month)=>readCard(id,null,month)});
+  const extra=g.ClinicPersonnelPayroll?.create({identity:a.identity,ready:a.ready,request:a.request,refresh:refreshExtra,navigateTab:extraNavigate,openAttendance,openPayrollWorkBasis,mountHrHistory,openPayrollEmployee:(id,month)=>readCard(id,null,month)});
   const essentials=g.ClinicStaffEssentials?.create({
    openDocuments:openStaffDocuments,
    downloadDocument:downloadPersonnelDocument,
@@ -74,6 +74,27 @@
    related('practice',{practiceTab:'attendance',attendanceUser:card.card.userId,attendanceMonth:date?date.slice(0,7):month,
     ...(date?{attendanceDate:date}:{}),...(allowance?{attendanceAllowance:true}:{}),personnelReturn:settlement?'payroll':'attendance'});
   }
+  async function openPayrollWorkBasis(month,period,status){
+   if(!manager()||!card?.stored||!card.card.userId||tab!=='payroll'||busy||loading||extra?.busy()||!valid(generation))return;
+   if(!/^\d{4}-\d{2}$/.test(month)||!/^\d{4}-\d{2}-\d{2}$/.test(period.from)||period.from.slice(0,7)!==month)return;
+   const n=generation,{id,userId}=card.card;
+   const current=()=>valid(n)&&manager()&&status.isConnected&&tab==='payroll'&&card?.card.id===id&&!busy&&!loading&&!extra?.busy();
+   status.textContent='근무 기준을 불러오는 중입니다.';
+   try{
+    const latest=await a.request('/personnel?id='+encodeURIComponent(id));
+    if(!current())return;
+    if(!latest.manager){status.textContent='근무 기준을 조회할 권한이 없습니다.';return;}
+    if(latest.card?.id!==id||latest.card.userId!==userId){
+     status.textContent='연결된 직원 계정이 변경되었습니다. 최신 급여 자료를 다시 확인해주세요.';return;
+    }
+    payrollWorkOrigin={id,month,period:{...period},saved:profileValue(latest.card.profile,period.from),focus:true};
+    tab='employment';message='';render();
+   }catch(error){
+    if(!current())return;
+    status.textContent=[401,403].includes(Number(error.status||error.statusCode))?'근무 기준을 조회할 권한이 없습니다.':
+     '근무 기준을 불러오지 못했습니다. 같은 버튼으로 다시 시도해주세요.';
+   }
+  }
   function extraNavigate(next,payrollMonth,task=''){
    if(extra?.busy())return;
    if(next==='account'){openTeam();return;}
@@ -112,7 +133,7 @@
   function leave(resume){if(busy||extra?.busy()||dialogs.size)return false;if(relatedHop)return true;if(dirty()){if(g.ClinicDialog)return g.ClinicDialog.gate(root,'저장하지 않은 직원 정보가 있습니다.',()=>{draft=clone(baseline);staffDrafts.clear();extra?.reset();essentials?.reset();resume?.();},{valid:()=>identity===a.identity()&&!busy});if(!g.confirm('저장하지 않은 직원 정보를 버리고 이동할까요?'))return false;draft=clone(baseline);staffDrafts.clear();extra?.reset();essentials?.reset();}return true;}
   const status=()=>root.querySelector('[data-personnel-status]');
   function tell(text){message=text;const el=status();if(el)el.textContent=text;}
-  async function open(){if(identity!==a.identity()){closeDocumentPreview?.();extra?.reset();essentials?.reset();identity=a.identity();generation++;registerBack=false;ledgerReturn=rosterDeadlineReturn=null;exitReturn=exitResume=documentFlow=documentResume=checklistReturn=null;historyView=null;card=draft=baseline=list=null;query='';filter='active';requestCache=null;deadlineReads.clear();cardReads.clear();documentChoices.clear();documentQueries.clear();documentPickerQueries.clear();documentMatches.clear();openDocumentArchives.clear();openLeavePeriods.clear();documentRefresh.clear();summaryMonths.clear();summaryCache.clear();trainingCache.clear();staffDrafts.clear();}disposed=false;if(g.ClinicDemo?.active()){root.innerHTML='<p>직원 인사정보는 병원 계정에서 관리합니다. 체험 화면에서는 실제 직원 정보를 조회하지 않습니다.</p>';return;}if(card){summaryCache.clear();render();return;}await loadList();}
+  async function open(){if(identity!==a.identity()){closeDocumentPreview?.();extra?.reset();essentials?.reset();identity=a.identity();generation++;registerBack=false;ledgerReturn=rosterDeadlineReturn=payrollWorkOrigin=null;exitReturn=exitResume=documentFlow=documentResume=checklistReturn=null;historyView=null;card=draft=baseline=list=null;query='';filter='active';requestCache=null;deadlineReads.clear();cardReads.clear();documentChoices.clear();documentQueries.clear();documentPickerQueries.clear();documentMatches.clear();openDocumentArchives.clear();openLeavePeriods.clear();documentRefresh.clear();summaryMonths.clear();summaryCache.clear();trainingCache.clear();staffDrafts.clear();}disposed=false;if(g.ClinicDemo?.active()){root.innerHTML='<p>직원 인사정보는 병원 계정에서 관리합니다. 체험 화면에서는 실제 직원 정보를 조회하지 않습니다.</p>';return;}if(card){summaryCache.clear();render();return;}await loadList();}
   let listLoading,rosterAccessRevision=0;
   async function loadList({registerPanel=null,ledgerPanel=null}={}){
    const n=generation;
@@ -340,7 +361,7 @@
    if(!r.manager&&list?.manager)list={...list,manager:false};
    if(due?.rosterKey)rosterDeadlineReturn={id,key:due.rosterKey};
    else if(rosterDeadlineReturn?.id!==id)rosterDeadlineReturn=null;
-   summaryCache.clear();card=r;
+   summaryCache.clear();card=r;payrollWorkOrigin=null;
    draft={...blank(),...clone(r.card),profile:{...profile(),...r.card.profile}};
    baseline=clone(draft);profileReason=cached?.profileReason||'';requestCache=cached?.requestCache||null;
    if(cached)restoreStaffDraft(cached);
@@ -370,7 +391,7 @@
    root.querySelector('[data-back]').onclick=()=>{if(ledgerReturn){void returnToLedger();return;}const back=()=>{
     const id=card.card.id,fromRegister=registerBack;
     const deadlineKey=rosterDeadlineReturn?.id===id?rosterDeadlineReturn.key:'';
-    rosterDeadlineReturn=null;registerBack=false;exitReturn=exitResume=documentFlow=documentResume=checklistReturn=null;historyView=null;card=draft=baseline=null;message='';
+    rosterDeadlineReturn=payrollWorkOrigin=null;registerBack=false;exitReturn=exitResume=documentFlow=documentResume=checklistReturn=null;historyView=null;card=draft=baseline=null;message='';
     render({registerEmployee:fromRegister?id:''});
     if(fromRegister){
      const report=root.querySelector('[data-staff-export="register"]');
@@ -387,7 +408,7 @@
     const n=generation;
     if(g.ClinicDialog)g.ClinicDialog.gate(root,'저장하지 않은 직원 정보가 있습니다.',back,{valid:()=>valid(n)&&!busy});
     else if(g.confirm('저장하지 않은 직원 정보를 버리고 이동할까요?'))back();
-   };for(const b of root.querySelectorAll('[data-tab]'))b.onclick=()=>{if(busy||loading||extra?.busy())return;if(b.dataset.tab==='hr'&&checklistReturn?.id===p.id&&manager()){returnToChecklist();return;}if(b.dataset.tab!=='documents')documentFlow=null;tab=b.dataset.tab;message='';render();};root.querySelector('[data-print]').onclick=printCard;
+   };for(const b of root.querySelectorAll('[data-tab]'))b.onclick=()=>{if(busy||loading||extra?.busy())return;if(b.dataset.tab==='hr'&&checklistReturn?.id===p.id&&manager()){returnToChecklist();return;}if(b.dataset.tab!=='documents')documentFlow=null;if(b.dataset.tab!=='employment')payrollWorkOrigin=null;tab=b.dataset.tab;message='';render();};root.querySelector('[data-print]').onclick=printCard;
    root.querySelector('[data-card-retry]')?.addEventListener('click',()=>operation(refreshSavedCard));
    root.querySelector('[data-work-profile-retry]')?.addEventListener('click',()=>operation(refreshSavedProfile));
    const body=root.querySelector('[data-card-body]');if(tab==='basic')body.innerHTML='<div class="personnel-grid">'+input('name','text','required maxlength="80"')+input('phone','tel','maxlength="50"')+input('email','email','maxlength="160"')+input('birthDate','date')+select('sex',[['','미입력'],['male','남'],['female','여'],['unspecified','미기재']])+input('address','text','maxlength="300"')+input('emergencyContact','text','maxlength="200"')+input('job','text','list="personnel-jobs" maxlength="80"')+'<datalist id="personnel-jobs"><option>수의사</option><option>동물보건사</option><option>진료 보조</option><option>접수·상담</option><option>운영·행정</option></datalist>'+input('position','text','maxlength="80"')+select('status',Object.entries(states))+textarea('career')+(manager()?textarea('managerNote'):'')+'</div>'+(manager()?'<details class="personnel-panel"><summary>계정 연결·권한 관리</summary><p>인사카드의 직무·재직 상태는 로그인 권한을 변경하지 않습니다. 퇴직 직원의 이용 중지는 병원 설정에서 별도로 처리하세요.</p><div class="personnel-bar"><button type="button" data-link '+(!card.stored?'disabled':'')+'>계정 연결 변경</button><button type="button" data-account>계정·권한 관리 열기</button></div></details>':'');
@@ -408,6 +429,7 @@
     const host=document.createElement('div');body.append(host);extra?.render(host,{person:p,revision:card.revision,manager:manager(),stored:card.stored,kind:tab,requestedMonth,showPayrollRoster,freshPayrollPerson,focusDelivery,focusPayrollReview,fromLedger,attendanceManager:list?.attendanceManager,accountActive:!p.userId||list?.members?.find(x=>x.id===p.userId)?.status==='active',staffEssentials:essentials,clinicName:a.clinicName?.()||''});}
    if(manager()&&card.stored){
     if(tab==='employment'){
+     if(payrollWorkOrigin?.id===p.id)mountPayrollWorkBasis(body,payrollWorkOrigin);
      const returning=checklistReturn?.id===p.id&&checklistReturn.task==='join.contract',resume=takeDocumentResume(p.id,'contracts');
      essentials?.person(body,p,'contracts',resume||(returning&&checklistReturn.open?{}:null));
      if(returning){
@@ -584,6 +606,24 @@
   function profileValue(p,date=''){
    const t=date?p?.workTerms?.filter(x=>x.effectiveOn<=date).at(-1):null;
    return Object.fromEntries(profileFields.map(k=>[k,(t&&workFields.includes(k)?t[k]:p?.[k])??profile()[k]]));
+  }
+  function mountPayrollWorkBasis(body,origin){
+   const n=generation,{id,month,period,saved}=origin;
+   const panel=document.createElement('section');panel.className='personnel-panel';panel.dataset.payrollWorkBasis='';
+   const changed=workFields.some(field=>!same(saved[field],period[field]));
+   const summary=basis=>'<p>'+esc([displayProfileField('kind',basis.kind),'주 '+basis.weeklyHours+'시간',
+    '주휴일 '+displayProfileField('weeklyHoliday',basis.weeklyHoliday)].join(' · '))+'</p>';
+   panel.innerHTML='<div class="personnel-bar"><h3 tabindex="-1">'+esc(month)+' 급여에 적용된 근무 기준</h3>'+
+    '<button type="button" data-payroll-work-return>'+esc(month)+' 급여로 돌아가기</button></div>'+
+    '<p><strong>적용 구간</strong> '+esc(period.from+' ~ '+period.to)+'</p>'+summary(period)+
+    (changed?'<p><strong>'+esc(period.from)+' 현재 저장된 근무 기준</strong></p>'+summary(saved):'');
+   body.prepend(panel);
+   panel.querySelector('[data-payroll-work-return]').onclick=()=>{
+    if(!valid(n)||!manager()||!panel.isConnected||payrollWorkOrigin!==origin||
+     card?.card.id!==id||tab!=='employment'||busy||loading||extra?.busy())return;
+    payrollWorkOrigin=null;tab='payroll';message='';renderCard(month);
+   };
+   if(origin.focus){origin.focus=false;panel.querySelector('h3').focus();}
   }
   function profileDateChange(field,preservedWorkFields){
    const date=field.value;
@@ -1508,7 +1548,7 @@
   }
   function printCard(){if(!card?.card.id||busy)return;const p=card.card,f=document.createElement('iframe');f.title='직원 인사카드 인쇄';f.style.cssText='position:fixed;width:1px;height:1px;left:-10000px';document.body.append(f);const rows=Object.entries(labels).filter(([k])=>k!=='managerNote'&&k!=='profile'&&k!=='qualifications'&&k!=='salaries');f.contentDocument.open();f.contentDocument.write('<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>직원 인사카드</title><style>body{font:12pt sans-serif;color:#173d43}h1{font-size:22pt}table{border-collapse:collapse;width:100%}td,th{border:1px solid #a8bdbd;padding:9px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}th{width:25%;background:#eef5f4}tr{break-inside:avoid}@page{size:A4;margin:18mm}</style></head><body><h1>직원 인사카드</h1><p>'+esc(a.clinicName?.()||'')+' · '+esc(today())+' · 저장된 정보 기준</p><table>'+rows.map(([k,l])=>'<tr><th>'+esc(l)+'</th><td>'+esc(display(k==='sex'?({male:'남',female:'여',unspecified:'미기재'}[p[k]]||''):p[k]))+'</td></tr>').join('')+[['입사일',p.profile?.joined],['퇴사일',p.profile?.left],['주당 계약시간',p.profile?.weeklyHours?p.profile.weeklyHours+'시간':'미등록'],['자격·면허',display(p.qualifications)]].map(([l,v])=>'<tr><th>'+esc(l)+'</th><td>'+esc(v||'미입력')+'</td></tr>').join('')+'</table></body></html>');f.contentDocument.close();const clear=()=>f.remove();f.contentWindow.onafterprint=clear;setTimeout(()=>{if(f.isConnected){f.contentWindow.focus();f.contentWindow.print();setTimeout(clear,60000);}},150);}
   const unload=e=>{if(dirty()||busy||extra?.busy()){e.preventDefault();e.returnValue='';}};g.addEventListener('beforeunload',unload);
-  return {open,leave,dispose(){extra?.reset();essentials?.reset();disposed=true;generation++;ledgerReturn=rosterDeadlineReturn=null;historyView=documentFlow=documentResume=checklistReturn=null;closeDocumentPreview?.();for(const d of dialogs)d.remove();dialogs.clear();deadlineReads.clear();cardReads.clear();documentChoices.clear();documentQueries.clear();documentPickerQueries.clear();documentMatches.clear();openDocumentArchives.clear();openLeavePeriods.clear();documentRefresh.clear();summaryMonths.clear();summaryCache.clear();trainingCache.clear();staffDrafts.clear();card=draft=baseline=list=null;g.removeEventListener('beforeunload',unload);root.replaceChildren();}};
+  return {open,leave,dispose(){extra?.reset();essentials?.reset();disposed=true;generation++;ledgerReturn=rosterDeadlineReturn=payrollWorkOrigin=null;historyView=documentFlow=documentResume=checklistReturn=null;closeDocumentPreview?.();for(const d of dialogs)d.remove();dialogs.clear();deadlineReads.clear();cardReads.clear();documentChoices.clear();documentQueries.clear();documentPickerQueries.clear();documentMatches.clear();openDocumentArchives.clear();openLeavePeriods.clear();documentRefresh.clear();summaryMonths.clear();summaryCache.clear();trainingCache.clear();staffDrafts.clear();card=draft=baseline=list=null;g.removeEventListener('beforeunload',unload);root.replaceChildren();}};
  }
  g.ClinicPersonnel={mount};
 })(window);

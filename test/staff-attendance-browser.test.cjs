@@ -881,6 +881,16 @@ for(const width of [390,1440])test('single day schedule uses dated clinic hours 
  assert.equal(await dialog.locator('[name=start]').inputValue(),'10:00');
  assert.equal(await save.isDisabled(),true);
  assert.equal(await p.evaluate(()=>calls.filter(x=>x.p==='/attendance?settings=hours').length),reads);
+ await dialog.getByRole('button',{name:'병원 기준 조회',exact:true}).click();
+ await dialog.getByRole('button',{name:'병원 기준 적용',exact:true}).waitFor();
+ assert.equal(await dialog.locator('[name=start]').inputValue(),'10:00');
+ assert.equal(await save.isDisabled(),true);
+ await dialog.getByRole('button',{name:'병원 기준 적용',exact:true}).click();
+ assert.equal(await dialog.locator('[name=kind]').inputValue(),'holiday');
+ await dialog.getByRole('button',{name:'직전 입력으로 되돌리기',exact:true}).click();
+ assert.equal(await dialog.locator('[name=kind]').inputValue(),'work');
+ assert.equal(await dialog.locator('[name=start]').inputValue(),'10:00');
+ assert.equal(await save.isDisabled(),true);
  const rows=scheduleRows(f);
  assert.deepEqual(rows.find(row=>row.work_date==='2026-12-07'),original);
  assert.equal(rows.find(row=>row.work_date==='2026-12-09').kind,'holiday');
@@ -4094,7 +4104,26 @@ for(const width of [390,1440])for(const holiday of [true,false])test('single day
  assert.equal(scheduleRows(f).length,0);
  const text=await notice.innerText();
  assert.match(text,holiday?/가상 임시 휴진.*휴진/:/가상 야간 진료.*20:00–08:00.*다음 날.*휴게 45분/);
- assert.equal(await p.locator('dialog [name=overnight]').isChecked(),false);
+ const kind=p.locator('dialog [name=kind]'),end=p.locator('dialog [name=end]'),rest=p.locator('dialog [name=rest]'),overnight=p.locator('dialog [name=overnight]');
+ const initial={end:await end.inputValue(),rest:await rest.inputValue()};
+ assert.equal(await overnight.isChecked(),false);
+ await p.getByRole('button',{name:'병원 기준 적용',exact:true}).click();
+ assert.equal(await kind.inputValue(),holiday?'holiday':'work');
+ if(!holiday){
+  assert.equal(await start.inputValue(),'20:00');
+  assert.equal(await end.inputValue(),'08:00');
+  assert.equal(await rest.inputValue(),'45');
+  assert.equal(await overnight.isChecked(),true);
+  await rest.fill('30');
+ }
+ assert.equal(scheduleRows(f).length,0);
+ await p.getByRole('button',{name:'직전 입력으로 되돌리기',exact:true}).click();
+ assert.equal(await kind.inputValue(),'work');
+ assert.equal(await start.inputValue(),'10:45');
+ assert.equal(await end.inputValue(),initial.end);
+ assert.equal(await rest.inputValue(),holiday?initial.rest:'30');
+ assert.equal(await overnight.isChecked(),false);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
 });
 
 for(const width of [390,1440])test('leave correction can select and clear only editable dates '+width,async t=>{

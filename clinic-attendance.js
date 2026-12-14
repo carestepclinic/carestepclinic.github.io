@@ -3605,62 +3605,99 @@
    function collect(includeExisting=false){const from=value('from'),to=value('to');if(!value('employee')||from.slice(0,7)!==month||to.slice(0,7)!==month||to<from||!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to))return [];if(value('kind')==='work'&&(!value('start')||!value('end')))return [];const week=[...d.querySelectorAll('[name=weekday]:checked')].map(x=>Number(x.value)),targets=[];for(let at=new Date(from+'T00:00:00Z'),i=0;at.toISOString().slice(0,10)<=to&&i<31;at.setUTCDate(at.getUTCDate()+1),i++){const date=at.toISOString().slice(0,10),p=bases.get(value('employee')+'|'+date);if(!excluded.has(value('employee')+'|'+date)&&week.includes(at.getUTCDay())&&(!p||single||includeExisting||el('replace').checked)){const b=body(date);if(!same(p,b))targets.push(b);}}return targets;}
    prefill();d.resetDirty();
    const updateWeekly=weeklySchedulePreview(d);
-   let hoursReading=false,hoursEdited=false;
-   d.canSave=()=>{const changes=collect();return (!hoursReading||hoursEdited)&&changes.length>0&&updateWeekly.canSave(changes);};
+   const existingDay=bases.has(initialUser+'|'+initialDate);
+   let hoursReading=false,hoursEdited=false,syncHoursActions=()=>{};
+   const awaitingDefault=()=>hoursReading&&!hoursEdited&&!existingDay;
+   d.canSave=()=>{const changes=collect();return !awaitingDefault()&&changes.length>0&&updateWeekly.canSave(changes);};
    d.updateFields=()=>{
-    const changes=hoursReading&&!hoursEdited?[]:collect();
+    const changes=awaitingDefault()?[]:collect();
     void updateWeekly(changes);
     d.querySelectorAll('[name]').forEach(x=>x.disabled=busy||!!d.conflicted||['employee','from','to','weekday','replace'].includes(x.name));
     for(const field of ['start','end','rest','overnight']){
      el(field).disabled=busy||!!d.conflicted||value('kind')==='holiday';
      el(field).closest('label').hidden=value('kind')==='holiday';
     }
-    d.querySelector('[data-targets]').textContent=hoursReading&&!hoursEdited?'':changes.length
+    syncHoursActions();
+    d.querySelector('[data-targets]').textContent=awaitingDefault()?'':changes.length
      ?(bases.get(initialUser+'|'+initialDate)?'선택한 하루의 근무표를 수정합니다.':'선택한 하루의 근무표를 등록합니다.')
      :value('kind')==='work'&&(!value('start')||!value('end'))?'예정 출근·퇴근 시간을 입력해주세요.':'변경한 내용이 없습니다.';
    };
    ['employee','from','to','replace'].forEach(n=>el(n).closest('label').hidden=true);
    d.querySelector('fieldset').hidden=true;
    el('employee').onchange=prefill;el('from').onchange=()=>{if(value('to')===previousFrom)el('to').value=value('from');previousFrom=value('from');prefill();};
-   if(data.hoursEnabled&&!bases.has(initialUser+'|'+initialDate)){
+   if(data.hoursEnabled){
     const k=epoch,notice=d.querySelector('[data-prefill]'),shiftFields=['kind','start','end','rest','overnight'];
-    notice.setAttribute('role','status');
+    const actions=document.createElement('div');actions.className='att-actions';
+    actions.innerHTML=button('병원 기준 조회','data-day-hours-read hidden')+
+     button('진료시간 다시 조회','data-day-hours-retry hidden')+
+     button('병원 기준 적용','data-day-hours-apply hidden')+
+     button('직전 입력으로 되돌리기','data-day-hours-undo hidden');
+    notice.setAttribute('role','status');notice.after(actions);
+    const initialRead=actions.querySelector('[data-day-hours-read]'),retry=actions.querySelector('[data-day-hours-retry]');
+    const apply=actions.querySelector('[data-day-hours-apply]'),undo=actions.querySelector('[data-day-hours-undo]');
+    let clinicHours=null,previous=null,source='';
+    const snapshot=()=>Object.fromEntries(shiftFields.map(field=>[field,field==='overnight'?el(field).checked:value(field)]));
+    const useFields=fields=>{for(const [field,v] of Object.entries(fields))if(field==='overnight')el(field).checked=v;else el(field).value=v;};
+    const fromClinic=()=>clinicHours?.kind==='work'?{kind:'work',start:clinicHours.start,end:clinicHours.end,
+     rest:String(clinicHours.rest),overnight:clinicHours.overnight}:{kind:'holiday'};
+    const reference=()=>source+' · '+(clinicHours.kind==='holiday'?'휴진':clinicHours.start+'–'+clinicHours.end+
+     (clinicHours.overnight?' (다음 날)':'')+' · 휴게 '+clinicHours.rest+'분');
+    syncHoursActions=()=>{
+     const current=snapshot(),locked=busy||hoursReading||!!d.conflicted;
+     const changed=clinicHours&&Object.entries(fromClinic()).some(([field,v])=>v!==current[field]);
+     apply.hidden=!changed;undo.hidden=!previous;
+     actions.querySelectorAll('button').forEach(control=>control.disabled=locked);
+    };
     const noteEdit=e=>{if(shiftFields.includes(e.target.name))hoursEdited=true;};
     d.addEventListener('input',noteEdit,true);
     d.addEventListener('change',noteEdit,true);
+    apply.onclick=()=>{
+     if(apply.disabled||apply.hidden||!clinicHours||!valid(k)||dialog!==d)return;
+     const before=snapshot(),applied=fromClinic();
+     useFields(applied);previous={before,applied};hoursEdited=true;
+     notice.textContent='병원 기준을 작성란에 적용했습니다. '+reference();
+     d.refresh();undo.focus();
+    };
+    undo.onclick=()=>{
+     if(undo.disabled||!previous||!valid(k)||dialog!==d)return;
+     const current=snapshot(),{before,applied}=previous;
+     useFields(Object.fromEntries(Object.entries(applied).filter(([field,v])=>current[field]===v).map(([field])=>[field,before[field]])));
+     previous=null;notice.textContent='직전 입력을 복원했습니다. 이후 직접 수정한 값은 유지했습니다. 병원 기준 · '+reference();
+     d.refresh();if(!apply.hidden)apply.focus();else el('kind').focus();
+    };
     async function readHours(){
      if(hoursReading||busy||d.conflicted||!valid(k)||dialog!==d)return;
-     hoursReading=true;
+     hoursReading=true;initialRead.hidden=true;retry.hidden=true;
      notice.textContent='병원 진료시간을 불러오는 중입니다.';
      d.refresh();
      try{
       const result=await a.request('/attendance?settings=hours');
       if(!valid(k)||dialog!==d)return;
       const hours=hoursForDate(result.hours,initialDate);
-      const source=hours?.date?(hours.label||'날짜별 설정'):'병원 요일별 설정';
-      if(hoursEdited){
-       const reference=!hours||hours.kind==='unset'?'병원 진료시간 미설정':source+' · '+(hours.kind==='holiday'?'휴진':
-        hours.start+'–'+hours.end+(hours.overnight?' (다음 날)':'')+' · 휴게 '+hours.rest+'분');
-       notice.textContent='직접 입력한 근무시간을 유지했습니다. 병원 기준 · '+reference;
+      if(!hours||hours.kind==='unset'){
+       notice.textContent=(hoursEdited?'직접 입력한 근무시간을 유지했습니다. ':'')+'이 날짜의 병원 진료시간이 설정되지 않았습니다.';
+       return;
+      }
+      clinicHours=hours;
+      source=hours.date?(hours.label||'날짜별 설정'):'병원 요일별 설정';
+      if(hoursEdited||existingDay){
+       notice.textContent=(hoursEdited?'직접 입력한 근무시간을 유지했습니다. ':'')+'병원 기준 · '+reference();
       }else{
-       if(hours&&hours.kind!=='unset'){
-        el('kind').value=hours.kind;
-        if(hours.kind==='work'){
-         el('start').value=hours.start;el('end').value=hours.end;el('rest').value=hours.rest;el('overnight').checked=hours.overnight;
-        }
-        notice.textContent=source+' · '+(hours.kind==='holiday'?'휴진일을 휴무로 불러왔습니다.':'진료시간을 불러왔습니다.');
-        d.resetDirty();
-       }else notice.textContent='이 날짜의 병원 진료시간이 설정되지 않았습니다. 근무시간을 확인해주세요.';
+       useFields(fromClinic());
+       notice.textContent=source+' · '+(hours.kind==='holiday'?'휴진일을 휴무로 불러왔습니다.':'진료시간을 불러왔습니다.');
+       d.resetDirty();
       }
      }catch{
       if(!valid(k)||dialog!==d)return;
-      notice.innerHTML='병원 진료시간을 불러오지 못했습니다. 직접 입력할 수 있습니다. '+button('진료시간 다시 조회','data-day-hours-retry');
-      notice.querySelector('button').onclick=()=>void readHours();
+      notice.textContent='병원 진료시간을 불러오지 못했습니다. 직접 입력할 수 있습니다.';
+      retry.hidden=false;
      }finally{
       if(valid(k)&&dialog===d){hoursReading=false;d.refresh();}
      }
     }
-    void readHours();
+    initialRead.onclick=retry.onclick=()=>void readHours();
+    if(existingDay){initialRead.hidden=false;d.refresh();}
+    else void readHours();
    }else d.refresh();
    d.onConflict=()=>{void updateWeekly.reload();const b=conflict;return conflictLoad(d,()=>a.request('/attendance?month='+b.date.slice(0,7)+'&userId='+encodeURIComponent(b.userId)),(result,box)=>{
     const latest=result.plans.find(p=>p.user_id===b.userId&&p.work_date===b.date),proposed={kind:b.kind,start_at:b.startAt,end_at:b.endAt,break_minutes:b.breakMinutes};box.innerHTML='<h4>'+esc(name(b.userId))+' · '+b.date+' 근무표 변경 확인</h4>'+comparison([['근무표',historyText(latest),historyText(proposed)]],'최신 저장 내용','저장하려던 내용')+button('최신 근무표 유지','data-keep-plan')+button('작성 내용으로 다시 저장','data-retry-plan');
