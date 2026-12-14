@@ -3510,3 +3510,48 @@ test('employee can read only their own frozen settlement detail',async t=>{
  assert.doesNotMatch(await d.innerText(),/시험 수의사/);
  assert.equal(await d.locator('[data-ops-close],[data-ops-archives]').count(),0);
 });
+
+for(const width of [390,1440])test('workday reassignment returns to the previous calendar without another write '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,source='2026-12-01',target='2026-11-30';
+ const inAt=target+'T16:00:00.000Z',outAt=target+'T21:00:00.000Z';
+ await f.post({...record(source),inAt,outAt,breakMinutes:0});
+ await f.post({...schedule(target),startAt:target+'T12:00:00.000Z',endAt:outAt,breakMinutes:0});
+ await refreshDay(p,source);
+ const filter=p.locator('[data-roster-filter]'),staff=p.locator('[data-user]'),month=p.locator('[data-month]');
+ if(width===1440){
+  await staff.selectOption('staff');
+  await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ }
+ const originalStaff=await staff.inputValue();
+ await filter.selectOption('unregistered');
+ const reopen=p.getByRole('button',{name:'이전 조회로 돌아가기',exact:true});
+ assert.equal(await reopen.count(),0);
+ await p.locator('[data-reassign]').click();
+ const d=p.locator('dialog');
+ const save=d.getByRole('button',{name:'근무일 정정 저장',exact:true});
+ await d.locator('[name=reassignReason]').fill('가상 야간 근무일 확인 후 정정');
+ await save.click();
+ await p.locator('[data-day-details]').getByText(/2026-11-30 · 근태 상세/).waitFor();
+ assert.equal(await month.inputValue(),'2026-11');
+ assert.equal(await staff.inputValue(),'staff');
+ assert.equal(await filter.inputValue(),'');
+ if(width===390){
+  await p.route(url=>url.pathname.endsWith('/attendance')&&url.searchParams.get('month')==='2026-12'&&!url.searchParams.has('userId'),
+   route=>route.fulfill({status:503,json:{error:'가상 조회 연결 오류'}}),{times:1});
+  await reopen.click();
+  await p.locator('.att-status').filter({hasText:'가상 조회 연결 오류'}).waitFor();
+  assert.equal(await reopen.isEnabled(),true);
+ }
+ await reopen.click();
+ await p.locator('[data-day-details]').getByText(/2026-12-01 · 근태 상세/).waitFor();
+ assert.equal(await month.inputValue(),'2026-12');
+ assert.equal(await staff.inputValue(),originalStaff);
+ assert.equal(await filter.inputValue(),'unregistered');
+ await reopen.waitFor({state:'detached'});
+ assert.equal(await p.evaluate(()=>document.activeElement.dataset.day),source);
+ const row=(await f.api('GET',null,'month=2026-11')).items[0];
+ assert.equal(row.work_date,target);
+ assert.equal(row.in_at,inAt);
+ assert.equal(row.out_at,outAt);
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call.o.method==='POST').length),1);
+});

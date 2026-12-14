@@ -3749,3 +3749,48 @@ for(const width of [390,1440])test('contract delivery validates in its row befor
  assert.equal(await writes(),n+1);
  assert.equal((await read()).card.staffRecords.contracts[0].deliveries.length,1);
 });
+
+for(const width of [390,1440])test('insurance history filter keeps drafts and only shows the chosen operation and insurer '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 신고 기록 직원'}});
+ for(const [kind,type,eventOn,reference] of [
+  ['enroll','pension','2026-10-02','가상 국민연금 취득'],
+  ['enroll','health','2026-10-02','가상 건강보험 취득'],
+  ['withdraw','health','2026-10-20','가상 건강보험 상실']
+ ]){
+  await f.post({action:'staff.departure',id,entry:{kind,type,status:'submitted',eventOn,submittedOn:eventOn,reference}});
+ }
+ const read=()=>f.api('GET',null,f.owner,'id='+id),before=(await read()).card.staffRecords.departure;
+ await p.reload();await card(p);await p.locator('[data-tab=hr]').click();
+ const panel=p.locator('[data-staff-person=departure]');
+ await panel.locator(':scope > summary').click();
+ const history=panel.locator('[data-departure-history]'),rows=history.locator('tbody tr:visible');
+ const filter=history.locator('[data-departure-history-filter]');
+ const field=key=>panel.locator('[data-staff-field="'+key+'"]');
+ assert.equal(await rows.count(),3);
+ await field('type').selectOption('health');
+ await field('reference').fill('가상 건강보험 취득 초안');
+ await filter.check();
+ assert.equal(await filter.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await rows.count(),1);
+ assert.match(await rows.innerText(),/가상 건강보험 취득/);
+ assert.equal(await field('reference').inputValue(),'가상 건강보험 취득 초안');
+ await panel.getByRole('button',{name:'후속 기록 작성',exact:true}).click();
+ await panel.getByText('가상 건강보험 취득',{exact:true}).waitFor();
+ await panel.getByRole('button',{name:'신고 기록 목록으로',exact:true}).click();
+ assert.equal(await filter.isChecked(),true);
+ assert.equal(await field('reference').inputValue(),'가상 건강보험 취득 초안');
+ await field('type').selectOption('pension');
+ assert.match(await rows.innerText(),/가상 국민연금 취득/);
+ await field('kind').selectOption('withdraw');
+ await history.locator('[data-departure-history-empty]').waitFor();
+ await field('type').selectOption('health');
+ assert.match(await rows.innerText(),/가상 건강보험 상실/);
+ await field('kind').selectOption('enroll');
+ await field('type').selectOption('health');
+ assert.equal(await field('reference').inputValue(),'가상 건강보험 취득 초안');
+ await filter.uncheck();
+ assert.equal(await rows.count(),3);
+ assert.deepEqual((await read()).card.staffRecords.departure,before);
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
+});

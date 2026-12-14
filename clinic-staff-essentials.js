@@ -434,18 +434,39 @@
       field('접수번호·증빙 설명·해당 없음 사유','reference',v('reference'),'text','maxlength="300"')+
       '<label>저장된 증빙<select data-staff-field="evidenceId"><option value="">선택</option>'+docs.map(doc=>documentOption(doc,v('evidenceId'))).join('')+'</select></label></div>'+
       '<div class="personnel-bar">'+btn('처리 기록 저장','departure')+btn('문서 탭 열기','documents')+btn('선택 파일 열기','preview-document')+'</div>'+
-      (entries.length?'<div data-departure-history>'+table([['업무','기준일','상태','전달일','완료일','금액','증빙','후속 기록'],
+      (entries.length?'<div data-departure-history><div class="personnel-bar"><label><input type="checkbox" data-departure-history-filter '+(departure.filterHistory?'checked':'')+'> '+(retirement?'선택한 업무만 보기':'선택한 업무·보험만 보기')+'</label><small data-departure-history-count role="status"></small></div><p data-departure-history-empty hidden>선택한 업무의 기록이 없습니다.</p>'+table([['업무','기준일','상태','전달일','완료일','금액','증빙','후속 기록'],
        ...entries.map(x=>[departureKinds[x.kind]+' · '+departureTypes[x.type],x.eventOn,departureStates[x.status],
         x.submittedOn,x.completedOn,x.amount==null?'':x.amount.toLocaleString('ko-KR')+'원',
         [x.reference,(current.documents||[]).find(d=>d.id===x.evidenceId)?.name].filter(Boolean).join(' · '),''])])+'</div>':'');
      const seen=new Set();
-     body.querySelectorAll('[data-departure-history] tbody tr').forEach((row,index)=>{
+     const history=body.querySelector('[data-departure-history]');
+     history?.querySelectorAll('tbody tr').forEach((row,index)=>{
       const entry=entries[index],group=departureCase(entry),latest=!seen.has(group);seen.add(group);
       const evidence=docs.find(doc=>doc.id===entry.evidenceId);
       const evidenceCell=row.lastElementChild.previousElementSibling;
       if(evidence&&a.previewDocument)evidenceCell.insertAdjacentHTML('beforeend',' '+btn('증빙 열기','departure-evidence:'+encodeURIComponent(evidence.id)));
       if(latest&&canFollowDeparture(entry)&&!receipt.has(key))row.lastElementChild.innerHTML=btn('후속 기록 작성','departure-followup:'+encodeURIComponent(departureVersion(entry)));
      });
+     if(history){
+      const filter=history.querySelector('[data-departure-history-filter]');
+      const list=[...history.querySelectorAll('tbody tr')];
+      const table=history.querySelector('table');
+      const count=history.querySelector('[data-departure-history-count]');
+      const empty=history.querySelector('[data-departure-history-empty]');
+      const updateHistory=()=>{
+       let shown=0;
+       list.forEach((row,index)=>{
+        const entry=entries[index];
+        row.hidden=!!departure.filterHistory&&(entry.kind!==mode||entry.type!==departureType());
+        if(!row.hidden)shown++;
+       });
+       count.textContent=departure.filterHistory?shown+'건 / 전체 '+entries.length+'건':'전체 '+entries.length+'건';
+       table.hidden=!shown;
+       empty.hidden=!!shown;
+      };
+      filter.onchange=()=>{departure.filterHistory=filter.checked;updateHistory();};
+      updateHistory();
+     }
     }else{
      body.innerHTML=note+'<p>근로자가 요청한 항목을 선택하고 인쇄하세요. 실제 교부 후 발급 기록을 남길 수 있습니다.</p>'+
       Object.entries(certificateLabels).map(([key,label])=>'<label><input type="checkbox" data-staff-field="'+key+'" '+(v(key,false)?'checked':'')+'> '+label+'</label>').join(' ')+
