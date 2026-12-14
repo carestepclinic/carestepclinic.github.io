@@ -74,9 +74,15 @@
    root.innerHTML=`<header class="st-heading" ${!adapter.common&&data?'hidden':''}><div><span class="st-eyebrow">${adapter.common?'CARESTEP HQ':'CARESTEP CLINIC'}</span><h1>${adapter.common?'직원 교육자료':tab==='sop'?'업무지침(SOP)':'직원 교육'}</h1><p>${adapter.common?'승인한 공통 교육자료를 각 병원 교육센터에 제공합니다.':tab==='sop'?'업무지침을 열어 확인하고 필요한 자료를 수정하세요.':'교육자료를 찾거나 배정된 교육을 이어서 학습하세요.'}</p></div>${adapter.common?'<span class="st-read-summary" role="status">'+(loadedAt?'마지막 확인 '+new Date(loadedAt).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}):'')+'</span>':''}${adapter.common||!data?btn('새로고침','refresh'):''}</header><p data-status class="st-status" role="status" aria-live="polite"></p><div data-content></div>`;
   }
   function render(){
+   let assignedLesson=null;
    if(data&&personnelTarget&&identity===(adapter.identity?.()||'')&&ready()){
     const person=personnelTarget;personnelTarget=null;area='education';resumeScroll=0;
-    if(actor().capabilities.manage){tab='manage';manageView='report';reportMember=person.id;reportMemberLabel=person.name||'선택한 직원';reportQuery='';reportDue=reportState='all';reportPage=0;}
+    if(person.assignment&&actor().userId===person.id&&actor().capabilities.read){
+     tab='mine';mineQuery='';mineFilter='all';
+     assignedLesson=data.assignments.find(row=>row.user_id===person.id&&row.id===person.assignment&&row.status==='published');
+     if(!assignedLesson)message='이 교육을 열 수 없습니다. 최신 내 교육 목록을 확인해주세요.';
+    }
+    else if(actor().capabilities.manage){tab='manage';manageView='report';reportMember=person.id;reportMemberLabel=person.name||'선택한 직원';reportQuery='';reportDue=reportState='all';reportPage=0;}
     else if(actor().userId===person.id){tab='mine';mineQuery='';mineFilter='all';}
     else{tab='library';message='직원별 교육 현황을 볼 수 있는 권한이 없습니다.';}
    }
@@ -101,6 +107,7 @@
     ${tab==='manage'&&!adapter.common?(manageView==='report'?`<section class="st-report"><h2>직원별 교육 현황</h2>${can.manage?'<div data-report></div>':'<p>교육 관리 권한이 필요합니다.</p>'}</section>`:'<p class="st-info">공통 자료는 HQ에서 제작합니다. 교육자료를 선택하고 교육받을 직원을 지정하세요.</p>'):''}
     ${tab==='mine'?'<div class="st-mine-controls"><label>내 교육 검색<input type="search" data-mine-search value="'+esc(mineQuery)+'" placeholder="교육 제목"></label><label>학습 상태<select data-mine-filter>'+[['pending','미완료'],['overdue','기한 초과'],['learning','학습 중'],['new','학습 전'],['done','이수 완료'],['all','전체 · 미완료 우선']].map(([id,label])=>'<option value="'+id+'" '+(mineFilter===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label></div>':''}<div data-list ${tab==='manage'&&!adapter.common&&manageView==='report'?'hidden':''}></div>`;
    trainingControls();syncFilters();renderList();renderReport();root.querySelectorAll('.st-card-manage').forEach(e=>{e.open=expanded.includes(e.dataset.course);});
+   if(assignedLesson)void openDocument(assignedLesson.version_id,assignedLesson.id,false,false,{assignedOnly:true});
   }
   function renderList(){
    const host=root.querySelector('[data-list]');if(!host||!data)return;
@@ -156,20 +163,28 @@
     (canReadReportVersion(a)?'<div>'+btn('자료 보기','report-document','data-id="'+esc(a.version_id)+'" aria-label="'+esc(a.title+' '+a.version+'판 자료 보기')+'"')+'</div>':'')+
     '</td><td data-label="기한">'+shortDate(a.due_date)+'</td><td data-label="학습 상태">'+({done:'이수 완료',overdue:'기한 초과',learning:'학습 중',new:'학습 전',unavailable:'자료 이용 불가'})[learningState(a)]+(a.completed_at&&a.score!=null?' · '+a.score+'점':'')+'</td></tr>').join('')+'</tbody></table></div>':'<p class="st-empty">조건에 맞는 교육 기록이 없습니다.</p>')+'<div class="st-actions">'+btn('이전','report-page','data-step="-1" '+(reportPage===0?'disabled':''))+btn('다음','report-page','data-step="1" '+(reportPage===pages-1?'disabled':''))+'</div>';
   }
-  async function load({reuse=false,trainingPerson=null,returnToPersonnel=null}={}){
+  async function load({reuse=false,trainingPerson=null,trainingAssignment='',returnToPersonnel=null}={}){
    const current=adapter.identity?.()||'';
    if(current!==identity){learningStarts.clear();personnelTarget=personnelBack=null;reportMemberLabel='';hqStatus='all';hqWindow.signature='';loadedAt=0;listPending=null;mineFilter='all';mineQuery='';reportQuery='';reportMember='';reportState='all';reportDue='all';reportPage=0;manageView='assign';identity=current;tabState={};areaTabs={education:'library',sop:'sop'};resumeScroll=null;sort='number';view='';data=null;query='';category='';courseType='';if(dialog){dirty=false;closeDialog();}}
    if(!ready()){data=null;shell();notice('병원 직원 계정으로 로그인하면 교육센터를 사용할 수 있습니다.');return;}
    if(trainingPerson?.id&&!adapter.common&&!dialog){
-    personnelTarget={id:trainingPerson.id,name:trainingPerson.name};
+    personnelTarget={id:trainingPerson.id,name:trainingPerson.name,assignment:trainingAssignment};
     personnelBack=typeof returnToPersonnel==='function'?returnToPersonnel:null;
    }
-   if(reuse&&data&&Date.now()-loadedAt<30000){if(!dialog&&(personnelTarget||resumeScroll!==null||root.querySelector('[data-tab][aria-current=page]')?.dataset.tab!==tab))render();resumeArea();return;}
-   if(reuse&&listPending?.seq===sequence)return listPending.promise;
+   if(reuse&&!trainingAssignment&&data&&Date.now()-loadedAt<30000){if(!dialog&&(personnelTarget||resumeScroll!==null||root.querySelector('[data-tab][aria-current=page]')?.dataset.tab!==tab))render();resumeArea();return;}
+   if(reuse&&!trainingAssignment&&listPending?.seq===sequence)return listPending.promise;
    const seq=++sequence;if(!data){shell();root.querySelector('[data-content]').innerHTML='<div class="st-empty st-loading" aria-busy="true">'+(adapter.common?'교육자료를 불러오는 중입니다…':'교육자료와 내 교육을 불러오는 중입니다…')+'</div>';}else if(!adapter.common)notice('목록을 업데이트하는 중입니다. 기존 자료를 계속 볼 수 있습니다.');
    if(adapter.common){notice('');root.querySelector('.st-read-summary').textContent=data?'최신 정보 확인 중 · 이전 결과 표시':'불러오는 중…';const placeholder=root.querySelector('.st-loading');if(placeholder){placeholder.textContent='';placeholder.setAttribute('aria-hidden','true');}}
    try{const request=adapter.request('/',{method:'GET'});listPending={seq,promise:request.catch(()=>{})};const result=await request;if(seq!==sequence||current!==(adapter.identity?.()||''))return;const y=global.scrollY,focused=root.contains(document.activeElement)?document.activeElement:null,field=focused?.matches('input,select')?Object.keys(focused.dataset)[0]:'',caret=focused?.selectionStart;data=result;loadedAt=Date.now();message='';render();resumeArea();if(field){const el=root.querySelector('[data-'+field.replace(/[A-Z]/g,c=>'-'+c.toLowerCase())+']');el?.focus({preventScroll:true});if(caret!=null)el?.setSelectionRange?.(caret,caret);global.scrollTo({top:y,behavior:'instant'});}}
-   catch(e){if(seq!==sequence)return;if(!data){shell();root.querySelector('[data-content]').innerHTML=btn('다시 불러오기','refresh');}loadedAt=0;const status=root.querySelector('.st-read-summary');if(status)status.textContent='';notice((e.message||'교육자료를 불러오지 못했습니다.')+(data?' 기존 목록을 유지했습니다. 새로고침으로 다시 확인해주세요.':''),true);}finally{if(listPending?.seq===seq)listPending=null;}
+   catch(e){
+    if(seq!==sequence||current!==(adapter.identity?.()||''))return;
+    if(personnelTarget?.assignment&&[401,403].includes(Number(e.status||e.statusCode))){
+     personnelTarget=null;data=null;
+    }
+    if(!data){render();root.querySelector('[data-content]').innerHTML=btn('다시 불러오기','refresh');}
+    loadedAt=0;const status=root.querySelector('.st-read-summary');if(status)status.textContent='';
+    notice((e.message||'교육자료를 불러오지 못했습니다.')+(data?' 기존 목록을 유지했습니다. 새로고침으로 다시 확인해주세요.':''),true);
+   }finally{if(listPending?.seq===seq)listPending=null;}
   }
   function closeDialog(){
    if(busy){notice('처리 결과를 확인하고 있습니다.');return false;}
@@ -231,7 +246,7 @@
     if(learningStarts.get(id)===pending)learningStarts.delete(id);
    }
   }
-  async function openDocument(id,assignmentId='',edit=false,reopen=false,{report=false}={}){
+  async function openDocument(id,assignmentId='',edit=false,reopen=false,{report=false,assignedOnly=false}={}){
    const owner=identity,seq=++sequence;
    const current=()=>seq===sequence&&owner===(adapter.identity?.()||'');
    notice('교육자료를 여는 중입니다.');
@@ -245,7 +260,10 @@
     const canEdit=!report&&!d.generating&&d.editable&&(adapter.common||d.kind==='sop')&&actor().capabilities.edit;
     const canReview=!report&&!d.generating&&d.editable&&(adapter.common||d.kind==='sop')&&actor().capabilities.review;
     const canLearn=!report&&!adapter.common&&d.status==='published';
-    const mine=canLearn?data.assignments.find(a=>a.version_id===id&&a.user_id===actor().userId):null;
+    const mine=canLearn?data.assignments.find(a=>a.version_id===id&&a.user_id===actor().userId&&(!assignedOnly||a.id===assignmentId)):null;
+    if(assignedOnly&&(!mine||!actor().capabilities.read)){
+     notice('이 교육을 열 수 없습니다. 최신 내 교육 목록을 확인해주세요.',true);return;
+    }
     const aid=canLearn?assignmentId||mine?.id||'':'';
     const needsStart=!!aid&&!mine?.opened_at&&!mine?.completed_at;
     const body=`<div class="st-doc-meta"><span class="st-tag">${esc(typeLabel(d))} · ${d.common?'공통':'우리 병원'} · ${d.version}판</span><span class="st-tag">${status(d.status)}</span>${d.reviewedAt?`<span>승인 ${shortDate(d.reviewedAt)}</span>`:''}</div>

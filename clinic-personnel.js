@@ -1123,22 +1123,41 @@
    const canReport=a.can?.('training.manage'),own=list.selfId===userId&&a.can?.('training.read');
    body.innerHTML='<div class="personnel-bar"><div data-training-filter hidden><label><input type="checkbox" data-training-incomplete> 미이수만 보기 · 기한순</label></div><button type="button" data-training-retry>새로고침</button>'+
     (canReport||own?'<button type="button" data-training-open>'+(canReport?'이 직원 교육 현황 열기':'내 교육 열기')+'</button>':'')+'</div><div data-training role="status"></div>';
-   body.querySelector('[data-training-open]')?.addEventListener('click',()=>{
-    trainingCache.delete(key);
-    related('training',{trainingSection:'education',trainingPerson:{id:userId,name}});
-   });
+   function openTraining(assignment){
+    entry.refreshOnReturn=true;
+    related('training',{trainingSection:'education',trainingPerson:{id:userId,name},
+     ...(assignment?{trainingAssignment:assignment.id}:{})});
+   }
+   body.querySelector('[data-training-open]')?.addEventListener('click',()=>openTraining());
    const el=body.querySelector('[data-training]'),retry=body.querySelector('[data-training-retry]'),filter=body.querySelector('[data-training-incomplete]');
    filter.checked=!!entry.onlyIncomplete;
    const current=()=>valid(n)&&el.isConnected&&card?.card.id===id&&card.card.userId===userId&&trainingCache.get(key)===entry;
 
+   const assignmentKey=row=>JSON.stringify([row.title,row.kind,row.due_date||'',row.completed_at||'',row.score??null]);
    function paint(){
     const {items,pending,failure,onlyIncomplete}=entry;
+    const assignmentsByResult=new Map(),links=[];
+    if(own&&!pending&&!failure){
+     for(const assignment of entry.assignments||[]){
+      const key=assignmentKey(assignment),matches=assignmentsByResult.get(key)||[];
+      matches.push(assignment);assignmentsByResult.set(key,matches);
+     }
+    }
+    const linkFor=row=>{
+     const assignment=assignmentsByResult.get(assignmentKey(row))?.shift();
+     if(assignment?.status!=='published'||!assignment.id)return '';
+     const index=links.push(assignment)-1;
+     return ' <button type="button" data-training-assignment="'+index+'" aria-label="'+esc(row.title+' · '+assignment.version+'판 교육 열기')+'">교육 열기</button>';
+    };
     filter.closest('[data-training-filter]').hidden=!items?.length;
     const visible=onlyIncomplete?items?.filter(item=>!item.completed_at)
      .sort((a,b)=>(a.due_date||'9999-12-31').localeCompare(b.due_date||'9999-12-31')):items;
     el.innerHTML=visible?.length?'<div class="personnel-table"><table><thead><tr><th>교육·업무지침</th><th>기한</th><th>이수</th><th>점수</th></tr></thead><tbody>'+
-     visible.map(x=>'<tr><td>'+esc(x.title)+'</td><td>'+esc(x.due_date||'미지정')+'</td><td>'+esc(x.completed_at?x.completed_at.slice(0,10):'미이수')+'</td><td>'+esc(x.score??'—')+'</td></tr>').join('')+
+     visible.map(x=>'<tr><td>'+esc(x.title)+linkFor(x)+'</td><td>'+esc(x.due_date||'미지정')+'</td><td>'+esc(x.completed_at?x.completed_at.slice(0,10):'미이수')+'</td><td>'+esc(x.score??'—')+'</td></tr>').join('')+
      '</tbody></table></div>':items?'<p>'+(items.length&&onlyIncomplete?'미이수 교육이 없습니다.':'배정된 교육이 없습니다.')+'</p>':'';
+    el.querySelectorAll('[data-training-assignment]').forEach(button=>button.onclick=()=>{
+     if(current()&&list.selfId===userId&&a.can?.('training.read'))openTraining(links[Number(button.dataset.trainingAssignment)]);
+    });
     const message=pending?'교육 이수를 불러오는 중입니다…':
      failure==='denied'?'교육 이수 결과를 조회할 권한이 없습니다.':
      failure==='missing'?'이 직원의 교육 이수 정보를 찾지 못했습니다.':
@@ -1152,7 +1171,9 @@
    function read(force=false){
     const fresh=entry.items&&Date.now()-entry.at<30000;
     if(!entry.pending&&(force||!entry.failure&&!fresh)){
-     entry.pending=Promise.resolve().then(()=>a.request('/personnel?id='+encodeURIComponent(id)+'&training=1')).then(result=>{
+     entry.refreshOnReturn=false;
+     entry.assignments=null;
+     const request=Promise.resolve().then(()=>a.request('/personnel?id='+encodeURIComponent(id)+'&training=1')).then(result=>{
       entry.items=result.items;entry.at=Date.now();entry.failure='';
      },error=>{
       const status=Number(error.status||error.statusCode);
@@ -1161,13 +1182,27 @@
        entry.failure=status===404?'missing':'denied';
       }else entry.failure='retry';
      }).finally(()=>{entry.pending=null;});
+     entry.pending=request;
+     if(own){
+      const lookup=Promise.resolve().then(()=>a.request('/training/'));
+      const links=Promise.allSettled([request,lookup]).then(([,result])=>{
+       if(entry.linksPending!==links)return;
+       const learning=result.status==='fulfilled'?result.value:null;
+       if(!entry.failure&&learning?.actor?.userId===userId&&learning.actor.capabilities?.read){
+        entry.assignments=learning.assignments?.filter(row=>row.user_id===userId);
+       }
+       entry.linksPending=null;
+      });
+      entry.linksPending=links;
+     }
     }
     paint();
     if(entry.pending)void entry.pending.then(()=>{if(current())paint();});
+    if(entry.linksPending)void entry.linksPending.then(()=>{if(current())paint();});
    }
    filter.onchange=()=>{entry.onlyIncomplete=filter.checked;paint();};
    retry.onclick=()=>read(true);
-   read();
+   read(entry.refreshOnReturn);
   }
   const taskNames={'join.contract':'입사 · 근로계약서 등록','join.profile':'입사 · 재직·근무 기준 확인','join.education':'입사 · 교육 배정·이수 확인','join.account':'입사 · 직원 계정·권한 확인','exit.handover':'퇴사 · 업무 인수인계','exit.documents':'퇴사 · 퇴사 서류 확인','exit.settlement':'퇴사 · 근태·연차·급여 정산 확인','exit.account':'퇴사 · 계정 이용 중지 확인'};
   const eventNames={'save':'인사정보 저장','link':'계정 연결 변경','document.add':'문서 등록','document.update':'문서 설정 변경','profile.save':'재직·근무 기준 변경','salary.term.save':'적용일별 급여 기준 저장','salary.term.withdraw':'급여 기준 철회','hr.change.save':'인사 변동 등록','hr.change.update':'예정 인사 변동 수정','hr.change.withdraw':'예정 인사 변동 철회','hr.change.apply':'인사 변동 반영','employment.rehire':'재입사 등록','hr.check.save':'입퇴사 확인','payroll.save':'급여 초안 저장','payroll.finalize':'명세서 확정','payroll.correct':'명세서 정정','payroll.publish':'명세서 공개 설정','payroll.paid':'급여 지급 기록','payroll.delivered':'명세서 교부 기록','payroll.redelivered':'명세서 재교부 기록','payroll.adjusted':'차액 지급·환급 기록','payroll.reconciled':'누적 실제 지급액 확인','payroll.date_corrected':'지급·교부 날짜 정정','payroll.amount_corrected':'실제 지급·환급액 정정','contract.record':'근로계약 이력 등록','contract.deliver':'근로계약 교부 기록','exit.review':'퇴직 마감 점검','staff.certificate':'사용증명서 발급 기록','payroll.preference':'다음 달 공제 계산 조건 저장'};

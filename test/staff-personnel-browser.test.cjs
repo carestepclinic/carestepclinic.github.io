@@ -4929,3 +4929,48 @@ for(const width of [390,1440])test('training card filters incomplete assignments
  assert.equal(await filter.isVisible(),false);
  assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
 });
+
+for(const width of [390,1440])test('own personnel training opens the exact published assignment and retains incomplete filtering '+width,async t=>{
+ const {p}=await fixture(t,width,'owner');
+ const items=[
+  {title:'이름이 같은 교육',kind:'education',due_date:'2026-12-18',completed_at:null,score:null},
+  {title:'이름이 같은 교육',kind:'education',due_date:'2026-12-28',completed_at:null,score:null},
+  {title:'공개 중단 교육',kind:'education',due_date:'2026-12-29',completed_at:null,score:null},
+  {title:'이수 완료 교육',kind:'education',due_date:'2026-12-12',completed_at:'2026-12-11',score:90}
+ ];
+ await p.route(u=>u.searchParams.get('training')==='1',route=>route.fulfill({json:{items}}));
+ await p.evaluate(items=>{
+  const request=adapter.request;
+  adapter.can=key=>['training.read','training.manage'].includes(key);
+  adapter.request=async(path,options)=>{
+   if(path==='/training/')return {actor:{userId:'owner',capabilities:{read:true}},assignments:[
+    {...items[1],id:'own-later',version:3,user_id:'owner',status:'published'},
+    {...items[0],id:'own-soon',version:2,user_id:'owner',status:'published'},
+    {...items[2],id:'own-hidden',version:1,user_id:'owner',status:'withdrawn'},
+    {...items[0],id:'other-private',version:9,user_id:'staff',status:'published'}
+   ]};
+   return request(path,options);
+  };
+ },items);
+ await card(p,'account:owner');
+ await p.locator('[name=phone]').fill('가상 인사카드 초안');
+ await p.locator('[data-tab=training]').click();
+ const filter=p.getByRole('checkbox',{name:/미이수만 보기/});
+ await filter.check();
+ const link=p.getByRole('button',{name:'이름이 같은 교육 · 2판 교육 열기'});
+ await link.click();
+ assert.deepEqual(await p.evaluate(()=>[nav[0],nav[1].trainingPerson.id,nav[1].trainingAssignment]),['training','owner','own-soon']);
+ await p.evaluate(()=>view.open());
+ await link.waitFor();
+ assert.equal(await filter.isChecked(),true);
+ assert.equal(await p.getByRole('button',{name:/공개 중단 교육.*열기/}).count(),0);
+ assert.equal(await p.getByRole('button',{name:/9판 교육 열기/}).count(),0);
+ await p.locator('[data-tab=basic]').click();
+ assert.equal(await p.locator('[name=phone]').inputValue(),'가상 인사카드 초안');
+ await p.locator('[data-back]').click();
+ await p.locator('[data-dialog-confirm]').click();
+ await card(p,'account:staff');
+ await p.locator('[data-tab=training]').click();
+ await p.getByText('공개 중단 교육',{exact:true}).waitFor();
+ assert.equal(await p.locator('[data-training-assignment]').count(),0);
+});

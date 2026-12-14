@@ -111,3 +111,26 @@ for(const width of [390,768,1440])test('SOP compact cards group versions and ret
 test('staff SOP cards show only published versions without administrative actions',async t=>{
  const p=await page(t);await p.evaluate(async()=>{training.actor.capabilities={};training.courses.push({...training.courses[3],id:'draft',version:2,status:'draft'});await app.open({reuse:false});});await p.locator('[data-tab=sop]').click();assert.equal(await p.locator('.st-sop-card').count(),1);assert.equal(await p.locator('.st-card-manage').count(),0);assert.equal(await p.locator('[data-st=edit-course]').count(),0);assert.equal(await p.locator('[data-st=assign]').count(),0);assert.equal(await p.locator('[data-st=document]').count(),1);
 });
+
+for(const width of [390,1440])test('personnel training deep link verifies current ownership and publication before opening '+width,async t=>{
+ const p=await page(t,'training',width);
+ await p.evaluate(()=>{
+  training.actor.capabilities.read=true;
+  window.returnedToCard=false;
+  return app.open({trainingPerson:{id:'owner',name:'가상 직원'},trainingAssignment:'a3',returnToPersonnel:()=>returnedToCard=true});
+ });
+ await p.getByRole('dialog',{name:'교육 2'}).waitFor();
+ assert.equal(await p.locator('[data-tab=mine]').getAttribute('aria-current'),'page');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.path==='/versions/v2').length),1);
+ await p.getByRole('dialog').getByRole('button',{name:'닫기',exact:true}).click();
+ await p.getByRole('button',{name:'인사카드로 돌아가기'}).click();
+ assert.equal(await p.evaluate(()=>returnedToCard),true);
+ await p.evaluate(()=>{
+  training.assignments.find(row=>row.id==='a3').status='withdrawn';
+  return app.open({trainingPerson:{id:'owner',name:'가상 직원'},trainingAssignment:'a3'});
+ });
+ await p.getByText('이 교육을 열 수 없습니다. 최신 내 교육 목록을 확인해주세요.',{exact:true}).waitFor();
+ assert.equal(await p.getByRole('dialog').count(),0);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.path==='/versions/v2').length),1);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.method==='POST').length),0);
+});

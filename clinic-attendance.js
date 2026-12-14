@@ -158,10 +158,14 @@
    }
    pendingIssue=options.priorIssue?{issue:options.priorIssue,prior:true,month,user,selected}:null;
    const k=epoch;
-   await load('both',hasDate?targetDate:'');
+   const pending=load('both',hasDate?targetDate:'');
+   const ticket=seq;
+   await pending;
    if(options.attendanceAllowance===true&&options.personnelReturn==='attendance'&&valid(k)&&!dialog&&!error&&
     month===options.attendanceMonth&&user===targetUser&&data?.month===month&&dataUser===user&&
     data.allowanceEnabled&&(data.manager||data.userId===user))allowanceDialog(true);
+   if(options.attendanceNotice)return valid(k)&&ticket===seq&&root.isConnected&&!loading&&!error&&
+    selected===targetDate&&data?.month===month&&dataUser===user;
   }
   async function send(body){const clean=JSON.stringify(body);if(!retry||retry.clean!==clean)retry={clean,key:crypto.randomUUID()};const k=epoch;const r=await a.request('/attendance',{method:'POST',body:JSON.stringify({...body,requestKey:retry.key})});if(!valid(k))throw Error('계정이 변경되었습니다.');retry=null;pendingReads.clear();return r;}
   function button(label,attrs='',kind=''){return '<button type="button" '+attrs+' class="'+kind+'">'+label+'</button>';}
