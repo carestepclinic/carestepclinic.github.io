@@ -3,6 +3,8 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {chromium}=require('playwright');
 const {parseTable,compare,reuseSelections}=require('../clinic-pro-payroll.js');
 const root=path.resolve(__dirname,'..');
+const clinicHTML=fs.readFileSync(path.join(root,'index.html'),'utf8');
+const crmDialogs=['crmGuardianDialog','crmPatientDialog'].map(id=>clinicHTML.match(new RegExp('<dialog id="'+id+'"[\\s\\S]*?<\\/dialog>'))[0]).join('');
 let browser,server,base;
 test.before(async()=>{
  browser=await chromium.launch({headless:true,args:['--no-proxy-server'],executablePath:process.env.HQ_TEST_BROWSER});
@@ -10,9 +12,11 @@ test.before(async()=>{
   const url=new URL(req.url,'http://local'),resource=url.pathname;
   if(resource==='/'){
    res.setHeader('Content-Type','text/html; charset=utf-8');
-   res.end('<!DOCTYPE html><html lang="ko"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/clinic-pro-workflows.css"><script src="/clinic-pro-payroll.js"></script><script src="/clinic-pro-workflows.js"></script><main id="work"></main></html>');return;
+   const registration=url.searchParams.has('registration');
+   res.end('<!DOCTYPE html><html lang="ko"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/clinic-pro-workflows.css"><script src="/clinic-pro-payroll.js"></script><script src="/clinic-pro-workflows.js"></script><main id="work"></main>'+
+    (registration?crmDialogs+'<script>window.CarestepStabilization={asset:()=>true};window.saasMode="auth";window.saasMe={clinic:{id:"fixture-clinic"},user:{id:"fixture-user"}};window.toast=()=>{};</script><script src="/patient-crm.js"></script>':'')+'</html>');return;
   }
-  if(resource.startsWith('/clinic-pro-')||resource.startsWith('/vendor/pdfjs-5.6.205/')){
+  if(resource==='/patient-crm.js'||resource.startsWith('/clinic-pro-')||resource.startsWith('/vendor/pdfjs-5.6.205/')){
    const file=path.resolve(root,'.'+resource);
    if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404).end();return;}
    if(resource.endsWith('.mjs')||resource.endsWith('.js'))res.setHeader('Content-Type','application/javascript');
@@ -25,15 +29,38 @@ test.before(async()=>{
  base='http://127.0.0.1:'+server.address().port;
 });
 test.after(async()=>{await browser?.close();await new Promise(resolve=>server?.close(resolve));});
-async function screen(t,tab,width,review=false){
+async function screen(t,tab,width,review=false,registration=false){
  const page=await browser.newPage({viewport:{width,height:900}});
  const errors=[],outside=[];page.on('pageerror',error=>errors.push(error.message));
  await page.route('**/*',route=>{if(new URL(route.request().url()).origin===base)return route.continue();outside.push(route.request().url());return route.abort();});
- await page.goto(base);page.setDefaultTimeout(8000);
- await page.evaluate(({tab,review})=>{
+ await page.goto(base+(registration?'/?registration=1':''));page.setDefaultTimeout(8000);
+ await page.evaluate(({tab,review,registration})=>{
   window.quoteStore=null;window.failNext=false;window.calls=[];window.payrollFailure=0;window.extraPayroll=[];
   window.payrollEdits={};window.reviewVisits=[];
   const patient={id:'synthetic-case',name:'가상 환자'};
+  const oldGuardian={id:'fixture-guardian',name:'기존 가상 보호자',phone:'010-0000-0000'};
+  const registered=[{...patient,guardianId:oldGuardian.id,active:true}];
+  const guardians=[oldGuardian];
+  window.crmCalls=[];window.patientEdit=true;
+  window.saasPermission=key=>key!=='patients.edit'||patientEdit;
+  window.saasRequest=async(path,opts={})=>{
+   const method=opts.method||'GET',body=opts.body?JSON.parse(opts.body):null;
+   crmCalls.push({path,method,body});
+   if(path==='/saas/data-quality/check'){
+    const existing=body.kind==='patient'&&registered.find(p=>p.guardianId===body.guardianId&&p.name===body.name);
+    return {candidates:existing?[{exactPatient:true,name:existing.name,patientId:existing.id,guardianId:existing.guardianId}]:[]};
+   }
+   if(path==='/saas/guardians'&&method==='POST'){
+    const guardian={...body,id:'new-guardian'};guardians.push(guardian);return {guardian};
+   }
+   if(path==='/saas/patients'&&method==='POST'){
+    const patient={...body,id:'new-patient-'+registered.length,active:true};registered.push(patient);return {patient};
+   }
+   if(path.startsWith('/saas/guardians/')&&method==='GET'){
+    const id=path.split('/').at(-1);return {guardian:guardians.find(g=>g.id===id),patients:registered.filter(p=>p.guardianId===id)};
+   }
+   throw Error('예상 밖 CRM 요청 '+path);
+  };
   const request=async(path,opts={})=>{
    calls.push([path,opts.method||'GET']);
    if(path==='/clinic-pro/access')return {available:true,estimates:true,editEstimates:true,manageRates:true,notes:true,payroll:true};
@@ -58,6 +85,10 @@ async function screen(t,tab,width,review=false){
    }
    if(path.startsWith('/clinic-pro/notes/sources'))return {items:[{id:'e1',label:'안과 기록',date:'2026-12-14',state:'기록 완료',notes:{assessment:'가상 원본 소견',plan:'가상 원본 계획'}}]};
    if(path==='/clinic-pro/notes/preview')return {source:JSON.parse(opts.body).notes,canGenerate:false,publicationDigest:'mock',payloadDigest:'mock'};
+   if(registration&&path.startsWith('/patient-directory?')){
+    const input=new URL('http://localhost'+path).searchParams;
+    return input.get('active')==='all'?{guardians:[oldGuardian],patients:[]}:{patients:registered.filter(p=>p.name.includes(input.get('q')))};
+   }
    if(path.startsWith('/clinic-pro/payroll?')){
     if(payrollFailure){const status=payrollFailure;window.payrollFailure=0;throw Object.assign(Error('가상 급여 조회 실패'),{status});}
     const employees=[{id:'one',name:'가상 직원',stage:'초안',earnings:[{name:'기본급',amount:2000000}],deductions:[{name:'건강보험',amount:50000}]},...extraPayroll];
@@ -65,7 +96,7 @@ async function screen(t,tab,width,review=false){
    }
    throw Error('예상 밖 요청 '+path);
   };
-  const adapter={request,identity:()=>1,ready:()=>true,patient:()=>patient,clinicName:()=> '가상 병원'};
+  const adapter={request,identity:()=>1,ready:()=>true,patient:()=>patient,clinicName:()=> '가상 병원',can:key=>registration&&window.saasPermission(key)};
   if(review){
    let editing=null;
    adapter.openComparedPayroll=async(id,month)=>{editing={id,month};return {opened:true};};
@@ -73,7 +104,7 @@ async function screen(t,tab,width,review=false){
   }
   window.proView=ClinicProWorkflows.mount(document.getElementById('work'),adapter,tab);
   return window.proView.open();
- },{tab,review});
+ },{tab,review,registration});
  t.after(async()=>{assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);await page.close();});
  return page;
 }
@@ -86,6 +117,70 @@ test('CSV and TSV compare values and require manual identity for duplicate names
  assert.equal(compare(input,[...local,{...local[0],id:'same'}]).matches[0].selected,null);
  assert.equal(compare(input,local,{0:null}).matches[0].selected,null);
  assert.equal(parseTable('성명\t기본급\t공제합계\n가상 직원\t2000000\t0').rows[0].needsReview,false);
+});
+test('estimate registers a patient using a searched existing guardian without creating a quote',async t=>{
+ const p=await screen(t,'estimate',390,false,true);
+ await p.getByRole('button',{name:'새 환자 등록',exact:true}).click();
+ await p.getByLabel('보호자명·전화번호 또는 연결된 환자명').fill('가상 보호자');
+ await p.getByRole('button',{name:'보호자 검색',exact:true}).click();
+ await p.getByRole('button',{name:/기존 가상 보호자에게 환자 등록/}).click();
+ const form=p.locator('#crmPatientDialog');
+ await form.waitFor();
+ assert.equal(await form.locator('#crmPatientGuardian').inputValue(),'fixture-guardian');
+ await form.locator('#crmPatientName').fill('견적용 가상 환자');
+ await form.getByRole('button',{name:'저장',exact:true}).click();
+ await form.waitFor({state:'hidden'});
+ await p.getByText('견적용 가상 환자',{exact:true}).waitFor();
+ await p.getByRole('button',{name:'최초 견적 작성'}).waitFor();
+ const requests=await p.evaluate(()=>({crm:crmCalls,pro:calls}));
+ assert.equal(requests.crm.filter(x=>x.method==='POST'&&x.path==='/saas/patients').length,1);
+ assert.equal(requests.crm.some(x=>x.path==='/saas/guardians'),false);
+ assert.ok(requests.pro.some(([path])=>path==='/clinic-pro/estimates?patientId=new-patient-1'));
+ assert.equal(requests.pro.some(([,method])=>method!=='GET'),false);
+});
+test('visit drafts keep existing text through guardian and patient registration and respect edit permissions',async t=>{
+ const p=await screen(t,'visitdraft',1280,false,true);
+ const note=p.locator('[data-pro="note-subjective"]');
+ await note.fill('기존 환자의 작성 중 소견');
+ await p.getByRole('button',{name:'새 환자 등록',exact:true}).click();
+ await p.getByRole('button',{name:'새 보호자와 환자 등록'}).click();
+ const guardian=p.locator('#crmGuardianDialog');
+ await guardian.locator('#crmGuardianName').fill('새 가상 보호자');
+ await guardian.getByRole('button',{name:'저장',exact:true}).click();
+ await guardian.getByText(/개인정보 저장 안내/).waitFor();
+ assert.equal(await p.evaluate(()=>crmCalls.length),0);
+ await guardian.locator('#crmGuardianConsent').check();
+ await guardian.getByRole('button',{name:'저장',exact:true}).click();
+ const patient=p.locator('#crmPatientDialog');
+ await patient.waitFor();
+ assert.equal(await patient.locator('#crmPatientGuardian').inputValue(),'new-guardian');
+ await patient.locator('#crmPatientName').fill('설명용 가상 환자');
+ await patient.getByRole('button',{name:'저장',exact:true}).click();
+ await patient.waitFor({state:'hidden'});
+ await p.getByText('설명용 가상 환자',{exact:true}).waitFor();
+ assert.equal(await note.inputValue(),'');
+ await p.getByLabel('환자명 또는 차트번호').fill('가상 환자');
+ await p.getByRole('button',{name:'환자 검색'}).click();
+ await p.getByRole('button',{name:'가상 환자 ·',exact:true}).click();
+ assert.equal(await note.inputValue(),'기존 환자의 작성 중 소견');
+ assert.equal(await p.evaluate(()=>calls.some(([,method])=>method!=='GET')),false);
+ assert.deepEqual(await p.evaluate(()=>crmCalls.filter(x=>['/saas/patients','/saas/guardians'].includes(x.path)).map(x=>x.path)),['/saas/guardians','/saas/patients']);
+ await p.evaluate(()=>{window.patientEdit=false;return proView.open();});
+ assert.equal(await p.getByRole('button',{name:'새 환자 등록',exact:true}).count(),0);
+ assert.equal(await p.evaluate(()=>crmRegisterPatient().catch(error=>error.status)),403);
+ assert.equal(await note.inputValue(),'기존 환자의 작성 중 소견');
+});
+test('an exact patient match can be selected without another registration',async t=>{
+ const p=await screen(t,'estimate',1280,false,true);
+ p.on('dialog',dialog=>dialog.accept());
+ await p.getByRole('button',{name:'새 환자 등록',exact:true}).click();
+ await p.getByLabel('보호자명·전화번호 또는 연결된 환자명').fill('가상 보호자');
+ await p.getByRole('button',{name:'보호자 검색',exact:true}).click();
+ await p.getByRole('button',{name:/기존 가상 보호자에게 환자 등록/}).click();
+ await p.locator('#crmPatientName').fill('가상 환자');
+ await p.locator('#crmPatientSave').click();
+ await p.getByRole('status').filter({hasText:'기존 환자를 선택했습니다.'}).waitFor();
+ assert.deepEqual(await p.evaluate(()=>crmCalls.map(({path})=>path)),['/saas/data-quality/check','/saas/guardians/fixture-guardian']);
 });
 test('explicit payroll periods work in headers and columns without treating pay dates as payroll periods',()=>{
  const table=parseTable('2026년 11월분 근로소득 급여대장\n귀속연월,202611\n성명,급여 대상 월,지급일,기본급\n가상 직원,11월,2026-12-10,100');
@@ -294,6 +389,32 @@ for(const width of [390,1280])test('resolved differences accumulate across saved
  await p.getByRole('button',{name:'CLINIC 급여 새로고침'}).click();
  await review.getByRole('heading',{name:'해결된 차이 1건'}).waitFor();
  assert.match(await review.innerText(),/해결된 차이 1건[\s\S]*식대[\s\S]*남은 차이 3건[\s\S]*기본급/);
+  await p.evaluate(lines=>{window.payrollEdits.one=lines;},[...monthlyPay(2010000,120000),{name:'가상 수당',amount:3000}]);
+  await p.getByRole('button',{name:'CLINIC 급여 새로고침'}).click();
+  await review.getByText(/가상수당 · 세무사/).waitFor();
+  await p.evaluate(lines=>{window.payrollEdits.one=lines;},monthlyPay(2010000,120000));
+  await p.getByRole('button',{name:'CLINIC 급여 새로고침'}).click();
+  await review.getByRole('heading',{name:'해결된 차이 5건'}).waitFor();
+  await review.getByText('가상수당',{exact:true}).waitFor();
+});
+
+test('after resolving a duplicate the return control opens and focuses only the original row',async t=>{
+ const p=await screen(t,'paycompare',390);
+ await p.getByLabel('급여 대상 월').fill('2026-11');
+ await p.evaluate(()=>{
+  window.extraPayroll=[
+   {id:'two',name:'원본 선택 대상',stage:'초안',earnings:[{name:'기본급',amount:800}],deductions:[]},
+   {id:'three',name:'별도 일치 직원',stage:'초안',earnings:[{name:'기본급',amount:150}],deductions:[]}
+  ];
+ });
+ await p.getByLabel('또는 성명 열이 있는 표 붙여넣기').fill('성명,기본급,건강보험\n가상 직원,2000000,50000\n다른 원본,800,\n별도 일치 직원,150,');
+ await p.getByRole('button',{name:'붙여넣은 표 불러오기'}).click();
+ await p.locator('[data-pro=pay-match-1]').selectOption('one');
+ await p.locator('[data-pay-source-row="0"]').getByRole('button',{name:'원본 2행 보기'}).click();
+ await p.locator('[data-pro=pay-match-1]').selectOption('two');
+ await p.getByRole('button',{name:'이전 위치로 돌아가기'}).click();
+ assert.equal(await p.locator('[data-pay-source-row]').count(),1);
+ assert.equal(await p.locator('[data-pro=pay-match-0]').evaluate(el=>document.activeElement===el),true);
 });
 
 test('a wrong-month import leaves the comparison intact and replacing the right month can be undone',async t=>{
@@ -323,8 +444,14 @@ test('a wrong-month import leaves the comparison intact and replacing the right 
  await p.getByLabel('급여 대상 월').fill('2026-12');
  assert.equal(await p.getByRole('button',{name:'이전 자료로 되돌리기'}).count(),0);
  await p.getByLabel('급여 대상 월').fill(month);
+ await review.getByText(/원본 또는 직원 연결이 바뀌었습니다/).waitFor();
+ await p.evaluate(()=>{window.payrollFailure=503;});
  await p.getByRole('button',{name:'이전 자료로 되돌리기'}).click();
  await p.getByText(/불러온 자료 first\.csv/).waitFor();
+ await p.getByRole('status').filter({hasText:'이전 자료와 직원 연결을 복원했습니다. 최신 급여 조회에 실패했으니 같은 화면에서 다시 시도해주세요.'}).waitFor();
+ const retry=p.getByRole('button',{name:'CLINIC 급여 조회 다시 시도'});
+ assert.equal(await retry.evaluate(el=>document.activeElement===el),true);
+ await retry.click();
  await review.getByRole('heading',{name:'해결된 차이 3건'}).waitFor();
  await p.getByRole('button',{name:'일치 항목 보기 (1건)'}).click();
  assert.equal(await p.locator('[data-pro=pay-match-0]').inputValue(),'one');
