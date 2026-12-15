@@ -2220,11 +2220,11 @@
 /* Shared clinical dialogs live outside #appView. Keep their presentation in
    the same theme without changing field values, validation or record actions. */
 @media screen {
- .clinic-calm .cl-dialog {
+ .clinic-calm :is(.cl-dialog,.cs-registration-dialog) {
   --cl-border:var(--cs-line);font-size:15px;line-height:1.55;color:var(--cs-ink);
   border-color:var(--cs-line);border-radius:10px;background:var(--cs-paper);padding:20px;
  }
- .clinic-calm .cl-dialog::backdrop {background:#20323e66}
+ .clinic-calm :is(.cl-dialog,.cs-registration-dialog)::backdrop {background:#20323e66}
  .clinic-calm .cl-dialog>header {gap:12px;margin-bottom:14px}
  .clinic-calm .cl-dialog>header h2 {margin:0;font-size:20px;line-height:1.4;letter-spacing:-.02em}
  .clinic-calm .cl-dialog button {
@@ -2239,12 +2239,12 @@
  .clinic-calm .cl-dialog :is(.pt-primary,.cl-primary):hover:not(:disabled) {background:var(--cs-accent-hover)!important}
  .clinic-calm .cl-dialog .ce-observation-choices button[aria-pressed=true] {background:var(--cs-tint);border-color:var(--cs-accent);color:var(--cs-accent-hover)}
  .clinic-calm .cl-dialog button.cl-danger {border-color:#d7a8a8;background:#fff5f3;color:#a12727}
- .clinic-calm .cl-dialog :is(input,select,textarea):not([type=checkbox]):not([type=radio]):not([type=hidden]) {
+ .clinic-calm :is(.cl-dialog,.cs-registration-dialog) :is(input,select,textarea):not([type=checkbox]):not([type=radio]):not([type=hidden]) {
   min-height:44px;border-color:#bccbc5;border-radius:8px;color:var(--cs-ink);
   background:#fff;font-size:16px;line-height:1.5;padding:9px 10px;
  }
- .clinic-calm .cl-dialog :is(button,input,select,textarea,summary):focus-visible {outline:3px solid #146e67;outline-offset:2px}
- .clinic-calm .cl-dialog :is(input,textarea)::placeholder {color:#73817f;opacity:1}
+ .clinic-calm :is(.cl-dialog,.cs-registration-dialog) :is(button,input,select,textarea,summary):focus-visible {outline:3px solid #146e67;outline-offset:2px}
+ .clinic-calm :is(.cl-dialog,.cs-registration-dialog) :is(input,textarea)::placeholder {color:#73817f;opacity:1}
  .clinic-calm .cl-dialog label {font-size:14px;line-height:1.5;gap:6px;margin-bottom:10px}
  .clinic-calm .cl-dialog .cl-form-grid {gap:12px}
  .clinic-calm .cl-dialog .cl-form-grid>label {margin-bottom:0;min-width:0}
@@ -2282,5 +2282,84 @@
   .clinic-calm .cl-dialog .cl-form-grid {grid-template-columns:minmax(0,1fr)}
   .clinic-calm .cl-dialog footer {bottom:-16px}
   .clinic-calm .cl-medication-dialog details.cl-card {padding:8px 10px}
+ }
+}
+
+/* The guardian picker and the two registration forms open outside the Clinic workspace. */
+@media screen {
+ .clinic-calm .cs-registration-dialog {
+  box-sizing:border-box;width:min(620px,calc(100vw - 24px));max-height:calc(var(--care-visible-height,100dvh) - 24px);
+  padding:0;overflow:hidden;border:1px solid var(--cs-line);font-family:inherit;box-shadow:0 12px 36px #20323e33;
+ }
+ .clinic-calm .cs-registration-picker {width:min(540px,calc(100vw - 24px))}
+ .clinic-calm .cs-registration-dialog .patient-crm-dialog-card {
+  --registration-gutter:20px;
+  display:flex;flex-direction:column;width:100%;margin:0;padding:0;max-height:calc(var(--care-visible-height,100dvh) - 26px);overflow:hidden;
+ }
+ .clinic-calm .cs-registration-dialog .patient-crm-dialog-head {
+  flex:none;position:static;gap:12px;align-items:center;margin:0;padding:16px var(--registration-gutter);
+  border-bottom:1px solid var(--cs-line);background:var(--cs-paper);
+ }
+ .clinic-calm .cs-registration-dialog h2 {margin:0;font-size:20px;line-height:1.4;letter-spacing:-.02em}
+ .clinic-calm .cs-registration-dialog .patient-crm-dialog-head p,
+ .clinic-calm .cs-registration-dialog .patient-breed-hint {
+  margin:4px 0 0;color:var(--cs-muted);font-size:13px;line-height:1.5;word-break:keep-all;overflow-wrap:anywhere;
+ }
+ .clinic-calm .cs-registration-dialog .cs-registration-body {
+  min-height:0;overflow:auto;overscroll-behavior:contain;padding:16px var(--registration-gutter);scroll-padding:12px;
+ }
+ .clinic-calm .cs-registration-dialog .patient-crm-form-grid {gap:12px}
+ .clinic-calm .cs-registration-dialog .patient-crm-form-grid>div {min-width:0}
+ .clinic-calm .cs-registration-dialog .field-label {display:block;margin:0 0 6px;color:var(--cs-ink);font-size:14px;font-weight:600;line-height:1.5}
+ .clinic-calm .cs-registration-dialog .input {box-sizing:border-box;width:100%;min-width:0;border:1px solid #bccbc5}
+ .clinic-calm .cs-registration-dialog :is(.input:focus,.patient-breed-combobox.open>.input) {border-color:var(--cs-accent);box-shadow:none}
+ .clinic-calm .cs-registration-dialog :is(.btn,.patient-crm-close,.patient-breed-clear) {
+  box-sizing:border-box;min-height:44px;padding:9px 12px;border:1px solid var(--cs-line);border-radius:8px;
+  background:var(--cs-paper);color:var(--cs-ink);box-shadow:none;
+  font-family:inherit;font-size:14px;font-weight:600;line-height:1.45;
+ }
+ .clinic-calm .cs-registration-dialog .btn {transform:none}
+ .clinic-calm .cs-registration-dialog .patient-crm-close {flex:0 0 44px;width:44px;padding:0;font-size:18px}
+ .clinic-calm .cs-registration-dialog .patient-breed-combobox>.input {padding-right:46px}
+ .clinic-calm .cs-registration-dialog .patient-breed-clear {right:1px;width:42px;height:42px;min-height:42px;padding:0;border:0;background:transparent;font-size:18px}
+ .clinic-calm .cs-registration-dialog .btn-ghost {border-color:transparent;color:var(--cs-muted)}
+ .clinic-calm .cs-registration-dialog :is(.btn,.patient-crm-close,.patient-breed-clear):hover:not(:disabled) {
+  background:var(--cs-tint);border-color:var(--cs-accent);color:var(--cs-accent-hover);
+ }
+ .clinic-calm .cs-registration-dialog .btn-primary {background:var(--cs-accent);border-color:var(--cs-accent);color:#fff}
+ .clinic-calm .cs-registration-dialog .btn-primary:hover:not(:disabled) {background:var(--cs-accent-hover);border-color:var(--cs-accent-hover);color:#fff}
+ .clinic-calm .cs-registration-dialog .btn:disabled {opacity:.55;cursor:default}
+ .clinic-calm .cs-registration-dialog .patient-crm-dialog-actions {
+  flex:none;position:static;flex-wrap:wrap;gap:8px;margin:0;padding:12px var(--registration-gutter);
+  border-top:1px solid var(--cs-line);background:var(--cs-paper);
+ }
+ .clinic-calm .cs-registration-picker .patient-crm-dialog-actions {justify-content:space-between}
+ .clinic-calm .cs-registration-search {display:flex;align-items:flex-end;gap:8px}
+ .clinic-calm .cs-registration-search>div {flex:1;min-width:0}
+ .clinic-calm .cs-registration-search>button {flex:none}
+ .clinic-calm .cs-registration-results:not(:empty) {display:grid;gap:6px;margin-top:8px}
+ .clinic-calm .cs-registration-results button {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 12px;width:100%;text-align:left}
+ .clinic-calm .cs-registration-results strong {min-width:0;overflow-wrap:anywhere}
+ .clinic-calm .cs-registration-results span {color:var(--cs-muted);font-size:13px;font-weight:500}
+ .clinic-calm .cs-registration-dialog .patient-crm-status {margin:10px 0 0;min-height:0;color:var(--cs-muted);font-size:14px;line-height:1.55;overflow-wrap:anywhere}
+ .clinic-calm .cs-registration-dialog .patient-crm-status:empty {display:none}
+ .clinic-calm .cs-registration-dialog .patient-crm-status.error {padding:8px 10px;border-radius:8px;background:#fff1ed;color:#a13022}
+ .clinic-calm .cs-registration-dialog .patient-crm-status.ok {color:var(--cs-accent-hover)}
+ .clinic-calm .cs-registration-dialog :is(.patient-crm-consent,.patient-home-state) {
+  padding:12px;border:1px solid var(--cs-line);border-radius:8px;background:var(--cs-tint);color:var(--cs-ink);font-size:14px;line-height:1.55;
+ }
+ .clinic-calm .cs-registration-dialog .patient-crm-consent input {flex:0 0 16px;width:16px;height:16px;margin:3px 0 0}
+ .clinic-calm .cs-registration-dialog .patient-home-state label:has(input:checked) {border-color:var(--cs-accent);background:var(--cs-paper)}
+ .clinic-calm .cs-registration-dialog .patient-home-state p {color:var(--cs-muted)}
+ .clinic-calm .cs-registration-dialog .patient-breed-dropdown {border-color:var(--cs-line);border-radius:8px;box-shadow:0 8px 24px #20323e22}
+ .clinic-calm .cs-registration-dialog :is(.patient-breed-option:hover,.patient-breed-option.active) {background:var(--cs-tint)}
+ .clinic-calm .cs-registration-dialog .patient-breed-option b {color:var(--cs-ink);font-size:14px}
+ .clinic-calm .cs-registration-dialog :is(.patient-breed-option span,.patient-breed-group-label) {color:var(--cs-muted);font-size:13px}
+ @media(max-width:600px) {
+  .clinic-calm .cs-registration-dialog .patient-crm-dialog-card {--registration-gutter:14px}
+  .clinic-calm .cs-registration-dialog h2 {font-size:18px}
+  .clinic-calm .cs-registration-dialog .patient-crm-dialog-head {padding-block:12px}
+  .clinic-calm .cs-registration-dialog .cs-registration-body {padding-block:12px}
+  .clinic-calm .cs-registration-dialog .patient-crm-dialog-actions {padding-bottom:max(12px,env(safe-area-inset-bottom))}
  }
 }

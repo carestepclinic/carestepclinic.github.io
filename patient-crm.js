@@ -309,23 +309,43 @@
   }
   function crmOpenEntryGuardian(flow){
     const dialog=document.createElement('dialog');
-    dialog.id=flow.dialog;dialog.className='patient-crm-dialog';
+    dialog.id=flow.dialog;dialog.className='patient-crm-dialog cs-registration-dialog cs-registration-picker';
     dialog.setAttribute('aria-labelledby','crmEntryGuardianTitle');
-    dialog.innerHTML='<form class="patient-crm-dialog-card"><div class="patient-crm-dialog-head"><div><h4 id="crmEntryGuardianTitle">새 환자 등록 · 보호자 선택</h4><p>기존 보호자를 검색하거나 새 보호자를 등록하세요.</p></div></div>'+
-      '<label for="crmEntryGuardianQuery">보호자명 또는 연락처</label><input id="crmEntryGuardianQuery" class="input" type="search" maxlength="100">'+
-      '<div class="patient-crm-dialog-actions"><button type="submit" class="btn btn-primary">보호자 검색</button><button type="button" class="btn btn-secondary" data-entry-new-guardian>새 보호자 등록</button></div>'+
-      '<p role="status" data-entry-guardian-status></p><div class="patient-crm-list" data-entry-guardian-results></div>'+
-      '<div class="patient-crm-dialog-actions"><button type="button" class="btn btn-ghost" data-entry-cancel>작성으로 돌아가기</button></div></form>';
+    dialog.innerHTML=`
+      <form class="patient-crm-dialog-card">
+        <header class="patient-crm-dialog-head">
+          <div><h2 id="crmEntryGuardianTitle">새 환자 등록 · 보호자 선택</h2><p>기존 보호자를 검색하거나 새 보호자를 등록하세요.</p></div>
+          <button type="button" class="patient-crm-close" data-entry-cancel aria-label="닫기">×</button>
+        </header>
+        <div class="cs-registration-body">
+          <div class="cs-registration-search">
+            <div>
+              <label class="field-label" for="crmEntryGuardianQuery">보호자명 또는 연락처</label>
+              <input id="crmEntryGuardianQuery" class="input" type="search" maxlength="100" autocomplete="off" enterkeyhint="search">
+            </div>
+            <button type="submit" class="btn btn-primary">보호자 검색</button>
+          </div>
+          <p class="patient-crm-status" role="status" data-entry-guardian-status></p>
+          <div class="cs-registration-results" data-entry-guardian-results></div>
+        </div>
+        <footer class="patient-crm-dialog-actions">
+          <button type="button" class="btn btn-ghost" data-entry-cancel>작성으로 돌아가기</button>
+          <button type="button" class="btn btn-secondary" data-entry-new-guardian>새 보호자 등록</button>
+        </footer>
+      </form>`;
     const form=dialog.querySelector('form'),input=dialog.querySelector('input'),status=dialog.querySelector('[data-entry-guardian-status]'),results=dialog.querySelector('[data-entry-guardian-results]');
     const draft=flow.entry.draft;
     input.value=draft.guardianPhone||draft.guardianName||'';
-    status.textContent=flow.entry.notice||'';
+    function showStatus(message,error=false){
+      status.textContent=message;status.classList.toggle('error',error);
+    }
+    showStatus(flow.entry.notice||'',!!flow.entry.notice);
     let request=0;
     const current=()=>dialog.open&&crmRegistrationCurrent(flow)&&flow.dialog===dialog.id;
     function close(){crmDialog(dialog.id,false,true);}
     dialog.addEventListener('close',()=>{if(crmRegistration?.dialog===dialog.id)crmFinishRegistration();dialog.remove();});
     dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
-    dialog.querySelector('[data-entry-cancel]').onclick=close;
+    dialog.querySelectorAll('[data-entry-cancel]').forEach(button=>button.onclick=close);
     dialog.querySelector('[data-entry-new-guardian]').onclick=()=>{
       if(!current())return;
       flow.dialog='crmGuardianDialog';close();
@@ -334,27 +354,30 @@
       $crm('crmGuardianPhone').value=crmFormatPhone(draft.guardianPhone);
       crmState.dialogBaseline.value=crmDraftValue($crm('crmGuardianDialog'));
     };
-    input.oninput=()=>{request++;status.textContent='';results.replaceChildren();};
+    input.oninput=()=>{request++;showStatus('');results.replaceChildren();};
     form.onsubmit=async e=>{
       e.preventDefault();
       if(!current())return;
       const q=input.value.trim(),token=++request;
       results.replaceChildren();
-      if(!q){status.textContent='검색어를 입력해주세요.';return;}
-      status.textContent='보호자 검색 중…';
+      if(!q){showStatus('검색어를 입력해주세요.',true);return;}
+      showStatus('보호자 검색 중…');
       try{
         const data=await crmApi('/saas/patient-directory?'+new URLSearchParams({q,active:'all',pageSize:'20',page:'1'}));
         if(!current()||token!==request)return;
         const guardians=(data.guardians||[]).filter(guardian=>crmCanonicalId(guardian?.id)&&guardian.name);
-        status.textContent=guardians.length?'환자와 연결할 보호자를 선택하세요.':'검색 결과가 없습니다. 다른 이름이나 연락처로 검색하거나 새 보호자를 등록하세요.';
+        showStatus(guardians.length?'환자와 연결할 보호자를 선택하세요.':'검색 결과가 없습니다. 다른 이름이나 연락처로 검색하거나 새 보호자를 등록하세요.');
         for(const guardian of guardians){
           const button=document.createElement('button');
           button.type='button';button.className='btn btn-secondary';
-          button.textContent=[guardian.name,guardian.phone].filter(Boolean).join(' · ');
+          const name=document.createElement('strong'),phone=document.createElement('span');
+          name.textContent=guardian.name;phone.textContent=guardian.phone||'연락처 미입력';
+          button.setAttribute('aria-label',name.textContent+' · '+phone.textContent);
+          button.append(name,phone);
           button.onclick=()=>{if(!current()||token!==request)return;crmContinueRegistration(flow,guardian);};
           results.append(button);
         }
-      }catch(error){if(current()&&token===request)status.textContent=error.message||'보호자 검색에 실패했습니다. 다시 시도해주세요.';}
+      }catch(error){if(current()&&token===request)showStatus(error.message||'보호자 검색에 실패했습니다. 다시 시도해주세요.',true);}
     };
     document.body.append(dialog);crmDialog(dialog.id);
     input.focus();

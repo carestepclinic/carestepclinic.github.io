@@ -5,6 +5,7 @@ const {parseTable,compare,reuseSelections}=require('../clinic-pro-payroll.js');
 const root=path.resolve(__dirname,'..');
 const clinicHTML=fs.readFileSync(path.join(root,'index.html'),'utf8');
 const crmDialogs=['crmGuardianDialog','crmPatientDialog'].map(id=>clinicHTML.match(new RegExp('<dialog id="'+id+'"[\\s\\S]*?<\\/dialog>'))[0]).join('');
+const registrationStyles=['patient-crm.css','carestep-ui.css','clinic-calm.css'];
 let browser,server,base;
 test.before(async()=>{
  browser=await chromium.launch({headless:true,args:['--no-proxy-server'],executablePath:process.env.HQ_TEST_BROWSER});
@@ -13,14 +14,17 @@ test.before(async()=>{
   if(resource==='/'){
    res.setHeader('Content-Type','text/html; charset=utf-8');
    const registration=url.searchParams.has('registration');
-   res.end('<!DOCTYPE html><html lang="ko"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/clinic-pro-workflows.css"><script src="/clinic-pro-payroll.js"></script><script src="/clinic-pro-workflows.js"></script><main id="work"></main>'+
-    (registration?crmDialogs+'<script>window.CarestepStabilization={asset:()=>true};window.saasMode="auth";window.saasMe={clinic:{id:"fixture-clinic"},user:{id:"fixture-user"}};window.toast=()=>{};</script><script src="/patient-crm.js"></script>':'')+'</html>');return;
+   const styles=['clinic-pro-workflows.css',...(registration?registrationStyles:[])];
+   res.end('<!DOCTYPE html><html lang="ko"><head><meta name="viewport" content="width=device-width">'+styles.map(file=>'<link rel="stylesheet" href="/'+file+'">').join('')+
+    '<script src="/clinic-pro-payroll.js"></script><script src="/clinic-pro-workflows.js"></script></head><body class="clinic-calm"><main id="work"></main>'+
+    (registration?crmDialogs+'<script>window.CarestepStabilization={asset:()=>true};window.saasMode="auth";window.saasMe={clinic:{id:"fixture-clinic"},user:{id:"fixture-user"}};window.toast=()=>{};</script><script src="/patient-crm.js"></script>':'')+'</body></html>');return;
   }
-  if(resource==='/patient-crm.js'||resource.startsWith('/clinic-pro-')||resource.startsWith('/vendor/pdfjs-5.6.205/')){
+  if(resource==='/patient-crm.js'||registrationStyles.includes(resource.slice(1))||resource==='/pretendard-variable-1.3.9.woff2'||resource.startsWith('/clinic-pro-')||resource.startsWith('/vendor/pdfjs-5.6.205/')){
    const file=path.resolve(root,'.'+resource);
    if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404).end();return;}
    if(resource.endsWith('.mjs')||resource.endsWith('.js'))res.setHeader('Content-Type','application/javascript');
    if(resource.endsWith('.css'))res.setHeader('Content-Type','text/css');
+   if(resource.endsWith('.woff2'))res.setHeader('Content-Type','font/woff2');
    fs.createReadStream(file).pipe(res);return;
   }
   res.writeHead(404).end();
@@ -321,6 +325,78 @@ test('entry registration searches for the guardian and carries entered patient d
  assert.deepEqual(writes.map(c=>c.path),['/saas/patients']);
  assert.equal(writes[0].body.latestWeightKg,'4.2');
  assert.equal(await p.evaluate(()=>calls.some(([,method])=>method!=='GET')),false);
+});
+for(const width of [390,1280])test('guardian and patient registration share Clinic controls and keep actions visible at '+width+'px',async t=>{
+ const p=await screen(t,'estimate',width,false,true);
+ await p.setViewportSize({width,height:width===390?560:850});
+ async function checkDialog(dialog){
+  await dialog.waitFor();
+  const style=await dialog.evaluate(el=>{
+   const primary=el.querySelector('.btn-primary'),body=el.querySelector('.cs-registration-body');
+   const frame=el.getBoundingClientRect(),footer=el.querySelector('footer').getBoundingClientRect();
+   return {
+    action:getComputedStyle(primary).backgroundColor,
+    radius:getComputedStyle(el).borderRadius,
+    actionHeight:primary.getBoundingClientRect().height,
+    room:body.scrollWidth<=body.clientWidth&&frame.left>=0&&frame.right<=innerWidth,
+    footerFits:footer.bottom<=frame.bottom&&footer.bottom<=innerHeight,
+    title:getComputedStyle(el.querySelector('h2')).fontSize,
+    label:getComputedStyle(el.querySelector('.field-label')).fontSize
+   };
+  });
+  assert.equal(style.action,'rgb(25, 118, 110)');
+  assert.equal(style.radius,'10px');
+  assert.equal(style.label,'14px');
+  assert.equal(style.title,width===390?'18px':'20px');
+  assert.ok(style.actionHeight>=44);
+  assert.ok(style.room);
+  assert.ok(style.footerFits);
+ }
+ async function capture(dialog,step){
+  if(process.env.CLINIC_REGISTRATION_SCREENSHOTS)await dialog.screenshot({path:path.join(process.env.CLINIC_REGISTRATION_SCREENSHOTS,step+'-'+width+'.png')});
+ }
+ await p.evaluate(()=>{window.entryResult=crmRegisterPatientFromEntry({},{});});
+ const picker=p.locator('#crmEntryGuardianDialog');
+ await checkDialog(picker);
+ assert.equal(await picker.locator('#crmEntryGuardianQuery').evaluate(el=>el===document.activeElement),true);
+ assert.equal(await picker.getByRole('status').isVisible(),false);
+ await picker.getByRole('button',{name:'보호자 검색',exact:true}).click();
+ await picker.getByRole('status').getByText('검색어를 입력해주세요.',{exact:true}).waitFor();
+ assert.equal(await picker.getByRole('status').evaluate(el=>getComputedStyle(el).color),'rgb(161, 48, 34)');
+ await picker.locator('#crmEntryGuardianQuery').fill('기존 가상 보호자');
+ await picker.getByRole('button',{name:'보호자 검색',exact:true}).click();
+ const row=picker.getByRole('button',{name:'기존 가상 보호자 · 010-0000-0000',exact:true});
+ await row.waitFor();
+ await capture(picker,'guardian-picker');
+ await row.click();
+ const patient=p.locator('#crmPatientDialog');
+ await checkDialog(patient);
+  assert.equal(await patient.locator('#crmBreedClear').evaluate(control=>{
+   const input=document.getElementById('crmPatientBreed');
+   const field=input.getBoundingClientRect(),clear=control.getBoundingClientRect();
+   return getComputedStyle(input).borderStyle==='solid'&&clear.top>=field.top&&clear.bottom<=field.bottom&&clear.right<=field.right;
+  }),true);
+ await capture(patient,'patient-form');
+ if(width===390){
+  const body=patient.locator('.cs-registration-body');
+  assert.equal(await body.evaluate(el=>el.scrollHeight>el.clientHeight),true);
+  const footer=patient.locator('footer');
+  const before=await footer.boundingBox();
+  await body.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+  assert.deepEqual(await footer.boundingBox(),before);
+  assert.equal(await patient.locator('#crmPatientNotes').isVisible(),true);
+ }
+ await patient.getByRole('button',{name:'취소',exact:true}).click();
+ assert.equal(await p.evaluate(()=>entryResult),null);
+ await p.evaluate(()=>{window.entryResult=crmRegisterPatientFromEntry({},{});});
+ await picker.getByRole('button',{name:'새 보호자 등록',exact:true}).click();
+ const guardian=p.locator('#crmGuardianDialog');
+ await checkDialog(guardian);
+ assert.equal(await guardian.locator('#crmGuardianConsent').evaluate(el=>getComputedStyle(el).accentColor),'rgb(25, 118, 110)');
+ await capture(guardian,'guardian-form');
+ await guardian.getByRole('button',{name:'취소',exact:true}).click();
+ assert.equal(await p.evaluate(()=>entryResult),null);
+ assert.equal(await p.evaluate(()=>crmCalls.some(call=>call.method!=='GET')),false);
 });
 test('entry guardian cancellation and retry keep permission checks and the saved guardian',async t=>{
  const p=await screen(t,'visitdraft',1280,false,true);
