@@ -33,15 +33,18 @@ test.before(async()=>{
  base='http://127.0.0.1:'+server.address().port;
 });
 test.after(async()=>{await browser?.close();await new Promise(resolve=>server?.close(resolve));});
-async function screen(t,tab,width,review=false,registration=false){
+async function screen(t,tab,width,review=false,registration=false,visitStorageTest=false){
  const page=await browser.newPage({viewport:{width,height:900}});
  const errors=[],outside=[];page.on('pageerror',error=>errors.push(error.message));
  await page.route('**/*',route=>{if(new URL(route.request().url()).origin===base)return route.continue();outside.push(route.request().url());return route.abort();});
  await page.goto(base+(registration?'/?registration=1':''));page.setDefaultTimeout(8000);
- await page.evaluate(({tab,review,registration})=>{
+ const fixture=({tab,review,registration,visitStorageTest,resuming=false})=>{
   window.quoteStore=null;window.failNext=false;window.calls=[];window.payrollFailure=0;window.extraPayroll=[];window.canGenerateNotes=false;window.visitPilot=null;window.noteGeneration=[];
   window.payrollEdits={};window.reviewVisits=[];
   const patient={id:'synthetic-case',name:'가상 환자'};
+  const savedNotes=visitStorageTest?JSON.parse(sessionStorage.getItem('fixture-visit-server')||'{}'):{};
+  const syncNotes=()=>{if(visitStorageTest)sessionStorage.setItem('fixture-visit-server',JSON.stringify(savedNotes));};
+  window.failNoteSave=false;
   const oldGuardian={id:'fixture-guardian',name:'기존 가상 보호자',phone:'010-0000-0000'};
   const registered=[{...patient,guardianId:oldGuardian.id,guardianName:oldGuardian.name,species:'cat',active:true}];
   const guardians=[oldGuardian];
@@ -99,6 +102,31 @@ async function screen(t,tab,width,review=false,registration=false){
     if(window.failNext){window.failNext=false;throw Error('연결이 끊겼습니다.');}
     return stored;
    }
+   if(path.startsWith('/clinic-pro/notes/workspace')||path.startsWith('/clinic-pro/notes/records')){
+    const url=new URL('http://localhost'+path),body=opts.body?JSON.parse(opts.body):null;
+    const id=url.searchParams.get('patientId')||body?.patientId;
+    const store=savedNotes[id]||=( {draft:null,records:[]} );
+    const history=()=>({items:store.records.map(({id,savedAt})=>({id,savedAt})),next:null});
+    if(url.pathname.endsWith('/workspace')&&opts.method==='PUT'){
+     if(failNoteSave){window.failNoteSave=false;throw Error('가상 일시적 연결 실패');}
+     const revision=(store.draft?.revision||0)+1;
+     const updatedAt='2026-12-15T02:00:00Z';
+     store.draft={notes:body.notes,output:body.output,intakeIds:body.intakeIds,revision,updatedAt};syncNotes();
+     return {revision,updatedAt};
+    }
+    if(url.pathname.endsWith('/workspace'))return {patient:{...patient,id},draft:store.draft,history:history(),
+     savedId:store.records.find(x=>x.revision===store.draft?.revision)?.id||null,intakes:visitStorageTest?[
+      {id:'in-current',date:'2026-12-15',current:true,text:'오늘의 가상 문진'},
+      {id:'in-before',date:'2026-12-14',current:false,text:'어제의 가상 문진'}
+     ]:[]};
+    if(opts.method==='POST'){
+     const date='2026-12-15T02:02:00Z',record={...store.draft,id:'saved-'+store.draft.revision,savedAt:date};
+     if(!store.records.some(x=>x.id===record.id))store.records.unshift(record);
+     syncNotes();return {id:record.id,savedAt:date};
+    }
+    if(url.searchParams.has('id'))return {record:store.records.find(x=>x.id===url.searchParams.get('id'))};
+    return history();
+   }
    if(path.startsWith('/clinic-pro/notes/sources'))return {items:[{id:'e1',label:'안과 기록',date:'2026-12-14',state:'기록 완료',notes:{assessment:'가상 원본 소견',plan:'가상 원본 계획'}}]};
    if(path==='/clinic-pro/notes/preview')return {source:JSON.parse(opts.body).notes,canGenerate:canGenerateNotes,publicationDigest:'mock',payloadDigest:'mock',pilot:visitPilot};
    if(path==='/clinic-pro/notes'){
@@ -116,7 +144,7 @@ async function screen(t,tab,width,review=false,registration=false){
    }
    throw Error('예상 밖 요청 '+path);
   };
-  const adapter={request,identity:()=>1,ready:()=>true,patient:()=>patient,clinicName:()=> '가상 병원',hospital:()=>window.visitPrintHospital,can:key=>registration&&window.saasPermission(key)};
+  const adapter={request,identity:()=>1,ready:()=>true,patient:()=>resuming?null:patient,clinicName:()=> '가상 병원',hospital:()=>window.visitPrintHospital,can:key=>registration&&window.saasPermission(key)};
   if(review){
    let editing=null;
    adapter.openComparedPayroll=async(id,month)=>{editing={id,month};return {opened:true};};
@@ -124,7 +152,10 @@ async function screen(t,tab,width,review=false,registration=false){
   }
   window.proView=ClinicProWorkflows.mount(document.getElementById('work'),adapter,tab);
   return window.proView.open();
- },{tab,review,registration});
+ };
+ const options={tab,review,registration,visitStorageTest};
+ await page.evaluate(fixture,options);
+ page.reloadVisit=async()=>{await page.reload();await page.evaluate(fixture,{...options,resuming:true});};
  t.after(async()=>{assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);await page.close();});
  return page;
 }
@@ -225,7 +256,7 @@ test('visit drafts keep existing text through guardian and patient registration 
  await p.getByRole('button',{name:'환자 검색'}).click();
  await p.getByRole('button',{name:'가상 환자 · 보호자 기존 가상 보호자 · 동물종 고양이',exact:true}).click();
  assert.equal(await note.inputValue(),'기존 환자의 작성 중 소견');
- assert.equal(await p.evaluate(()=>calls.some(([,method])=>method!=='GET')),false);
+ assert.equal(await p.evaluate(()=>calls.some(([path,method])=>method!=='GET'&&path!=='/clinic-pro/notes/workspace')),false);
  assert.deepEqual(await p.evaluate(()=>crmCalls.filter(x=>['/saas/patients','/saas/guardians'].includes(x.path)).map(x=>x.path)),['/saas/guardians','/saas/patients']);
  assert.equal(await p.evaluate(()=>crmCalls.filter(x=>x.path==='/saas/guardians/new-guardian'&&x.method==='GET').length),2);
  assert.equal(await resume.count(),0);
@@ -501,7 +532,7 @@ test('visit notes reuse source only on selection and require review before copyi
  assert.match(await p.getByLabel('수의사 평가',{exact:true}).inputValue(),/현재 작성 중인 내용[\s\S]*가상 원본 소견/);
  assert.equal(await content.inputValue(),'한 번에 작성한 진료 내용');
  await p.getByRole('button',{name:'입력 내용을 초안으로 정리'}).click();
- assert.equal(await p.evaluate(()=>calls.some(([,method])=>method!=='GET')),false);
+ assert.equal(await p.evaluate(()=>calls.some(([path])=>/^\/clinic-pro\/notes(?:\/preview)?$/.test(path))),false);
  assert.equal(await p.getByLabel('미분류 진료 메모',{exact:true}).inputValue(),'한 번에 작성한 진료 내용');
  assert.doesNotMatch(await p.getByLabel('보호자 설명서',{exact:true}).inputValue(),/한 번에 작성한 진료 내용/);
  const copy=p.getByRole('button',{name:'기존 차트용 복사'});
@@ -581,7 +612,55 @@ test('device voice input appends to the single visit note and preview waits for 
  await p.getByRole('button',{name:'음성 입력 종료'}).click();
  assert.equal(await preview.isEnabled(),true);
  assert.equal(await content.inputValue(),'기존 가상 내용 추가 가상 음성');
- assert.equal(await p.evaluate(()=>calls.some(([,method])=>method!=='GET')),false);
+ assert.equal(await p.evaluate(()=>calls.some(([path])=>/^\/clinic-pro\/notes(?:\/preview)?$/.test(path))),false);
+});
+
+test('CARESTEP NOTE restores an editable draft after reload and reopens reviewed records by patient',async t=>{
+ const p=await screen(t,'visitdraft',390,false,false,true);
+ const content=p.getByLabel('진료 내용',{exact:true});
+ assert.match(await content.inputValue(),/오늘의 가상 문진/);
+ assert.doesNotMatch(await content.inputValue(),/어제의 가상 문진/);
+ let draft=await content.inputValue();
+ await content.fill(draft+'\n현재 작성 중인 메모');
+ await p.evaluate(()=>{window.canGenerateNotes=true;});
+ await p.getByRole('button',{name:'AI 전송 내용 미리보기'}).click();
+ await p.getByLabel(/전송할 내용을 확인했습니다/).check();
+ await p.getByRole('button',{name:'AI로 초안 만들기',exact:true}).click();
+ await p.getByLabel('보호자 설명서',{exact:true}).waitFor();
+ assert.equal(await p.getByLabel('보호자 설명서',{exact:true}).inputValue(),'가상 AI 안내');
+ await p.getByText(/임시저장 완료/).waitFor();
+
+ await p.reloadVisit();
+ draft=await content.inputValue();
+ assert.match(draft,/오늘의 가상 문진[\s\S]*현재 작성 중인 메모/);
+ assert.equal(draft.match(/오늘의 가상 문진/g).length,1);
+ assert.equal(await p.getByLabel('보호자 설명서',{exact:true}).inputValue(),'가상 AI 안내');
+ assert.equal(await p.getByRole('button',{name:'수의사 확인 기록 저장',exact:true}).isDisabled(),true);
+ await p.getByLabel(/수의사가 진료 기록/).check();
+ await p.getByRole('button',{name:'수의사 확인 기록 저장',exact:true}).click();
+ await p.getByText('수의사 확인 기록을 저장했습니다.',{exact:true}).waitFor();
+ await content.fill(draft+'\n저장 이후 메모');
+ await p.getByText(/임시저장 완료/).waitFor();
+ await p.getByRole('button',{name:/기록 열기/}).click();
+ await p.getByRole('heading',{name:'저장한 진료노트',exact:true}).waitFor();
+ await p.getByText('저장 당시 입력 내용',{exact:true}).click();
+ assert.equal(await p.locator('dd').filter({hasText:'현재 작성 중인 메모'}).innerText(),draft);
+ assert.equal(await p.getByText('저장 이후 메모',{exact:true}).count(),0);
+ await p.getByRole('button',{name:'작성 중인 초안으로 돌아가기'}).click();
+ assert.match(await content.inputValue(),/저장 이후 메모/);
+
+ await p.getByText(/환자 사전문진/).click();
+ await p.getByText(/2026-12-14 · 다른 날짜/).click();
+ await p.getByRole('button',{name:'진료 내용에 추가'}).click();
+ assert.match(await content.inputValue(),/저장 이후 메모[\s\S]*어제의 가상 문진/);
+ await p.getByText(/임시저장 완료/).waitFor();
+
+ await p.evaluate(()=>{window.failNoteSave=true;});
+ await content.fill(draft+'\n연결이 끊겨도 남는 내용');
+ await p.getByText(/임시저장에 실패했습니다/).waitFor();
+ assert.match(await content.inputValue(),/연결이 끊겨도 남는 내용/);
+ await p.getByRole('button',{name:'임시저장 다시 시도'}).click();
+ await p.getByText(/임시저장 완료/).waitFor();
 });
 
 test('CARESTEP NOTE prints the reviewed guardian guide with the selected clinic profile and logo',async t=>{

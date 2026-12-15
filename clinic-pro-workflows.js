@@ -7,6 +7,7 @@
  const keys=Object.keys(noteLabels);
  const noteKeys=['freeText',...keys],freeTextLimit=6000;
  const unclassifiedLabel='미분류 진료 메모';
+ const blankNote=()=>Object.fromEntries(noteKeys.map(k=>[k,'']));
  const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const money=value=>value===null||value===undefined?'미입력':Number(value).toLocaleString('ko-KR')+'원';
  const date=()=>new Date(Date.now()+32400000).toISOString().slice(0,10);
@@ -57,11 +58,161 @@
   const send=(route,body,method='POST')=>http(route,{method,body:JSON.stringify(body)});
   const params=value=>new URLSearchParams(value).toString();
   const status=(text,error=false)=>{notice=text;problem=error;const node=root.querySelector('[data-pro-status]');if(node){node.textContent=text;node.classList.toggle('pt-error',error);}};
-  const currentNote=()=>{
-   if(!patient)return null;
-   if(!noteDrafts.has(patient.id))noteDrafts.set(patient.id,{note:Object.fromEntries(noteKeys.map(k=>[k,''])),structuredOpen:false,output:null,proof:null,approved:false});
-   return noteDrafts.get(patient.id);
+  const noteState=id=>{
+   if(!noteDrafts.has(id))noteDrafts.set(id,{id,note:blankNote(),structuredOpen:false,output:null,proof:null,approved:false,
+    loaded:false,intakeIds:[],intakes:[],history:{items:[],next:null},record:null,revision:0,edit:0,savedEdit:0});
+   return noteDrafts.get(id);
   };
+  const currentNote=()=>patient?noteState(patient.id):null;
+  const noteSelectionKey='carestep.note.patient:'+(a.preferencesIdentity?.()||identity);
+  const noteScope=()=>!disposed&&a.ready()&&a.identity()===identity;
+  function rememberNotePatient(id){
+   try{id?g.sessionStorage.setItem(noteSelectionKey,id):g.sessionStorage.removeItem(noteSelectionKey);}catch{}
+  }
+  function lastNotePatient(){
+   try{return g.sessionStorage.getItem(noteSelectionKey)||'';}catch{return '';}
+  }
+  function noteDirty(d){return d.edit!==d.savedEdit;}
+  function guardUnstoredNote(event){
+   if([...noteDrafts.values()].some(noteDirty)){event.preventDefault();event.returnValue='';}
+  }
+  function updateUnloadGuard(){
+   if(tab!=='visitdraft')return;
+   if([...noteDrafts.values()].some(noteDirty))g.addEventListener('beforeunload',guardUnstoredNote);
+   else g.removeEventListener('beforeunload',guardUnstoredNote);
+  }
+  function noteStoreHTML(d){
+   if(d.conflict){
+    const latest=d.conflict.draft;
+    const compare=(value,label)=>'<details><summary>'+label+'</summary><div class="cpro-text">'+esc([
+     ...noteKeys.map(k=>[noteLabels[k]||'진료 내용',value?.notes?.[k]]),
+     ...[...noteKeys,'guardian'].map(k=>['초안 · '+(k==='guardian'?'보호자 설명서':noteLabels[k]||unclassifiedLabel),value?.output?.[k]])
+    ].filter(([,v])=>v).map(([label,v])=>label+'\n'+v).join('\n\n')||'내용 없음')+'</div></details>';
+    return '<p class="pt-error">다른 화면에서 같은 환자의 초안을 저장했습니다. 두 내용을 확인하고 이어서 작성할 초안을 선택하세요.</p>'+
+     compare(latest,'서버 초안 보기')+compare(d,'내 입력 보기')+
+     '<div class="cpro-actions">'+btn('note-use-server','서버 초안 열기')+btn('note-use-mine','내 입력으로 저장')+'</div>';
+   }
+   if(d.error)return '<p class="pt-error">'+esc(d.error)+'</p>'+btn(d.dirtyRetry?'note-save-draft':'note-reload',d.dirtyRetry?'임시저장 다시 시도':'진료노트 다시 불러오기');
+   if(!d.loaded)return '<p>진료노트를 불러오는 중…</p>';
+   if(d.pending||noteDirty(d))return '<p>임시저장 중…</p>';
+   if(d.savedId)return '<p>수의사 확인 기록으로 저장됨</p>';
+   return d.updatedAt?'<p>임시저장 완료 · '+esc(dateLabel(d.updatedAt))+'</p>':'';
+  }
+  function paintNoteStore(d){
+   updateUnloadGuard();
+   if(!isCurrent()||currentNote()!==d||d.record)return;
+   const panel=root.querySelector('[data-pro-note-store]');
+   if(panel)panel.innerHTML=noteStoreHTML(d);
+   const confirm=root.querySelector('[data-pro-action="note-confirm"]');
+   if(confirm)confirm.disabled=!canConfirmNote(d);
+  }
+  function canConfirmNote(d){
+   return d.loaded&&d.approved&&!d.conflict&&!recognizer&&(!d.savedId||noteDirty(d))&&d.output&&Object.values(d.output).some(v=>v.trim());
+  }
+  function markNoteDirty(d){
+   d.edit++;d.savedId=null;
+   g.clearTimeout(d.timer);
+   if(!d.conflict&&!d.error)d.timer=g.setTimeout(()=>{d.timer=null;void persistNote(d);},600);
+   paintNoteStore(d);
+  }
+  function setNoteDraft(d,value){
+   Object.assign(d,{note:{...blankNote(),...value?.notes},output:value?.output||null,intakeIds:value?.intakeIds||[],
+    revision:value?.revision||0,updatedAt:value?.updatedAt||'',approved:false,proof:null,savedId:null,
+    structuredOpen:keys.some(k=>Boolean(value?.notes?.[k]))});
+   d.savedEdit=d.edit;
+  }
+  function addIntake(d,intake){
+   if(!intake||d.intakeIds.includes(intake.id))return false;
+   if(d.intakeIds.length>=16)throw Error('한 진료노트에는 최대 16건의 문진을 연결할 수 있습니다.');
+   const text=[d.note.freeText,'[사전문진 · '+intake.date+' · 보호자 답변]\n'+intake.text].filter(Boolean).join('\n\n');
+   if(text.length>freeTextLimit)throw Error('사전문진을 추가하면 입력 한도를 넘습니다. 필요한 내용을 골라 입력해주세요.');
+   d.note.freeText=text;d.intakeIds.push(intake.id);d.proof=null;d.approved=false;
+   markNoteDirty(d);
+   return true;
+  }
+  async function loadNoteWorkspace(id){
+   const d=noteState(id);
+   try{
+    const r=await http('notes/workspace?'+params({patientId:id}));
+    if(!isCurrent()||patient?.id&&patient.id!==id)return;
+    if(!patient)patient=r.patient;
+    rememberNotePatient(id);
+    d.loaded=true;
+    d.intakes=r.intakes||[];d.history=r.history||{items:[],next:null};d.recovered=r.recovered||[];
+    if(noteDirty(d)||d.pending)return;
+    d.error='';d.conflict=null;
+    setNoteDraft(d,r.draft);
+    d.savedId=r.savedId;
+    d.approved=!!r.savedId;
+    if(!r.draft){
+     const intake=d.intakes.find(x=>x.current);
+     if(intake)addIntake(d,intake);
+    }
+   }catch(e){
+    if(!isCurrent())return;
+    if([401,403].includes(Number(e.status||e.statusCode)))throw e;
+    if(Number(e.status||e.statusCode)===404){
+     rememberNotePatient('');patient=null;status('저장했던 환자를 찾지 못했습니다. 환자를 다시 선택해주세요.',true);return;
+    }
+    d.error='진료노트를 불러오지 못했습니다.';d.dirtyRetry=false;
+    throw Error(d.error);
+   }
+  }
+  function persistNote(d,{retry=false}={}){
+   if(d.pending)return d.pending.then(ok=>ok&&persistNote(d,{retry}));
+   if(!noteDirty(d))return Promise.resolve(true);
+   if(!d.loaded||!noteScope()||d.conflict||d.error&&!retry)return Promise.resolve(false);
+   g.clearTimeout(d.timer);d.timer=null;d.error='';
+   const edit=d.edit;
+   const body={patientId:d.id,revision:d.revision,notes:{...d.note},output:d.output&&{...d.output},intakeIds:[...d.intakeIds]};
+   d.pending=send('notes/workspace',body,'PUT').then(r=>{
+    d.revision=r.revision;d.updatedAt=r.updatedAt;d.savedEdit=edit;
+    return true;
+   }).catch(async error=>{
+    const code=Number(error.status||error.statusCode);
+    if(noteScope()&&code===409){
+     try{d.conflict=await http('notes/workspace?'+params({patientId:d.id}));}catch{}
+    }
+    if(!d.conflict){
+     d.error=[401,403].includes(code)?'임시저장 권한을 확인할 수 없습니다.':'임시저장에 실패했습니다. 작성한 내용이 남아 있습니다.';
+     d.dirtyRetry=true;
+    }
+    if(noteScope()&&[401,403].includes(code)&&isCurrent()){access=null;draw();}
+    return false;
+   }).finally(()=>{
+    d.pending=null;paintNoteStore(d);
+    if(noteScope()&&noteDirty(d)&&!d.timer&&!d.conflict&&!d.error)d.timer=g.setTimeout(()=>{d.timer=null;void persistNote(d);},100);
+   });
+   paintNoteStore(d);
+   return d.pending;
+  }
+  function startNoteLoad(id){
+   return run(()=>loadNoteWorkspace(id),null,{pending:'진료노트를 불러오는 중입니다…'});
+  }
+  function noteHistoryHTML(d){
+   const items=d.history.items,recovered=d.recovered||[];
+   return '<details data-pro-note-history '+(d.historyOpen?'open':'')+'><summary>저장한 진료노트'+(items.length?' · '+items.length+'건':'')+'</summary>'+
+    (items.length?'<ul class="cpro-list">'+items.map((item,i)=>'<li>'+btn('note-open-record',dateLabel(item.savedAt)+(item.reviewer?' · '+item.reviewer:'')+' 기록 열기','data-index="'+i+'"')+'</li>').join('')+'</ul>':'<p>저장한 진료노트가 없습니다.</p>')+
+    (d.history.next?btn('note-more','저장 기록 더 보기'):'')+
+    (recovered.length?'<p>환자 병합 전 작성한 초안</p><ul class="cpro-list">'+recovered.map((item,i)=>'<li>'+btn('note-open-recovered',dateLabel(item.savedAt)+' 초안 열기','data-index="'+i+'"')+'</li>').join('')+'</ul>':'')+'</details>';
+  }
+  function noteIntakesHTML(d){
+   if(!d.intakes.length)return '';
+   return '<details><summary>환자 사전문진'+(d.intakeIds.length?' · '+d.intakeIds.length+'건 가져옴':'')+'</summary><ul class="cpro-list">'+
+    d.intakes.map((item,i)=>'<li><details><summary>'+esc(item.date+(item.current?' · 오늘 방문':' · 다른 날짜'))+'</summary><p class="cpro-text">'+esc(item.text)+'</p>'+
+     btn('note-add-intake',d.intakeIds.includes(item.id)?'가져온 문진':'진료 내용에 추가','data-index="'+i+'" '+(d.intakeIds.includes(item.id)?'disabled':''))+'</details></li>').join('')+'</ul></details>';
+  }
+  function savedNoteHTML(record){
+   const sections=(data,fields)=>fields.filter(key=>data?.[key]?.trim()).map(key=>'<dt>'+esc(key==='guardian'?'보호자 설명서':noteLabels[key]||'진료 내용')+'</dt><dd class="cpro-text">'+esc(data[key])+'</dd>').join('');
+   const title=record.recovered?'환자 병합 전 초안':'저장한 진료노트';
+   return patientPicker(false)+'<div class="cpro-card"><h3>'+title+'</h3>'+patientContext(true)+'<p>'+esc(dateLabel(record.savedAt))+'</p>'+
+    '<details><summary>저장 당시 입력 내용</summary><dl>'+sections(record.notes,noteKeys)+'</dl></details>'+
+    '<dl>'+sections(record.output,[...noteKeys,'guardian'])+'</dl><div class="cpro-actions">'+btn('note-back-draft','작성 중인 초안으로 돌아가기')+
+    (record.recovered?btn('note-restore-recovered','작성 화면으로 가져오기'):btn('copy-chart','기존 차트용 복사')+
+     btn('copy-guardian','보호자 설명 복사',record.output?.guardian?'':'disabled')+
+     btn('print-guardian','보호자 설명 인쇄·PDF',record.output?.guardian?'':'disabled'))+'</div></div>';
+  }
+
   const page=(title,html)=>'<section class="cpro"><header><h2>'+esc(title)+'</h2></header><p data-pro-status role="status" aria-live="polite" class="'+(problem?'pt-error':'')+'">'+esc(notice)+'</p><fieldset data-pro-work '+(busy?'disabled':'')+'>'+html+'</fieldset></section>';
   const canRegisterPatient=()=>typeof g.crmRegisterPatient==='function'&&a.can?.('patients.read')&&a.can?.('patients.edit')&&
    (tab==='estimate'?quoteMode==='list'&&access?.editEstimates:tab==='visitdraft'&&access?.notes);
@@ -183,10 +334,13 @@
   }
   function noteHTML(){
    const d=currentNote();
-   if(!d)return patientPicker();
+   if(!d){const resume=noteDrafts.get(lastNotePatient());return patientPicker()+(resume?.error?'<div class="cpro-card">'+noteStoreHTML(resume)+'</div>':'');}
+   if(d.record)return savedNoteHTML(d.record);
+   const store='<div data-pro-note-store role="status" aria-live="polite">'+noteStoreHTML(d)+'</div>';
+   if(!d.loaded)return patientPicker(false)+'<div class="cpro-card">'+patientContext(true)+store+'</div>';
    const output=d.output,proof=d.proof,pilot=proof?.pilot;
    return patientPicker(false)+
-    '<div class="cpro-card"><h3>진료 내용 입력</h3>'+patientContext(true)+'<p>식별정보를 빼고 입력하세요. 지원 브라우저에서는 기기 내 한국어 음성 입력을 사용할 수 있습니다.</p>'+
+    '<div class="cpro-card"><h3>진료 내용 입력</h3>'+patientContext(true)+store+noteHistoryHTML(d)+noteIntakesHTML(d)+'<p>식별정보를 빼고 입력하세요. 지원 브라우저에서는 기기 내 한국어 음성 입력을 사용할 수 있습니다.</p>'+
     '<div class="cpro-actions">'+btn('sources',showSources?'연결 가능한 기록 닫기':'치과·안과·퇴원 기록 불러오기')+'</div>'+
     (showSources?'<ul class="cpro-list">'+sources.map((source,i)=>'<li><details><summary>'+esc(source.date+' · '+source.label+' · '+source.state)+'</summary>'+
      '<dl>'+Object.entries(source.notes).filter(([,value])=>value).map(([k,v])=>'<dt>'+noteLabels[k]+'</dt><dd class="cpro-text">'+esc(v)+'</dd>').join('')+'</dl>'+
@@ -206,7 +360,8 @@
      '<div class="cpro-grid">'+[...keys,'guardian'].map(k=>textarea(k==='guardian'?'보호자 설명서':'차트 초안 · '+noteLabels[k],'output-'+k,output[k],4500)).join('')+'</div>'+
      '<label><input type="checkbox" data-pro="note-approved" '+(d.approved?'checked':'')+'> 수의사가 진료 기록과 보호자 안내의 내용을 확인했습니다.</label>'+
      '<div class="cpro-actions">'+btn('copy-chart','기존 차트용 복사',d.approved?'':'disabled')+btn('copy-guardian','보호자 설명 복사',d.approved?'':'disabled')+
-     btn('print-guardian','보호자 설명 인쇄·PDF',d.approved?'':'disabled')+'</div></div>':'');
+     btn('print-guardian','보호자 설명 인쇄·PDF',d.approved?'':'disabled')+
+     btn('note-confirm','수의사 확인 기록 저장',canConfirmNote(d)?'class="primary"':'class="primary" disabled')+btn('note-new','새 진료노트')+'</div></div>':'');
   }
   const validPayrollMonth=month=>/^\d{4}-(0[1-9]|1[0-2])$/.test(month);
   const payrollPeriodLabel=period=>period.startsWith('--')?Number(period.slice(2))+'월 (연도 미표기)':period;
@@ -412,6 +567,8 @@
    if(structured)structured.ontoggle=()=>{
     if(structured.isConnected)currentNote().structuredOpen=structured.open;
    };
+   const history=root.querySelector('[data-pro-note-history]');
+   if(history)history.ontoggle=()=>{if(history.isConnected)currentNote().historyOpen=history.open;};
    const linkedRows=root.querySelector('[data-pay-linked-rows]');
    if(linkedRows)linkedRows.ontoggle=()=>{if(linkedRows.isConnected)showLinkedPayrollRows=linkedRows.open;};
   }
@@ -442,7 +599,11 @@
    const loaded=await run(()=>http('access'),async result=>{
     access=result;
     const context=a.patient?.();
-    if(!patient&&tab!=='paycompare'&&context?.id)patient=context;
+    if(tab==='visitdraft'&&result.notes){
+     const id=patient?.id||lastNotePatient()||context?.id;
+     if(!patient&&id&&id===context?.id)patient=context;
+     if(id)await loadNoteWorkspace(id);
+    }else if(!patient&&tab!=='paycompare'&&context?.id)patient=context;
     if(tab==='estimate'&&result.manageRates&&!rates)rates=await http('rates');
     if(tab==='paycompare'&&result.payroll&&payrollImport)await refreshPayroll();
    });
@@ -517,6 +678,7 @@
     if(tab==='estimate'&&result.created)startQuote('issue');
    }).then(()=>{
     if(!isCurrent())return;
+    if(selected?.id&&tab==='visitdraft')void startNoteLoad(selected.id);
     if(missingGuardian){
      status('저장한 보호자를 찾을 수 없습니다. 보호자를 다시 검색해주세요.',true);
      root.querySelector('[data-pro="registration-query"]')?.focus();return;
@@ -571,7 +733,7 @@
    const {freeText,...structured}=d.note;
    d.output={...structured,guardian:[structured.assessment,structured.plan].filter(Boolean).join('\n\n')};
    if(freeText.trim())d.output.freeText=freeText;
-   d.approved=false;draw();
+   d.approved=false;markNoteDirty(d);draw();
   }
   function updateNoteInput(d,key,value){
    d.note[key]=value;d.proof=null;d.approved=false;
@@ -579,6 +741,7 @@
    for(const name of ['copy-chart','copy-guardian','print-guardian'])root.querySelector('[data-pro-action="'+name+'"]')?.setAttribute('disabled','');
    const approval=root.querySelector('[data-pro="note-approved"]');if(approval)approval.checked=false;
    const count=root.querySelector('[data-pro-structured-count]');if(count)count.textContent=structuredNoteCount(d);
+   markNoteDirty(d);
   }
   function printGuardian(text){
    const profile=a.hospital?.()||{};
@@ -664,7 +827,8 @@
    if(field==='note-approved'||field.startsWith('output-')){
     const d=currentNote();
     if(field==='note-approved')d.approved=value;
-    else{d.output[field.slice(7)]=value;d.approved=false;root.querySelector('[data-pro="note-approved"]').checked=false;}
+    else{d.output[field.slice(7)]=value;d.approved=false;root.querySelector('[data-pro="note-approved"]').checked=false;markNoteDirty(d);}
+    const confirm=root.querySelector('[data-pro-action="note-confirm"]');if(confirm)confirm.disabled=!canConfirmNote(d);
     for(const name of ['copy-chart','copy-guardian','print-guardian'])root.querySelector('[data-pro-action="'+name+'"]').disabled=!d.approved;
     return;
    }
@@ -884,6 +1048,7 @@
     if(!results[i])return;
     changePatient(results[i]);draw();
     if(tab==='estimate')void loadQuoteListData();
+    if(tab==='visitdraft')void startNoteLoad(patient.id);
     return;
    }
    if(action==='load-quotes'||action==='load-more'||action==='quote-list'){
@@ -922,13 +1087,63 @@
     if(version)print('수술·입원 견적', '<h1>수술·입원 견적</h1><p>'+esc(a.clinicName?.()||'')+' · '+esc(quote.patientName)+' · '+esc(version.title)+' · '+i+'차</p><p>'+dateLabel(version.createdAt)+'</p>'+snapshotHTML(version)+'<p>'+esc(version.note)+'</p>');
     return;
    }
+   if(action==='note-reload'){const id=patient?.id||lastNotePatient();if(id)void startNoteLoad(id);return;}
+   if(action==='note-save-draft'){void persistNote(currentNote(),{retry:true});return;}
+   if(action==='note-use-server'||action==='note-use-mine'){
+    const d=currentNote(),r=d.conflict;if(!r)return;
+    d.conflict=null;d.error='';
+    if(action==='note-use-server'){
+     setNoteDraft(d,r.draft);d.savedId=r.savedId;d.approved=!!r.savedId;updateUnloadGuard();draw();
+    }else{
+     d.revision=r.draft?.revision||0;draw();void persistNote(d,{retry:true});
+    }
+    return;
+   }
+   if(action==='note-add-intake'){
+    const d=currentNote();
+    try{if(addIntake(d,d.intakes[i])){status('사전문진을 진료 내용에 추가했습니다.');draw();}}
+    catch(error){status(error.message,true);}
+    return;
+   }
+   if(action==='note-restore-recovered'){
+    const d=currentNote(),record=d.record;if(!record?.recovered)return;
+    if((d.output||Object.values(d.note).some(v=>v.trim()))&&!g.confirm('병합 전 초안을 가져와 현재 작성 중인 초안을 바꿀까요?'))return;
+    setNoteDraft(d,{...record,revision:d.revision,updatedAt:d.updatedAt});d.record=null;markNoteDirty(d);draw();return;
+   }
+   if(action==='note-open-record'||action==='note-open-recovered'){
+    const d=currentNote(),id=(action==='note-open-record'?d.history.items:d.recovered)?.[i]?.id;if(!id)return;
+    void run(()=>http('notes/records?'+params({patientId:d.id,id})),r=>{d.record=r.record;d.historyOpen=true;});
+    return;
+   }
+   if(action==='note-more'){
+    const d=currentNote(),after=d.history.next;if(!after)return;
+    void run(()=>http('notes/records?'+params({patientId:d.id,after})),r=>{d.history={items:[...d.history.items,...r.items],next:r.next};d.historyOpen=true;});
+    return;
+   }
+   if(action==='note-back-draft'){currentNote().record=null;draw();return;}
+   if(action==='note-new'){
+    const d=currentNote();
+    if(!d.savedId&&!g.confirm('현재 입력과 초안을 지우고 새 진료노트를 작성할까요?'))return;
+    Object.assign(d,{note:blankNote(),output:null,approved:false,proof:null,structuredOpen:false,intakeIds:[]});
+    markNoteDirty(d);draw();root.querySelector('[data-pro="note-freeText"]')?.focus();return;
+   }
+   if(action==='note-confirm'){
+    const d=currentNote();if(!canConfirmNote(d))return;
+    void run(async()=>{
+     if(!await persistNote(d,{retry:true}))throw Error('초안을 먼저 임시저장해주세요.');
+     return send('notes/records',{patientId:d.id,revision:d.revision,confirmed:true});
+    },r=>{
+     d.savedId=r.id;d.historyOpen=true;
+     if(!d.history.items.some(x=>x.id===r.id))d.history.items.unshift({id:r.id,savedAt:r.savedAt});
+    },{pending:'수의사 확인 기록을 저장하는 중…',success:'수의사 확인 기록을 저장했습니다.'});return;
+   }
    if(action==='sources'){
     if(showSources){showSources=false;draw();}
     else void run(()=>http('notes/sources?'+params({patientId:patient.id})),r=>{sources=r.items;showSources=true;});
     return;
    }
    if(action==='use-source'){
-    try{const d=currentNote(),added=sourceVisitRow(d,sources[i]);if(added){d.note=added;d.structuredOpen=true;d.proof=null;d.approved=false;status('원본 날짜를 표시해 항목별 입력에 추가했습니다.');draw();}else status('이미 추가한 기록입니다.');}
+    try{const d=currentNote(),added=sourceVisitRow(d,sources[i]);if(added){d.note=added;d.structuredOpen=true;d.proof=null;d.approved=false;markNoteDirty(d);status('원본 날짜를 표시해 항목별 입력에 추가했습니다.');draw();}else status('이미 추가한 기록입니다.');}
     catch(e){status(e.message,true);}return;
    }
    if(action==='voice'){void voice(target.dataset.key);return;}
@@ -952,11 +1167,12 @@
     if(proof.pilot)Object.assign(privacyReview,{nonPersonalEvidence:true,pilotVersion:proof.pilot.version,pilotDigest:proof.pilot.digest});
     else privacyReview.publicationDigest=proof.publicationDigest;
     void run(()=>send('notes',{patientId:patient.id,notes:d.note,privacyReview}),
-     r=>{d.output=r.draft;d.proof=null;d.approved=false;},{pending:'AI 초안을 작성하는 중입니다…',success:'초안을 확인한 뒤 복사하거나 인쇄할 수 있습니다.'});return;
+     r=>{d.output=r.draft;d.proof=null;d.approved=false;markNoteDirty(d);},{pending:'AI 초안을 작성하는 중입니다…',success:'초안을 확인한 뒤 복사하거나 인쇄할 수 있습니다.'});return;
    }
    if(['copy-chart','copy-guardian','print-guardian'].includes(action)){
-    const d=currentNote();if(!d.approved)return;
-    const text=action==='copy-chart'?noteKeys.filter(k=>d.output[k]).map(k=>(noteLabels[k]||unclassifiedLabel)+'\n'+d.output[k]).join('\n\n'):d.output.guardian;
+    const d=currentNote();if(d.record?.recovered||!d.record&&!d.approved)return;
+    const output=d.record?.output||d.output;
+    const text=action==='copy-chart'?noteKeys.filter(k=>output[k]).map(k=>(noteLabels[k]||unclassifiedLabel)+'\n'+output[k]).join('\n\n'):output.guardian;
     if(!text?.trim()){status('복사하거나 출력할 내용이 없습니다.',true);return;}
     if(action==='print-guardian'){printGuardian(text);return;}
     void run(()=>g.navigator.clipboard.writeText(text),null,{success:'복사했습니다.'});return;
@@ -1064,8 +1280,8 @@
     status('');draw();
    }
   };
-  return {open,leave(){if(busy)return false;active=false;ticket++;if(quoteListState==='loading'){quoteListRequest++;quoteListState='idle';}recognizer?.abort();recognizer=null;return true;},
-   dispose(){disposed=true;active=false;ticket++;recognizer?.abort();recognizer=null;resumeGuardian=null;noteDrafts.clear();payrollUploads.clear();restorePayrollComparison();pendingPayrollImport=previousPayrollImport=null;
+  return {open,leave(){if(busy)return false;if(tab==='visitdraft'&&patient)void persistNote(currentNote());active=false;ticket++;if(quoteListState==='loading'){quoteListRequest++;quoteListState='idle';}recognizer?.abort();recognizer=null;return true;},
+   dispose(){disposed=true;active=false;ticket++;recognizer?.abort();recognizer=null;resumeGuardian=null;for(const d of noteDrafts.values())g.clearTimeout(d.timer);noteDrafts.clear();updateUnloadGuard();payrollUploads.clear();restorePayrollComparison();pendingPayrollImport=previousPayrollImport=null;
     root.removeEventListener('focusout',rememberEstimateField);lastEstimateField=null;root.replaceChildren();}};
  }
  function available(tab){
