@@ -25,13 +25,14 @@ test.before(async()=>{
  base='http://127.0.0.1:'+server.address().port;
 });
 test.after(async()=>{await browser?.close();await new Promise(resolve=>server?.close(resolve));});
-async function screen(t,tab,width){
+async function screen(t,tab,width,review=false){
  const page=await browser.newPage({viewport:{width,height:900}});
  const errors=[],outside=[];page.on('pageerror',error=>errors.push(error.message));
  await page.route('**/*',route=>{if(new URL(route.request().url()).origin===base)return route.continue();outside.push(route.request().url());return route.abort();});
  await page.goto(base);page.setDefaultTimeout(8000);
- await page.evaluate(tab=>{
+ await page.evaluate(({tab,review})=>{
   window.quoteStore=null;window.failNext=false;window.calls=[];window.payrollFailure=0;window.extraPayroll=[];
+  window.payrollEdits={};window.reviewVisits=[];
   const patient={id:'synthetic-case',name:'가상 환자'};
   const request=async(path,opts={})=>{
    calls.push([path,opts.method||'GET']);
@@ -59,14 +60,20 @@ async function screen(t,tab,width){
    if(path==='/clinic-pro/notes/preview')return {source:JSON.parse(opts.body).notes,canGenerate:false,publicationDigest:'mock',payloadDigest:'mock'};
    if(path.startsWith('/clinic-pro/payroll?')){
     if(payrollFailure){const status=payrollFailure;window.payrollFailure=0;throw Object.assign(Error('가상 급여 조회 실패'),{status});}
-    return {month:new URL('http://localhost'+path).searchParams.get('month'),items:[
-     {id:'one',name:'가상 직원',stage:'초안',earnings:[{name:'기본급',amount:2000000}],deductions:[{name:'건강보험',amount:50000}]},...extraPayroll]};
+    const employees=[{id:'one',name:'가상 직원',stage:'초안',earnings:[{name:'기본급',amount:2000000}],deductions:[{name:'건강보험',amount:50000}]},...extraPayroll];
+    return {month:new URL('http://localhost'+path).searchParams.get('month'),items:employees.map(person=>({...person,earnings:payrollEdits[person.id]||person.earnings}))};
    }
    throw Error('예상 밖 요청 '+path);
   };
-  window.proView=ClinicProWorkflows.mount(document.getElementById('work'),{request,identity:()=>1,ready:()=>true,patient:()=>patient,clinicName:()=> '가상 병원'},tab);
+  const adapter={request,identity:()=>1,ready:()=>true,patient:()=>patient,clinicName:()=> '가상 병원'};
+  if(review){
+   let editing=null;
+   adapter.openComparedPayroll=async(id,month)=>{editing={id,month};return {opened:true};};
+   adapter.closeComparedPayroll=()=>{if(window.proView.leave())reviewVisits.push(editing);};
+  }
+  window.proView=ClinicProWorkflows.mount(document.getElementById('work'),adapter,tab);
   return window.proView.open();
- },tab);
+ },{tab,review});
  t.after(async()=>{assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);await page.close();});
  return page;
 }
@@ -93,6 +100,14 @@ test('revised ledgers reuse verified links across changed amounts and row order 
  const next=parseTable('성명,사원번호,기본급\n다른 직원,,410\n가상 직원,A02,220\n기타 직원,,300\n가상 직원,A01,120\n새 직원,A03,500').rows;
  assert.deepEqual(reuseSelections(old,next,{0:'one',1:'two',2:'three',3:'four'}),{choices:{0:null,1:'two',2:'three',3:'one'},retained:3});
  assert.deepEqual(reuseSelections(old,next,{0:'one',1:'one'}),{choices:{1:null,3:null},retained:0});
+});
+test('reordered earnings, deductions and totals keep clear matches without discarding item differences',()=>{
+ const first=parseTable('성명,기본급,식대,건강보험,소득세,지급합계,공제합계\n가상 직원,100,30,20,5,130,25').rows;
+ const reordered=parseTable('성명,공제합계,소득세,식대,지급합계,건강보험,기본급\n가상 직원,25,5,30,130,20,100').rows;
+ const different=parseTable('성명,공제합계,소득세,식대,지급합계,건강보험,기본급\n가상 직원,25,5,25,130,20,105').rows;
+ assert.deepEqual(reuseSelections(first,reordered,{0:'one'}),{choices:{0:'one'},retained:1});
+ assert.deepEqual(reuseSelections(first,different,{0:'one'}),{choices:{0:null},retained:0});
+ assert.deepEqual(reuseSelections(first,[...reordered,...reordered],{0:'one'}),{choices:{0:null,1:null},retained:0});
 });
 for(const width of [390,1280])test('estimate preserves originals and resumes an ambiguous save '+width,async t=>{
  const p=await screen(t,'estimate',width);
@@ -229,12 +244,18 @@ test('differences, duplicate links and unlinked saved payroll appear before exac
  assert.match(await counts.innerText(),/금액 차이 1건[\s\S]*직원 연결 필요 1건[\s\S]*CLINIC 급여 미작성 1건[\s\S]*원본 연결 없음 1건[\s\S]*일치 1건/);
  await summary.getByRole('listitem').filter({hasText:'원본 누락 직원 · 초안'}).waitFor();
  assert.equal(await summary.getByRole('heading',{name:'일치 직원',exact:true}).count(),0);
- await summary.getByRole('button',{name:'일치 항목 보기 (1건)'}).click();
+ const otherOption=p.locator('[data-pro=pay-match-3] option[value=one]');
+ assert.match(await otherOption.textContent(),/원본 2행에 연결됨/);
+ await summary.getByText('이미 연결된 원본 행',{exact:true}).click();
+ await summary.getByRole('button',{name:'원본 1행 보기',exact:true}).click();
  await summary.getByRole('heading',{name:'일치 직원',exact:true}).waitFor();
+ assert.equal(await p.locator('[data-pro=pay-match-0]').evaluate(el=>el===document.activeElement),true);
  await p.locator('[data-pro=pay-match-3]').selectOption('one');
  assert.match(await counts.innerText(),/금액 차이 0건[\s\S]*중복 연결 2건/);
  const duplicate=summary.getByRole('region',{name:'중복 연결 정리'});
  assert.match(await duplicate.innerText(),/급여 행 2 · 사원번호 A-02 · 지급합계 2,100,000원[\s\S]*급여 행 4 · 사원번호 A-04 · 지급합계 200원/);
+ await duplicate.getByRole('button',{name:'원본 2행 보기',exact:true}).click();
+ assert.equal(await p.locator('[data-pro=pay-match-1]').evaluate(el=>el===document.activeElement),true);
  assert.equal(await summary.getByText(/같은 CLINIC 직원에 원본 행이 여러 개/).count(),2);
  assert.equal(await summary.getByRole('table').count(),0);
  await p.locator('[data-pro=pay-match-3]').selectOption('three');
@@ -244,6 +265,52 @@ test('differences, duplicate links and unlinked saved payroll appear before exac
  await p.getByText('이전에 확인한 직원 연결 1건을 유지했습니다.').waitFor();
  await p.locator('[data-pro=pay-match-0]').waitFor();
  assert.equal(await p.locator('[data-pro=pay-match-0]').inputValue(),'three');
+});
+
+for(const width of [390,1280])test('payroll reviews stay with each employee across edits, link changes and safe file reordering '+width,async t=>{
+ const p=await screen(t,'paycompare',width,true),month='2026-11';
+ await p.getByLabel('급여 대상 월').fill(month);
+ await p.evaluate(()=>{
+  window.extraPayroll=[
+   {id:'two',name:'가상 직원 B',stage:'초안',earnings:[{name:'기본급',amount:200}],deductions:[]},
+   {id:'three',name:'가상 직원 C',stage:'초안',earnings:[{name:'기본급',amount:700}],deductions:[]}
+  ];
+ });
+ const input=p.getByLabel('또는 성명 열이 있는 표 붙여넣기'),load=p.getByRole('button',{name:'붙여넣은 표 불러오기'});
+ await input.fill('성명,기본급,건강보험\n가상 원본 A,2010000,50000\n가상 직원 B,250,\n가상 직원 C,700,');
+ await load.click();
+ const pick=index=>p.locator('[data-pro="pay-match-'+index+'"]');
+ await pick(0).selectOption('one');
+ const reviews=p.getByRole('region',{name:'수정 후 재대조'});
+ const reviewOf=name=>reviews.locator('.cpro-card').filter({has:p.getByRole('heading',{name:name+' · '+month+' 재대조'})});
+ const first=reviewOf('가상 직원'),second=reviewOf('가상 직원 B');
+ for(const [name,id,amount,count] of [['가상 직원','one',2010000,1],['가상 직원 B','two',250,2]]){
+  await p.getByRole('button',{name:name+' 월별 급여 열기',exact:true}).click();
+  await p.waitForFunction(expected=>reviewVisits.length===expected,count);
+  await p.evaluate(({id,amount})=>{window.payrollEdits[id]=[{name:'기본급',amount}];},{id,amount});
+  await p.evaluate(month=>proView.open(month,{returning:true}),month);
+  await reviewOf(name).getByRole('heading',{name:'해결된 차이 3건'}).waitFor();
+ }
+ await first.getByRole('heading',{name:'해결된 차이 3건'}).waitFor();
+ await p.getByRole('button',{name:'일치 항목 보기 (3건)'}).click();
+ await pick(2).selectOption('two');
+ await second.getByText('원본 또는 직원 연결이 바뀌었습니다.',{exact:false}).waitFor();
+ await first.getByRole('heading',{name:'해결된 차이 3건'}).waitFor();
+ assert.equal(await second.getByRole('heading',{name:/해결된 차이/}).count(),0);
+ await pick(2).selectOption('three');
+ await second.getByRole('button',{name:'현재 연결로 재대조'}).click();
+ await second.getByRole('heading',{name:'남은 차이 0건'}).waitFor();
+ await input.fill('성명,건강보험,기본급\n가상 직원 B,,250\n가상 원본 A,50000,2010000\n가상 직원 C,,700');
+ await load.click();
+ await p.getByText('이전에 확인한 직원 연결 2건을 유지했습니다.').waitFor();
+ await first.getByRole('heading',{name:'해결된 차이 3건'}).waitFor();
+ await second.getByRole('heading',{name:'남은 차이 0건'}).waitFor();
+ await p.getByLabel('급여 대상 월').fill('2026-12');
+ assert.equal(await reviews.count(),0);
+ await p.getByLabel('급여 대상 월').fill(month);
+ await first.getByRole('heading',{name:'해결된 차이 3건'}).waitFor();
+ await second.getByRole('heading',{name:'남은 차이 0건'}).waitFor();
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method!=='GET').length),0);
 });
 
 test('supported PDF is parsed locally with no payroll-file network upload',async t=>{

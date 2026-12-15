@@ -166,8 +166,18 @@
   const unlinked=local.filter(person=>person.stage!=='미작성'&&!linked.has(person.id));
   return {matches,unlinked};
  }
+ const employeeNumber=row=>String(row.employeeNumber||'').normalize('NFKC').trim();
+ function samePayrollRow(first,second){
+  if(!first||!second)return first===second;
+  const values=row=>[
+   key(row.name),employeeNumber(row),!!row.needsReview,
+   row.earnings.map(({name,amount})=>JSON.stringify([canonical(name),amount])).sort(),
+   row.deductions.map(({name,amount})=>JSON.stringify([canonical(name),amount])).sort(),
+   Object.entries(row.totals).sort()
+  ];
+  return JSON.stringify(values(first))===JSON.stringify(values(second));
+ }
  function reuseSelections(previous,next,selected){
-  const employeeNumber=row=>String(row.employeeNumber||'').normalize('NFKC').trim();
   const sameName=(a,b)=>key(a.name)===key(b.name);
   const explicit=previous.map((row,i)=>({row,i})).filter(({i})=>Object.hasOwn(selected,i));
   const choices={};
@@ -182,8 +192,7 @@
     candidates.find(x=>!employeeNumber(x.row));
    if(!match)continue;
    const clear=number?previous.filter(x=>employeeNumber(x)===number).length===1&&next.filter(x=>employeeNumber(x)===number).length===1:
-    previous.filter(x=>sameName(x,row)).length===1&&next.filter(x=>sameName(x,row)).length===1&&
-    JSON.stringify([match.row.earnings,match.row.deductions,match.row.totals])===JSON.stringify([row.earnings,row.deductions,row.totals]);
+    previous.filter(x=>sameName(x,row)).length===1&&next.filter(x=>sameName(x,row)).length===1&&samePayrollRow(match.row,row);
    const id=selected[match.i];
    if(clear&&id&&Object.values(selected).filter(value=>value===id).length===1){
     choices[index]=id;retained++;
@@ -217,6 +226,6 @@
    return {rows:lines,periods:uniquePeriods(periods)};
   }finally{await task.destroy();}
  }
- const api={parseTable,parsePdfPage,readFile,compare,reuseSelections};
+ const api={parseTable,parsePdfPage,readFile,compare,reuseSelections,samePayrollRow};
  if(typeof module==='object')module.exports=api;else g.ClinicProPayroll=api;
 })(typeof window==='object'?window:globalThis);
