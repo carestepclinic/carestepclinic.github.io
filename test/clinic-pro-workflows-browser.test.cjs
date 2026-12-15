@@ -19,7 +19,7 @@ test.before(async()=>{
     '<script src="/clinic-pro-payroll.js"></script><script src="/clinic-note-dictation.js"></script><script src="/clinic-pro-workflows.js"></script></head><body class="clinic-calm"><main id="work"></main>'+
     (registration?crmDialogs+'<script>window.CarestepStabilization={asset:()=>true};window.saasMode="auth";window.saasMe={clinic:{id:"fixture-clinic"},user:{id:"fixture-user"}};window.toast=()=>{};</script><script src="/patient-crm.js"></script>':'')+'</body></html>');return;
   }
-  if(resource==='/patient-crm.js'||registrationStyles.includes(resource.slice(1))||resource==='/pretendard-variable-1.3.9.woff2'||resource.startsWith('/clinic-pro-')||resource==='/clinic-note-dictation.js'||resource.startsWith('/vendor/pdfjs-5.6.205/')){
+  if(resource==='/patient-crm.js'||registrationStyles.includes(resource.slice(1))||resource==='/pretendard-variable-1.3.9.woff2'||resource.startsWith('/clinic-pro-')||['/clinic-note-dictation.js','/clinic-note-capture.js'].includes(resource)||resource.startsWith('/vendor/pdfjs-5.6.205/')){
    const file=path.resolve(root,'.'+resource);
    if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404).end();return;}
    if(resource.endsWith('.mjs')||resource.endsWith('.js'))res.setHeader('Content-Type','application/javascript');
@@ -671,6 +671,100 @@ test('mobile dictation takes one button to start, preserves the draft, and adds 
  await p.getByText(/임시저장 완료/).waitFor();
  assert.ok(await p.evaluate(()=>micStops>=2&&voiceJobs===1));
  assert.equal(await p.evaluate(()=>calls.some(([route])=>route==='/clinic-pro/notes/preview'||route==='/clinic-pro/notes')),false);
+});
+
+test('continuous capture parts preserve every sample past one minute and overlap only at forced cuts',()=>{
+ const vm=require('node:vm');
+ const posted=[];
+ let Processor;
+ class Worklet {
+  constructor(){this.port={postMessage:value=>posted.push(value)};}
+ }
+ const context={AudioWorkletProcessor:Worklet,sampleRate:1000,registerProcessor:(name,Class)=>{Processor=Class;}};
+ vm.runInNewContext(fs.readFileSync(path.join(root,'clinic-note-capture.js'),'utf8'),context);
+ const processor=new Processor();
+ const input=Float32Array.from({length:61000},(_,i)=>.2+(i%90)/1000);
+ for(let i=0;i<input.length;i+=997)assert.equal(processor.process([[input.subarray(i,i+997)]]),true);
+ assert.equal(posted.length,2);
+ assert.ok(posted.every(x=>!x.done));
+ processor.port.onmessage({data:'stop'});
+ assert.equal(posted.length,3);
+ assert.equal(posted.at(-1).done,true);
+ assert.equal(processor.process([[new Float32Array(100)]]),false);
+ assert.deepEqual(posted.map(x=>x.samples.length),[24000,24000,15400]);
+ const recovered=posted.flatMap(x=>Array.from(x.samples.subarray(x.overlap?1200:0)));
+ assert.deepEqual(recovered,Array.from(input));
+
+ const quietCapture=new Processor();
+ quietCapture.process([[Float32Array.from({length:19000},(_,i)=>i<17000?.3:0)]]);
+ quietCapture.port.onmessage({data:'stop'});
+ assert.deepEqual(posted.slice(3).map(x=>[x.samples.length,x.overlap]),[[17300,false],[1700,false]]);
+});
+
+test('mobile recording continues past 45 seconds and reviews all successful segments together',async t=>{
+ const p=await screen(t,'visitdraft',390);
+ const content=p.getByLabel('진료 내용',{exact:true});
+ await content.fill('보존할 가상 진료 기록');
+ await p.getByText(/임시저장 완료/).waitFor();
+ await p.clock.install();
+ await p.evaluate(()=>{
+  window.SpeechRecognition=window.webkitSpeechRecognition=undefined;
+  window.continuousJobs=0;window.continuousStarts=0;window.continuousStops=0;
+  navigator.mediaDevices.getUserMedia=async()=>{
+   window.continuousStarts++;
+   return {getTracks:()=>[{stop(){window.continuousStops++;}}]};
+  };
+  window.AudioContext=class{
+   state='running';
+   destination={};
+   audioWorklet={addModule:async()=>{}};
+   resume(){return Promise.resolve();}
+   close(){this.state='closed';return Promise.resolve();}
+   createMediaStreamSource(){return {connect(){}};}
+  };
+  window.AudioWorkletNode=class{
+   constructor(){
+    window.continuousPort=this.port={postMessage:message=>{
+     if(message==='stop')queueMicrotask(()=>this.port.onmessage?.({data:{done:true,rate:16000,samples:new Float32Array(16000).fill(.2),overlap:false}}));
+    }};
+   }
+   connect(){}
+   disconnect(){}
+  };
+  window.Worker=class{
+   terminate(){}
+   postMessage(){
+    const texts=['첫 가상 소견. 경과 확인','경과 확인 두 번째 가상 소견.','', '녹음 끝의 가상 소견.'];
+    const index=window.continuousJobs++;
+    queueMicrotask(()=>this.onmessage?.({data:index===2?{type:'failed'}:{type:'result',text:texts[index]}}));
+   }
+  };
+  window.emitTwentyFourSeconds=overlap=>continuousPort.onmessage({data:{
+   done:false,rate:16000,overlap,samples:new Float32Array(16000*24).fill(.2)
+  }});
+ });
+ await p.getByRole('button',{name:'진료 내용 음성 입력',exact:true}).click();
+ const stop=p.getByRole('button',{name:'녹음 끝내기',exact:true});
+ await stop.waitFor();
+ for(const overlap of [false,true,false]){
+  await p.clock.fastForward(24000);
+  await p.evaluate(overlap=>window.emitTwentyFourSeconds(overlap),overlap);
+ }
+ await p.waitForFunction(()=>window.continuousJobs===3);
+ assert.equal(await stop.isVisible(),true);
+ assert.deepEqual(await p.evaluate(()=>[window.continuousStarts,window.continuousStops]),[1,0]);
+ assert.equal(await p.locator('[data-pro-voice-preview]').count(),0);
+ assert.equal(await content.inputValue(),'보존할 가상 진료 기록');
+ await stop.click();
+ const preview=p.getByLabel('변환한 문장',{exact:true});
+ await preview.waitFor();
+ assert.match(await preview.inputValue(),/첫 가상 소견[\s\S]*두 번째 가상 소견[\s\S]*녹음 끝의 가상 소견/);
+ assert.equal((await preview.inputValue()).match(/경과 확인/g).length,1);
+ await p.getByText('1개 구간을 변환하지 못했습니다. 변환된 문장을 확인해주세요.',{exact:true}).waitFor();
+ await p.getByRole('button',{name:'기존 진료 내용에 추가',exact:true}).click();
+ assert.match(await content.inputValue(),/^보존할 가상 진료 기록[\s\S]*녹음 끝의 가상 소견/);
+ await p.clock.fastForward(650);
+ await p.getByText(/임시저장 완료/).waitFor();
 });
 
 test('CARESTEP NOTE restores an editable draft after reload and reopens reviewed records by patient',async t=>{

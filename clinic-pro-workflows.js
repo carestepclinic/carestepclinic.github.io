@@ -14,7 +14,7 @@
  const pressed=(active)=>active?' class="primary" aria-pressed="true"':' aria-pressed="false"';
  const btn=(action,text,attrs='')=>'<button type="button" data-pro-action="'+action+'" '+attrs+'>'+esc(text)+'</button>';
  const input=(label,name,value,opts='')=>'<label>'+esc(label)+'<input data-pro="'+name+'" '+opts+' value="'+esc(value)+'"></label>';
- const textarea=(label,name,value,max=3500,attrs='')=>'<label>'+esc(label)+'<textarea aria-label="'+esc(label)+'" data-pro="'+name+'" maxlength="'+max+'" '+attrs+'>'+esc(value)+'</textarea></label>';
+ const textarea=(label,name,value,max=3500,attrs='')=>'<label>'+esc(label)+'<textarea aria-label="'+esc(label)+'" data-pro="'+name+'"'+(max===null?'':' maxlength="'+max+'"')+' '+attrs+'>'+esc(value)+'</textarea></label>';
  const dateLabel=value=>value?new Date(value).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}):'';
  const speciesLabels=new Map([['dog','개'],['cat','고양이'],['other','기타']]);
  const proPlans=new Set(['PRO','ENTERPRISE']);
@@ -353,7 +353,9 @@
      (dictation?.phase==='recording'?btn('stop-note-recording','녹음 끝내기','class="primary"'):'')+
      (dictation&&dictation.phase!=='idle'?btn('cancel-note-recording','취소','aria-label="음성 입력 취소"'):'')+'</div>'+
     (d.voicePreview?'<div class="cpro-card" data-pro-voice-preview><h4>변환한 문장 확인</h4>'+
-     textarea('변환한 문장','voice-preview',d.voicePreview.text,freeTextLimit,'rows="3"')+
+     (d.voicePreview.interrupted?'<p>녹음이 중간에 종료되었습니다. 변환된 부분을 확인해주세요.</p>':'')+
+     (d.voicePreview.missed?'<p class="pt-error">'+d.voicePreview.missed+'개 구간을 변환하지 못했습니다. 변환된 문장을 확인해주세요.</p>':'')+
+     textarea('변환한 문장','voice-preview',d.voicePreview.text,null,'rows="5"')+
      '<div class="cpro-actions">'+btn('apply-note-voice','기존 진료 내용에 추가','class="primary"')+btn('discard-note-voice','변환한 문장 지우기')+'</div></div>':'')+
     '<details data-pro-note-structured '+(d.structuredOpen?'open':'')+'><summary>항목별 입력<span data-pro-structured-count>'+structuredNoteCount(d)+'</span></summary>'+
     '<p>한 칸에 입력한 내용과 항목별 내용을 함께 사용합니다.</p><div class="cpro-grid">'+keys.map(key=>'<div>'+textarea(noteLabels[key],'note-'+key,d.note[key])+btn('voice','음성 입력','data-key="'+key+'" aria-label="'+esc(noteLabels[key]+' 음성 입력')+'" '+voiceDisabled(d))+'</div>').join('')+'</div></details>'+
@@ -793,7 +795,11 @@
    cancelNoteDictation(true);
    if(interrupted&&isCurrent()){status('화면을 벗어나 음성 입력을 종료했습니다.');draw();}
   }
-  function noteVoiceHidden(){if(document.hidden)noteVoicePageHide();}
+  function noteVoiceHidden(){
+   if(!document.hidden)return;
+   if(dictation?.phase==='recording')dictation.stop({interrupted:true});
+   else if(dictation?.phase==='permission')noteVoicePageHide();
+  }
   if(tab==='visitdraft'){
    document.addEventListener('visibilitychange',noteVoiceHidden);
    g.addEventListener('pagehide',noteVoicePageHide);
@@ -809,14 +815,14 @@
     phaseChanged:phase=>{
      if(!targetCurrent())return;
      const messages={permission:'마이크 권한을 확인하고 있습니다.',
-      recording:'녹음 중 · 최대 45초. 첫 변환에는 약 65MB의 파일을 내려받을 수 있습니다.',
+      recording:'녹음 중 · 끝났으면 녹음 끝내기를 눌러주세요. 첫 변환에는 약 65MB의 파일을 내려받을 수 있습니다.',
       converting:'녹음한 음성을 기기에서 글로 바꾸는 중입니다.',idle:''};
      status(messages[phase]);draw();
     },
     progress:message=>{if(targetCurrent())status(message);},
-    finished:text=>{
+    finished:(text,{missed,interrupted}={})=>{
      if(!targetCurrent())return;
-     const {draft,key}=dictationTarget;dictationTarget=null;draft.voicePreview={key,text};
+     const {draft,key}=dictationTarget;dictationTarget=null;draft.voicePreview={key,text,missed,interrupted};
      status('변환한 문장을 확인한 뒤 진료 내용에 추가해주세요.');draw();
      root.querySelector('[data-pro="voice-preview"]')?.focus();
     },
