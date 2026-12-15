@@ -50,6 +50,8 @@
   let payrollReviews=new Map(),pendingPayrollImport=null,previousPayrollImport=null;
   let showLinkedPayrollRows=false,payrollJump=null,revealedPayrollRow=null,payrollRestoreLookup=false;
   const payrollUploads=new Map();
+  const draftImports=new Map();
+  let monthConfirmedImport=null;
   const isCurrent=()=>!disposed&&active&&a.ready()&&a.identity()===identity;
   const send=(route,body,method='POST')=>http(route,{method,body:JSON.stringify(body)});
   const params=value=>new URLSearchParams(value).toString();
@@ -288,6 +290,33 @@
     '<div class="cpro-grid"><div><h4>해결된 차이 '+resolved.length+'건</h4>'+list(resolved.map(({label})=>({label})))+
     '</div><div><h4>남은 차이 '+remaining.length+'건</h4>'+list(remaining)+'</div></div></div>';
   }
+  function payrollSourceMonthConfirmed(){
+   return !!payrollImport&&(payrollImport.periods[0]===payrollMonth||monthConfirmedImport===payrollImport);
+  }
+  function draftImportResult(match){
+   const result=draftImports.get(match.index);
+   return result?.row===match.row&&result.id===match.selected?.id?result:null;
+  }
+  function payrollDraftImportsHTML(matches){
+   if(!a.canImportPayroll)return '';
+   if(!payrollSourceMonthConfirmed())return '<section class="cpro-card"><h3>대상 월 확인</h3><p>원본에서 귀속 연월을 확정할 수 없습니다. '+esc(payrollMonth)+' 급여 자료가 맞는지 확인해주세요.</p>'+
+    btn('pay-confirm-import-month',payrollMonth+' 자료로 확인하고 초안 채우기')+'</section>';
+   const rows=matches.filter(match=>!match.duplicate&&match.selected).map(match=>{
+    const result=draftImportResult(match),problem=g.ClinicProPayroll.importProblem(match.row);
+    const heading='<h4>'+esc(match.selected.name)+' · 원본 '+esc(match.row.rowNumber||match.index+1)+'행</h4>';
+    if(problem||result?.message&&!result.differences)return '<div class="cpro-card">'+heading+'<p>'+esc(problem||result.message)+'</p></div>';
+    if(!result?.differences)return '';
+    return '<div class="cpro-card" data-pay-import-review="'+match.index+'">'+heading+
+     (result.message?'<p class="pt-error" role="alert">'+esc(result.message)+'</p>':'')+
+     '<p>기존 초안과 다른 항목입니다. 반영할 항목을 선택해주세요. 원본에 없는 금액을 선택하면 해당 초안 항목이 빠집니다.</p><ul class="cpro-list">'+
+     result.differences.map(change=>'<li><label><input type="checkbox" data-pay-import-choice value="'+esc(change.key)+'"> '+
+      (change.kind==='earnings'?'지급':'공제')+' · '+esc(change.name)+' · 기존 '+(change.current===null?'없음':money(change.current))+
+      ' · 원본 '+(change.incoming===null?'없음':money(change.incoming))+'</label></li>').join('')+'</ul>'+
+     btn('pay-apply-draft-selection','선택한 항목 초안에 반영','data-index="'+match.index+'" disabled')+'</div>';
+   }).join('');
+   return '<section class="cpro-card" aria-label="명세서 초안 반영"><h3>명세서 초안 반영</h3><p>직원 연결과 합계가 맞는 자료를 초안으로 저장합니다. 지급일과 필수 확인은 기존 급여 화면에서 진행하세요.</p>'+
+    btn('pay-fill-drafts','확인된 직원 초안 다시 확인')+rows+'</section>';
+  }
   function payrollResultsHTML(){
    const people=payrollResult.items;
    const {matches,unlinked}=g.ClinicProPayroll.compare(payrollImport.rows,people,payrollSelection);
@@ -318,7 +347,7 @@
     ['일치',matched.length]
    ];
    return '<section data-pro-pay-result aria-label="급여대장 대조 결과">'+(reviews.length?'<section aria-label="수정 후 재대조">'+reviews.join('')+'</section>':'')+
-    '<div class="cpro-card"><h3>대조 결과</h3><ul class="cpro-pay-counts">'+counts.map(([label,count])=>'<li>'+label+' <strong>'+count+'</strong>건</li>').join('')+'</ul>'+
+    payrollDraftImportsHTML(matches)+'<div class="cpro-card"><h3>대조 결과</h3><ul class="cpro-pay-counts">'+counts.map(([label,count])=>'<li>'+label+' <strong>'+count+'</strong>건</li>').join('')+'</ul>'+
     (linked.size?'<details data-pay-linked-rows '+(showLinkedPayrollRows?'open':'')+'><summary>이미 연결된 원본 행</summary><ul class="cpro-list">'+[...linked.values()].flatMap(rows=>rows.map(match=>'<li>'+
       esc(match.selected.name)+' '+jumpToPayrollRow(match,'directory')+'</li>')).join('')+'</ul></details>':'')+'</div>'+
     (duplicates.length?'<section class="cpro-card" aria-label="중복 연결 정리"><h3>중복 연결 정리</h3>'+
@@ -337,7 +366,7 @@
     btn('pay-list',payrollRetry?'CLINIC 급여 조회 다시 시도':areCurrent?'CLINIC 급여 새로고침':'CLINIC 급여 조회',pendingPayrollImport&&!payrollImport?'disabled':'')+
     '<label>세무사 급여대장 PDF·CSV<input type="file" accept=".pdf,.csv,.tsv,.txt,application/pdf,text/csv" data-pro="pay-file"></label>'+
     textarea('또는 성명 열이 있는 표 붙여넣기','pay-text',compareText,140000)+btn('pay-parse','붙여넣은 표 불러오기')+
-    '<p>급여대장을 불러오면 선택한 월의 저장된 CLINIC 급여를 조회합니다. 파일은 이 화면에서만 읽습니다.</p>'+
+    '<p>파일은 이 화면에서 읽습니다. 확인된 지급·공제 항목은 선택한 월의 직원별 명세서 초안에 반영합니다.</p>'+
     (payrollImport?'<p>불러온 자료 '+esc(payrollImport.source)+' · '+payrollImport.rows.length+'명 '+btn('pay-clear','불러온 자료 지우기')+'</p>'+
      (period?'<p>원본 대상 월 '+esc(payrollPeriodLabel(period))+'</p>':'<p>원본에 표시된 대상 월을 확인할 수 없어 선택한 월로 대조합니다.</p>')+
      (payrollImport.retained?'<p>이전에 확인한 직원 연결 '+payrollImport.retained+'건을 유지했습니다.</p>':''):'')+
@@ -367,7 +396,7 @@
    }catch(e){
     if(isCurrent()&&runId===ticket){
      if([401,403].includes(Number(e.status||e.statusCode))){
-      access=null;payrollResult=null;quote=null;quotes=[];sources=[];
+      access=null;payrollResult=null;draftImports.clear();monthConfirmedImport=null;quote=null;quotes=[];sources=[];
       quoteListRequest++;quoteListState='idle';cursor=null;
      }
      status(e.message||'처리하지 못했습니다. 같은 화면에서 다시 시도해주세요.',true);
@@ -611,7 +640,65 @@
     throw Error('이전 자료와 직원 연결을 복원했습니다. 최신 급여 조회에 실패했으니 같은 화면에서 다시 시도해주세요.');
    }
   }
+  async function processPayrollDraft(match,selected=null,expected=null){
+   const id=match.selected.id,month=payrollMonth;
+   const report=result=>draftImports.set(match.index,{id,row:match.row,...result});
+   if(g.ClinicProPayroll.importProblem(match.row))return false;
+   if(!a.canImportPayroll(id,month)){
+    report({message:'편집 중인 급여 또는 급여 기준을 저장하거나 닫은 뒤 다시 확인해주세요.'});return false;
+   }
+   try{
+    const route='/personnel?id='+encodeURIComponent(id);
+    const [person,pay]=await Promise.all([a.request(route),a.request(route+'&payroll=1&month='+encodeURIComponent(month))]);
+    if(!isCurrent())return false;
+    if(person?.manager!==true||pay?.manager!==true)throw Object.assign(Error('급여 자료를 수정할 권한을 확인해주세요.'),{status:403});
+    if(!person.stored||person.card?.id!==id){report({message:'직원의 인사카드를 저장한 뒤 반영해주세요.'});return false;}
+    if(pay.month!==month||!Array.isArray(pay.versions)||!Number.isInteger(person.revision)||!Number.isInteger(pay.revision)||!pay.preparation?.token)
+     throw Error('해당 직원의 최신 급여 자료를 확인할 수 없습니다.');
+    if(!pay.draft&&pay.versions.length){report({message:'확정 명세서가 있습니다. 변경이 필요하면 해당 월 급여에서 정정 초안을 먼저 열어주세요.'});return false;}
+    if(!pay.draft&&pay.preparation.employmentOutside){report({message:'해당 월의 재직 기간을 확인한 뒤 예외 지급 초안에서 진행해주세요.'});return false;}
+    const plan=g.ClinicProPayroll.draftImport(match.row,pay.draft,a.clinicName?.()||'');
+    if(plan.problem){report({message:plan.problem});return false;}
+    if(!plan.differences.length){report({message:'현재 초안과 금액이 일치합니다.'});return false;}
+    const signature=JSON.stringify(plan.differences);
+    if((!selected&&plan.requiresChoice)||(selected&&signature!==expected)){
+     report({differences:plan.differences,signature});return false;
+    }
+    let draft;
+    try{draft=plan.makeDraft(selected??new Set(plan.differences.map(change=>change.key)));}
+    catch(error){report({message:error.message,differences:plan.differences,signature});return false;}
+    if(!draft||!isCurrent())return false;
+    if(!a.canImportPayroll(id,month)){report({message:'급여 편집이 시작되었습니다. 작성 내용을 저장하거나 닫은 뒤 다시 확인해주세요.'});return false;}
+    const body={id,revision:person.revision,month,action:'payroll.save',payrollRevision:pay.revision,sourceToken:pay.preparation.token,draft};
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(body)));
+    if(!isCurrent()||!a.canImportPayroll(id,month))return false;
+    const requestKey='pay_import_'+Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+    await a.request('/personnel',{method:'POST',body:JSON.stringify({...body,requestKey})});
+    if(!isCurrent())return false;
+    a.payrollImported?.(id,month);
+    report({message:'명세서 초안에 저장했습니다.'});
+    return true;
+   }catch(error){
+    const code=Number(error.status||error.statusCode);
+    if(code===401||code===403)throw error;
+    if(isCurrent())report({message:code===409?'급여 자료가 바뀌었습니다. 다시 확인한 뒤 반영해주세요.':'초안 반영 결과를 확인하지 못했습니다. 같은 화면에서 다시 확인해주세요.'});
+    return false;
+   }
+  }
+  async function fillPayrollDrafts(index=null,selected=null,expected=null){
+   if(!access?.payroll||!a.canImportPayroll||pendingPayrollImport||!payrollSourceMonthConfirmed()||payrollChanged||payrollResult?.month!==payrollMonth)return;
+   const {matches}=g.ClinicProPayroll.compare(payrollImport.rows,payrollResult.items,payrollSelection);
+   let saved=false;
+   const candidates=matches.filter(match=>match.selected&&!match.duplicate&&(index===null||index===match.index));
+   for(const [position,match] of candidates.entries()){
+    if(!isCurrent())return;
+    status('명세서 초안 확인 중 · '+(position+1)+' / '+candidates.length+'명');
+    saved=await processPayrollDraft(match,selected,expected)||saved;
+   }
+   if(saved&&isCurrent())await refreshPayroll();
+  }
   function usePayrollImport(document){
+   draftImports.clear();monthConfirmedImport=null;
    if(payrollImport)previousPayrollImport={...payrollComparisonState(),reviews:new Map(payrollReviews)};
    const {choices,retained}=payrollImport?
     g.ClinicProPayroll.reuseSelections(payrollImport.rows,document.rows,payrollSelection):{choices:{},retained:0};
@@ -627,10 +714,16 @@
     usePayrollImport(imported);
     draw();
     await refreshPayroll();
+    await fillPayrollDrafts();
    },{pending:'급여대장을 읽고 있습니다.'});
   }
   root.onchange=e=>{
    if(!isCurrent()||busy)return;const field=e.target.dataset.pro;
+   if(e.target.hasAttribute('data-pay-import-choice')){
+    const panel=e.target.closest('[data-pay-import-review]');
+    panel.querySelector('[data-pro-action="pay-apply-draft-selection"]').disabled=!panel.querySelector('[data-pay-import-choice]:checked');
+    return;
+   }
    if(field==='use-rate'&&e.target.value!==''){
     const rate=rates.lines[+e.target.value];if(estimateDraft.lines.length<40)estimateDraft.lines.length===1&&!estimateDraft.lines[0].name&&estimateDraft.lines[0].unitPrice===''?estimateDraft.lines.splice(0,1,{...rate,quantity:1}):estimateDraft.lines.push({...rate,quantity:1});draw();
    }
@@ -650,6 +743,7 @@
       if(review)payrollReviews.set(affected,{...review,changed:true});
      }
     }
+    if(previousId!==id)draftImports.delete(index);
     payrollSelection[index]=id;draw();
     (root.querySelector('[data-pro="'+field+'"]')||root.querySelector('[data-pro-action="pay-toggle-matches"]'))?.focus();
    }
@@ -775,6 +869,17 @@
     if(action==='print-guardian'){print('보호자 진료 안내','<h1>보호자 진료 안내</h1><p>'+esc(patient.name)+'</p><p>'+esc(text)+'</p>');return;}
     void run(()=>g.navigator.clipboard.writeText(text),null,{success:'복사했습니다.'});return;
    }
+   if(action==='pay-fill-drafts'||action==='pay-confirm-import-month'){
+    if(!payrollImport||pendingPayrollImport||!a.canImportPayroll)return;
+    if(action==='pay-confirm-import-month')monthConfirmedImport=payrollImport;
+    void run(()=>fillPayrollDrafts(),null,{pending:'직원별 명세서 초안을 확인하고 있습니다.'});return;
+   }
+   if(action==='pay-apply-draft-selection'){
+    const review=draftImports.get(i),panel=target.closest('[data-pay-import-review]');
+    const selected=new Set([...panel.querySelectorAll('[data-pay-import-choice]:checked')].map(box=>box.value));
+    if(!review?.signature||!selected.size)return;
+    void run(()=>fillPayrollDrafts(i,selected,review.signature),null,{pending:'선택한 금액을 초안에 반영하고 있습니다.'});return;
+   }
    if(action==='pay-list'){
     if(!validPayrollMonth(payrollMonth)){status('급여 대상 월을 선택해주세요.',true);return;}
     void run(refreshPayroll).then(()=>{if(isCurrent())root.querySelector('[data-pay-review-focus]')?.focus();});
@@ -843,7 +948,7 @@
     const imported=pendingPayrollImport,month=imported?.periods[0],prior=payrollUploads.get(month);
     if(!access?.payroll||imported?.periods.length!==1||!validPayrollMonth(month)||prior?.imported||prior?.text?.trim())return;
     selectPayrollMonth(month);usePayrollImport(imported);
-    status('');draw();void run(refreshPayroll);return;
+    status('');draw();void run(async()=>{await refreshPayroll();await fillPayrollDrafts();});return;
    }
    if(action==='pay-dismiss-pending'){
     pendingPayrollImport=null;status('');draw();
@@ -869,7 +974,7 @@
    }
   };
   return {open,leave(){if(busy)return false;active=false;ticket++;if(quoteListState==='loading'){quoteListRequest++;quoteListState='idle';}recognizer?.abort();recognizer=null;return true;},
-   dispose(){disposed=true;active=false;ticket++;recognizer?.abort();recognizer=null;resumeGuardian=null;noteDrafts.clear();payrollUploads.clear();restorePayrollComparison();pendingPayrollImport=previousPayrollImport=null;
+   dispose(){disposed=true;active=false;ticket++;recognizer?.abort();recognizer=null;resumeGuardian=null;noteDrafts.clear();payrollUploads.clear();draftImports.clear();monthConfirmedImport=null;restorePayrollComparison();pendingPayrollImport=previousPayrollImport=null;
     root.removeEventListener('focusout',rememberEstimateField);lastEstimateField=null;root.replaceChildren();}};
  }
  function available(tab){

@@ -20,6 +20,16 @@
   const payrollMonthKeys=['payroll','payDraft','payBase','payInitial','payBasis','basisReview','confirmed','payRevision','payStale','payDenied','payConflict','payCache','payReference','payPrepOpenMonth','payPrepReturn','focusDelivery','focusPayrollReview'];
   const requestCacheKey=action=>action.startsWith('payroll.')?'payCache':'cache';
   const payrollMonthDirty=s=>payNavigationDirty(s)||payrollReasonKeys.some(key=>s.forms[key]!==s.baseline[key]);
+  function hasPayrollEdits(id,month){
+   const state=states.get(stateKey(id,true));
+   const pay=state?.month===month?state:state?.parkedPayMonths?.get(month);
+   const term=state?.forms.term;
+   const pendingBasis=term&&(!term.effective||term.effective<=month+'-31')&&!same(termContent(term),termContent(state.baseline.term));
+   return !!(pendingBasis||pay&&(pay.pending||pay.payConflict||pay.basisReview||payrollMonthDirty(pay)));
+  }
+  function refreshImportedPayroll(id,month){
+   if(ctx?.kind==='payroll'&&active?.person.id===id&&active.month===month&&body?.isConnected&&!hasPayrollEdits(id,month))void reload();
+  }
   function dirty(person){const drafts=person?[states.get(stateKey(person.id,true))]:[...states.values()];return drafts.some(s=>s&&(!same(s.forms,s.baseline)||payNavigationDirty(s)||[...s.parkedPayMonths?.values()||[]].some(payrollMonthDirty)||!!s.termWithdrawal?.reason.trim()||[...s.hrEdits?.values()||[]].some(changeEdited)||Object.values(s.paymentCorrections||{}).some(({drafts})=>[...drafts.values()].some(correctionDirty))));}
   const basisContent=b=>b?{at:b.at?{effective:b.at.effective,lines:cleanLines(b.at.lines)}:null,legacy:b.legacy??null,changes:(b.changes||[]).map(t=>({effective:t.effective,lines:cleanLines(t.lines)}))}:null;
   const basisLines=b=>b?.at?copy(b.at.lines):b?.legacy!=null?[line('세전 월급 · 구성 확인 필요',b.legacy,'')]:[];
@@ -884,7 +894,7 @@
    refresh.onclick=()=>void read();
    return month=>{lookup.open=panel.open=true;monthInput.value=month;if(loadingMonth!==month)void read();};
   }
-  function payroll(){const p=active.payroll,compare=ctx.manager&&!ctx.fromPayCompare&&a.canOpenPayCompare?.();body.insertAdjacentHTML('beforeend','<div class="personnel-bar">'+field('급여 월','month',active.month,'month')+button(active.pending?'저장된 급여 자료 다시 불러오기':'급여 자료 새로고침','data-extra-reload data-pay-month')+(compare?button('세무사 급여대장 대조','data-open-pay-compare aria-haspopup="dialog"'):'')+'</div><div data-pay-content></div>');body.querySelector('[data-open-pay-compare]')?.addEventListener('click',e=>a.openPayCompare(active.month,e.currentTarget));const lookupMonth=ctx.manager?mountPayrollReference():null;const changeMonth=()=>{const month=body.querySelector('[data-extra=month]').value;if(!month||month===active.month)return;if(active.pending||!movePayrollMonth(month)){body.querySelector('[data-extra=month]').value=active.month;lookupMonth?.(month);return;}draw();void reload();};body.querySelector('[data-extra=month]').onchange=changeMonth;body.querySelector('[data-pay-month]').onclick=()=>{if(body.querySelector('[data-extra=month]').value===active.month)void reload();else changeMonth();};
+  function payroll(){const p=active.payroll,compare=ctx.manager&&!ctx.fromPayCompare&&a.canOpenPayCompare?.();body.insertAdjacentHTML('beforeend','<div class="personnel-bar">'+field('급여 월','month',active.month,'month')+button(active.pending?'저장된 급여 자료 다시 불러오기':'급여 자료 새로고침','data-extra-reload data-pay-month')+(compare?button('세무사 급여대장 불러오기','data-open-pay-compare aria-haspopup="dialog"'):'')+'</div><div data-pay-content></div>');body.querySelector('[data-open-pay-compare]')?.addEventListener('click',e=>a.openPayCompare(active.month,e.currentTarget));const lookupMonth=ctx.manager?mountPayrollReference():null;const changeMonth=()=>{const month=body.querySelector('[data-extra=month]').value;if(!month||month===active.month)return;if(active.pending||!movePayrollMonth(month)){body.querySelector('[data-extra=month]').value=active.month;lookupMonth?.(month);return;}draw();void reload();};body.querySelector('[data-extra=month]').onchange=changeMonth;body.querySelector('[data-pay-month]').onclick=()=>{if(body.querySelector('[data-extra=month]').value===active.month)void reload();else changeMonth();};
    if(ctx.manager){mountPayrollRoster();ctx.staffEssentials?.exports(body,'ledger',active.month);}
    const el=body.querySelector('[data-pay-content]');if(!p){el.textContent=active.payStale?'급여 자료를 불러오지 못했습니다. 위에서 다시 불러올 수 있습니다.':'자료를 불러오는 중입니다.';return;}if(!ctx.manager){el.innerHTML=p.statement?statementHTML(p.statement)+button('내 명세서 인쇄·PDF','data-slip-print'):'<p>이 달에 공개된 확정 명세서가 없습니다.</p>';el.querySelector('[data-slip-print]')?.addEventListener('click',()=>print(p.statement));return;}
    el.innerHTML=preparation(p.preparation)+'<div class="personnel-bar">'+button('준비 자료 CSV','data-prep-csv')+(ctx.attendanceManager===false?'':button('근태 정산 열기','data-attendance '+(!active.person.userId?'disabled title="직원 계정을 연결하면 정산을 확인할 수 있습니다"':'')))+'</div>';el.querySelector('[data-attendance]')?.addEventListener('click',()=>{if(active.person.userId&&!working&&!active.pending){active.payStale=true;a.openAttendance(active.month,true);}});el.querySelector('[data-prep-csv]').onclick=()=>exportCSV(p);pendingTermPanel(el);
@@ -1315,7 +1325,7 @@
    return String(value||'').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').trim().slice(0,64).replace(/[. ]+$/,'')||'직원';
   }
   function reset(){serial++;states.clear();rosterFiltersByMonth.clear();active=null;body=null;ctx=null;working=false;}
-  return {render,dirty,busy:()=>working,reset,print,readSavedPayroll};
+  return {render,dirty,busy:()=>working,reset,print,readSavedPayroll,hasPayrollEdits,refreshImportedPayroll};
  }
  g.ClinicPersonnelPayroll={create};
 })(window);

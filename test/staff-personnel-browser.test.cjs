@@ -5183,7 +5183,7 @@ for(const width of [390,1440])test('payroll ledger comparison opens inside perso
  await p.locator('[data-pay-start]').click();
  await p.locator('[data-extra=note]').fill('편집 중인 급여 메모');
  const writes=await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length);
- const open=p.getByRole('button',{name:'세무사 급여대장 대조',exact:true}),dialog=p.getByRole('dialog',{name:'세무사 급여대장 대조'});
+ const open=p.getByRole('button',{name:'세무사 급여대장 불러오기',exact:true}),dialog=p.getByRole('dialog',{name:'세무사 급여대장 불러오기'});
  await open.click();
  await dialog.locator('[data-pro=pay-month]').waitFor();
  assert.equal(await dialog.locator('[data-pro=pay-month]').inputValue(),'2027-01');
@@ -5208,6 +5208,48 @@ for(const width of [390,1440])test('payroll ledger comparison opens inside perso
  await p.locator('[data-extra=note]').waitFor();
  assert.equal(await open.count(),0);
  assert.equal(await p.locator('[data-extra=note]').inputValue(),'편집 중인 급여 메모');
+});
+
+test('accountant ledger saves through the manager draft endpoint without confirming or publishing',async t=>{
+ const f=await fixture(t),p=f.p,id='account:staff',month='2027-01',query='id='+id+'&payroll=1&month='+month;
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await p.addScriptTag({url:url+'/clinic-pro-payroll.js'});
+ await p.addScriptTag({url:url+'/clinic-pro-workflows.js'});
+ await p.evaluate(()=>{
+  window.saasMode='auth';
+  window.saasMe={role:'owner',clinic:{plan:'PRO'}};
+  window.clinicPermissionKeys=()=>['personnel.manage'];
+ });
+ await p.route('**/clinic-pro/access',r=>r.fulfill({json:{ok:true,payroll:true}}));
+ await p.route('**/clinic-pro/payroll?*',async route=>{
+  const data=await f.api('GET',null,f.owner,query);
+  return route.fulfill({json:{ok:true,month,items:[{id,name:'가상 직원',stage:data.draft?'초안':'미작성',earnings:data.draft?.earnings||[],deductions:data.draft?.deductions||[]}]}});
+ });
+ await card(p);
+ await p.locator('.personnel [data-tab=payroll]').click();
+ await p.locator('[data-extra=month]').fill(month);
+ await p.locator('[data-pay-content]').filter({hasText:'급여 준비 자료 · '+month}).waitFor();
+ await p.getByRole('button',{name:'세무사 급여대장 불러오기',exact:true}).click();
+ const dialog=p.getByRole('dialog',{name:'세무사 급여대장 불러오기'});
+ const source='귀속연월,2027-01\n성명,기본급,식대,국민연금,지급합계,공제합계,차인지급액\n가상 직원,2200000,200000,90000,2400000,90000,2310000';
+ const upload=async()=>dialog.getByLabel('세무사 급여대장 PDF·CSV').setInputFiles({name:'synthetic.csv',mimeType:'text/csv',buffer:Buffer.from(source)});
+ await upload();
+ await dialog.getByText('명세서 초안에 저장했습니다.').waitFor();
+ const written=await f.api('GET',null,f.owner,query);
+ assert.deepEqual(Array.from(written.draft.earnings,({name,amount})=>[name,amount]),[['기본급',2200000],['식대',200000]]);
+ assert.equal(written.draft.deductions[0].amount,90000);
+ assert.equal(written.draft.net,2310000);
+ assert.equal(written.versions.length,0);
+ assert.equal(written.events.some(event=>event.type==='payroll.paid'||event.type==='payroll.delivered'),false);
+ const staffView=await f.api('GET',null,f.staff,query);
+ assert.equal(staffView.statement,null);
+ await upload();
+ await dialog.getByText('현재 초안과 금액이 일치합니다.').waitFor();
+ assert.equal((await f.api('GET',null,f.owner,query)).revision,written.revision);
+ await dialog.getByRole('button',{name:'닫기',exact:true}).click();
+ await p.locator('[data-extra=earnName0]').waitFor();
+ assert.equal(await p.locator('[data-pay-confirm]').isChecked(),false);
+ assert.equal(await p.locator('[data-pay-finalize]').isDisabled(),true);
 });
 
 for(const width of [390,1440])test('payroll ledger comparison returns from edits with resolved and remaining differences '+width,async t=>{
@@ -5238,8 +5280,8 @@ for(const width of [390,1440])test('payroll ledger comparison returns from edits
  await note.fill('다른 월 작성 중');
  await basePay.fill('2150000');
  const writes=await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length);
- await p.getByRole('button',{name:'세무사 급여대장 대조',exact:true}).click();
- const dialog=p.getByRole('dialog',{name:'세무사 급여대장 대조'});
+ await p.getByRole('button',{name:'세무사 급여대장 불러오기',exact:true}).click();
+ const dialog=p.getByRole('dialog',{name:'세무사 급여대장 불러오기'});
  await dialog.getByLabel('급여 대상 월').fill(compareMonth);
  await dialog.getByLabel('또는 성명 열이 있는 표 붙여넣기').fill('귀속월,2027-02\n성명,기본급,식대\n가상 직원,2400000,150000');
  await dialog.getByRole('button',{name:'붙여넣은 표 불러오기'}).click();
@@ -5255,7 +5297,7 @@ for(const width of [390,1440])test('payroll ledger comparison returns from edits
  await p.locator('[data-extra-status]').filter({hasText:'저장했습니다.'}).waitFor();
  await note.fill('저장 이후 작성 중');
  denyReadback=true;
- await p.getByRole('button',{name:'급여대장 대조로 돌아가기'}).click();
+ await p.getByRole('button',{name:'불러온 급여대장으로 돌아가기'}).click();
  const retry=dialog.getByRole('button',{name:'CLINIC 급여 조회 다시 시도'});
  await retry.waitFor();
  assert.equal(await dialog.getByRole('region',{name:'수정 후 재대조'}).count(),0);

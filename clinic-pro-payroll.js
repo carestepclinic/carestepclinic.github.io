@@ -80,12 +80,14 @@
   const numberIndex=names.findIndex(label=>numberColumns.includes(key(label)));
   const entries=extract.map((row,i)=>{
    if(row.length>names.length)throw Error('열 수가 일치하지 않습니다. 쉼표가 있는 금액은 따옴표로 묶거나 탭으로 구분해주세요.');
+   let periodIssue=false;
    for(const i of periodIndexes){
-    const match=periodValue.exec(key(row[i]));
+    const value=key(row[i]),match=periodValue.exec(value);
     if(match)periods.push(periodFromMatch(match));
+    else if(value)periodIssue=true;
    }
    const values=names.flatMap((label,i)=>fieldKind(label)||['지급합계','공제합계','차인지급액'].includes(canonical(label))?[{label,value:row[i]}]:[]);
-   return {...entry(row[index],values),rowNumber:i+1,employeeNumber:row[numberIndex]||''};
+   return {...entry(row[index],values),rowNumber:i+1,employeeNumber:row[numberIndex]||'',periodIssue};
   });
   return {rows:entries,periods:uniquePeriods(periods)};
  }
@@ -166,11 +168,62 @@
   const unlinked=local.filter(person=>person.stage!=='미작성'&&!linked.has(person.id));
   return {matches,unlinked};
  }
+ const kinds=['earnings','deductions'];
+ function importProblem(row){
+  if(row.periodIssue)return '원본 직원 행의 급여 대상 월을 확인해주세요.';
+  if(!row.earnings.length||row.needsReview||!['지급합계','공제합계','차인지급액'].every(label=>Number.isSafeInteger(row.totals[label])))return '원본의 지급·공제·실지급 합계를 확인해주세요.';
+  if(row.earnings.some(line=>line.amount<0)||row.totals['차인지급액']<0)return '지급액 또는 실지급액이 음수인 항목은 직접 확인해주세요.';
+  for(const kind of kinds){
+   const lines=row[kind],names=lines.map(line=>canonical(line.name));
+   if(lines.length>30||names.some(name=>!name||name.length>80)||new Set(names).size!==names.length)return '이름이 겹치거나 입력 한도를 넘는 항목을 확인해주세요.';
+  }
+  return '';
+ }
+ function draftImport(row,prior,employer=''){
+  const draft={employer:prior?.employer??employer,payDate:prior?.payDate||'',note:prior?.note||'',
+   pendingDeductions:prior?.pendingDeductions||[],earnings:prior?.earnings||[],deductions:prior?.deductions||[],estimateActive:false};
+  const differences=[];
+  let requiresChoice=false;
+  for(const kind of kinds){
+   const before=draft[kind]??[],source=row[kind],byName=new Map(before.map(line=>[canonical(line.name),line]));
+   if(byName.size!==before.length)return {problem:'기존 초안에 이름이 같은 항목이 있습니다. 초안에서 항목을 구분해주세요.'};
+   const originalKeys=new Set(source.map(line=>canonical(line.name)));
+   for(const line of source){
+    const name=canonical(line.name),stored=byName.get(name);
+    if(stored?.amount===line.amount)continue;
+    if(stored)requiresChoice=true;
+    differences.push({key:kind+'|'+name,kind,name:stored?.name||line.name,current:stored?.amount??null,incoming:line.amount});
+   }
+   for(const [name,line] of byName){
+    if(!originalKeys.has(name)&&line.amount!==0){
+     requiresChoice=true;
+     differences.push({key:kind+'|'+name,kind,name:line.name,current:line.amount,incoming:null});
+    }
+   }
+  }
+  return {differences,requiresChoice,makeDraft(selected){
+   if(!selected.size)return null;
+   const updated={...draft};
+   for(const kind of kinds){
+    const rows=new Map((draft[kind]||[]).map(line=>[canonical(line.name),line]));
+    for(const change of differences){
+     if(change.kind!==kind||!selected.has(change.key))continue;
+     const key=canonical(change.name);
+     if(change.incoming===null)rows.delete(key);
+     else rows.set(key,{name:change.name,amount:change.incoming,calculation:'세무사 급여대장'});
+    }
+    if(rows.size>30)throw Error('지급·공제는 각각 30개까지 저장할 수 있습니다.');
+    updated[kind]=[...rows.values()];
+   }
+   if(!updated.earnings.length||updated.earnings.reduce((n,x)=>n+x.amount,0)<updated.deductions.reduce((n,x)=>n+x.amount,0))throw Error('선택한 항목의 지급·공제 합계를 확인해주세요.');
+   return updated;
+  }};
+ }
  const employeeNumber=row=>String(row.employeeNumber||'').normalize('NFKC').trim();
  function samePayrollRow(first,second){
   if(!first||!second)return first===second;
   const values=row=>[
-   key(row.name),employeeNumber(row),!!row.needsReview,
+   key(row.name),employeeNumber(row),!!row.needsReview,!!row.periodIssue,
    row.earnings.map(({name,amount})=>JSON.stringify([canonical(name),amount])).sort(),
    row.deductions.map(({name,amount})=>JSON.stringify([canonical(name),amount])).sort(),
    Object.entries(row.totals).sort()
@@ -226,6 +279,6 @@
    return {rows:lines,periods:uniquePeriods(periods)};
   }finally{await task.destroy();}
  }
- const api={parseTable,parsePdfPage,readFile,compare,reuseSelections,samePayrollRow};
+ const api={importProblem,draftImport,parseTable,parsePdfPage,readFile,compare,reuseSelections,samePayrollRow};
  if(typeof module==='object')module.exports=api;else g.ClinicProPayroll=api;
 })(typeof window==='object'?window:globalThis);

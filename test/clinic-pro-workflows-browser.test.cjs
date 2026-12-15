@@ -522,6 +522,85 @@ test('payroll compares a locally loaded CSV against only the selected month',asy
  assert.deepEqual(rights,[false,false,true,true]);
 });
 
+test('accountant ledger creates safe drafts and compares changed amounts before saving',async t=>{
+ const p=await screen(t,'paycompare',1280);
+ await p.evaluate(async()=>{
+  proView.dispose();
+  const people=[
+   {id:'new',name:'가상 첫 직원'},
+   {id:'review',name:'가상 검토 직원'},
+   {id:'confirmed',name:'가상 확정 직원'},
+   {id:'wrong',name:'가상 합계 오류'},
+   {id:'editing',name:'가상 작성 중'}
+  ];
+  const basis={earnings:[{name:'기본급',amount:2000000,calculation:'기존 계약 기준'}],
+   deductions:[{name:'건강보험',amount:50000,calculation:'기존 고지서'}],note:'기존 메모',payDate:'2026-12-01',employer:'가상 병원'};
+  window.importRecords={
+   new:{revision:0,draft:null,versions:[]},review:{revision:1,draft:structuredClone(basis),versions:[]},
+   confirmed:{revision:1,draft:null,versions:[{...basis,version:1}]},
+   wrong:{revision:0,draft:null,versions:[]},editing:{revision:0,draft:null,versions:[]}
+  };
+  window.importWrites=[];
+  window.unknownImport=true;
+  const adapter={identity:()=>1,ready:()=>true,clinicName:()=> '가상 병원',canImportPayroll:id=>id!=='editing',
+   request:async (route,opts={})=>{
+    const url=new URL(route,'http://localhost'),month=url.searchParams.get('month'),id=url.searchParams.get('id');
+    if(url.pathname==='/clinic-pro/access')return {available:true,payroll:true};
+    if(url.pathname==='/clinic-pro/payroll')return {month,items:people.map(person=>{
+     const item=importRecords[person.id],saved=item.draft||item.versions.at(-1);
+     return {...person,stage:item.draft?'초안':saved?'확정':'미작성',earnings:saved?.earnings||[],deductions:saved?.deductions||[]};
+    })};
+    if(opts.method==='POST'){
+     const data=JSON.parse(opts.body),item=importRecords[data.id];
+     if(item.revision!==data.payrollRevision)throw Object.assign(Error('최신 기록과 다릅니다.'),{status:409});
+     importWrites.push(data);item.draft=data.draft;item.revision++;
+     if(data.id==='new'&&unknownImport){unknownImport=false;throw Error('저장 응답 단절');}
+     return {ok:true};
+    }
+    if(url.searchParams.has('payroll'))return {manager:true,month,...structuredClone(importRecords[id]),preparation:{token:'synthetic-source'}};
+    return {manager:true,stored:true,revision:2,card:{id}};
+   }};
+  window.proView=ClinicProWorkflows.mount(document.querySelector('#work'),adapter,'paycompare');
+  await proView.open('2026-11');
+ });
+ const body='성명,기본급,건강보험,지급합계,공제합계,차인지급액\n가상 첫 직원,2200000,50000,2200000,50000,2150000\n가상 검토 직원,2200000,55000,2200000,55000,2145000\n가상 확정 직원,2200000,50000,2200000,50000,2150000\n가상 합계 오류,2200000,50000,2300000,50000,2150000\n가상 작성 중,2200000,50000,2200000,50000,2150000';
+ const upload=async month=>p.getByLabel('세무사 급여대장 PDF·CSV').setInputFiles({name:'synthetic.csv',mimeType:'text/csv',buffer:Buffer.from(month+'\n'+body)});
+ const confirm=p.getByRole('button',{name:'2026-11 자료로 확인하고 초안 채우기'});
+ await upload('11월분 근로소득 급여대장');
+ await confirm.waitFor();
+ assert.equal(await p.evaluate(()=>importWrites.length),0);
+ await confirm.click();
+ await p.getByText('초안 반영 결과를 확인하지 못했습니다.',{exact:false}).waitFor();
+ await p.getByText('확정 명세서가 있습니다.',{exact:false}).waitFor();
+ await p.getByText('원본의 지급·공제·실지급 합계를 확인해주세요.').waitFor();
+ await p.getByText('편집 중인 급여 또는 급여 기준을 저장하거나 닫은 뒤 다시 확인해주세요.').waitFor();
+ const writes=()=>p.evaluate(()=>importWrites.map(({id,month,action})=>({id,month,action})));
+ assert.deepEqual(await writes(),[{id:'new',month:'2026-11',action:'payroll.save'}]);
+ await p.getByRole('button',{name:'확인된 직원 초안 다시 확인'}).click();
+ await p.getByText('현재 초안과 금액이 일치합니다.').waitFor();
+ assert.equal((await writes()).length,1);
+ const comparison=p.locator('[data-pay-import-review]');
+ const apply=comparison.getByRole('button',{name:'선택한 항목 초안에 반영'});
+ assert.equal(await apply.isDisabled(),true);
+ await comparison.getByRole('checkbox',{name:/기본급/}).check();
+ await p.evaluate(()=>{importRecords.review.draft.earnings[0].amount=2100000;importRecords.review.revision++;});
+ await apply.click();
+ await comparison.getByRole('checkbox',{name:/기본급.*2,100,000원/}).waitFor();
+ assert.equal((await writes()).length,1);
+ await comparison.getByRole('checkbox',{name:/기본급/}).check();
+ await apply.click();
+ await p.getByText('명세서 초안에 저장했습니다.').waitFor();
+ const records=await p.evaluate(()=>importRecords);
+ assert.equal(records.review.draft.earnings[0].amount,2200000);
+ assert.equal(records.review.draft.deductions[0].amount,50000);
+ assert.equal(records.review.draft.note,'기존 메모');
+ assert.equal(records.review.draft.payDate,'2026-12-01');
+ assert.equal(records.confirmed.versions[0].earnings[0].amount,2000000);
+ await upload('귀속연월,2026-11');
+ await p.getByText('현재 초안과 금액이 일치합니다.').waitFor();
+ assert.equal((await writes()).length,2);
+});
+
 test('a mismatched original blocks comparison and can be moved to its explicit month',async t=>{
  const p=await screen(t,'paycompare',390);
  await p.getByLabel('급여 대상 월').fill('2026-12');

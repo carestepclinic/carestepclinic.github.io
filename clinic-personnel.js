@@ -438,13 +438,15 @@
    if(!payCompare){
     const dialog=document.createElement('dialog');
     dialog.className='personnel personnel-dialog';
-    dialog.setAttribute('aria-label','세무사 급여대장 대조');
+    dialog.setAttribute('aria-label','세무사 급여대장 불러오기');
     dialog.innerHTML='<button type="button" data-close-pay-compare>닫기</button><div data-pay-compare-content></div>';
     const host=dialog.querySelector('[data-pay-compare-content]');
-    const adapter={...a,openComparedPayroll,closeComparedPayroll:()=>payCompare?.dismiss?.(false)};
-    payCompare={dialog,host,view:g.ClinicProWorkflows.mount(host,adapter,'paycompare')};
+    const adapter={...a,openComparedPayroll,closeComparedPayroll:()=>payCompare?.dismiss?.(false),
+     canImportPayroll:(id,month)=>!!payCompare?.dialog.open&&manager()&&canOpenPayCompare()&&!extra?.hasPayrollEdits(id,month),
+     payrollImported:(id,month)=>payCompare.saved.set(id+'|'+month,{id,month})};
+    payCompare={dialog,host,saved:new Map(),view:g.ClinicProWorkflows.mount(host,adapter,'paycompare')};
    }
-   const {dialog,host,view}=payCompare,close=dialog.querySelector('[data-close-pay-compare]');
+   const {dialog,host,view,saved}=payCompare,close=dialog.querySelector('[data-close-pay-compare]');
    let restoreFocus=true;
    const dismiss=(restore=true)=>{if(view.leave()){restoreFocus=restore;dialog.close();}};
    payCompare.dismiss=dismiss;
@@ -452,10 +454,12 @@
    dialog.oncancel=e=>{e.preventDefault();dismiss();};
    dialog.onclose=()=>{
     dialogs.delete(dialog);dialog.remove();
+    if(valid(n)&&tab==='payroll')for(const {id,month} of saved.values())extra?.refreshImportedPayroll(id,month);
+    saved.clear();
     if(restoreFocus&&valid(n))(trigger?.isConnected?trigger:root.querySelector('[data-pay-compare-return],[data-open-pay-compare]'))?.focus({preventScroll:true});
     if(!restoreFocus&&valid(n))root.querySelector('[data-pay-compare-return]')?.focus();
    };
-   host.innerHTML='<p role="status">대조 권한을 확인하고 있습니다…</p>';
+   host.innerHTML='<p role="status">급여 자료를 불러올 권한을 확인하고 있습니다…</p>';
    dialogs.add(dialog);document.body.append(dialog);dialog.showModal();close.focus();
    void view.open(month,{returning});
   }
@@ -501,7 +505,7 @@
     }
     const fromPayCompare=tab==='payroll'&&manager()&&canOpenPayCompare()&&payCompareReturn?.id===p.id;
     if(fromPayCompare){
-     body.insertAdjacentHTML('beforeend','<button type="button" data-pay-compare-return>급여대장 대조로 돌아가기</button>');
+     body.insertAdjacentHTML('beforeend','<button type="button" data-pay-compare-return>불러온 급여대장으로 돌아가기</button>');
      body.querySelector('[data-pay-compare-return]').onclick=e=>openPayCompare(payCompareReturn.month,e.currentTarget,{returning:true});
     }
     const host=document.createElement('div');body.append(host);extra?.render(host,{person:p,revision:card.revision,manager:manager(),stored:card.stored,kind:tab,requestedMonth,showPayrollRoster,freshPayrollPerson,focusDelivery,focusPayrollReview,fromLedger,fromPayCompare,attendanceManager:list?.attendanceManager,accountActive:!p.userId||list?.members?.find(x=>x.id===p.userId)?.status==='active',staffEssentials:essentials,clinicName:a.clinicName?.()||''});}
