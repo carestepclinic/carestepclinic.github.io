@@ -542,6 +542,7 @@ test('accountant ledger creates safe drafts and compares changed amounts before 
   };
   window.importWrites=[];
   window.unknownImport=true;
+  window.failChosenImport=false;
   const adapter={identity:()=>1,ready:()=>true,clinicName:()=> '가상 병원',canImportPayroll:id=>id!=='editing',
    request:async (route,opts={})=>{
     const url=new URL(route,'http://localhost'),month=url.searchParams.get('month'),id=url.searchParams.get('id');
@@ -552,6 +553,7 @@ test('accountant ledger creates safe drafts and compares changed amounts before 
     })};
     if(opts.method==='POST'){
      const data=JSON.parse(opts.body),item=importRecords[data.id];
+     if(data.id==='review'&&failChosenImport){failChosenImport=false;throw Error('가상 연결 오류');}
      if(item.revision!==data.payrollRevision)throw Object.assign(Error('최신 기록과 다릅니다.'),{status:409});
      importWrites.push(data);item.draft=data.draft;item.revision++;
      if(data.id==='new'&&unknownImport){unknownImport=false;throw Error('저장 응답 단절');}
@@ -572,7 +574,8 @@ test('accountant ledger creates safe drafts and compares changed amounts before 
  await confirm.click();
  await p.getByText('초안 반영 결과를 확인하지 못했습니다.',{exact:false}).waitFor();
  await p.getByText('확정 명세서가 있습니다.',{exact:false}).waitFor();
- await p.getByText('원본의 지급·공제·실지급 합계를 확인해주세요.').waitFor();
+ await p.getByText(/원본 4행.*원본의 지급·공제·실지급 합계를 확인해주세요/).waitFor();
+ await p.getByText('지급합계 · 원본 2,300,000원 · 항목 합계 2,200,000원 · 차이 100,000원',{exact:true}).waitFor();
  await p.getByText('편집 중인 급여 또는 급여 기준을 저장하거나 닫은 뒤 다시 확인해주세요.').waitFor();
  const writes=()=>p.evaluate(()=>importWrites.map(({id,month,action})=>({id,month,action})));
  assert.deepEqual(await writes(),[{id:'new',month:'2026-11',action:'payroll.save'}]);
@@ -583,11 +586,24 @@ test('accountant ledger creates safe drafts and compares changed amounts before 
  const apply=comparison.getByRole('button',{name:'선택한 항목 초안에 반영'});
  assert.equal(await apply.isDisabled(),true);
  await comparison.getByRole('checkbox',{name:/기본급/}).check();
+ await comparison.getByRole('checkbox',{name:/건강보험/}).check();
+ await p.locator('[data-pro-action=pay-toggle-matches]').click();
+ assert.equal(await comparison.getByRole('checkbox',{name:/기본급/}).isChecked(),true);
  await p.evaluate(()=>{importRecords.review.draft.earnings[0].amount=2100000;importRecords.review.revision++;});
  await apply.click();
- await comparison.getByRole('checkbox',{name:/기본급.*2,100,000원/}).waitFor();
+ const changedPay=comparison.getByRole('checkbox',{name:/기본급.*2,100,000원/});
+ await changedPay.waitFor();
+ assert.equal(await changedPay.isChecked(),false);
+ const insurance=comparison.getByRole('checkbox',{name:/건강보험/});
+ assert.equal(await insurance.isChecked(),true);
+ await insurance.uncheck();
  assert.equal((await writes()).length,1);
- await comparison.getByRole('checkbox',{name:/기본급/}).check();
+ await changedPay.check();
+ await p.evaluate(()=>{window.failChosenImport=true;});
+ await apply.click();
+ await comparison.getByText(/초안 반영 결과를 확인하지 못했습니다/).waitFor();
+ assert.equal(await changedPay.isChecked(),true);
+ assert.equal(await apply.isEnabled(),true);
  await apply.click();
  await p.getByText('명세서 초안에 저장했습니다.').waitFor();
  const records=await p.evaluate(()=>importRecords);
@@ -596,8 +612,18 @@ test('accountant ledger creates safe drafts and compares changed amounts before 
  assert.equal(records.review.draft.note,'기존 메모');
  assert.equal(records.review.draft.payDate,'2026-12-01');
  assert.equal(records.confirmed.versions[0].earnings[0].amount,2000000);
- await upload('귀속연월,2026-11');
- await p.getByText('현재 초안과 금액이 일치합니다.').waitFor();
+ await p.evaluate(()=>{
+  importRecords.new.draft.deductions=[];
+  importRecords.new.draft.note='재업로드 전에 직접 수정';
+  importRecords.new.revision++;
+ });
+ await upload('11월분 근로소득 급여대장');
+ const reimport=p.locator('[data-pay-import-review="0"]');
+ await reimport.getByRole('checkbox',{name:/건강보험.*기존 없음.*50,000원/}).waitFor();
+ assert.equal(await confirm.count(),0);
+ assert.equal(await reimport.getByRole('button',{name:'선택한 항목 초안에 반영'}).isDisabled(),true);
+ assert.deepEqual(await p.evaluate(()=>importRecords.new.draft.deductions),[]);
+ assert.equal(await p.evaluate(()=>importRecords.new.draft.note),'재업로드 전에 직접 수정');
  assert.equal((await writes()).length,2);
 });
 

@@ -5252,6 +5252,46 @@ test('accountant ledger saves through the manager draft endpoint without confirm
  assert.equal(await p.locator('[data-pay-finalize]').isDisabled(),true);
 });
 
+for(const width of [390,1440])test('payroll statement aligns print and separates publishing, payment and delivery '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',month='2026-11';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ const prep=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+ await f.post({action:'payroll.finalize',id,month,payrollRevision:prep.revision,sourceToken:prep.preparation.token,confirmed:true,reason:'가상 검토',
+  draft:{employer:'가상 사업장',payDate:'2026-11-25',earnings:[{name:'기본급',amount:2200000,calculation:'가상 산출 근거 '.repeat(12)}],
+   deductions:[{name:'건강보험',amount:50000,calculation:'가상 고지액'}],note:'가상 안내 문구'}});
+ await card(p);await p.locator('[data-tab=payroll]').click();
+ await p.locator('[data-extra=month]').fill(month);
+ const panel=p.locator('.personnel-statement-panel');
+ await panel.getByRole('heading',{name:'확정 명세서 · 1차'}).waitFor();
+ const header=panel.locator('.personnel-statement-header');
+ const print=header.getByRole('button',{name:'명세서 인쇄·PDF'});
+ await print.waitFor();
+ assert.equal(await panel.locator('.personnel-statement-actions [data-pay-publish]').count(),1);
+ assert.equal(await panel.locator('.personnel-statement-records>div').count(),2);
+ assert.match(await panel.getByRole('table',{name:'지급 항목'}).innerText(),/산출 근거/);
+ assert.match(await panel.locator('.personnel-statement-totals').innerText(),/2,150,000원/);
+ assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ assert.equal(await panel.getByRole('table',{name:'지급 항목'}).locator('tbody td').first().evaluate(el=>getComputedStyle(el).textAlign),'right');
+ await p.evaluate(()=>{
+  const create=document.createElement.bind(document);
+  document.createElement=(tag,...args)=>{
+   const node=create(tag,...args);
+   if(tag==='iframe')queueMicrotask(()=>{node.contentWindow.print=()=>{window.slipPrinted=node.contentDocument.documentElement.outerHTML;};});
+   return node;
+  };
+ });
+ await print.click();
+ await p.waitForFunction(()=>!!window.slipPrinted);
+ const printable=await browser.newPage();t.after(()=>printable.close());
+ await printable.setContent(await p.evaluate(()=>window.slipPrinted));
+ await printable.getByRole('heading',{name:'임금명세서'}).waitFor();
+ assert.match(await printable.locator('.personnel-statement-meta').innerText(),/2026-11-25/);
+ assert.match(await printable.locator('.personnel-statement-totals').innerText(),/2,150,000원/);
+ assert.equal(await printable.getByRole('button').count(),0);
+ const pdf=await printable.pdf({preferCSSPageSize:true});
+ assert.ok(pdf.subarray(0,4).equals(Buffer.from('%PDF')));
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
+});
 for(const width of [390,1440])test('payroll ledger comparison returns from edits with resolved and remaining differences '+width,async t=>{
  const f=await fixture(t,width,'owner',true),p=f.p,id='account:staff',editingMonth='2027-01',compareMonth='2027-02';
  await p.addScriptTag({url:url+'/clinic-pro-payroll.js'});

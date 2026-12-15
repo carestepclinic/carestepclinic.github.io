@@ -34,6 +34,17 @@
    throw Error('숫자로 읽을 수 없는 급여 금액이 있습니다.');
   return Number(normalized);
  }
+ function summedTotals(source){
+  const sum=kind=>source[kind].reduce((total,line)=>total+line.amount,0);
+  const gross=sum('earnings'),deducted=sum('deductions');
+  return {'지급합계':gross,'공제합계':deducted,'차인지급액':gross-deducted};
+ }
+ function importTotals(row){
+  return Object.entries(summedTotals(row)).flatMap(([label,read])=>{
+   const source=row.totals[label]??null;
+   return source===read?[]:[{label,source,read,gap:source===null?null:source-read}];
+  });
+ }
  function fieldKind(label){
   const labelKey=canonical(label);
   if(systemColumns.has(labelKey))return '';
@@ -48,8 +59,7 @@
    else if(['지급합계','공제합계','차인지급액'].includes(field))totals[field]=n;
   }
   if(!fields.earnings.length&&!fields.deductions.length)throw Error('직원별 지급·공제 금액을 찾을 수 없습니다.');
-  const gross=fields.earnings.reduce((sum,x)=>sum+x.amount,0),deducted=fields.deductions.reduce((sum,x)=>sum+x.amount,0);
-  const sums={'지급합계':gross,'공제합계':deducted,'차인지급액':gross-deducted};
+  const sums=summedTotals(fields);
   return {name:name.trim(),...fields,totals,needsReview:Object.keys(totals).some(k=>sums[k]!==totals[k])};
  }
  function cells(text,separator){
@@ -141,8 +151,6 @@
   return {rows:entries,periods:headingPeriods(rows.slice(0,header).map(row=>row.map(part=>part.text).join(' ')))};
  }
  function compare(imported,local,manual={}){
-  const sum=items=>items.reduce((n,x)=>n+x.amount,0);
-  const totals=(source)=>({지급합계:sum(source.earnings),공제합계:sum(source.deductions),차인지급액:sum(source.earnings)-sum(source.deductions)});
   const matches=imported.map((row,i)=>{
    const candidates=local.filter(x=>key(x.name)===key(row.name));
    const selected=Object.hasOwn(manual,i)?local.find(x=>x.id===manual[i])??null:candidates.length===1&&imported.filter(x=>key(x.name)===key(row.name)).length===1?candidates[0]:null;
@@ -162,7 +170,7 @@
      if(accountant!==clinic)mismatch.push({kind,label,accountant,clinic});
     }
    }
-   const a={...totals(row),...row.totals},b=totals(selected);
+   const a={...summedTotals(row),...row.totals},b=summedTotals(selected);
    for(const label of Object.keys(a))if(a[label]!==b[label])mismatch.push({kind:'total',label,accountant:a[label],clinic:b[label]});
   }
   const unlinked=local.filter(person=>person.stage!=='미작성'&&!linked.has(person.id));
@@ -171,7 +179,7 @@
  const kinds=['earnings','deductions'];
  function importProblem(row){
   if(row.periodIssue)return '원본 직원 행의 급여 대상 월을 확인해주세요.';
-  if(!row.earnings.length||row.needsReview||!['지급합계','공제합계','차인지급액'].every(label=>Number.isSafeInteger(row.totals[label])))return '원본의 지급·공제·실지급 합계를 확인해주세요.';
+  if(!row.earnings.length||row.needsReview||importTotals(row).length)return '원본의 지급·공제·실지급 합계를 확인해주세요.';
   if(row.earnings.some(line=>line.amount<0)||row.totals['차인지급액']<0)return '지급액 또는 실지급액이 음수인 항목은 직접 확인해주세요.';
   for(const kind of kinds){
    const lines=row[kind],names=lines.map(line=>canonical(line.name));
@@ -191,7 +199,7 @@
    for(const line of source){
     const name=canonical(line.name),stored=byName.get(name);
     if(stored?.amount===line.amount)continue;
-    if(stored)requiresChoice=true;
+    if(prior)requiresChoice=true;
     differences.push({key:kind+'|'+name,kind,name:stored?.name||line.name,current:stored?.amount??null,incoming:line.amount});
    }
    for(const [name,line] of byName){
@@ -279,6 +287,6 @@
    return {rows:lines,periods:uniquePeriods(periods)};
   }finally{await task.destroy();}
  }
- const api={importProblem,draftImport,parseTable,parsePdfPage,readFile,compare,reuseSelections,samePayrollRow};
+ const api={importProblem,importTotals,draftImport,parseTable,parsePdfPage,readFile,compare,reuseSelections,samePayrollRow};
  if(typeof module==='object')module.exports=api;else g.ClinicProPayroll=api;
 })(typeof window==='object'?window:globalThis);

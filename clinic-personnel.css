@@ -12,3 +12,24 @@
 .personnel .personnel-tab-items button{white-space:nowrap;font-size:14px;font-weight:600;line-height:1.4;padding:8px 10px}
 @media(max-width:1100px){.personnel .personnel-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.personnel .personnel-tabs{grid-template-columns:1fr;gap:6px;padding:8px 0 12px}.personnel-tab-group{display:grid;grid-template-columns:62px minmax(0,1fr);align-items:start;gap:6px;padding:8px}.personnel-tab-heading{margin:9px 0 0}.personnel .personnel-tab-items button{font-size:13px;min-height:36px;padding:7px 9px}}
+
+.personnel-statement-panel,.personnel-statement-amount{min-width:0}
+.personnel-statement-header,.personnel-statement-actions{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap}
+.personnel-statement-header{margin-bottom:12px}
+.personnel-statement-header h3,.personnel-statement-actions p{margin:0}
+.personnel-statement-actions,.personnel-statement-correction{padding:12px 0;border-top:1px solid #dce8e6}
+.personnel-statement-correction{display:flex;gap:8px 12px;align-items:end;flex-wrap:wrap}
+.personnel-statement-correction label{flex:1 1 240px;min-width:0}
+.personnel-statement-records{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:4px}
+.personnel-statement-records>div{min-width:0;padding:12px;border:1px solid #dce8e6;border-radius:8px}
+.personnel-statement-records h4{margin:0 0 8px}
+.personnel-statement-meta{display:flex;gap:10px 20px;flex-wrap:wrap;margin:0;padding:10px 12px;background:#f2f7f5;border-radius:8px}
+.personnel-statement-meta dd{margin:0;font-weight:600}
+.personnel-statement-meta dt{font-size:.875em;color:#405e61}
+.personnel-statement-amount{width:28%}
+.personnel .personnel-statement td:nth-child(2),.personnel .personnel-statement thead th:nth-child(2){text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.personnel-statement-totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+.personnel-statement-totals p{margin:0;padding:9px;background:#f2f7f5;border-radius:8px}
+.personnel-statement-totals p:last-child{background:#e2f1ed;color:#134f48}
+.personnel-statement-totals strong{font-variant-numeric:tabular-nums}
+@media(max-width:700px){.personnel-statement-records{grid-template-columns:1fr}.personnel-statement .personnel-statement-totals{grid-template-columns:1fr}.personnel-statement-header,.personnel-statement-correction{align-items:start}.personnel-statement-header button,.personnel-statement-correction button{max-width:100%}}
