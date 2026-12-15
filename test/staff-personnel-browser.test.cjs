@@ -5209,3 +5209,69 @@ for(const width of [390,1440])test('payroll ledger comparison opens inside perso
  assert.equal(await open.count(),0);
  assert.equal(await p.locator('[data-extra=note]').inputValue(),'편집 중인 급여 메모');
 });
+
+for(const width of [390,1440])test('payroll ledger comparison returns from edits with resolved and remaining differences '+width,async t=>{
+ const f=await fixture(t,width,'owner',true),p=f.p,id='account:staff',editingMonth='2027-01',compareMonth='2027-02';
+ await p.addScriptTag({url:url+'/clinic-pro-payroll.js'});
+ await p.addScriptTag({url:url+'/clinic-pro-workflows.js'});
+ await p.evaluate(()=>{
+  window.saasMode='auth';
+  window.saasMe={role:'owner',clinic:{plan:'PRO'}};
+  window.clinicPermissionKeys=()=>['personnel.manage'];
+ });
+ await p.route('**/clinic-pro/access',r=>r.fulfill({json:{ok:true,payroll:true}}));
+ let denyReadback=false;
+ await p.route('**/clinic-pro/payroll?*',async route=>{
+  if(denyReadback){denyReadback=false;await route.fulfill({status:503,json:{error:'테스트 조회 실패'}});return;}
+  const month=new URL(route.request().url()).searchParams.get('month');
+  const data=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+  await route.fulfill({json:{ok:true,month,items:[{id,name:'가상 직원',stage:data.draft?'초안':'미작성',earnings:data.draft?.earnings||[],deductions:data.draft?.deductions||[]}]}});
+ });
+ await card(p);await saved(p);
+ const seeded=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+compareMonth);
+ await f.post({action:'payroll.save',id,month:compareMonth,payrollRevision:seeded.revision,sourceToken:seeded.preparation.token,
+  draft:{employer:'가상 병원',earnings:[{name:'기본급',amount:2500000,calculation:'월 고정액'},{name:'식대',amount:100000,calculation:'월 고정액'}],deductions:[],payDate:'',note:'기존 메모'}});
+ await p.locator('[data-tab=payroll]').click();
+ const month=p.locator('[data-extra=month]'),note=p.locator('[data-extra=note]'),basePay=p.locator('[data-extra=earnAmount0]');
+ await month.fill(editingMonth);
+ await p.locator('[data-pay-start]').click();
+ await note.fill('다른 월 작성 중');
+ await basePay.fill('2150000');
+ const writes=await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length);
+ await p.getByRole('button',{name:'세무사 급여대장 대조',exact:true}).click();
+ const dialog=p.getByRole('dialog',{name:'세무사 급여대장 대조'});
+ await dialog.getByLabel('급여 대상 월').fill(compareMonth);
+ await dialog.getByLabel('또는 성명 열이 있는 표 붙여넣기').fill('귀속월,2027-02\n성명,기본급,식대\n가상 직원,2400000,150000');
+ await dialog.getByRole('button',{name:'붙여넣은 표 불러오기'}).click();
+ await dialog.getByRole('button',{name:'가상 직원 월별 급여 열기'}).click();
+ await dialog.waitFor({state:'hidden'});
+ assert.equal(await month.inputValue(),compareMonth);
+ assert.equal(await basePay.inputValue(),'2500000');
+ assert.equal(await note.inputValue(),'기존 메모');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),writes);
+ await basePay.fill('2400000');
+ await note.fill('저장할 메모');
+ await p.locator('[data-pay-save]').click();
+ await p.locator('[data-extra-status]').filter({hasText:'저장했습니다.'}).waitFor();
+ await note.fill('저장 이후 작성 중');
+ denyReadback=true;
+ await p.getByRole('button',{name:'급여대장 대조로 돌아가기'}).click();
+ const retry=dialog.getByRole('button',{name:'CLINIC 급여 조회 다시 시도'});
+ await retry.waitFor();
+ assert.equal(await dialog.getByRole('region',{name:'수정 후 재대조'}).count(),0);
+ await retry.click();
+ const review=dialog.getByRole('region',{name:'수정 후 재대조'});
+ await review.getByRole('heading',{name:'해결된 차이 1건'}).waitFor();
+ assert.match(await review.innerText(),/해결된 차이 1건[\s\S]*기본급[\s\S]*남은 차이 3건[\s\S]*식대/);
+ await dialog.getByRole('button',{name:'닫기',exact:true}).click();
+ assert.equal(await note.inputValue(),'저장 이후 작성 중');
+ await month.fill(editingMonth);
+ await note.waitFor();
+ assert.equal(await note.inputValue(),'다른 월 작성 중');
+ assert.equal(await basePay.inputValue(),'2150000');
+ await month.fill(compareMonth);
+ await note.waitFor();
+ assert.equal(await note.inputValue(),'저장 이후 작성 중');
+ assert.equal((await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+compareMonth)).draft.note,'저장할 메모');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),writes+1);
+});

@@ -4,7 +4,7 @@
  const profile=()=>({kind:'employee',joined:'',left:'',reviewOn:'',weeklyHours:0,weeklyHoliday:-1,note:''}),blank=()=>({...Object.fromEntries(Object.keys(labels).map(k=>[k,''])),status:'active',qualifications:[],salaries:{},profile:profile()});
  function mount(root,a){
   root.classList.add('personnel');let identity='',generation=0,list=null,card=null,draft=null,baseline=null,tab='basic',query='',filter='active',busy=false,loading=false,message='',disposed=false,requestCache=null,profileReason='',historyView=null,salaryYear=today().slice(0,4),salaryOpen=false;const dialogs=new Set(),documentChoices=new Map(),documentRefresh=new Map(),summaryMonths=new Map(),summaryCache=new Map(),trainingCache=new Map(),staffDrafts=new Map(),documentMatches=new Map(),openDocumentArchives=new Set();let relatedHop=false,payCompare=null;
-  let registerBack=false,exitReturn=null,exitResume=null,documentFlow=null,documentResume=null,checklistReturn=null,ledgerReturn=null,rosterDeadlineReturn=null,payrollWorkOrigin=null;
+  let registerBack=false,exitReturn=null,exitResume=null,documentFlow=null,documentResume=null,checklistReturn=null,ledgerReturn=null,rosterDeadlineReturn=null,payrollWorkOrigin=null,payCompareReturn=null;
   const openLeavePeriods=new Set(),deadlineReads=new Map(),cardReads=new Map();
   const documentQueries=new Map(),documentPickerQueries=new Map();
   const valid=n=>!disposed&&n===generation&&identity===a.identity()&&a.ready(),manager=()=>!!list?.manager&&card?.manager!==false;
@@ -385,16 +385,17 @@
    ledgerPanel?.querySelector('summary')?.focus();
    void loadList({ledgerPanel});
   }
-  async function readCard(id,due,payrollMonth,row=false,ledger=null){if(loading||busy)return;const n=generation,access=rosterAccessRevision,deadline=due&&!due.fromRegister;loading=true;if(!row)tell(deadline?'':'인사카드를 불러오는 중입니다…');try{const r=await a.request('/personnel?id='+encodeURIComponent(id));if(!valid(n))return;
+  async function readCard(id,due,payrollMonth,row=false,ledger=null,comparison=null){if(loading||busy)return;const n=generation,access=rosterAccessRevision,deadline=due&&!due.fromRegister;loading=true;if(!row)tell(deadline?'':'인사카드를 불러오는 중입니다…');try{const r=await a.request('/personnel?id='+encodeURIComponent(id));if(!valid(n))return;
    if(access!==rosterAccessRevision||!list)return {opened:false,denied:true};
    if((ledger||due?.fromRegister)&&(!manager()||!r.manager))return {opened:false,denied:true};
+   if(comparison&&(!manager()||!r.manager||!canOpenPayCompare()||r.card.id!==id))return {opened:false,denied:true};
    if(payrollMonth)parkStaffDraft();
    const key=staffDraftKey(r.card),cached=r.stored&&r.manager&&list?.manager?staffDrafts.get(key):null;
    if(cached)staffDrafts.delete(key);
    if(!r.manager&&list?.manager)list={...list,manager:false};
    if(due?.rosterKey)rosterDeadlineReturn={id,key:due.rosterKey};
    else if(rosterDeadlineReturn?.id!==id)rosterDeadlineReturn=null;
-   summaryCache.clear();card=r;payrollWorkOrigin=null;
+   summaryCache.clear();card=r;payrollWorkOrigin=null;payCompareReturn=comparison;
    draft={...blank(),...clone(r.card),profile:{...profile(),...r.card.profile}};
    baseline=clone(draft);profileReason=cached?.profileReason||'';requestCache=cached?.requestCache||null;
    if(cached)restoreStaffDraft(cached);
@@ -422,11 +423,16 @@
   function textarea(k){return '<label class="wide">'+esc(labels[k])+'<textarea name="'+k+'" rows="3" '+(!manager()?'readonly':'')+'>'+esc(draft[k])+'</textarea></label>';}
   function canOpenPayCompare(){return g.ClinicProWorkflows?.available('paycompare')===true;}
   function resetPayCompare(){
+   payCompareReturn=null;
    if(!payCompare)return;
    const {dialog,view}=payCompare;
    dialog.onclose=null;dialogs.delete(dialog);view.dispose();dialog.remove();payCompare=null;
   }
-  function openPayCompare(month,trigger){
+  async function openComparedPayroll(id,month){
+   if(!payCompare?.dialog.open||dialogs.size!==1||!manager()||!canOpenPayCompare()||extra?.busy())return {opened:false};
+   return readCard(id,null,month,true,null,{id,month});
+  }
+  function openPayCompare(month,trigger,{returning=false}={}){
    const n=generation;
    if(!valid(n)||!manager()||!canOpenPayCompare()||tab!=='payroll'||busy||loading||extra?.busy()||dialogs.size)return;
    if(!payCompare){
@@ -435,25 +441,29 @@
     dialog.setAttribute('aria-label','세무사 급여대장 대조');
     dialog.innerHTML='<button type="button" data-close-pay-compare>닫기</button><div data-pay-compare-content></div>';
     const host=dialog.querySelector('[data-pay-compare-content]');
-    payCompare={dialog,host,view:g.ClinicProWorkflows.mount(host,a,'paycompare')};
+    const adapter={...a,openComparedPayroll,closeComparedPayroll:()=>payCompare?.dismiss?.(false)};
+    payCompare={dialog,host,view:g.ClinicProWorkflows.mount(host,adapter,'paycompare')};
    }
    const {dialog,host,view}=payCompare,close=dialog.querySelector('[data-close-pay-compare]');
-   const dismiss=()=>{if(view.leave())dialog.close();};
-   close.onclick=dismiss;
+   let restoreFocus=true;
+   const dismiss=(restore=true)=>{if(view.leave()){restoreFocus=restore;dialog.close();}};
+   payCompare.dismiss=dismiss;
+   close.onclick=()=>dismiss();
    dialog.oncancel=e=>{e.preventDefault();dismiss();};
    dialog.onclose=()=>{
     dialogs.delete(dialog);dialog.remove();
-    if(valid(n))(trigger.isConnected?trigger:root.querySelector('[data-open-pay-compare]'))?.focus({preventScroll:true});
+    if(restoreFocus&&valid(n))(trigger?.isConnected?trigger:root.querySelector('[data-pay-compare-return],[data-open-pay-compare]'))?.focus({preventScroll:true});
+    if(!restoreFocus&&valid(n))root.querySelector('[data-pay-compare-return]')?.focus();
    };
    host.innerHTML='<p role="status">대조 권한을 확인하고 있습니다…</p>';
    dialogs.add(dialog);document.body.append(dialog);dialog.showModal();close.focus();
-   void view.open(month);
+   void view.open(month,{returning});
   }
   function renderCard(requestedMonth,showPayrollRoster=false,freshPayrollPerson=null,focusDelivery=false,focusPayrollReview=false,fromLedger=false){if(historyView?.panel.isConnected)historyView.position=historyPosition(historyView.panel);if(card.linkPending){renderLinkPending();return;}const p=card.card,groups=[['인사정보',[['basic','기본·인사정보'],['employment','재직·계약'],['qualifications','자격·면허'],['documents','문서']]],['근무·교육',[...(list?.attendanceManager!==false||p.userId===list?.selfId?[['attendance','근태·연차']]:[]),['training','교육 이수']]],['급여',[...(manager()?[['salary','급여 기준']]:[]),['payroll',manager()?'월별 급여·명세서':'내 임금명세서']]],...(manager()?[['변동·이력',[['hr','입퇴사·인사 변동'],['history','변경 이력']]]]:[])];root.innerHTML='<header class="personnel-bar"><div><button data-back>'+(ledgerReturn?'임금대장으로 돌아가기':registerBack?'근로자 명부로 돌아가기':'직원 목록으로')+'</button><h2>'+esc(p.name||'새 직원')+'</h2><span class="personnel-muted">'+(p.userId?'직원 계정 연결됨':'계정 없이 인사정보 등록 가능')+'</span></div><div><button data-print '+(!card.stored?'disabled':'')+'>인사카드 인쇄</button></div></header><nav class="personnel-tabs" aria-label="인사카드">'+groups.map(([label,items])=>'<div class="personnel-tab-group'+(items.some(([k])=>k===tab)?' is-current':'')+'" role="group" aria-label="'+label+'"><span class="personnel-tab-heading">'+label+'</span><div class="personnel-tab-items">'+items.map(([k,l])=>'<button type="button" data-tab="'+k+'" aria-pressed="'+(tab===k)+'">'+l+'</button>').join('')+'</div></div>').join('')+'</nav><p data-personnel-status role="status">'+esc(message)+'</p>'+(card.readPending?'<div class="personnel-panel" role="status">저장은 완료됐습니다. 최신 정보 조회만 다시 시도해주세요. <button type="button" data-card-retry>저장된 정보 다시 불러오기</button></div>':'')+(tab==='employment'&&card.profileReadPending&&manager()?'<button type="button" data-work-profile-retry>최신 근무 기준 다시 불러오기</button>':'')+'<form data-card-form><div data-card-body></div><footer class="personnel-bar" data-save-bar><span data-dirty></span><button class="primary" type="submit" data-save>변경사항 저장</button></footer></form>';
    root.querySelector('[data-back]').onclick=()=>{if(ledgerReturn){void returnToLedger();return;}const back=()=>{
     const id=card.card.id,fromRegister=registerBack;
     const deadlineKey=rosterDeadlineReturn?.id===id?rosterDeadlineReturn.key:'';
-    rosterDeadlineReturn=payrollWorkOrigin=null;registerBack=false;exitReturn=exitResume=documentFlow=documentResume=checklistReturn=null;historyView=null;card=draft=baseline=null;message='';
+    rosterDeadlineReturn=payrollWorkOrigin=payCompareReturn=null;registerBack=false;exitReturn=exitResume=documentFlow=documentResume=checklistReturn=null;historyView=null;card=draft=baseline=null;message='';
     render({registerEmployee:fromRegister?id:''});
     if(fromRegister){
      const report=root.querySelector('[data-staff-export="register"]');
@@ -489,7 +499,12 @@
       exitResume=exitReturn;exitReturn=null;tab='hr';message='';render();
      };
     }
-    const host=document.createElement('div');body.append(host);extra?.render(host,{person:p,revision:card.revision,manager:manager(),stored:card.stored,kind:tab,requestedMonth,showPayrollRoster,freshPayrollPerson,focusDelivery,focusPayrollReview,fromLedger,attendanceManager:list?.attendanceManager,accountActive:!p.userId||list?.members?.find(x=>x.id===p.userId)?.status==='active',staffEssentials:essentials,clinicName:a.clinicName?.()||''});}
+    const fromPayCompare=tab==='payroll'&&manager()&&canOpenPayCompare()&&payCompareReturn?.id===p.id;
+    if(fromPayCompare){
+     body.insertAdjacentHTML('beforeend','<button type="button" data-pay-compare-return>급여대장 대조로 돌아가기</button>');
+     body.querySelector('[data-pay-compare-return]').onclick=e=>openPayCompare(payCompareReturn.month,e.currentTarget,{returning:true});
+    }
+    const host=document.createElement('div');body.append(host);extra?.render(host,{person:p,revision:card.revision,manager:manager(),stored:card.stored,kind:tab,requestedMonth,showPayrollRoster,freshPayrollPerson,focusDelivery,focusPayrollReview,fromLedger,fromPayCompare,attendanceManager:list?.attendanceManager,accountActive:!p.userId||list?.members?.find(x=>x.id===p.userId)?.status==='active',staffEssentials:essentials,clinicName:a.clinicName?.()||''});}
    if(manager()&&card.stored){
     if(tab==='employment'){
      if(payrollWorkOrigin?.id===p.id)mountPayrollWorkBasis(body,payrollWorkOrigin);

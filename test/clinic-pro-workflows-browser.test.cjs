@@ -1,7 +1,7 @@
 
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const {chromium}=require('playwright');
-const {parseTable,compare}=require('../clinic-pro-payroll.js');
+const {parseTable,compare,reuseSelections}=require('../clinic-pro-payroll.js');
 const root=path.resolve(__dirname,'..');
 let browser,server,base;
 test.before(async()=>{
@@ -87,6 +87,12 @@ test('explicit payroll periods work in headers and columns without treating pay 
  assert.deepEqual(parseTable('11월분 급여대장\n성명,기본급\n가상 직원,100').periods,['--11']);
  assert.deepEqual(parseTable('성명,귀속 연월,기본급\n가상 직원,2026-11,100\n다른 직원,2026-12,200').periods,['2026-11','2026-12']);
  assert.deepEqual(parseTable('지급일,2026-11-10\n성명,입사일,기본급\n가상 직원,2025-06-11,100').periods,[]);
+});
+test('revised ledgers reuse verified links across changed amounts and row order only with clear identity',()=>{
+ const old=parseTable('성명,사원번호,기본급\n가상 직원,A01,100\n가상 직원,A02,200\n기타 직원,,300\n다른 직원,,400').rows;
+ const next=parseTable('성명,사원번호,기본급\n다른 직원,,410\n가상 직원,A02,220\n기타 직원,,300\n가상 직원,A01,120\n새 직원,A03,500').rows;
+ assert.deepEqual(reuseSelections(old,next,{0:'one',1:'two',2:'three',3:'four'}),{choices:{0:null,1:'two',2:'three',3:'one'},retained:3});
+ assert.deepEqual(reuseSelections(old,next,{0:'one',1:'one'}),{choices:{1:null,3:null},retained:0});
 });
 for(const width of [390,1280])test('estimate preserves originals and resumes an ambiguous save '+width,async t=>{
  const p=await screen(t,'estimate',width);
@@ -216,7 +222,7 @@ test('differences, duplicate links and unlinked saved payroll appear before exac
    {id:'four',name:'급여 미작성 직원',stage:'미작성',earnings:[],deductions:[]}
   ];
  });
- await p.getByLabel('또는 성명 열이 있는 표 붙여넣기').fill('성명,기본급,건강보험료\n일치 직원,120,\n가상 직원,2100000,50000\n급여 미작성 직원,200,\n연결할 직원,200,');
+ await p.getByLabel('또는 성명 열이 있는 표 붙여넣기').fill('성명,사원번호,기본급,건강보험료\n일치 직원,A-01,120,\n가상 직원,A-02,2100000,50000\n급여 미작성 직원,A-03,200,\n연결할 직원,A-04,200,');
  await p.getByRole('button',{name:'붙여넣은 표 불러오기'}).click();
  const summary=p.getByRole('region',{name:'급여대장 대조 결과'}),counts=summary.locator('.cpro-pay-counts');
  await summary.waitFor();
@@ -227,10 +233,17 @@ test('differences, duplicate links and unlinked saved payroll appear before exac
  await summary.getByRole('heading',{name:'일치 직원',exact:true}).waitFor();
  await p.locator('[data-pro=pay-match-3]').selectOption('one');
  assert.match(await counts.innerText(),/금액 차이 0건[\s\S]*중복 연결 2건/);
+ const duplicate=summary.getByRole('region',{name:'중복 연결 정리'});
+ assert.match(await duplicate.innerText(),/급여 행 2 · 사원번호 A-02 · 지급합계 2,100,000원[\s\S]*급여 행 4 · 사원번호 A-04 · 지급합계 200원/);
  assert.equal(await summary.getByText(/같은 CLINIC 직원에 원본 행이 여러 개/).count(),2);
  assert.equal(await summary.getByRole('table').count(),0);
  await p.locator('[data-pro=pay-match-3]').selectOption('three');
  assert.match(await counts.innerText(),/금액 차이 2건[\s\S]*중복 연결 0건[\s\S]*원본 연결 없음 0건/);
+ const upload=p.getByLabel('세무사 급여대장 PDF·CSV');
+ await upload.setInputFiles({name:'revised.csv',mimeType:'text/csv',buffer:Buffer.from('성명,사원번호,기본급,건강보험료\n연결할 직원,A-04,250,\n가상 직원,A-02,2100000,50000')});
+ await p.getByText('이전에 확인한 직원 연결 1건을 유지했습니다.').waitFor();
+ await p.locator('[data-pro=pay-match-0]').waitFor();
+ assert.equal(await p.locator('[data-pro=pay-match-0]').inputValue(),'three');
 });
 
 test('supported PDF is parsed locally with no payroll-file network upload',async t=>{
@@ -249,6 +262,8 @@ test('supported PDF is parsed locally with no payroll-file network upload',async
   await p.getByText(/synthetic\.pdf · 1명/).waitFor();
   await p.getByText('원본 대상 월 2026-11',{exact:true}).waitFor();
   await p.getByRole('table').waitFor();
+  await p.locator('[data-pro=pay-match-0]').selectOption('');
+  await p.getByText(/원본 1쪽 · 급여 행 1 · 사원번호 1 · 지급합계 2,150,000원/).waitFor();
   assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method!=='GET').length),0);
  }finally{await render.close();}
 });

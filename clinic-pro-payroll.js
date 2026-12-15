@@ -9,7 +9,8 @@
  }));
  const canonical=value=>aliases.get(key(value))||key(value);
  const periodColumns=['귀속','귀속연월','귀속년월','귀속월','급여대상월','급여대상연월','급여월','대상월'];
- const systemColumns=new Set(['성명','이름','직원명','사원번호','입사일','퇴사일','직급','부서','지급일','지급합계','공제합계','차인지급액','',...periodColumns]);
+ const numberColumns=['사원번호','직원번호','사번'];
+ const systemColumns=new Set(['성명','이름','직원명',...numberColumns,'입사일','퇴사일','직급','부서','지급일','지급합계','공제합계','차인지급액','',...periodColumns]);
  const periodPattern=String.raw`(?:(\d{4})\s*(?:년\s*|[./-]\s*|(?=\d{2}(?!\d)))(1[0-2]|0?[1-9])(?!\d)(?:\s*월(?:\s*분)?)?|(?<!\d)(1[0-2]|0?[1-9])\s*월(?:\s*분)?)`;
  const labeledPeriod=new RegExp(String.raw`(?:귀\s*속\s*(?:(?:연|년)\s*월|월)?|급\s*여\s*(?:대\s*상\s*)?(?:연\s*)?월|대\s*상\s*(?:연\s*)?월)\s*[:：]?\s*`+periodPattern,'g');
  const titledPeriod=new RegExp(periodPattern+String.raw`\s*(?:근로\s*소득\s*)?급\s*여\s*대\s*장`,'g');
@@ -76,13 +77,15 @@
   if(!extract.length||extract.length>300)throw Error('급여대장의 직원 행을 확인해주세요.');
   const periods=headingPeriods(rows.slice(0,header).map(row=>row.join(' ')));
   const periodIndexes=names.flatMap((label,i)=>periodColumns.includes(key(label))?[i]:[]);
-  const entries=extract.map(row=>{
+  const numberIndex=names.findIndex(label=>numberColumns.includes(key(label)));
+  const entries=extract.map((row,i)=>{
    if(row.length>names.length)throw Error('열 수가 일치하지 않습니다. 쉼표가 있는 금액은 따옴표로 묶거나 탭으로 구분해주세요.');
    for(const i of periodIndexes){
     const match=periodValue.exec(key(row[i]));
     if(match)periods.push(periodFromMatch(match));
    }
-   return entry(row[index],names.flatMap((label,i)=>fieldKind(label)||['지급합계','공제합계','차인지급액'].includes(canonical(label))?[{label,value:row[i]}]:[]));
+   const values=names.flatMap((label,i)=>fieldKind(label)||['지급합계','공제합계','차인지급액'].includes(canonical(label))?[{label,value:row[i]}]:[]);
+   return {...entry(row[index],values),rowNumber:i+1,employeeNumber:row[numberIndex]||''};
   });
   return {rows:entries,periods:uniquePeriods(periods)};
  }
@@ -123,12 +126,13 @@
     return [{label:field,value}];
    });
   }
-  const entries=starts.map(index=>{
+  const numberAt=head.find(x=>key(x.text)==='사원번호').x;
+  const entries=starts.map((index,i)=>{
    const first=source[index],next=source[index+1]??[],last=source[index+2]??[];
    const base=rawValues(head.filter(x=>x.x>=start),first,{allowEmpty:true});
    const second=rawValues(rows[endHeader-1].filter(x=>x.x>=deduction-15),next,{allowEmpty:true});
    const third=rawValues(rows[endHeader].filter(x=>canonical(x.text)==='지급합계'||x.x>=deduction-15),last,{allowEmpty:true});
-   const row=entry(nameOf(first),[...base,...second,...third]);
+   const row={...entry(nameOf(first),[...base,...second,...third]),rowNumber:i+1,employeeNumber:read(first,numberAt,nameAt)};
    if(!['지급합계','공제합계','차인지급액'].every(k=>Object.hasOwn(row.totals,k)))row.needsReview=true;
    return row;
   });
@@ -153,14 +157,39 @@
     const a=group(row[kind]),b=group(selected[kind]);
     for(const label of new Set([...a.keys(),...b.keys()])){
      const accountant=a.get(label)??null,clinic=b.get(label)??null;
-     if(accountant!==clinic)mismatch.push({label,accountant,clinic});
+     if(accountant!==clinic)mismatch.push({kind,label,accountant,clinic});
     }
    }
    const a={...totals(row),...row.totals},b=totals(selected);
-   for(const label of Object.keys(a))if(a[label]!==b[label])mismatch.push({label,accountant:a[label],clinic:b[label]});
+   for(const label of Object.keys(a))if(a[label]!==b[label])mismatch.push({kind:'total',label,accountant:a[label],clinic:b[label]});
   }
   const unlinked=local.filter(person=>person.stage!=='미작성'&&!linked.has(person.id));
   return {matches,unlinked};
+ }
+ function reuseSelections(previous,next,selected){
+  const employeeNumber=row=>String(row.employeeNumber||'').normalize('NFKC').trim();
+  const sameName=(a,b)=>key(a.name)===key(b.name);
+  const explicit=previous.map((row,i)=>({row,i})).filter(({i})=>Object.hasOwn(selected,i));
+  const choices={};
+  let retained=0;
+  for(const [index,row] of next.entries()){
+   const candidates=explicit.filter(x=>sameName(x.row,row));
+   if(!candidates.length)continue;
+   // Uncertain rows stay unlinked until the manager makes a new choice.
+   choices[index]=null;
+   const number=employeeNumber(row);
+   const match=number?candidates.find(x=>employeeNumber(x.row)===number):
+    candidates.find(x=>!employeeNumber(x.row));
+   if(!match)continue;
+   const clear=number?previous.filter(x=>employeeNumber(x)===number).length===1&&next.filter(x=>employeeNumber(x)===number).length===1:
+    previous.filter(x=>sameName(x,row)).length===1&&next.filter(x=>sameName(x,row)).length===1&&
+    JSON.stringify([match.row.earnings,match.row.deductions,match.row.totals])===JSON.stringify([row.earnings,row.deductions,row.totals]);
+   const id=selected[match.i];
+   if(clear&&id&&Object.values(selected).filter(value=>value===id).length===1){
+    choices[index]=id;retained++;
+   }
+  }
+  return {choices,retained};
  }
  async function readFile(input){
   if(!input||input.size>8*1024*1024)throw Error('8MB 이하의 PDF 또는 CSV 파일을 선택해주세요.');
@@ -180,7 +209,7 @@
    const lines=[],periods=[];
    for(let i=1;i<=pdf.numPages;i++){
     const page=parsePdfPage((await (await pdf.getPage(i)).getTextContent()).items);
-    lines.push(...page.rows);
+    lines.push(...page.rows.map(row=>({...row,pageNumber:i})));
     periods.push(...page.periods);
    }
    if(!lines.length)throw Error('급여 표를 읽을 수 없는 PDF입니다. 이미지형 PDF는 표를 복사하거나 CSV로 불러와 주세요.');
@@ -188,6 +217,6 @@
    return {rows:lines,periods:uniquePeriods(periods)};
   }finally{await task.destroy();}
  }
- const api={parseTable,parsePdfPage,readFile,compare};
+ const api={parseTable,parsePdfPage,readFile,compare,reuseSelections};
  if(typeof module==='object')module.exports=api;else g.ClinicProPayroll=api;
 })(typeof window==='object'?window:globalThis);
