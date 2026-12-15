@@ -130,15 +130,17 @@
    markNoteDirty(d);
    return true;
   }
+  const readNoteWorkspace=id=>http('notes/workspace?'+params({patientId:id}));
   async function loadNoteWorkspace(id){
    const d=noteState(id);
    try{
-    const r=await http('notes/workspace?'+params({patientId:id}));
+    const r=await readNoteWorkspace(id);
     if(!isCurrent()||patient?.id&&patient.id!==id)return;
     if(!patient)patient=r.patient;
     rememberNotePatient(id);
     d.loaded=true;
-    d.intakes=r.intakes||[];d.history=r.history||{items:[],next:null};d.recovered=r.recovered||[];
+    d.intakeLookup=null;d.intakeError='';d.intakes=r.intakes||[];
+    d.history=r.history||{items:[],next:null};d.recovered=r.recovered||[];
     if(noteDirty(d)||d.pending)return;
     d.error='';d.conflict=null;
     setNoteDraft(d,r.draft);
@@ -171,7 +173,7 @@
    }).catch(async error=>{
     const code=Number(error.status||error.statusCode);
     if(noteScope()&&code===409){
-     try{d.conflict=await http('notes/workspace?'+params({patientId:d.id}));}catch{}
+     try{d.conflict=await readNoteWorkspace(d.id);}catch{}
     }
     if(!d.conflict){
      d.error=[401,403].includes(code)?'임시저장 권한을 확인할 수 없습니다.':'임시저장에 실패했습니다. 작성한 내용이 남아 있습니다.';
@@ -197,10 +199,40 @@
     (recovered.length?'<p>환자 병합 전 작성한 초안</p><ul class="cpro-list">'+recovered.map((item,i)=>'<li>'+btn('note-open-recovered',dateLabel(item.savedAt)+' 초안 열기','data-index="'+i+'"')+'</li>').join('')+'</ul>':'')+'</details>';
   }
   function noteIntakesHTML(d){
-   if(!d.intakes.length)return '';
-   return '<details><summary>환자 사전문진'+(d.intakeIds.length?' · '+d.intakeIds.length+'건 가져옴':'')+'</summary><ul class="cpro-list">'+
-    d.intakes.map((item,i)=>'<li><details><summary>'+esc(item.date+(item.current?' · 오늘 방문':' · 다른 날짜'))+'</summary><p class="cpro-text">'+esc(item.text)+'</p>'+
-     btn('note-add-intake',d.intakeIds.includes(item.id)?'가져온 문진':'진료 내용에 추가','data-index="'+i+'" '+(d.intakeIds.includes(item.id)?'disabled':''))+'</details></li>').join('')+'</ul></details>';
+   if(d.intakeLookup)return '<p role="status">사전문진을 불러오는 중입니다.</p>';
+   const retry='<div class="cpro-actions">'+btn('note-intakes-retry','사전문진 다시 조회')+'</div>';
+   if(d.intakeError)return '<p class="pt-error" role="alert">'+esc(d.intakeError)+'</p>'+retry;
+   if(!d.intakes.length)return '<p>이 환자에게 연결된 사전문진이 없습니다. 환자 관리의 사전문진에서 접수와 연결 상태를 확인할 수 있습니다.</p>'+retry;
+   return '<ul class="cpro-list">'+d.intakes.map((item,i)=>{
+    const added=d.intakeIds.includes(item.id);
+    return '<li><details '+(d.openIntakeId===item.id?'open':'')+'><summary>'+esc(item.date+(item.current?' · 오늘 방문':' · 다른 날짜'))+
+     (added?' · 가져옴':'')+'</summary><p class="cpro-text">'+esc(item.text)+'</p>'+
+     btn('note-add-intake',added?'가져온 문진':'진료 내용에 추가','data-index="'+i+'" '+(added?'disabled':''))+'</details></li>';
+   }).join('')+'</ul>'+retry;
+  }
+  function paintNoteIntakes(d){
+   if(!isCurrent()||currentNote()!==d||d.record)return;
+   const section=root.querySelector('#visitNoteIntakes'),toggle=root.querySelector('[data-pro-action="note-intakes"]');
+   if(!section||!toggle)return;
+   toggle.setAttribute('aria-expanded',String(Boolean(d.intakesOpen)));
+   section.hidden=!d.intakesOpen;
+   section.innerHTML=d.intakesOpen?noteIntakesHTML(d):'';
+  }
+  async function fetchNoteIntakes(d){
+   if(d.intakeLookup)return;
+   const request=Symbol(),current=()=>isCurrent()&&currentNote()===d&&d.intakeLookup===request;
+   d.intakeLookup=request;d.intakeError='';paintNoteIntakes(d);
+   try{
+    const workspace=await readNoteWorkspace(d.id);
+    if(current())d.intakes=workspace.intakes||[];
+   }catch(error){
+    if(!current())return;
+    const denied=[401,403].includes(Number(error.status||error.statusCode));
+    if(denied)d.intakes=[];
+    d.intakeError=denied?'사전문진 조회 권한을 확인해주세요.':'사전문진을 불러오지 못했습니다. 같은 화면에서 다시 조회할 수 있습니다.';
+   }finally{
+    if(d.intakeLookup===request){d.intakeLookup=null;paintNoteIntakes(d);}
+   }
   }
   function savedNoteHTML(record){
    const sections=(data,fields)=>fields.filter(key=>data?.[key]?.trim()).map(key=>'<dt>'+esc(key==='guardian'?'보호자 설명서':noteLabels[key]||'진료 내용')+'</dt><dd class="cpro-text">'+esc(data[key])+'</dd>').join('');
@@ -342,8 +374,10 @@
    if(!d.loaded)return patientPicker(false)+'<div class="cpro-card">'+patientContext(true)+store+'</div>';
    const output=d.output,proof=d.proof,pilot=proof?.pilot;
    return patientPicker(false)+
-    '<div class="cpro-card"><h3>진료 내용 입력</h3>'+patientContext(true)+store+noteHistoryHTML(d)+noteIntakesHTML(d)+'<p>식별정보를 빼고 입력하세요. 지원 브라우저에서는 기기 내 한국어 음성 입력을 사용할 수 있습니다.</p>'+
-    '<div class="cpro-actions">'+btn('sources',showSources?'연결 가능한 기록 닫기':'치과·안과·퇴원 기록 불러오기')+'</div>'+
+    '<div class="cpro-card"><h3>진료 내용 입력</h3>'+patientContext(true)+store+noteHistoryHTML(d)+'<p>식별정보를 빼고 입력하세요. 지원 브라우저에서는 기기 내 한국어 음성 입력을 사용할 수 있습니다.</p>'+
+    '<div class="cpro-actions">'+btn('sources',showSources?'연결 가능한 기록 닫기':'치과·안과·퇴원 기록 불러오기')+
+     btn('note-intakes','사전문진 불러오기','aria-controls="visitNoteIntakes" aria-expanded="'+Boolean(d.intakesOpen)+'"')+'</div>'+
+    '<section id="visitNoteIntakes" aria-label="환자 사전문진" '+(d.intakesOpen?'':'hidden')+'>'+(d.intakesOpen?noteIntakesHTML(d):'')+'</section>'+
     (showSources?'<ul class="cpro-list">'+sources.map((source,i)=>'<li><details><summary>'+esc(source.date+' · '+source.label+' · '+source.state)+'</summary>'+
      '<dl>'+Object.entries(source.notes).filter(([,value])=>value).map(([k,v])=>'<dt>'+noteLabels[k]+'</dt><dd class="cpro-text">'+esc(v)+'</dd>').join('')+'</dl>'+
      btn('use-source','이 기록의 문장 추가','data-index="'+i+'"')+'</details></li>').join('')+(!sources.length?'<li>가져올 기록이 없습니다.</li>':'')+'</ul>':'')+
@@ -1152,9 +1186,24 @@
     }
     return;
    }
-   if(action==='note-add-intake'){
+   if(action==='note-intakes'||action==='note-intakes-retry'){
     const d=currentNote();
-    try{if(addIntake(d,d.intakes[i])){status('사전문진을 진료 내용에 추가했습니다.');draw();}}
+    if(action==='note-intakes'){
+     d.intakesOpen=!d.intakesOpen;
+     if(!d.intakesOpen){paintNoteIntakes(d);return;}
+    }else root.querySelector('[data-pro-action="note-intakes"]')?.focus();
+    if(d.intakeLookup)paintNoteIntakes(d);
+    else void fetchNoteIntakes(d);
+    return;
+   }
+   if(action==='note-add-intake'){
+    const d=currentNote(),item=d.intakes[i];
+    try{if(addIntake(d,item)){
+     d.openIntakeId=item.id;
+     status('사전문진을 진료 내용에 추가했습니다.');draw();
+     const input=root.querySelector('[data-pro="note-freeText"]');
+     if(input){input.focus();input.setSelectionRange(input.value.length,input.value.length);}
+    }}
     catch(error){status(error.message,true);}
     return;
    }

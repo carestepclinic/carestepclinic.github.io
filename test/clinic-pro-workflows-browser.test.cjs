@@ -44,7 +44,7 @@ async function screen(t,tab,width,review=false,registration=false,visitStorageTe
   const patient={id:'synthetic-case',name:'가상 환자'};
   const savedNotes=visitStorageTest?JSON.parse(sessionStorage.getItem('fixture-visit-server')||'{}'):{};
   const syncNotes=()=>{if(visitStorageTest)sessionStorage.setItem('fixture-visit-server',JSON.stringify(savedNotes));};
-  window.failNoteSave=false;
+  window.failNoteSave=false;window.noteIntakeLookupError=0;window.testNoteIntakes=null;
   const oldGuardian={id:'fixture-guardian',name:'기존 가상 보호자',phone:'010-0000-0000'};
   const registered=[{...patient,guardianId:oldGuardian.id,guardianName:oldGuardian.name,species:'cat',active:true}];
   const guardians=[oldGuardian];
@@ -114,11 +114,18 @@ async function screen(t,tab,width,review=false,registration=false,visitStorageTe
      store.draft={notes:body.notes,output:body.output,intakeIds:body.intakeIds,revision,updatedAt};syncNotes();
      return {revision,updatedAt};
     }
-    if(url.pathname.endsWith('/workspace'))return {patient:{...patient,id},draft:store.draft,history:history(),
-     savedId:store.records.find(x=>x.revision===store.draft?.revision)?.id||null,intakes:visitStorageTest?[
+    if(url.pathname.endsWith('/workspace')){
+     if(noteIntakeLookupError){
+      const status=window.noteIntakeLookupError;window.noteIntakeLookupError=0;
+      throw Object.assign(Error('가상 문진 조회 실패'),{status});
+     }
+     const intakes=window.testNoteIntakes??(visitStorageTest?[
       {id:'in-current',date:'2026-12-15',current:true,text:'오늘의 가상 문진'},
       {id:'in-before',date:'2026-12-14',current:false,text:'어제의 가상 문진'}
-     ]:[]};
+     ]:[]);
+     return {patient:{...patient,id},draft:store.draft,history:history(),
+      savedId:store.records.find(x=>x.revision===store.draft?.revision)?.id||null,intakes};
+    }
     if(opts.method==='POST'){
      const date='2026-12-15T02:02:00Z',record={...store.draft,id:'saved-'+store.draft.revision,savedAt:date};
      if(!store.records.some(x=>x.id===record.id))store.records.unshift(record);
@@ -801,7 +808,7 @@ test('CARESTEP NOTE restores an editable draft after reload and reopens reviewed
  await p.getByRole('button',{name:'작성 중인 초안으로 돌아가기'}).click();
  assert.match(await content.inputValue(),/저장 이후 메모/);
 
- await p.getByText(/환자 사전문진/).click();
+ await p.getByRole('button',{name:'사전문진 불러오기',exact:true}).click();
  await p.getByText(/2026-12-14 · 다른 날짜/).click();
  await p.getByRole('button',{name:'진료 내용에 추가'}).click();
  assert.match(await content.inputValue(),/저장 이후 메모[\s\S]*어제의 가상 문진/);
@@ -813,6 +820,33 @@ test('CARESTEP NOTE restores an editable draft after reload and reopens reviewed
  assert.match(await content.inputValue(),/연결이 끊겨도 남는 내용/);
  await p.getByRole('button',{name:'임시저장 다시 시도'}).click();
  await p.getByText(/임시저장 완료/).waitFor();
+});
+
+for(const width of [390,1280])test('CARESTEP NOTE always offers intake lookup and preserves the draft during a retry at '+width,async t=>{
+ const p=await screen(t,'visitdraft',width);
+ const content=p.getByLabel('진료 내용',{exact:true});
+ const button=p.getByRole('button',{name:'사전문진 불러오기',exact:true});
+ const panel=p.getByRole('region',{name:'환자 사전문진'});
+ await content.fill('이미 작성한 가상 진료 내용');
+ assert.equal(await button.getAttribute('aria-expanded'),'false');
+ await button.click();
+ await panel.getByText(/이 환자에게 연결된 사전문진이 없습니다/).waitFor();
+ assert.equal(await button.getAttribute('aria-expanded'),'true');
+ const retry=panel.getByRole('button',{name:'사전문진 다시 조회'});
+ await p.evaluate(()=>{window.noteIntakeLookupError=503;});
+ await retry.click();
+ await panel.getByText(/사전문진을 불러오지 못했습니다/).waitFor();
+ assert.equal(await content.inputValue(),'이미 작성한 가상 진료 내용');
+ await p.evaluate(()=>{window.testNoteIntakes=[{id:'in-just-linked',date:'2026-12-15',current:true,text:'최근에 연결한 가상 사전문진'}];});
+ await retry.click();
+ await panel.getByText('2026-12-15 · 오늘 방문',{exact:true}).click();
+ assert.equal(await content.inputValue(),'이미 작성한 가상 진료 내용');
+ await panel.getByRole('button',{name:'진료 내용에 추가'}).click();
+ assert.match(await content.inputValue(),/^이미 작성한 가상 진료 내용[\s\S]*최근에 연결한 가상 사전문진$/);
+ assert.equal(await panel.getByRole('button',{name:'가져온 문진'}).isDisabled(),true);
+ await button.click();
+ assert.equal(await button.getAttribute('aria-expanded'),'false');
+ assert.equal(await panel.isVisible(),false);
 });
 
 test('CARESTEP NOTE prints the reviewed guardian guide with the selected clinic profile and logo',async t=>{
