@@ -234,22 +234,28 @@ test('differences, duplicate links and unlinked saved payroll appear before exac
   window.extraPayroll=[
    {id:'two',name:'일치 직원',stage:'확정',earnings:[{name:'기본급',amount:120}],deductions:[]},
    {id:'three',name:'원본 누락 직원',stage:'초안',earnings:[{name:'기본급',amount:100}],deductions:[]},
-   {id:'four',name:'급여 미작성 직원',stage:'미작성',earnings:[],deductions:[]}
+   {id:'four',name:'급여 미작성 직원',stage:'미작성',earnings:[],deductions:[]},
+   {id:'five',name:'다른 일치 직원',stage:'확정',earnings:[{name:'기본급',amount:150}],deductions:[]}
   ];
  });
- await p.getByLabel('또는 성명 열이 있는 표 붙여넣기').fill('성명,사원번호,기본급,건강보험료\n일치 직원,A-01,120,\n가상 직원,A-02,2100000,50000\n급여 미작성 직원,A-03,200,\n연결할 직원,A-04,200,');
+ await p.getByLabel('또는 성명 열이 있는 표 붙여넣기').fill('성명,사원번호,기본급,건강보험료\n일치 직원,A-01,120,\n가상 직원,A-02,2100000,50000\n급여 미작성 직원,A-03,200,\n연결할 직원,A-04,200,\n다른 일치 직원,A-05,150,');
  await p.getByRole('button',{name:'붙여넣은 표 불러오기'}).click();
  const summary=p.getByRole('region',{name:'급여대장 대조 결과'}),counts=summary.locator('.cpro-pay-counts');
  await summary.waitFor();
- assert.match(await counts.innerText(),/금액 차이 1건[\s\S]*직원 연결 필요 1건[\s\S]*CLINIC 급여 미작성 1건[\s\S]*원본 연결 없음 1건[\s\S]*일치 1건/);
+ assert.match(await counts.innerText(),/금액 차이 1건[\s\S]*직원 연결 필요 1건[\s\S]*CLINIC 급여 미작성 1건[\s\S]*원본 연결 없음 1건[\s\S]*일치 2건/);
  await summary.getByRole('listitem').filter({hasText:'원본 누락 직원 · 초안'}).waitFor();
  assert.equal(await summary.getByRole('heading',{name:'일치 직원',exact:true}).count(),0);
  const otherOption=p.locator('[data-pro=pay-match-3] option[value=one]');
  assert.match(await otherOption.textContent(),/원본 2행에 연결됨/);
  await summary.getByText('이미 연결된 원본 행',{exact:true}).click();
- await summary.getByRole('button',{name:'원본 1행 보기',exact:true}).click();
+ const sourceLink=summary.getByRole('button',{name:'원본 1행 보기',exact:true});
+ await sourceLink.click();
  await summary.getByRole('heading',{name:'일치 직원',exact:true}).waitFor();
+ assert.equal(await summary.getByRole('heading',{name:'다른 일치 직원',exact:true}).count(),0);
  assert.equal(await p.locator('[data-pro=pay-match-0]').evaluate(el=>el===document.activeElement),true);
+ await summary.getByRole('button',{name:'이전 위치로 돌아가기',exact:true}).click();
+ assert.equal(await summary.getByRole('heading',{name:'일치 직원',exact:true}).count(),0);
+ assert.equal(await sourceLink.evaluate(el=>el===document.activeElement),true);
  await p.locator('[data-pro=pay-match-3]').selectOption('one');
  assert.match(await counts.innerText(),/금액 차이 0건[\s\S]*중복 연결 2건/);
  const duplicate=summary.getByRole('region',{name:'중복 연결 정리'});
@@ -265,6 +271,65 @@ test('differences, duplicate links and unlinked saved payroll appear before exac
  await p.getByText('이전에 확인한 직원 연결 1건을 유지했습니다.').waitFor();
  await p.locator('[data-pro=pay-match-0]').waitFor();
  assert.equal(await p.locator('[data-pro=pay-match-0]').inputValue(),'three');
+});
+
+for(const width of [390,1280])test('resolved differences accumulate across saved edits and reappear if reverted '+width,async t=>{
+ const p=await screen(t,'paycompare',width,true),month='2026-11';
+ await p.getByLabel('급여 대상 월').fill(month);
+ const monthlyPay=(base,meal)=>[{name:'기본급',amount:base},{name:'식대',amount:meal}];
+ await p.evaluate(lines=>{window.payrollEdits.one=lines;},monthlyPay(2000000,100000));
+ await p.getByLabel('또는 성명 열이 있는 표 붙여넣기').fill('귀속월,2026-11\n성명,기본급,식대,건강보험\n가상 직원,2010000,120000,50000');
+ await p.getByRole('button',{name:'붙여넣은 표 불러오기'}).click();
+ const review=p.getByRole('region',{name:'수정 후 재대조'});
+ const open=p.getByRole('button',{name:'가상 직원 월별 급여 열기',exact:true});
+ for(const [visit,meal,count] of [[1,100000,1],[2,120000,4]]){
+  await open.click();
+  await p.waitForFunction(expected=>reviewVisits.length===expected,visit);
+  await p.evaluate(lines=>{window.payrollEdits.one=lines;},monthlyPay(2010000,meal));
+  await p.evaluate(month=>proView.open(month,{returning:true}),month);
+  await review.getByRole('heading',{name:'해결된 차이 '+count+'건'}).waitFor();
+ }
+ assert.match(await review.innerText(),/해결된 차이 4건[\s\S]*기본급[\s\S]*식대[\s\S]*남은 차이 0건/);
+ await p.evaluate(lines=>{window.payrollEdits.one=lines;},monthlyPay(2000000,120000));
+ await p.getByRole('button',{name:'CLINIC 급여 새로고침'}).click();
+ await review.getByRole('heading',{name:'해결된 차이 1건'}).waitFor();
+ assert.match(await review.innerText(),/해결된 차이 1건[\s\S]*식대[\s\S]*남은 차이 3건[\s\S]*기본급/);
+});
+
+test('a wrong-month import leaves the comparison intact and replacing the right month can be undone',async t=>{
+ const p=await screen(t,'paycompare',390,true),month='2026-11';
+ await p.getByLabel('급여 대상 월').fill(month);
+ const upload=p.getByLabel('세무사 급여대장 PDF·CSV');
+ const file=(name,text)=>({name,mimeType:'text/csv',buffer:Buffer.from(text)});
+ await upload.setInputFiles(file('first.csv','귀속월,2026-11\n성명,기본급,건강보험\n가상 원본 직원,2010000,50000'));
+ await p.locator('[data-pro=pay-match-0]').selectOption('one');
+ await p.getByRole('button',{name:'가상 직원 월별 급여 열기',exact:true}).click();
+ await p.waitForFunction(()=>reviewVisits.length===1);
+ await p.evaluate(()=>{window.payrollEdits.one=[{name:'기본급',amount:2010000}];});
+ await p.evaluate(month=>proView.open(month,{returning:true}),month);
+ const review=p.getByRole('region',{name:'수정 후 재대조'});
+ await review.getByRole('heading',{name:'해결된 차이 3건'}).waitFor();
+ const reads=await p.evaluate(()=>calls.filter(([path])=>path.includes('/payroll?')).length);
+ await upload.setInputFiles(file('other-month.csv','귀속월,2026-12\n성명,기본급\n가상 직원,1200000'));
+ await p.getByRole('alert').filter({hasText:'원본 대상 월(2026-12)이 선택한 월(2026-11)과 다릅니다'}).waitFor();
+ await p.getByText(/불러온 자료 first\.csv/).waitFor();
+ await review.getByRole('heading',{name:'해결된 차이 3건'}).waitFor();
+ assert.equal(await p.evaluate(()=>calls.filter(([path])=>path.includes('/payroll?')).length),reads);
+ await upload.setInputFiles(file('replacement.csv','귀속월,2026-11\n성명,기본급,건강보험\n다른 원본 직원,2050000,50000'));
+ await p.getByText(/불러온 자료 replacement\.csv/).waitFor();
+ await p.locator('[data-pro=pay-match-0]').selectOption('one');
+ await review.getByText(/원본 또는 직원 연결이 바뀌었습니다/).waitFor();
+ assert.equal(await p.getByRole('alert').count(),0);
+ await p.getByLabel('급여 대상 월').fill('2026-12');
+ assert.equal(await p.getByRole('button',{name:'이전 자료로 되돌리기'}).count(),0);
+ await p.getByLabel('급여 대상 월').fill(month);
+ await p.getByRole('button',{name:'이전 자료로 되돌리기'}).click();
+ await p.getByText(/불러온 자료 first\.csv/).waitFor();
+ await review.getByRole('heading',{name:'해결된 차이 3건'}).waitFor();
+ await p.getByRole('button',{name:'일치 항목 보기 (1건)'}).click();
+ assert.equal(await p.locator('[data-pro=pay-match-0]').inputValue(),'one');
+ assert.equal(await p.getByRole('button',{name:'이전 자료로 되돌리기'}).count(),0);
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method!=='GET').length),0);
 });
 
 for(const width of [390,1280])test('payroll reviews stay with each employee across edits, link changes and safe file reordering '+width,async t=>{
