@@ -190,7 +190,7 @@ test('estimate opens immediately after registration and history retry reports it
 });
 test('visit drafts keep existing text through guardian and patient registration and respect edit permissions',async t=>{
  const p=await screen(t,'visitdraft',1280,false,true);
- const note=p.locator('[data-pro="note-subjective"]');
+ const note=p.getByLabel('진료 내용',{exact:true});
  await note.fill('기존 환자의 작성 중 소견');
  await p.getByRole('button',{name:'새 환자 등록',exact:true}).click();
  await p.getByRole('button',{name:'새 보호자와 환자 등록'}).click();
@@ -252,7 +252,7 @@ test('patient results distinguish identical names by guardian and show species a
 });
 test('resuming patient registration retries a temporary guardian lookup failure and returns to search when the guardian is missing',async t=>{
  const p=await screen(t,'visitdraft',390,false,true);
- const note=p.locator('[data-pro="note-subjective"]');
+ const note=p.getByLabel('진료 내용',{exact:true});
  await note.fill('작성 중인 설명');
  await p.getByRole('button',{name:'새 환자 등록',exact:true}).click();
  await p.getByRole('button',{name:'새 보호자와 환자 등록'}).click();
@@ -483,15 +483,27 @@ for(const width of [390,1280])test('estimate preserves originals and resumes an 
 });
 test('visit notes reuse source only on selection and require review before copying',async t=>{
  const p=await screen(t,'visitdraft',1280);
+ const content=p.getByLabel('진료 내용',{exact:true});
+ const structured=p.locator('[data-pro-note-structured] summary');
+ await content.waitFor();
+ assert.equal(await p.getByLabel('수의사 평가',{exact:true}).isVisible(),false);
+ await content.fill('한 번에 작성한 진료 내용');
+ await structured.click();
  await p.getByRole('button',{name:'수의사 평가 음성 입력',exact:true}).waitFor();
  await p.getByLabel('수의사 평가',{exact:true}).fill('현재 작성 중인 내용');
+ await structured.click();
+ assert.equal(await content.inputValue(),'한 번에 작성한 진료 내용');
+ await structured.click();
  await p.getByRole('button',{name:'치과·안과·퇴원 기록 불러오기'}).click();
  await p.getByText(/2026-12-14 · 안과 기록/).click();
  assert.equal(await p.getByLabel('수의사 평가',{exact:true}).inputValue(),'현재 작성 중인 내용');
  await p.getByRole('button',{name:'이 기록의 문장 추가'}).click();
  assert.match(await p.getByLabel('수의사 평가',{exact:true}).inputValue(),/현재 작성 중인 내용[\s\S]*가상 원본 소견/);
+ assert.equal(await content.inputValue(),'한 번에 작성한 진료 내용');
  await p.getByRole('button',{name:'입력 내용을 초안으로 정리'}).click();
  assert.equal(await p.evaluate(()=>calls.some(([,method])=>method!=='GET')),false);
+ assert.equal(await p.getByLabel('미분류 진료 메모',{exact:true}).inputValue(),'한 번에 작성한 진료 내용');
+ assert.doesNotMatch(await p.getByLabel('보호자 설명서',{exact:true}).inputValue(),/한 번에 작성한 진료 내용/);
  const copy=p.getByRole('button',{name:'기존 차트용 복사'});
  assert.equal(await copy.isDisabled(),true);
  await p.getByLabel(/수의사가 진료 기록/).check();
@@ -514,18 +526,19 @@ for(const width of [390,1280])test('visit draft pilot shows reviewed content and
  const review=p.getByRole('checkbox',{name:/시범 AI에 전송할 내용을 확인했습니다/});
  const generate=p.getByRole('button',{name:'AI로 초안 만들기',exact:true});
  const preview=p.getByRole('button',{name:'AI 전송 내용 미리보기'});
- const assessment=p.getByLabel('수의사 평가',{exact:true});
- await assessment.fill('가상 소견');
+ const content=p.getByLabel('진료 내용',{exact:true});
+ await content.fill('한 번에 입력한 가상 소견과 계획');
  await p.evaluate(()=>{
   window.canGenerateNotes=true;
   window.visitPilot={recipient:'OpenAI API',purpose:'가상 시범 목적',restriction:'개인을 알아볼 수 있는 정보는 전송할 수 없습니다.',processing:'가상 처리 안내',version:'pilot-v1',digest:'pilot-digest'};
  });
  await preview.click();
  await p.getByText('진료요약 AI 시범 사용 · OpenAI API',{exact:true}).waitFor();
+ assert.equal(await p.locator('[data-pro-ai-preview] dd').innerText(),'한 번에 입력한 가상 소견과 계획');
  assert.equal(await generate.isDisabled(),true);
  await review.check();
  assert.equal(await generate.isEnabled(),true);
- await assessment.fill('수정한 가상 소견');
+ await content.fill('수정한 가상 소견과 계획');
  assert.equal(await review.count(),0);
  assert.equal(await p.evaluate(()=>noteGeneration.length),0);
  await preview.click();
@@ -538,8 +551,37 @@ for(const width of [390,1280])test('visit draft pilot shows reviewed content and
  assert.equal(await p.getByLabel('보호자 설명서',{exact:true}).inputValue(),'가상 AI 안내');
  assert.equal(await p.getByRole('button',{name:'보호자 설명 복사'}).isDisabled(),true);
  const [request]=await p.evaluate(()=>noteGeneration);
- assert.equal(request.notes.assessment,'수정한 가상 소견');
+ assert.equal(request.notes.freeText,'수정한 가상 소견과 계획');
+ assert.equal(request.notes.assessment,'');
  assert.deepEqual(request.privacyReview,{reviewed:true,payloadDigest:'mock',nonPersonalEvidence:true,pilotVersion:'pilot-v1',pilotDigest:'pilot-digest'});
+});
+
+test('device voice input appends to the single visit note and preview waits for recording to end',async t=>{
+ const p=await screen(t,'visitdraft',390);
+ const content=p.getByLabel('진료 내용',{exact:true});
+ await content.fill('기존 가상 내용');
+ await p.evaluate(()=>{
+  window.SpeechRecognition=class {
+   static async available(options){window.voiceOptions=options;return 'available';}
+   get processLocally(){return this.local;}
+   set processLocally(value){this.local=value;}
+   start(){window.visitVoice=this;}
+   stop(){this.onend();}
+  };
+ });
+ await p.getByRole('button',{name:'진료 내용 음성 입력',exact:true}).click();
+ const preview=p.getByRole('button',{name:'AI 전송 내용 미리보기'});
+ assert.equal(await preview.isDisabled(),true);
+ await p.evaluate(()=>{
+  const segment=Object.assign([{transcript:'추가 가상 음성'}],{isFinal:true});
+  visitVoice.onresult({resultIndex:0,results:[segment]});
+ });
+ assert.equal(await content.inputValue(),'기존 가상 내용 추가 가상 음성');
+ assert.deepEqual(await p.evaluate(()=>voiceOptions),{langs:['ko-KR'],processLocally:true});
+ await p.getByRole('button',{name:'음성 입력 종료'}).click();
+ assert.equal(await preview.isEnabled(),true);
+ assert.equal(await content.inputValue(),'기존 가상 내용 추가 가상 음성');
+ assert.equal(await p.evaluate(()=>calls.some(([,method])=>method!=='GET')),false);
 });
 
 test('payroll compares a locally loaded CSV against only the selected month',async t=>{
