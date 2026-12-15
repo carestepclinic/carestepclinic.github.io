@@ -39,7 +39,7 @@ async function screen(t,tab,width,review=false,registration=false){
  await page.route('**/*',route=>{if(new URL(route.request().url()).origin===base)return route.continue();outside.push(route.request().url());return route.abort();});
  await page.goto(base+(registration?'/?registration=1':''));page.setDefaultTimeout(8000);
  await page.evaluate(({tab,review,registration})=>{
-  window.quoteStore=null;window.failNext=false;window.calls=[];window.payrollFailure=0;window.extraPayroll=[];window.canGenerateNotes=false;
+  window.quoteStore=null;window.failNext=false;window.calls=[];window.payrollFailure=0;window.extraPayroll=[];window.canGenerateNotes=false;window.visitPilot=null;window.noteGeneration=[];
   window.payrollEdits={};window.reviewVisits=[];
   const patient={id:'synthetic-case',name:'가상 환자'};
   const oldGuardian={id:'fixture-guardian',name:'기존 가상 보호자',phone:'010-0000-0000'};
@@ -100,7 +100,11 @@ async function screen(t,tab,width,review=false,registration=false){
     return stored;
    }
    if(path.startsWith('/clinic-pro/notes/sources'))return {items:[{id:'e1',label:'안과 기록',date:'2026-12-14',state:'기록 완료',notes:{assessment:'가상 원본 소견',plan:'가상 원본 계획'}}]};
-   if(path==='/clinic-pro/notes/preview')return {source:JSON.parse(opts.body).notes,canGenerate:canGenerateNotes,publicationDigest:'mock',payloadDigest:'mock'};
+   if(path==='/clinic-pro/notes/preview')return {source:JSON.parse(opts.body).notes,canGenerate:canGenerateNotes,publicationDigest:'mock',payloadDigest:'mock',pilot:visitPilot};
+   if(path==='/clinic-pro/notes'){
+    noteGeneration.push(JSON.parse(opts.body));
+    return {draft:{subjective:'',objective:'',assessment:'가상 AI 소견',plan:'',guardian:'가상 AI 안내'}};
+   }
    if(registration&&path.startsWith('/patient-directory?')){
     const input=new URL('http://localhost'+path).searchParams;
     return input.get('active')==='all'?{guardians:[oldGuardian],patients:[]}:{patients:[...registered,...extraPatientMatches].filter(p=>p.name.includes(input.get('q')))};
@@ -505,6 +509,39 @@ test('visit notes reuse source only on selection and require review before copyi
  await p.getByLabel(/전송할 내용을 확인했습니다/).check();
  assert.equal(await generate.isEnabled(),true);
 });
+for(const width of [390,1280])test('visit draft pilot shows reviewed content and requires a fresh confirmation after an edit at '+width,async t=>{
+ const p=await screen(t,'visitdraft',width);
+ const review=p.getByRole('checkbox',{name:/시범 AI에 전송할 내용을 확인했습니다/});
+ const generate=p.getByRole('button',{name:'AI로 초안 만들기',exact:true});
+ const preview=p.getByRole('button',{name:'AI 전송 내용 미리보기'});
+ const assessment=p.getByLabel('수의사 평가',{exact:true});
+ await assessment.fill('가상 소견');
+ await p.evaluate(()=>{
+  window.canGenerateNotes=true;
+  window.visitPilot={recipient:'OpenAI API',purpose:'가상 시범 목적',restriction:'개인을 알아볼 수 있는 정보는 전송할 수 없습니다.',processing:'가상 처리 안내',version:'pilot-v1',digest:'pilot-digest'};
+ });
+ await preview.click();
+ await p.getByText('진료요약 AI 시범 사용 · OpenAI API',{exact:true}).waitFor();
+ assert.equal(await generate.isDisabled(),true);
+ await review.check();
+ assert.equal(await generate.isEnabled(),true);
+ await assessment.fill('수정한 가상 소견');
+ assert.equal(await review.count(),0);
+ assert.equal(await p.evaluate(()=>noteGeneration.length),0);
+ await preview.click();
+ await review.waitFor();
+ assert.equal(await review.isChecked(),false);
+ assert.equal(await generate.isDisabled(),true);
+ await review.check();
+ await generate.click();
+ await p.getByText('작성 초안 확인',{exact:true}).waitFor();
+ assert.equal(await p.getByLabel('보호자 설명서',{exact:true}).inputValue(),'가상 AI 안내');
+ assert.equal(await p.getByRole('button',{name:'보호자 설명 복사'}).isDisabled(),true);
+ const [request]=await p.evaluate(()=>noteGeneration);
+ assert.equal(request.notes.assessment,'수정한 가상 소견');
+ assert.deepEqual(request.privacyReview,{reviewed:true,payloadDigest:'mock',nonPersonalEvidence:true,pilotVersion:'pilot-v1',pilotDigest:'pilot-digest'});
+});
+
 test('payroll compares a locally loaded CSV against only the selected month',async t=>{
  const p=await screen(t,'paycompare',390);
  await p.getByLabel('급여 대상 월').fill('2026-11');

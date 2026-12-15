@@ -178,7 +178,7 @@
   function noteHTML(){
    const d=currentNote();
    if(!d)return patientPicker();
-   const output=d.output,proof=d.proof;
+   const output=d.output,proof=d.proof,pilot=proof?.pilot;
    return patientPicker(false)+
     '<div class="cpro-card"><h3>진료 내용 입력</h3>'+patientContext(true)+'<p>식별정보를 빼고 입력하세요. 지원 브라우저에서는 기기 내 한국어 음성 입력을 사용할 수 있습니다.</p>'+
     '<div class="cpro-actions">'+btn('sources',showSources?'연결 가능한 기록 닫기':'치과·안과·퇴원 기록 불러오기')+'</div>'+
@@ -187,8 +187,10 @@
      btn('use-source','이 기록의 문장 추가','data-index="'+i+'"')+'</details></li>').join('')+(!sources.length?'<li>가져올 기록이 없습니다.</li>':'')+'</ul>':'')+
     '<div class="cpro-grid">'+keys.map(key=>'<div>'+textarea(noteLabels[key],'note-'+key,d.note[key])+btn('voice','음성 입력','data-key="'+key+'" aria-label="'+esc(noteLabels[key]+' 음성 입력')+'" '+(recognizer?'disabled':''))+'</div>').join('')+'</div>'+
     '<div class="cpro-actions">'+btn('local-draft','입력 내용을 초안으로 정리')+btn('preview','AI 전송 내용 미리보기')+(recognizer?btn('stop-voice','음성 입력 종료'):'')+'</div></div>'+
-    (proof?'<div class="cpro-card"><h3>AI 전송 전 확인</h3><dl>'+keys.map(k=>'<dt>'+noteLabels[k]+'</dt><dd class="cpro-text">'+esc(proof.source[k]||'미입력')+'</dd>').join('')+'</dl>'+
-     (proof.canGenerate?'<label><input type="checkbox" data-pro="proof-reviewed" '+(proof.reviewed?'checked':'')+'> 표시된 내용에 보호자 식별정보가 없고 전송할 내용을 확인했습니다.</label>'+
+    (proof?'<div class="cpro-card" data-pro-ai-preview><h3>AI 전송 전 확인</h3>'+
+     (pilot?'<p><strong>진료요약 AI 시범 사용 · '+esc(pilot.recipient)+'</strong></p><p>'+esc(pilot.purpose)+' '+esc(pilot.restriction)+'</p><p>'+esc(pilot.processing)+'</p>':'')+
+     '<dl>'+keys.map(k=>'<dt>'+noteLabels[k]+'</dt><dd class="cpro-text">'+esc(proof.source[k]||'미입력')+'</dd>').join('')+'</dl>'+
+     (proof.canGenerate?'<label><input type="checkbox" data-pro="proof-reviewed" '+(proof.reviewed?'checked':'')+'> '+(pilot?'표시된 내용에 개인을 알아볼 수 있는 정보가 없고 시범 AI에 전송할 내용을 확인했습니다.':'표시된 내용에 보호자 식별정보가 없고 전송할 내용을 확인했습니다.')+'</label>'+
       btn('generate','AI로 초안 만들기',proof.reviewed?'class="primary"':'disabled'):'<p>병원의 AI 전송 조건을 확인할 때까지 ‘입력 내용을 초안으로 정리’를 사용할 수 있습니다.</p>')+'</div>':'')+
     (output?'<div class="cpro-card"><h3>작성 초안 확인</h3><div class="cpro-grid">'+[...keys,'guardian'].map(k=>textarea(k==='guardian'?'보호자 설명서':'차트 초안 · '+noteLabels[k],'output-'+k,output[k],4500)).join('')+'</div>'+
      '<label><input type="checkbox" data-pro="note-approved" '+(d.approved?'checked':'')+'> 수의사가 진료 기록과 보호자 안내의 내용을 확인했습니다.</label>'+
@@ -605,7 +607,7 @@
    if(item){estimateDraft.lines[+item[2]][item[1]]=value;updateEstimateTotal();return;}
    if(field.startsWith('note-')&&field!=='note-approved'){
     const d=currentNote();d.note[field.slice(5)]=value;d.proof=null;d.approved=false;
-    root.querySelector('[data-pro-action="generate"]')?.setAttribute('disabled','');
+    root.querySelector('[data-pro-ai-preview]')?.remove();
     for(const name of ['copy-chart','copy-guardian','print-guardian'])root.querySelector('[data-pro-action="'+name+'"]')?.setAttribute('disabled','');
     const approval=root.querySelector('[data-pro="note-approved"]');if(approval)approval.checked=false;
     return;
@@ -895,7 +897,10 @@
    if(action==='generate'){
     const d=currentNote();if(!d.proof?.reviewed||!d.proof.canGenerate)return;
     if(d.output&&!g.confirm('현재 초안을 새 AI 초안으로 바꿀까요?'))return;
-    void run(()=>send('notes',{patientId:patient.id,notes:d.note,privacyReview:{reviewed:true,publicationDigest:d.proof.publicationDigest,payloadDigest:d.proof.payloadDigest}}),
+    const proof=d.proof,privacyReview={reviewed:true,payloadDigest:proof.payloadDigest};
+    if(proof.pilot)Object.assign(privacyReview,{nonPersonalEvidence:true,pilotVersion:proof.pilot.version,pilotDigest:proof.pilot.digest});
+    else privacyReview.publicationDigest=proof.publicationDigest;
+    void run(()=>send('notes',{patientId:patient.id,notes:d.note,privacyReview}),
      r=>{d.output=r.draft;d.proof=null;d.approved=false;},{pending:'AI 초안을 작성하는 중입니다…',success:'초안을 확인한 뒤 복사하거나 인쇄할 수 있습니다.'});return;
    }
    if(['copy-chart','copy-guardian','print-guardian'].includes(action)){
