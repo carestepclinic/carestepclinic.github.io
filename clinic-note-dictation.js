@@ -3,7 +3,8 @@
  const rate=16000,chunkSize=rate*24,overlapSize=rate*1.2;
  const workerUrl=new URL('clinic-note-dictation-worker.mjs?v=1',document.baseURI);
  const workletUrl=new URL('clinic-note-capture.js?v=1',document.baseURI);
- const canRecord=()=>!!(g.isSecureContext&&g.navigator.mediaDevices?.getUserMedia&&g.MediaRecorder&&g.OfflineAudioContext&&g.Worker&&g.WebAssembly);
+ const canRecordUpload=()=>!!(g.isSecureContext&&g.navigator.mediaDevices?.getUserMedia&&g.MediaRecorder);
+ const canRecord=()=>canRecordUpload()&&!!(g.OfflineAudioContext&&g.Worker&&g.WebAssembly);
  const prefersRecorder=()=>Boolean(g.navigator.userAgentData?.mobile||g.navigator.maxTouchPoints>0&&g.matchMedia('(pointer: coarse)').matches);
  const stopTracks=stream=>stream?.getTracks().forEach(track=>track.stop());
  const energy=samples=>samples.reduce((sum,value)=>sum+value*value,0)/samples.length;
@@ -221,5 +222,70 @@
   }
   return {start,stop,cancel,get phase(){return task?.phase||'idle';}};
  }
- g.ClinicNoteDictation={canRecord,prefersRecorder,create};
+ function createUploadRecorder({phaseChanged,captured,failed}){
+  const maxBytes=24000000;
+  const supported=['audio/webm;codecs=opus','audio/mp4','audio/ogg;codecs=opus','audio/wav'];
+  let task=null;
+  function release(current){
+   g.clearTimeout(current.timer);
+   if(current.recorder){
+    current.recorder.ondataavailable=current.recorder.onstop=current.recorder.onerror=null;
+    if(current.recorder.state!=='inactive')current.recorder.stop();
+   }
+   stopTracks(current.stream);
+  }
+  function end(current,clip,message){
+   if(task!==current)return;
+   task=null;
+   release(current);
+   if(clip)captured(clip,current.interrupted);
+   else if(message)failed(message);
+   phaseChanged('idle');
+  }
+  function stop({interrupted=false}={}){
+   const current=task;
+   if(current?.phase!=='recording')return;
+   current.interrupted=interrupted;
+   current.phase='finishing';
+   phaseChanged(current.phase);
+   current.timer=g.setTimeout(()=>end(current,null,'녹음을 마무리하지 못했습니다. 다시 녹음해주세요.'),3000);
+   if(current.recorder.state!=='inactive')current.recorder.stop();
+   stopTracks(current.stream);
+  }
+  async function start(){
+   if(task||!canRecordUpload())return;
+   const current={phase:'permission',parts:[],bytes:0};
+   task=current;phaseChanged(current.phase);
+   try{
+    const mimeType=supported.find(type=>g.MediaRecorder.isTypeSupported?.(type));
+    const stream=await g.navigator.mediaDevices.getUserMedia({audio:{channelCount:{ideal:1}}});
+    if(task!==current){stopTracks(stream);return;}
+    current.stream=stream;
+    const recorder=current.recorder=mimeType?new g.MediaRecorder(stream,{mimeType}):new g.MediaRecorder(stream);
+    recorder.ondataavailable=({data})=>{
+     if(task!==current||!data.size)return;
+     current.bytes+=data.size;
+     if(current.bytes>maxBytes){end(current,null,'녹음 용량을 넘었습니다. 짧게 나눠 녹음해주세요.');return;}
+     current.parts.push(data);
+     if(current.bytes>=maxBytes-512000)stop({interrupted:true});
+    };
+    recorder.onstop=()=>{
+     if(task!==current)return;
+     const type=recorder.mimeType||current.parts[0]?.type||'';
+     const clip=new g.Blob(current.parts,{type});
+     current.interrupted||=current.phase==='recording';
+     end(current,clip.size?clip:null,'녹음된 소리가 없습니다. 마이크를 확인해주세요.');
+    };
+    recorder.onerror=()=>end(current,null,'녹음을 완료하지 못했습니다. 마이크를 확인해주세요.');
+    for(const track of stream.getTracks())track.addEventListener?.('ended',()=>{if(task===current)stop({interrupted:true});});
+    recorder.start(1000);
+    current.phase='recording';phaseChanged(current.phase);
+   }catch(error){
+    end(current,null,error.name==='NotAllowedError'?'브라우저의 마이크 권한을 허용한 뒤 다시 눌러주세요.':'마이크를 열지 못했습니다. 연결이나 브라우저 권한을 확인해주세요.');
+   }
+  }
+  function cancel(){if(task)end(task);}
+  return {start,stop,cancel,get phase(){return task?.phase||'idle';}};
+ }
+ g.ClinicNoteDictation={canRecord,prefersRecorder,create,canRecordUpload,createUploadRecorder};
 })(window);

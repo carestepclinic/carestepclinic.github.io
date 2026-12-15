@@ -3881,7 +3881,7 @@ function clinicPurchasePermission(method,body={}){
 function clinicPermissionRequirements(method,path,body={}){
  method=String(method||'GET').toUpperCase();path=String(path).split('?')[0];const get=method==='GET',one=x=>[x];
  if(get&&path==='/saas/clinic-pro/access')return [];
- if(/^\/saas\/clinic-pro\/(estimates(?:\/cases)?|rates|notes(?:\/(sources|preview))?|payroll)$/.test(path))return []; // Exact verbs, subscription and data rights are checked in clinicProRoute.
+ if(/^\/saas\/clinic-pro\/(estimates(?:\/cases)?|rates|notes(?:\/(sources|preview|voice))?|payroll)$/.test(path))return []; // Exact verbs, subscription and data rights are checked in clinicProRoute.
  if(path==='/saas/personnel')return []; // Own card/public directory; all writes checked in handler.
  if(path==='/saas/attendance')return []; // Own records; manager operations are checked inside the handler.
  if(path==='/saas/resources/purchases')return one('billing.manage');
@@ -11509,10 +11509,10 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 <script src="practice-prescription-summary.js?v=20261027knowledge1"></script>
 <script src="practice-prescription-library.js?v=20261030-efficient1"></script>
 
-<link rel="stylesheet" href="clinic-pro-workflows.css?v=20261215-payroll-ledger-review">
+<link rel="stylesheet" href="clinic-pro-workflows.css?v=20261215-voice-transcription">
 <script src="clinic-pro-payroll.js?v=20261215-pay-review"></script>
-<script src="clinic-note-dictation.js?v=2"></script>
-<script src="clinic-pro-workflows.js?v=20261215-intake-entry"></script>
+<script src="clinic-note-dictation.js?v=3"></script>
+<script src="clinic-pro-workflows.js?v=20261215-voice-transcription"></script>
 <script src="clinic-navigation.js?v=20261215-carestep-note"></script>
 
 

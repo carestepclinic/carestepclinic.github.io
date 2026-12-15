@@ -40,7 +40,7 @@ async function screen(t,tab,width,review=false,registration=false,visitStorageTe
  await page.goto(base+(registration?'/?registration=1':''));page.setDefaultTimeout(8000);
  const fixture=({tab,review,registration,visitStorageTest,resuming=false})=>{
   window.quoteStore=null;window.failNext=false;window.calls=[];window.payrollFailure=0;window.extraPayroll=[];window.canGenerateNotes=false;window.visitPilot=null;window.noteGeneration=[];
-  window.payrollEdits={};window.reviewVisits=[];
+  window.payrollEdits={};window.reviewVisits=[];window.voicePolicy={available:false};window.cloudVoicePosts=[];
   const patient={id:'synthetic-case',name:'가상 환자'};
   const savedNotes=visitStorageTest?JSON.parse(sessionStorage.getItem('fixture-visit-server')||'{}'):{};
   const syncNotes=()=>{if(visitStorageTest)sessionStorage.setItem('fixture-visit-server',JSON.stringify(savedNotes));};
@@ -77,7 +77,14 @@ async function screen(t,tab,width,review=false,registration=false,visitStorageTe
   };
   const request=async(path,opts={})=>{
    calls.push([path,opts.method||'GET']);
-   if(path==='/clinic-pro/access')return {available:true,estimates:true,editEstimates:true,manageRates:true,notes:true,payroll:true};
+   if(path==='/clinic-pro/access')return {available:true,estimates:true,editEstimates:true,manageRates:true,notes:true,aiNotes:true,payroll:true};
+   if(path==='/clinic-pro/notes/voice')return voicePolicy;
+   if(path.startsWith('/clinic-pro/notes/voice?')){
+    const confirmed=new URL('http://localhost'+path).searchParams.get('confirmed');
+    window.cloudVoicePosts.push({confirmed,type:opts.headers['Content-Type'],size:opts.body.size});
+    if(window.failCloudVoice){window.failCloudVoice=false;throw Error('가상 AI 연결 끊김');}
+    return {text:'우안 안압 18 mmHg, 좌안 15 mmHg. 구토 없음.'};
+   }
    if(path==='/clinic-pro/rates')return {revision:1,lines:[{name:'가상 처치',unitPrice:45000}]};
    if(path.startsWith('/clinic-pro/estimates/cases?'))return {items:[{id:'demo-admission',label:'입원 · 가상 인계'}]};
    if(path.includes('/clinic-pro/estimates?patientId=new-patient')&&holdNewHistory){
@@ -678,6 +685,59 @@ test('mobile dictation takes one button to start, preserves the draft, and adds 
  await p.getByText(/임시저장 완료/).waitFor();
  assert.ok(await p.evaluate(()=>micStops>=2&&voiceJobs===1));
  assert.equal(await p.evaluate(()=>calls.some(([route])=>route==='/clinic-pro/notes/preview'||route==='/clinic-pro/notes')),false);
+});
+
+test('AI voice waits for clip confirmation and retries without replacing existing text',async t=>{
+ const p=await screen(t,'visitdraft',390);
+ const input=p.getByLabel('진료 내용',{exact:true});
+ const begin=p.getByRole('button',{name:'AI 음성 입력',exact:true});
+ const review=p.getByLabel(/녹음에 식별정보가 없고/);
+ const transmit=p.getByRole('button',{name:'OpenAI로 보내고 변환',exact:true});
+ await input.fill('기존 가상 입력');
+ await p.getByText(/임시저장 완료/).waitFor();
+ await p.evaluate(()=>{
+  window.testVoiceMics=0;
+  navigator.mediaDevices.getUserMedia=async()=>{
+   window.testVoiceMics++;
+   return {getTracks:()=>[{stop(){},addEventListener(){}}]};
+  };
+  window.MediaRecorder=class{
+   static isTypeSupported(type){return type==='audio/webm;codecs=opus';}
+   mimeType='audio/webm';state='inactive';
+   start(){this.state='recording';}
+   stop(){
+    this.state='inactive';
+    queueMicrotask(()=>{
+     this.ondataavailable?.({data:new Blob([new Uint8Array([26,69,223,163,...Array(8).fill(0)])],{type:this.mimeType})});
+     this.onstop?.();
+    });
+   }
+  };
+  window.voicePolicy={available:false,reason:'녹음 처리 안내가 먼저 필요합니다.'};
+ });
+ await begin.click();
+ await p.getByText('녹음 처리 안내가 먼저 필요합니다.').waitFor();
+ assert.equal(await p.evaluate(()=>window.testVoiceMics),0);
+ await p.evaluate(()=>{window.voicePolicy={available:true,publicationDigest:'test-audio-review'};window.failCloudVoice=true;});
+ await begin.click();
+ await p.getByRole('button',{name:'녹음 끝내기',exact:true}).click();
+ await review.waitFor();
+ assert.equal(await transmit.isDisabled(),true);
+ assert.equal(await p.evaluate(()=>window.cloudVoicePosts.length),0);
+ assert.equal(await input.inputValue(),'기존 가상 입력');
+ await review.check();
+ await transmit.click();
+ await p.getByText('가상 AI 연결 끊김').waitFor();
+ assert.equal(await input.inputValue(),'기존 가상 입력');
+ await p.getByRole('button',{name:'같은 녹음으로 다시 시도',exact:true}).click();
+ const preview=p.getByLabel('변환한 문장',{exact:true});
+ assert.equal(await preview.inputValue(),'우안 안압 18 mmHg, 좌안 15 mmHg. 구토 없음.');
+ assert.equal(await input.inputValue(),'기존 가상 입력');
+ await p.getByRole('button',{name:'기존 진료 내용에 추가',exact:true}).click();
+ assert.equal(await input.inputValue(),'기존 가상 입력\n우안 안압 18 mmHg, 좌안 15 mmHg. 구토 없음.');
+ const {posts,mics}=await p.evaluate(()=>({posts:window.cloudVoicePosts,mics:window.testVoiceMics}));
+ assert.equal(mics,1);
+ assert.deepEqual(posts,Array(2).fill({confirmed:'test-audio-review',type:'audio/webm',size:12}));
 });
 
 test('continuous capture parts preserve every sample past one minute and overlap only at forced cuts',()=>{

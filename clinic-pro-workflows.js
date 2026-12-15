@@ -48,7 +48,7 @@
   let registeringPatient=false,registrationQuery='',registrationGuardians=[],resumeGuardian=null;
   let quotes=[],caseOptions=[],cursor=null,quote=null,estimateDraft=null,estimateIdempotency=null,quoteMode='list',rates=null,compareText='';
   let quoteListState='idle',quoteListRequest=0,quoteListReloaded=false,lastEstimateField=null;
-  let noteDrafts=new Map(),sources=[],showSources=false,dictation=null,dictationTarget=null;
+  let noteDrafts=new Map(),sources=[],showSources=false,dictation=null,dictationTarget=null,cloudVoice=null;
   let payrollMonth=date().slice(0,7),payrollResult=null,payrollImport=null,payrollSelection={},payrollChanged=false,payrollRetry=false,showPayrollMatches=false;
   let payrollReviews=new Map(),pendingPayrollImport=null,previousPayrollImport=null;
   let showLinkedPayrollRows=false,payrollJump=null,revealedPayrollRow=null,payrollRestoreLookup=false;
@@ -360,8 +360,20 @@
     '<div class="cpro-actions">'+btn('save-estimate',isActual?'실제 비용 대조 저장':quoteMode==='issue'?'최초 견적 저장':'변경 견적 추가','class="primary"')+
     btn('cancel-estimate',quote?'견적 이력으로 돌아가기':'견적 목록으로 돌아가기')+'</div></div>';
   }
-  function voiceActive(){return Boolean(recognizer||dictation&&dictation.phase!=='idle');}
+  function voiceActive(){return Boolean(cloudVoice||recognizer||dictation&&dictation.phase!=='idle');}
   function voiceDisabled(d){return voiceActive()||d.voicePreview?'disabled':'';}
+  function cloudVoiceHTML(){
+   const current=cloudVoice;
+   if(!current?.clip)return '';
+   const sending=current.phase==='uploading';
+   return '<div class="cpro-card" data-pro-cloud-voice><h4>AI에 보낼 녹음 확인</h4>'+
+    '<p>이름·연락처·차트번호나 동의하지 않은 사람의 음성이 포함됐으면 지우고 다시 녹음해주세요. 전송한 녹음은 OpenAI에서 처리되며, 처리 후 글로 바뀐 문장을 확인할 수 있습니다.</p>'+
+    '<audio class="cpro-voice-audio" aria-label="전송할 녹음 들어보기" controls src="'+esc(current.audioUrl)+'"></audio>'+
+    '<label><input type="checkbox" data-pro="cloud-voice-reviewed" '+(current.reviewed?'checked ':'')+(sending?'disabled':'')+'> 녹음에 식별정보가 없고 OpenAI로 전송할 음성을 확인했습니다.</label>'+
+    (current.error?'<p class="pt-error" role="alert">'+esc(current.error)+'</p>':'')+
+    '<div class="cpro-actions">'+btn('send-cloud-voice',sending?'음성 변환 중…':current.error?'같은 녹음으로 다시 시도':'OpenAI로 보내고 변환',sending||!current.reviewed?'class="primary" disabled':'class="primary"')+
+    btn('cancel-cloud-voice',sending?'변환 창 닫기':'녹음 지우기')+'</div></div>';
+  }
   function structuredNoteCount(d){
    const count=keys.filter(k=>d.note[k].trim()).length;
    return count?' · '+count+'개 작성':'';
@@ -383,10 +395,15 @@
      btn('use-source','이 기록의 문장 추가','data-index="'+i+'"')+'</details></li>').join('')+(!sources.length?'<li>가져올 기록이 없습니다.</li>':'')+'</ul>':'')+
     textarea('진료 내용','note-freeText',d.note.freeText,freeTextLimit,'rows="5" placeholder="보호자 상담, 검사 소견, 수의사 판단과 치료 계획을 한 번에 적어주세요."')+
     '<div class="cpro-actions">'+btn('voice','음성 입력','data-key="freeText" aria-label="진료 내용 음성 입력" '+voiceDisabled(d))+
+     (access?.aiNotes?btn('cloud-voice','AI 음성 입력',voiceDisabled(d)):'')+
+     (cloudVoice?.phase==='recording'?btn('stop-cloud-voice','녹음 끝내기','class="primary"'):'')+
+     (cloudVoice&&!cloudVoice.clip?btn('cancel-cloud-voice','AI 녹음 취소'):'')+
      (recognizer?btn('stop-voice','음성 입력 종료'):'')+
      (dictation?.phase==='recording'?btn('stop-note-recording','녹음 끝내기','class="primary"'):'')+
      (dictation&&dictation.phase!=='idle'?btn('cancel-note-recording','취소','aria-label="음성 입력 취소"'):'')+'</div>'+
+    cloudVoiceHTML()+
     (d.voicePreview?'<div class="cpro-card" data-pro-voice-preview><h4>변환한 문장 확인</h4>'+
+     (d.voicePreview.ai?'<p>검사 수치·단위, 좌우, 용어와 있음·없음 표현을 확인해주세요.</p>':'')+
      (d.voicePreview.interrupted?'<p>녹음이 중간에 종료되었습니다. 변환된 부분을 확인해주세요.</p>':'')+
      (d.voicePreview.missed?'<p class="pt-error">'+d.voicePreview.missed+'개 구간을 변환하지 못했습니다. 변환된 문장을 확인해주세요.</p>':'')+
      textarea('변환한 문장','voice-preview',d.voicePreview.text,null,'rows="5"')+
@@ -820,18 +837,99 @@
     void logo.decode().catch(()=>logo.remove()).finally(()=>{button.disabled=false;});
    }
   }
+  function clearCloudVoice(){
+   const current=cloudVoice;
+   if(!current)return;
+   cloudVoice=null;
+   current.controller?.abort();
+   current.recorder?.cancel();
+   if(current.audioUrl)g.URL.revokeObjectURL(current.audioUrl);
+  }
+  function currentCloudVoice(current){return isCurrent()&&cloudVoice===current&&currentNote()===current.draft;}
+  async function startCloudVoice(){
+   const draft=currentNote();
+   if(!draft||voiceDisabled(draft)||!access?.aiNotes)return;
+   if(!g.ClinicNoteDictation?.canRecordUpload()){
+    status('이 브라우저에서는 AI 음성 입력을 녹음할 수 없습니다. 기기 내 입력을 이용해주세요.',true);return;
+   }
+   const current={draft,phase:'checking',controller:new AbortController()};
+   cloudVoice=current;
+   status('병원의 음성 전송 조건을 확인하고 있습니다.');draw();
+   try{
+    const policy=await http('notes/voice',{signal:current.controller.signal});
+    if(!currentCloudVoice(current))return;
+    if(!policy.available)throw Error(policy.reason||'이 병원에서는 AI 음성 입력을 사용할 수 없습니다.');
+    current.digest=policy.publicationDigest;
+    current.recorder=g.ClinicNoteDictation.createUploadRecorder({
+     phaseChanged:phase=>{
+      if(!currentCloudVoice(current)||phase==='idle')return;
+      current.phase=phase;
+      status({permission:'마이크 권한을 확인하고 있습니다.',recording:'녹음 중 · 녹음이 끝나면 확인 화면을 열어주세요.',finishing:'녹음을 마무리하고 있습니다.'}[phase]);draw();
+     },
+     captured:(clip,interrupted)=>{
+      if(!currentCloudVoice(current))return;
+      current.clip=clip;current.audioUrl=g.URL.createObjectURL(clip);current.phase='review';
+      status(interrupted?'녹음이 중간에 종료되었습니다. 녹음한 부분을 확인해주세요.':'');draw();
+      root.querySelector('[data-pro="cloud-voice-reviewed"]')?.focus();
+     },
+     failed:message=>{
+      if(!currentCloudVoice(current))return;
+      clearCloudVoice();status(message,true);draw();
+     }
+    });
+    await current.recorder.start();
+   }catch(e){
+    if(!currentCloudVoice(current))return;
+    clearCloudVoice();status(e.message,true);draw();
+   }
+  }
+  async function sendCloudVoice(){
+   const current=cloudVoice;
+   if(!current||current.phase!=='review'||!current.reviewed)return;
+   const controller=current.controller=new AbortController();
+   current.phase='uploading';current.error='';
+   draw();
+   const deadline=g.setTimeout(()=>controller.abort(),80000);
+   try{
+    const r=await http('notes/voice?'+params({confirmed:current.digest}),{
+     method:'POST',body:current.clip,headers:{'Content-Type':current.clip.type},signal:controller.signal
+    });
+    if(!currentCloudVoice(current))return;
+    if(!r.text?.trim())throw Error('변환한 문장을 받지 못했습니다.');
+    const {draft}=current;
+    clearCloudVoice();draft.voicePreview={key:'freeText',text:r.text,ai:true};
+    status('변환한 문장을 확인한 뒤 진료 내용에 추가해주세요.');draw();
+    root.querySelector('[data-pro="voice-preview"]')?.focus();
+   }catch(e){
+    if(!currentCloudVoice(current))return;
+    current.phase='review';
+    current.error=controller.signal.aborted?'AI 음성 변환 시간이 초과됐습니다. 이 녹음으로 다시 시도할 수 있습니다.':e.message;
+    if(e.status===409){
+     current.reviewed=false;
+     try{
+      const policy=await http('notes/voice',{signal:controller.signal});
+      if(!currentCloudVoice(current))return;
+      if(policy.available)current.digest=policy.publicationDigest;
+      else current.error=policy.reason||current.error;
+     }catch{}
+    }
+    if(currentCloudVoice(current))draw();
+   }finally{g.clearTimeout(deadline);}
+  }
   function cancelNoteDictation(releaseModel=false){
-   dictationTarget=null;
+   clearCloudVoice();dictationTarget=null;
    dictation?.cancel({releaseModel});
   }
   function noteVoicePageHide(){
-   const interrupted=dictation&&dictation.phase!=='idle';
+   const interrupted=Boolean(cloudVoice||dictation&&dictation.phase!=='idle');
    cancelNoteDictation(true);
    if(interrupted&&isCurrent()){status('화면을 벗어나 음성 입력을 종료했습니다.');draw();}
   }
   function noteVoiceHidden(){
    if(!document.hidden)return;
-   if(dictation?.phase==='recording')dictation.stop({interrupted:true});
+   if(cloudVoice?.phase==='recording')cloudVoice.recorder.stop({interrupted:true});
+   else if(cloudVoice?.phase==='permission'||cloudVoice?.phase==='checking')noteVoicePageHide();
+   else if(dictation?.phase==='recording')dictation.stop({interrupted:true});
    else if(dictation?.phase==='permission')noteVoicePageHide();
   }
   if(tab==='visitdraft'){
@@ -908,6 +1006,9 @@
     return;
    }
    if(field==='voice-preview'){const d=currentNote();if(d.voicePreview)d.voicePreview.text=value;return;}
+   if(field==='cloud-voice-reviewed'&&cloudVoice?.phase==='review'){
+    cloudVoice.reviewed=value;root.querySelector('[data-pro-action="send-cloud-voice"]').disabled=!value;return;
+   }
    if(field==='proof-reviewed'){
     const proof=currentNote().proof;if(proof){proof.reviewed=value;root.querySelector('[data-pro-action="generate"]').disabled=!value||voiceActive();}return;
    }
@@ -1248,6 +1349,12 @@
    if(action==='use-source'){
     try{const d=currentNote(),added=sourceVisitRow(d,sources[i]);if(added){d.note=added;d.structuredOpen=true;d.proof=null;d.approved=false;markNoteDirty(d);status('원본 날짜를 표시해 항목별 입력에 추가했습니다.');draw();}else status('이미 추가한 기록입니다.');}
     catch(e){status(e.message,true);}return;
+   }
+   if(action==='cloud-voice'){void startCloudVoice();return;}
+   if(action==='stop-cloud-voice'){cloudVoice?.recorder.stop();return;}
+   if(action==='send-cloud-voice'){void sendCloudVoice();return;}
+   if(action==='cancel-cloud-voice'){
+    clearCloudVoice();status('AI 음성 입력을 종료했습니다.');draw();root.querySelector('[data-pro-action="cloud-voice"]')?.focus();return;
    }
    if(action==='voice'){void voice(target.dataset.key);return;}
    if(action==='stop-voice'){recognizer?.stop();return;}
