@@ -43,3 +43,8 @@
 
 /* These counts mean work to review, not failed delivery or completed care. */
 .clinic-navigation .nav-task-badge{background:#fff5e9;color:#80501d;box-shadow:none}
+
+.sidebar .cs-nav-plan{display:inline-flex;align-items:center;margin-inline-start:5px;padding:1px 5px;border:1px solid #cedbd7;border-radius:5px;background:#f2f6f4;color:#3e5b53;font-size:10px;font-weight:750;line-height:1.35;white-space:nowrap;vertical-align:1px}
+.cs-nav-rail .cs-nav-plan{display:table;margin:2px auto 0;padding-inline:3px;font-size:9px}
+.cs-action-buttons a.cs-action-primary{display:inline-flex;align-items:center;box-sizing:border-box;min-height:44px;padding:8px 14px;border:1px solid #1d766d;border-radius:8px;text-decoration:none}
+.cs-action-buttons a.cs-action-primary:focus-visible{outline:3px solid #146e67;outline-offset:2px}

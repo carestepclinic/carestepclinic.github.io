@@ -76,12 +76,70 @@ test('PRO workflow tiers apply to live menu, favorites and direct practice route
    const eligible=['PRO','ENTERPRISE'].includes(plan);
    for(const tab of ['visitdraft','personnel','attendance']){
     assert.equal(current[tab].available,eligible);
-    assert.equal(current[tab].hidden,!eligible);
+    assert.equal(current[tab].hidden,false);
     assert.equal(current[tab].open,eligible);
    }
-   for(const tab of ['personnel','attendance'])assert.equal(current[tab].favorite,eligible);
+   for(const tab of ['personnel','attendance'])assert.equal(current[tab].favorite,true);
    assert.equal(current.dental.available,true);
   }
+  assert.deepEqual(errors,[]);
+ }finally{await p.close();}
+});
+for(const width of [390,1280])test('plan notice is keyboard accessible and preserves the visible draft at '+width+'px',async()=>{
+ const {p,errors}=await page(width);
+ try{
+  await load(p,'ophthalmic');
+  await p.locator('[data-jump=er-plan]').click();
+  const draft=p.locator('[data-field=diagnosis]');
+  await draft.fill('가상 미저장 소견');
+  await p.evaluate(()=>{
+   saasMe.entitlements={plan:{planCode:'BASIC'}};
+   localStorage.setItem('carestep.navigation.favorites:'+JSON.stringify([saasMe.clinic.id,saasMe.user.id]),JSON.stringify(['personnel']));
+   ClinicNavigation.sync('practice');
+   window.noticeRequestsStart=testRequests.length;
+  });
+  const nav=p.locator('.clinic-navigation');
+  if(width===390)await p.locator('[data-practice-menu]').click();
+  const favorite=nav.locator('[data-favorite-route="personnel"]');
+  await favorite.waitFor();
+  assert.equal(await favorite.getAttribute('aria-haspopup'),'dialog');
+  assert.match(await favorite.innerText(),/PRO 이상/);
+  await favorite.press('Enter');
+  const notice=p.getByRole('dialog',{name:'직원 인사 관리',exact:true});
+  await notice.waitFor();
+  assert.match(await notice.innerText(),/현재 요금제 · BASIC/);
+  const price=notice.getByRole('link',{name:'요금제 비교',exact:true});
+  assert.equal(await price.getAttribute('href'),'https://carestep.kr/#pricing');
+  assert.equal(await price.getAttribute('target'),'_blank');
+  const close=notice.getByRole('button',{name:'닫기',exact:true});
+  assert.ok(await close.evaluate(el=>el===document.activeElement));
+  await p.keyboard.press('Shift+Tab');
+  assert.ok(await price.evaluate(el=>el===document.activeElement));
+  await p.keyboard.press('Escape');
+  await notice.waitFor({state:'hidden'});
+  assert.ok(await favorite.evaluate(el=>el===document.activeElement));
+  assert.equal(await draft.inputValue(),'가상 미저장 소견');
+  assert.equal(await p.evaluate(()=>CarestepPractice.route()),'ophthalmic');
+  await p.evaluate(()=>{
+   const key='carestep.navigation.route:'+JSON.stringify([saasMe.clinic.id,saasMe.user.id]);
+   sessionStorage.setItem(key,JSON.stringify({view:'practice',route:{practiceTab:'personnel'}}));
+   carestepApplyHistoryView('practice',ClinicNavigation.resume('practice'));
+  });
+  await notice.waitFor();
+  await close.click();
+  assert.equal(await draft.inputValue(),'가상 미저장 소견');
+  await p.evaluate(()=>{saasMe.role='staff';ClinicNavigation.sync('practice');});
+  const group=nav.locator('[data-nav-group="operations"] > summary');
+  if(!await nav.locator('[data-tab="attendance"]').isVisible())await group.click();
+  const attendance=nav.getByRole('button',{name:/직원 근태 관리.*PRO 이상/});
+  await attendance.click();
+  const staffNotice=p.getByRole('dialog',{name:'직원 근태 관리',exact:true});
+  await staffNotice.getByText(/병원 관리자에게 문의/).waitFor();
+  assert.equal(await staffNotice.getByRole('link',{name:'요금제 비교'}).count(),0);
+  assert.equal(await nav.locator('[data-tab="visitdraft"]').getAttribute('hidden'),'');
+  await staffNotice.getByRole('button',{name:'닫기'}).click();
+  assert.equal(await p.evaluate(()=>testRequests.slice(noticeRequestsStart).filter(({p})=>/\/(attendance|personnel|clinic-pro)([/?]|$)/.test(p)).length),0);
+  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.deepEqual(errors,[]);
  }finally{await p.close();}
 });

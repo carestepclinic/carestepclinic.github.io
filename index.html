@@ -1116,7 +1116,7 @@ body:has(#builder.active-view) #r61-patient-context{position:relative;top:auto}
 <link rel="stylesheet" href="practice-tools.css?v=20261101-intake-compact">
 <link rel="stylesheet" href="clinic-today-documents.css?v=20261122-today-layout">
 <link rel="stylesheet" href="clinic-today-purchases.css?v=20261117-inline-times">
-<link rel="stylesheet" href="clinic-navigation.css?v=20261215-ai-menus">
+<link rel="stylesheet" href="clinic-navigation.css?v=20261215-pro-notice">
 <link rel="stylesheet" href="clinic-settings.css?v=20261108-permissions-wide"><script src="clinic-read-deadline.js?v=20261121-loading"></script><script src="clinic-capabilities.js?v=20261215-pro-workflows"></script>
 <style id="clinic-onboarding-start">
 #onboarding{font-size:14px;line-height:1.6}
@@ -6164,6 +6164,7 @@ function announceClinicView(view,title){let live=$('clinicViewAnnouncement');if(
 
 function go(view,options={}){
   if(window.ClinicDemo?.active())return window.ClinicDemo.show(view,options);
+  if(view==='practice'&&options.practiceTab&&window.ClinicNavigation?.showPlanNotice(options.practiceTab))return false;
   const previousView=document.querySelector('.view.active-view')?.id;
   const resume=options.resumeAttendanceNotice||(()=>go(view,options));
   if(options.attendanceDate&&previousView==='practice'&&window.CarestepPractice?.route()==='attendance'&&window.CarestepPractice.leave(resume)===false)return false;
@@ -11494,7 +11495,7 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 <link rel="stylesheet" href="clinical-knowledge.css?v=20261027knowledge1">
 <script src="clinical-knowledge.js?v=20261103-protocol-workflow"></script>
 
-<script src="clinic-dialog.js?v=20261106-workflow12"></script>
+<script src="clinic-dialog.js?v=20261215-plan-notice"></script>
 
 <script src="record-input-choices.js?v=20261112-record-choices-2"></script>
 <script src="clinical-print.js?v=20261205-dental-reference"></script>
@@ -11511,7 +11512,7 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 <link rel="stylesheet" href="clinic-pro-workflows.css?v=20261215-payroll-ledger-review">
 <script src="clinic-pro-payroll.js?v=20261215-pay-review"></script>
 <script src="clinic-pro-workflows.js?v=20261215-pro-workflows"></script>
-<script src="clinic-navigation.js?v=20261215-pro-workflows"></script>
+<script src="clinic-navigation.js?v=20261215-pro-notice"></script>
 
 
 
