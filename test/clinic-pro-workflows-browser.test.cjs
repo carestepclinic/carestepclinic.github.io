@@ -31,7 +31,7 @@ async function screen(t,tab,width){
  await page.route('**/*',route=>{if(new URL(route.request().url()).origin===base)return route.continue();outside.push(route.request().url());return route.abort();});
  await page.goto(base);page.setDefaultTimeout(8000);
  await page.evaluate(tab=>{
-  window.quoteStore=null;window.failNext=false;window.calls=[];
+  window.quoteStore=null;window.failNext=false;window.calls=[];window.payrollFailure=0;window.extraPayroll=[];
   const patient={id:'synthetic-case',name:'가상 환자'};
   const request=async(path,opts={})=>{
    calls.push([path,opts.method||'GET']);
@@ -57,8 +57,11 @@ async function screen(t,tab,width){
    }
    if(path.startsWith('/clinic-pro/notes/sources'))return {items:[{id:'e1',label:'안과 기록',date:'2026-12-14',state:'기록 완료',notes:{assessment:'가상 원본 소견',plan:'가상 원본 계획'}}]};
    if(path==='/clinic-pro/notes/preview')return {source:JSON.parse(opts.body).notes,canGenerate:false,publicationDigest:'mock',payloadDigest:'mock'};
-   if(path.startsWith('/clinic-pro/payroll?'))return {month:new URL('http://localhost'+path).searchParams.get('month'),items:[
-    {id:'one',name:'가상 직원',stage:'초안',earnings:[{name:'기본급',amount:2000000}],deductions:[{name:'건강보험',amount:50000}]}]};
+   if(path.startsWith('/clinic-pro/payroll?')){
+    if(payrollFailure){const status=payrollFailure;window.payrollFailure=0;throw Object.assign(Error('가상 급여 조회 실패'),{status});}
+    return {month:new URL('http://localhost'+path).searchParams.get('month'),items:[
+     {id:'one',name:'가상 직원',stage:'초안',earnings:[{name:'기본급',amount:2000000}],deductions:[{name:'건강보험',amount:50000}]},...extraPayroll]};
+   }
    throw Error('예상 밖 요청 '+path);
   };
   window.proView=ClinicProWorkflows.mount(document.getElementById('work'),{request,identity:()=>1,ready:()=>true,patient:()=>patient,clinicName:()=> '가상 병원'},tab);
@@ -68,14 +71,22 @@ async function screen(t,tab,width){
  return page;
 }
 test('CSV and TSV compare values and require manual identity for duplicate names',()=>{
- const input=parseTable('성명,기본급,건강보험료,공제합계\n가상 직원,"2,040,000","50,000","50,000"');
+ const {rows:input}=parseTable('성명,기본급,건강보험료,공제합계\n가상 직원,"2,040,000","50,000","50,000"');
  const local=[{id:'first',name:'가상 직원',stage:'확정',earnings:[{name:'기본급',amount:2000000}],deductions:[{name:'건강보험',amount:50000}]}];
- const [row]=compare(input,local);
+ const [row]=compare(input,local).matches;
  assert.equal(row.mismatch.find(x=>x.label==='기본급').accountant,2040000);
  assert.equal(row.mismatch.some(x=>x.label==='건강보험'),false);
- assert.equal(compare(input,[...local,{...local[0],id:'same'}])[0].selected,null);
- assert.equal(compare(input,local,{0:null})[0].selected,null);
- assert.equal(parseTable('성명\t기본급\t공제합계\n가상 직원\t2000000\t0')[0].needsReview,false);
+ assert.equal(compare(input,[...local,{...local[0],id:'same'}]).matches[0].selected,null);
+ assert.equal(compare(input,local,{0:null}).matches[0].selected,null);
+ assert.equal(parseTable('성명\t기본급\t공제합계\n가상 직원\t2000000\t0').rows[0].needsReview,false);
+});
+test('explicit payroll periods work in headers and columns without treating pay dates as payroll periods',()=>{
+ const table=parseTable('2026년 11월분 근로소득 급여대장\n귀속연월,202611\n성명,급여 대상 월,지급일,기본급\n가상 직원,11월,2026-12-10,100');
+ assert.deepEqual(table.periods,['2026-11']);
+ assert.deepEqual(table.rows[0].earnings,[{name:'기본급',amount:100}]);
+ assert.deepEqual(parseTable('11월분 급여대장\n성명,기본급\n가상 직원,100').periods,['--11']);
+ assert.deepEqual(parseTable('성명,귀속 연월,기본급\n가상 직원,2026-11,100\n다른 직원,2026-12,200').periods,['2026-11','2026-12']);
+ assert.deepEqual(parseTable('지급일,2026-11-10\n성명,입사일,기본급\n가상 직원,2025-06-11,100').periods,[]);
 });
 for(const width of [390,1280])test('estimate preserves originals and resumes an ambiguous save '+width,async t=>{
  const p=await screen(t,'estimate',width);
@@ -130,33 +141,114 @@ test('visit notes reuse source only on selection and require review before copyi
 test('payroll compares a locally loaded CSV against only the selected month',async t=>{
  const p=await screen(t,'paycompare',390);
  await p.getByLabel('급여 대상 월').fill('2026-11');
- await p.getByRole('button',{name:'CLINIC 급여 조회'}).click();
- await p.getByText('2026-11 CLINIC 급여 1명 조회 완료').waitFor();
  await p.getByLabel('세무사 급여대장 PDF·CSV').setInputFiles({name:'synthetic.csv',mimeType:'text/csv',
   buffer:Buffer.from('성명,기본급,건강보험료\n가상 직원,2010000,50000')});
+ await p.getByText('2026-11 CLINIC 급여 1명 조회 완료').waitFor();
  await p.getByRole('table').waitFor();
  assert.match(await p.getByRole('table').innerText(),/기본급[\s\S]*2,010,000원[\s\S]*2,000,000원/);
  assert.doesNotMatch(await p.getByRole('table').innerText(),/건강보험/);
  await p.getByLabel('급여 대상 월').fill('2026-12');
  assert.equal(await p.getByRole('table').count(),0);
  assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method!=='GET').length),0);
+ assert.deepEqual(await p.evaluate(()=>calls.map(([path])=>path).filter(path=>path.includes('/payroll?'))),['/clinic-pro/payroll?month=2026-11']);
  const rights=await p.evaluate(()=>['BASIC','PILOT','PRO','ENTERPRISE'].map(plan=>ClinicProWorkflows.allowed('paycompare',{authenticated:true,plan,can:()=>true})));
  assert.deepEqual(rights,[false,false,true,true]);
+});
+
+test('a mismatched original blocks comparison and can be moved to its explicit month',async t=>{
+ const p=await screen(t,'paycompare',390);
+ await p.getByLabel('급여 대상 월').fill('2026-12');
+ const input=p.getByLabel('또는 성명 열이 있는 표 붙여넣기');
+ const imported='귀속연월,2026-11\n성명,기본급,건강보험료\n가상 직원,2010000,50000';
+ await input.fill(imported);
+ await p.getByRole('button',{name:'붙여넣은 표 불러오기'}).click();
+ await p.getByRole('alert').filter({hasText:'원본 대상 월(2026-11)이 선택한 월(2026-12)과 다릅니다'}).waitFor();
+ assert.equal(await p.getByRole('table').count(),0);
+ assert.equal(await p.getByRole('button',{name:'CLINIC 급여 조회',exact:true}).isDisabled(),true);
+ assert.equal(await p.evaluate(()=>calls.some(([path])=>path.includes('/payroll?'))),false);
+ await p.getByRole('button',{name:'2026-11 급여로 대조'}).click();
+ await p.getByRole('table').waitFor();
+ assert.equal(await p.getByLabel('급여 대상 월').inputValue(),'2026-11');
+ assert.equal(await p.evaluate(()=>calls.some(([path])=>path.includes('2026-12'))),false);
+ await p.getByLabel('급여 대상 월').fill('2026-12');
+ assert.equal(await input.inputValue(),imported);
+ await p.getByRole('alert').waitFor();
+ assert.equal(await p.getByRole('table').count(),0);
+});
+
+test('a month-only title and a multi-month ledger cannot silently compare against an unrelated month',async t=>{
+ const p=await screen(t,'paycompare',390);
+ await p.getByLabel('급여 대상 월').fill('2026-12');
+ const input=p.getByLabel('또는 성명 열이 있는 표 붙여넣기'),load=p.getByRole('button',{name:'붙여넣은 표 불러오기'});
+ await input.fill('11월분 급여대장\n성명,기본급\n가상 직원,2010000');
+ await load.click();
+ await p.getByRole('alert').filter({hasText:'11월 (연도 미표기)'}).waitFor();
+ await input.fill('성명,귀속월,기본급\n가상 직원,2026-11,2010000\n다른 직원,2026-12,2100000');
+ await load.click();
+ await p.getByRole('alert').filter({hasText:'원본에 여러 급여 대상 월이 있습니다'}).waitFor();
+ assert.equal(await p.evaluate(()=>calls.some(([path])=>path.includes('/payroll?'))),false);
+});
+
+test('a failed payroll lookup can be retried without importing again and denial hides results',async t=>{
+ const p=await screen(t,'paycompare',390);
+ await p.getByLabel('급여 대상 월').fill('2026-11');
+ await p.evaluate(()=>{window.payrollFailure=503;});
+ await p.getByLabel('세무사 급여대장 PDF·CSV').setInputFiles({name:'synthetic.csv',mimeType:'text/csv',
+  buffer:Buffer.from('성명,기본급,건강보험료\n가상 직원,2010000,50000')});
+ await p.getByRole('status').filter({hasText:'가상 급여 조회 실패'}).waitFor();
+ await p.getByText(/synthetic\.csv · 1명/).waitFor();
+ await p.getByRole('button',{name:'CLINIC 급여 조회 다시 시도'}).click();
+ await p.getByRole('table').waitFor();
+ await p.evaluate(()=>{window.payrollFailure=403;});
+ await p.getByRole('button',{name:'CLINIC 급여 새로고침'}).click();
+ await p.getByRole('button',{name:'이용 권한 다시 확인'}).waitFor();
+ assert.equal(await p.getByRole('table').count(),0);
+ assert.equal(await p.getByText(/synthetic\.csv/).count(),0);
+});
+
+test('differences, duplicate links and unlinked saved payroll appear before exact matches',async t=>{
+ const p=await screen(t,'paycompare',1280);
+ await p.getByLabel('급여 대상 월').fill('2026-11');
+ await p.evaluate(()=>{
+  window.extraPayroll=[
+   {id:'two',name:'일치 직원',stage:'확정',earnings:[{name:'기본급',amount:120}],deductions:[]},
+   {id:'three',name:'원본 누락 직원',stage:'초안',earnings:[{name:'기본급',amount:100}],deductions:[]},
+   {id:'four',name:'급여 미작성 직원',stage:'미작성',earnings:[],deductions:[]}
+  ];
+ });
+ await p.getByLabel('또는 성명 열이 있는 표 붙여넣기').fill('성명,기본급,건강보험료\n일치 직원,120,\n가상 직원,2100000,50000\n급여 미작성 직원,200,\n연결할 직원,200,');
+ await p.getByRole('button',{name:'붙여넣은 표 불러오기'}).click();
+ const summary=p.getByRole('region',{name:'급여대장 대조 결과'}),counts=summary.locator('.cpro-pay-counts');
+ await summary.waitFor();
+ assert.match(await counts.innerText(),/금액 차이 1건[\s\S]*직원 연결 필요 1건[\s\S]*CLINIC 급여 미작성 1건[\s\S]*원본 연결 없음 1건[\s\S]*일치 1건/);
+ await summary.getByRole('listitem').filter({hasText:'원본 누락 직원 · 초안'}).waitFor();
+ assert.equal(await summary.getByRole('heading',{name:'일치 직원',exact:true}).count(),0);
+ await summary.getByRole('button',{name:'일치 항목 보기 (1건)'}).click();
+ await summary.getByRole('heading',{name:'일치 직원',exact:true}).waitFor();
+ await p.locator('[data-pro=pay-match-3]').selectOption('one');
+ assert.match(await counts.innerText(),/금액 차이 0건[\s\S]*중복 연결 2건/);
+ assert.equal(await summary.getByText(/같은 CLINIC 직원에 원본 행이 여러 개/).count(),2);
+ assert.equal(await summary.getByRole('table').count(),0);
+ await p.locator('[data-pro=pay-match-3]').selectOption('three');
+ assert.match(await counts.innerText(),/금액 차이 2건[\s\S]*중복 연결 0건[\s\S]*원본 연결 없음 0건/);
 });
 
 test('supported PDF is parsed locally with no payroll-file network upload',async t=>{
  const p=await screen(t,'paycompare',1280),render=await browser.newPage();
  try{
   await render.setContent('<style>body{font-family:"Malgun Gothic",sans-serif}.grid{display:grid;grid-template-columns:70px 80px 110px 110px 110px 110px 110px 110px;width:830px;font-size:12px}span{padding:2px}</style>'+
-   '<div class="grid"><span>사원번호</span><span>성명</span><span>기본급</span><span>식대</span><span>국민연금</span><span>건강보험</span><span>고용보험</span><span>소득세</span>'+
+   '<p>2026년 11월분 근로소득 급여대장</p><div class="grid"><span>사원번호</span><span>성명</span><span>기본급</span><span>식대</span><span>국민연금</span><span>건강보험</span><span>고용보험</span><span>소득세</span>'+
    '<span>입사일</span><span>직급</span><span></span><span></span><span></span><span></span><span></span><span>공제합계</span>'+
    '<span>퇴사일</span><span>부서</span><span></span><span>지급합계</span><span></span><span></span><span></span><span>차인지급액</span>'+
    '<span>1</span><span>가상 직원</span><span>2,000,000</span><span>150,000</span><span>2,000</span><span>1,000</span><span>3,000</span><span>4,000</span>'+
    '<span>2025-01-01</span><span></span><span></span><span></span><span></span><span></span><span></span><span>10,000</span>'+
    '<span></span><span></span><span></span><span>2,150,000</span><span></span><span></span><span></span><span>2,140,000</span></div>');
   const pdf=await render.pdf({landscape:true,format:'A4'});
+  await p.getByLabel('급여 대상 월').fill('2026-11');
   await p.getByLabel('세무사 급여대장 PDF·CSV').setInputFiles({name:'synthetic.pdf',mimeType:'application/pdf',buffer:pdf});
   await p.getByText(/synthetic\.pdf · 1명/).waitFor();
+  await p.getByText('원본 대상 월 2026-11',{exact:true}).waitFor();
+  await p.getByRole('table').waitFor();
   assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method!=='GET').length),0);
  }finally{await render.close();}
 });

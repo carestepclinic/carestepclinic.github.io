@@ -23,4 +23,6 @@
 .cpro dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 12px}
 .cpro dt{font-weight:650}.cpro dd{margin:0}
 .cpro [data-pro-status]:empty{display:none}
+.cpro-pay-counts{display:flex;flex-wrap:wrap;gap:6px 10px;list-style:none;margin:0;padding:0}
+.cpro-pay-counts li{background:#ebf5f2;border-radius:6px;padding:4px 8px}
 @media(max-width:620px){.cpro-card{padding:12px}.cpro-grid{grid-template-columns:1fr}.cpro-line{grid-template-columns:1fr 1fr 1fr}.cpro-line>label:first-child{grid-column:1/-1}.cpro dl{grid-template-columns:1fr}.cpro td,.cpro th{padding:6px}}

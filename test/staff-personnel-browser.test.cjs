@@ -5190,7 +5190,6 @@ for(const width of [390,1440])test('payroll ledger comparison opens inside perso
  const text=dialog.getByLabel('또는 성명 열이 있는 표 붙여넣기');
  await text.fill('성명,기본급\n가상 직원,2400000');
  await dialog.getByRole('button',{name:'붙여넣은 표 불러오기'}).click();
- await dialog.getByRole('button',{name:'CLINIC 급여 조회'}).click();
  await dialog.getByRole('row',{name:/기본급/}).getByText('2,400,000원').waitFor();
  await p.keyboard.press('Escape');
  await dialog.waitFor({state:'hidden'});
@@ -5201,7 +5200,7 @@ for(const width of [390,1440])test('payroll ledger comparison opens inside perso
  await open.click();
  await text.waitFor();
  assert.equal(await text.inputValue(),'성명,기본급\n가상 직원,2400000');
- assert.equal(await dialog.getByRole('table').count(),0);
+ await dialog.getByRole('row',{name:/기본급/}).getByText('2,400,000원').waitFor();
  await dialog.getByRole('button',{name:'닫기',exact:true}).click();
  await p.evaluate(()=>{window.saasMe.clinic.plan='BASIC';});
  await p.locator('.personnel [data-tab=salary]').click();

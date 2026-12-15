@@ -8,7 +8,23 @@
   세전총액:'지급합계',실지급액:'차인지급액',실수령액:'차인지급액'
  }));
  const canonical=value=>aliases.get(key(value))||key(value);
- const systemColumns=new Set(['성명','이름','직원명','사원번호','입사일','퇴사일','직급','부서','귀속월','지급일','지급합계','공제합계','차인지급액','']);
+ const periodColumns=['귀속','귀속연월','귀속년월','귀속월','급여대상월','급여대상연월','급여월','대상월'];
+ const systemColumns=new Set(['성명','이름','직원명','사원번호','입사일','퇴사일','직급','부서','지급일','지급합계','공제합계','차인지급액','',...periodColumns]);
+ const periodPattern=String.raw`(?:(\d{4})\s*(?:년\s*|[./-]\s*|(?=\d{2}(?!\d)))(1[0-2]|0?[1-9])(?!\d)(?:\s*월(?:\s*분)?)?|(?<!\d)(1[0-2]|0?[1-9])\s*월(?:\s*분)?)`;
+ const labeledPeriod=new RegExp(String.raw`(?:귀\s*속\s*(?:(?:연|년)\s*월|월)?|급\s*여\s*(?:대\s*상\s*)?(?:연\s*)?월|대\s*상\s*(?:연\s*)?월)\s*[:：]?\s*`+periodPattern,'g');
+ const titledPeriod=new RegExp(periodPattern+String.raw`\s*(?:근로\s*소득\s*)?급\s*여\s*대\s*장`,'g');
+ const periodValue=new RegExp('^'+periodPattern+'$');
+ const periodFromMatch=([,year,month,monthOnly])=>(year||'-')+'-'+(month||monthOnly).padStart(2,'0');
+ function headingPeriods(lines){
+  return lines.flatMap(line=>{
+   const heading=line.normalize('NFKC').trim();
+   return [...heading.matchAll(labeledPeriod),...heading.matchAll(titledPeriod)].map(periodFromMatch);
+  });
+ }
+ function uniquePeriods(periods){
+  const unique=[...new Set(periods)].sort();
+  return unique.filter(period=>!period.startsWith('--')||!unique.some(other=>!other.startsWith('--')&&other.endsWith(period.slice(1))));
+ }
  function amount(value){
   const str=String(value??'').trim();
   if(!str||str==='-')return null;
@@ -58,10 +74,17 @@
   const names=rows[header],index=names.findIndex(h=>['성명','이름','직원명'].includes(key(h)));
   const extract=rows.slice(header+1).filter(r=>r[index]&&!/^(합계|총계|소계)$/.test(key(r[index])));
   if(!extract.length||extract.length>300)throw Error('급여대장의 직원 행을 확인해주세요.');
-  return extract.map(row=>{
+  const periods=headingPeriods(rows.slice(0,header).map(row=>row.join(' ')));
+  const periodIndexes=names.flatMap((label,i)=>periodColumns.includes(key(label))?[i]:[]);
+  const entries=extract.map(row=>{
    if(row.length>names.length)throw Error('열 수가 일치하지 않습니다. 쉼표가 있는 금액은 따옴표로 묶거나 탭으로 구분해주세요.');
+   for(const i of periodIndexes){
+    const match=periodValue.exec(key(row[i]));
+    if(match)periods.push(periodFromMatch(match));
+   }
    return entry(row[index],names.flatMap((label,i)=>fieldKind(label)||['지급합계','공제합계','차인지급액'].includes(canonical(label))?[{label,value:row[i]}]:[]));
   });
+  return {rows:entries,periods:uniquePeriods(periods)};
  }
  function groupPdfItems(items){
   const rows=[];
@@ -78,7 +101,7 @@
  // deduction headings above two reconciliation lines. Reconcile printed totals.
  function parsePdfPage(items){
   const rows=groupPdfItems(items),header=rows.findIndex(r=>r.some(x=>key(x.text)==='사원번호')&&r.some(x=>key(x.text)==='성명'));
-  if(header<0)return [];
+  if(header<0)return {rows:[],periods:[]};
   const head=rows[header],nameAt=head.find(x=>key(x.text)==='성명').x;
   const start=head.find(x=>canonical(x.text)==='기본급')?.x;
   const deduction=head.find(x=>canonical(x.text)==='국민연금' || canonical(x.text)==='건강보험')?.x;
@@ -100,7 +123,7 @@
     return [{label:field,value}];
    });
   }
-  return starts.map(index=>{
+  const entries=starts.map(index=>{
    const first=source[index],next=source[index+1]??[],last=source[index+2]??[];
    const base=rawValues(head.filter(x=>x.x>=start),first,{allowEmpty:true});
    const second=rawValues(rows[endHeader-1].filter(x=>x.x>=deduction-15),next,{allowEmpty:true});
@@ -109,15 +132,22 @@
    if(!['지급합계','공제합계','차인지급액'].every(k=>Object.hasOwn(row.totals,k)))row.needsReview=true;
    return row;
   });
+  return {rows:entries,periods:headingPeriods(rows.slice(0,header).map(row=>row.map(part=>part.text).join(' ')))};
  }
  function compare(imported,local,manual={}){
   const sum=items=>items.reduce((n,x)=>n+x.amount,0);
   const totals=(source)=>({지급합계:sum(source.earnings),공제합계:sum(source.deductions),차인지급액:sum(source.earnings)-sum(source.deductions)});
-  return imported.map((row,i)=>{
+  const matches=imported.map((row,i)=>{
    const candidates=local.filter(x=>key(x.name)===key(row.name));
    const selected=Object.hasOwn(manual,i)?local.find(x=>x.id===manual[i])??null:candidates.length===1&&imported.filter(x=>key(x.name)===key(row.name)).length===1?candidates[0]:null;
-   if(!selected||selected.stage==='미작성')return {row,selected,choices:local,mismatch:[]};
-   const mismatch=[];
+   return {index:i,row,selected,mismatch:[]};
+  });
+  const linked=new Map();
+  for(const {selected} of matches)if(selected)linked.set(selected.id,(linked.get(selected.id)||0)+1);
+  for(const match of matches){
+   const {row,selected,mismatch}=match;
+   match.duplicate=!!selected&&linked.get(selected.id)>1;
+   if(!selected||match.duplicate||selected.stage==='미작성')continue;
    for(const kind of ['earnings','deductions']){
     const group=lines=>{const map=new Map();for(const {name,amount} of lines){const k=canonical(name);map.set(k,(map.get(k)||0)+amount);}return map;};
     const a=group(row[kind]),b=group(selected[kind]);
@@ -128,8 +158,9 @@
    }
    const a={...totals(row),...row.totals},b=totals(selected);
    for(const label of Object.keys(a))if(a[label]!==b[label])mismatch.push({label,accountant:a[label],clinic:b[label]});
-   return {row,selected,choices:local,mismatch};
-  });
+  }
+  const unlinked=local.filter(person=>person.stage!=='미작성'&&!linked.has(person.id));
+  return {matches,unlinked};
  }
  async function readFile(input){
   if(!input||input.size>8*1024*1024)throw Error('8MB 이하의 PDF 또는 CSV 파일을 선택해주세요.');
@@ -146,11 +177,15 @@
   try{
    const pdf=await task.promise;
    if(pdf.numPages>30)throw Error('급여대장은 30쪽 이내로 나누어 불러와 주세요.');
-   const lines=[];
-   for(let i=1;i<=pdf.numPages;i++)lines.push(...parsePdfPage((await (await pdf.getPage(i)).getTextContent()).items));
+   const lines=[],periods=[];
+   for(let i=1;i<=pdf.numPages;i++){
+    const page=parsePdfPage((await (await pdf.getPage(i)).getTextContent()).items);
+    lines.push(...page.rows);
+    periods.push(...page.periods);
+   }
    if(!lines.length)throw Error('급여 표를 읽을 수 없는 PDF입니다. 이미지형 PDF는 표를 복사하거나 CSV로 불러와 주세요.');
    if(lines.length>300)throw Error('직원 300명 이하로 나누어 불러와 주세요.');
-   return lines;
+   return {rows:lines,periods:uniquePeriods(periods)};
   }finally{await task.destroy();}
  }
  const api={parseTable,parsePdfPage,readFile,compare};
