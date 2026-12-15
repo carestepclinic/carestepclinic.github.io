@@ -193,8 +193,9 @@
     if(runId===ticket){busy=false;draw();}
    }
   }
-  async function open(){
+  async function open(month){
    active=true;
+   if(tab==='paycompare'&&month){selectPayrollMonth(month);access=null;}
    const loaded=await run(()=>http('access'),async result=>{
     access=result;
     const context=a.patient?.();
@@ -314,17 +315,18 @@
    }
    if(estimateDraft&&Object.hasOwn(estimateDraft,field))estimateDraft[field]=value;
   };
+  function selectPayrollMonth(month){
+   payrollUploads.set(payrollMonth,{rows:payrollImported,source:payrollSource,selection:payrollSelection,text:compareText});
+   payrollMonth=month;
+   const prior=payrollUploads.get(month);
+   payrollResult=null;payrollSelection=prior?.selection||{};payrollImported=prior?.rows||[];payrollSource=prior?.source||'';compareText=prior?.text||'';payrollChanged=true;
+  }
   root.onchange=e=>{
    if(!isCurrent()||busy)return;const field=e.target.dataset.pro;
    if(field==='use-rate'&&e.target.value!==''){
     const rate=rates.lines[+e.target.value];if(estimateDraft.lines.length<40)estimateDraft.lines.length===1&&!estimateDraft.lines[0].name&&estimateDraft.lines[0].unitPrice===''?estimateDraft.lines.splice(0,1,{...rate,quantity:1}):estimateDraft.lines.push({...rate,quantity:1});draw();
    }
-   if(field==='pay-month'){
-    payrollUploads.set(payrollMonth,{rows:payrollImported,source:payrollSource,selection:payrollSelection,text:compareText});
-    payrollMonth=e.target.value;
-    const prior=payrollUploads.get(payrollMonth);
-    payrollResult=null;payrollSelection=prior?.selection||{};payrollImported=prior?.rows||[];payrollSource=prior?.source||'';compareText=prior?.text||'';payrollChanged=true;draw();
-   }
+   if(field==='pay-month'){selectPayrollMonth(e.target.value);draw();}
    if(field?.startsWith('pay-match-')){payrollSelection[+field.slice(10)]=e.target.value||null;draw();}
    if(field==='pay-file'&&e.target.files?.[0]){
     if(!/^\d{4}-\d{2}$/.test(payrollMonth)){status('급여 대상 월을 선택해주세요.',true);return;}
