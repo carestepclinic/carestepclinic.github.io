@@ -116,7 +116,7 @@ async function screen(t,tab,width,review=false,registration=false){
    }
    throw Error('예상 밖 요청 '+path);
   };
-  const adapter={request,identity:()=>1,ready:()=>true,patient:()=>patient,clinicName:()=> '가상 병원',can:key=>registration&&window.saasPermission(key)};
+  const adapter={request,identity:()=>1,ready:()=>true,patient:()=>patient,clinicName:()=> '가상 병원',hospital:()=>window.visitPrintHospital,can:key=>registration&&window.saasPermission(key)};
   if(review){
    let editing=null;
    adapter.openComparedPayroll=async(id,month)=>{editing={id,month};return {opened:true};};
@@ -582,6 +582,56 @@ test('device voice input appends to the single visit note and preview waits for 
  assert.equal(await preview.isEnabled(),true);
  assert.equal(await content.inputValue(),'기존 가상 내용 추가 가상 음성');
  assert.equal(await p.evaluate(()=>calls.some(([,method])=>method!=='GET')),false);
+});
+
+test('CARESTEP NOTE prints the reviewed guardian guide with the selected clinic profile and logo',async t=>{
+ const p=await screen(t,'visitdraft',390);
+ await p.getByRole('heading',{name:'CARESTEP NOTE',exact:true}).waitFor();
+ await p.getByLabel('진료 내용',{exact:true}).fill('작성 중인 가상 진료 원문');
+ await p.getByRole('button',{name:'입력 내용을 초안으로 정리'}).click();
+ const guide='가상 검사 결과 <안내> & 확인\n가상 재검 안내';
+ await p.getByLabel('보호자 설명서',{exact:true}).fill(guide);
+ const open=p.getByRole('button',{name:'보호자 설명 인쇄·PDF'});
+ assert.equal(await open.isDisabled(),true);
+ await p.getByLabel(/수의사가 진료 기록/).check();
+ await p.evaluate(()=>{
+  window.visitPrintHospital={name:'가상 동물병원 <본원>',phone:'02-0000-0000',address:'가상시 동물로 10',
+   logo:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDasAAAAASUVORK5CYII='};
+ });
+ const newWindow=()=>Promise.all([p.waitForEvent('popup'),open.click()]).then(([popup])=>popup);
+ const branded=await newWindow();
+ t.after(()=>branded.close());
+ await branded.setViewportSize({width:390,height:760});
+ assert.equal(await branded.title(),'보호자 진료 안내');
+ assert.equal(await branded.locator('.visit-print-clinic strong').innerText(),'가상 동물병원 <본원>');
+ assert.match(await branded.locator('.visit-print-clinic').innerText(),/02-0000-0000[\s\S]*가상시 동물로 10/);
+ const logo=branded.locator('.visit-print-logo');
+ await logo.waitFor();
+ const printButton=branded.getByRole('button',{name:'인쇄·PDF',exact:true});
+ await printButton.waitFor();
+ await branded.waitForFunction(()=>document.querySelector('button')?.disabled===false);
+ assert.ok(await logo.evaluate(img=>img.complete&&img.naturalWidth>0));
+ assert.equal(await branded.locator('.visit-print-patient').innerText(),'환자 가상 환자');
+ assert.equal(await branded.locator('.visit-print-body').innerText(),guide);
+ assert.equal(await branded.getByText('작성 중인 가상 진료 원문').count(),0);
+ assert.equal(await branded.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ await branded.evaluate(()=>{window.print=()=>{window.printedTest=true;};});
+ await printButton.click();
+ assert.equal(await branded.evaluate(()=>window.printedTest),true);
+ await branded.emulateMedia({media:'print'});
+ assert.equal(await printButton.isVisible(),false);
+ assert.equal(await logo.isVisible(),true);
+ const printed=await branded.pdf({format:'A4'});
+ assert.equal(printed.subarray(0,5).toString(),'%PDF-');
+ assert.match(printed.toString('latin1'),/\/Subtype\s+\/Image/);
+
+ await p.evaluate(()=>{window.visitPrintHospital={name:'',logo:'https://synthetic.invalid/logo.png'};});
+ const fallback=await newWindow();
+ t.after(()=>fallback.close());
+ assert.equal(await fallback.locator('.visit-print-clinic').innerText(),'가상 병원');
+ assert.equal(await fallback.locator('.visit-print-logo').count(),0);
+ assert.equal(await fallback.locator('.visit-print-body').innerText(),guide);
+ assert.equal(await branded.locator('.visit-print-clinic strong').innerText(),'가상 동물병원 <본원>');
 });
 
 test('payroll compares a locally loaded CSV against only the selected month',async t=>{

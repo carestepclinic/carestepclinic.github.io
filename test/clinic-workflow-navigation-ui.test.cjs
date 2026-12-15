@@ -17,17 +17,17 @@ async function page(width=1440){const p=await browser.newPage({viewport:{width,h
  };showApp({deferFullRender:true});go('practice');
  });return {p,errors};}
 async function route(p,key){await p.evaluate(key=>go('practice',{practiceTab:key}),key);await p.waitForFunction(key=>CarestepPractice.route()===key,key);await p.waitForTimeout(60);}
-for(const width of [390,1280])test('AI markers match enabled Clinic functions and the renamed summary at '+width+'px',async()=>{
+for(const width of [390,1280])test('CARESTEP NOTE separates the screen title and AI navigation label at '+width+'px',async()=>{
  const {p,errors}=await page(width);
  try{
   await p.evaluate(()=>{
    saasMe.clinic.plan='PRO';
-   localStorage.setItem('carestep.navigation.favorites:'+JSON.stringify([saasMe.clinic.id,saasMe.user.id]),JSON.stringify(['healthcheck','estimate']));
+   localStorage.setItem('carestep.navigation.favorites:'+JSON.stringify([saasMe.clinic.id,saasMe.user.id]),JSON.stringify(['healthcheck','estimate','visitdraft']));
   });
   await route(p,'visitdraft');
   if(width===390)await p.locator('[data-practice-menu]').click();
-  const title='진료 요약·보호자 안내',nav=p.locator('.clinic-navigation');
-  const entry=nav.getByRole('button',{name:title,exact:true});
+  const title='CARESTEP NOTE',nav=p.locator('.clinic-navigation');
+  const entry=nav.locator('[data-tab=visitdraft]').and(nav.getByRole('button',{name:'진료노트',exact:true}));
   await entry.waitFor();
   assert.equal(await p.locator('#viewTitle').innerText(),title);
   await p.locator('.cpro').getByRole('heading',{name:title,exact:true}).waitFor();
@@ -36,6 +36,8 @@ for(const width of [390,1280])test('AI markers match enabled Clinic functions an
   assert.deepEqual((await nav.locator('[data-tab] .cs-nav-ai:not([hidden])').evaluateAll(nodes=>nodes.map(node=>node.closest('[data-tab]').dataset.tab))).sort(),
    ['calc','chronic','healthcheck','visitdraft']);
   assert.equal(await nav.locator('[data-favorite-route=healthcheck] .cs-nav-ai').innerText(),'AI');
+  assert.equal(await nav.locator('[data-favorite-route=visitdraft]').getAttribute('title'),'진료노트');
+  assert.equal(await nav.locator('[data-favorite-route=visitdraft] .cs-nav-ai').innerText(),'AI');
   assert.equal(await nav.locator('[data-favorite-route=estimate] .cs-nav-ai').count(),0);
   if(width===1280){
    await p.getByRole('button',{name:'메뉴 접기',exact:true}).click();

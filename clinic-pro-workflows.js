@@ -1,7 +1,7 @@
 (function(g){
  'use strict';
  const endpoint='/clinic-pro/';
- const labels={estimate:'수술·입원 견적',visitdraft:'진료 요약·보호자 안내',paycompare:'세무사 급여대장 대조'};
+ const labels={estimate:'수술·입원 견적',visitdraft:'CARESTEP NOTE',paycompare:'세무사 급여대장 대조'};
  const noteLabels={subjective:'문진·보호자 진술',objective:'검사·진찰 소견',assessment:'수의사 평가',plan:'치료·관리 계획'};
  const blankLine=()=>({name:'',quantity:1,unitPrice:''});
  const keys=Object.keys(noteLabels);
@@ -580,14 +580,39 @@
    const approval=root.querySelector('[data-pro="note-approved"]');if(approval)approval.checked=false;
    const count=root.querySelector('[data-pro-structured-count]');if(count)count.textContent=structuredNoteCount(d);
   }
+  function printGuardian(text){
+   const profile=a.hospital?.()||{};
+   const name=String(profile.name||'').trim()||a.clinicName?.()||'우리 병원';
+   const phone=String(profile.phone||'').trim();
+   const address=String(profile.address||'').trim();
+   const logo=String(profile.logo||'');
+   const uploadedImage=/^data:image\/(?:png|jpe?g|webp|gif|bmp|avif|svg\+xml|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/]+={0,2}$/i.test(logo);
+   const clinicHeader='<header class="visit-print-clinic">'+(uploadedImage?'<img class="visit-print-logo" src="'+esc(logo)+'" alt="">':'')+
+    '<div><strong>'+esc(name)+'</strong>'+(phone?'<div>전화 '+esc(phone)+'</div>':'')+(address?'<div>'+esc(address)+'</div>':'')+'</div></header>';
+   print('보호자 진료 안내','<article class="visit-print">'+clinicHeader+
+    '<h1>보호자 진료 안내</h1><p class="visit-print-patient"><strong>환자</strong> '+esc(patient.name)+'</p>'+
+    '<div class="visit-print-body">'+esc(text)+'</div></article>');
+  }
   function print(title,markup){
    const preview=g.open('about:blank','_blank');
    if(!preview){status('인쇄 창을 열 수 없습니다. 이 페이지의 팝업을 허용해주세요.',true);return;}
    preview.opener=null;
    const doc=preview.document;
-   doc.open();doc.write('<!doctype html><html lang="ko"><meta charset="utf-8"><title>'+esc(title)+'</title>'+
-    '<style>body{font:15px/1.6 system-ui,sans-serif;margin:36px;color:#153635}h1{font-size:25px}table{border-collapse:collapse;width:100%;margin:20px 0}th,td{border-bottom:1px solid #adcbc3;padding:8px;text-align:left}thead{background:#e5f2ee}tr{break-inside:avoid}p{white-space:pre-wrap;overflow-wrap:anywhere}@media print{button{display:none}}</style><main>'+
-    markup+'</main><button type="button">인쇄·PDF</button></html>');doc.close();doc.querySelector('button').onclick=()=>preview.print();
+   doc.open();doc.write('<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+esc(title)+'</title>'+
+    '<style>body{font:15px/1.6 system-ui,sans-serif;margin:36px;color:#153635}h1{font-size:25px}table{border-collapse:collapse;width:100%;margin:20px 0}th,td{border-bottom:1px solid #adcbc3;padding:8px;text-align:left}thead{background:#e5f2ee}tr{break-inside:avoid}p{white-space:pre-wrap;overflow-wrap:anywhere}'+
+    '.visit-print{max-width:720px;margin:0 auto}.visit-print-clinic{display:flex;align-items:center;flex-wrap:wrap;gap:14px;border-bottom:1px solid #b4ccc5;padding-bottom:16px;margin-bottom:24px;break-inside:avoid;break-after:avoid}'+
+    '.visit-print-clinic strong{font-size:19px}.visit-print-clinic div{overflow-wrap:anywhere}.visit-print-clinic>div>div{font-size:13px}.visit-print-logo{max-width:112px;max-height:60px;object-fit:contain}'+
+    '.visit-print h1,.visit-print-patient{break-after:avoid}.visit-print h1{margin:0 0 10px}.visit-print-patient{margin:0 0 18px}.visit-print-body{white-space:pre-wrap;overflow-wrap:anywhere}'+
+    'body:has(.visit-print)>button{display:block;margin:22px auto 0;padding:8px 14px}'+
+    '@media screen and (max-width:600px){body:has(.visit-print){margin:20px}}@media print{button,body:has(.visit-print)>button{display:none}}</style><main>'+
+    markup+'</main><button type="button">인쇄·PDF</button></html>');doc.close();
+   const button=doc.querySelector('button');
+   button.onclick=()=>preview.print();
+   const logo=doc.querySelector('.visit-print-logo');
+   if(logo){
+    button.disabled=true;
+    void logo.decode().catch(()=>logo.remove()).finally(()=>{button.disabled=false;});
+   }
   }
   async function voice(key){
    const Speech=g.SpeechRecognition||g.webkitSpeechRecognition;
@@ -933,7 +958,7 @@
     const d=currentNote();if(!d.approved)return;
     const text=action==='copy-chart'?noteKeys.filter(k=>d.output[k]).map(k=>(noteLabels[k]||unclassifiedLabel)+'\n'+d.output[k]).join('\n\n'):d.output.guardian;
     if(!text?.trim()){status('복사하거나 출력할 내용이 없습니다.',true);return;}
-    if(action==='print-guardian'){print('보호자 진료 안내','<h1>보호자 진료 안내</h1><p>'+esc(patient.name)+'</p><p>'+esc(text)+'</p>');return;}
+    if(action==='print-guardian'){printGuardian(text);return;}
     void run(()=>g.navigator.clipboard.writeText(text),null,{success:'복사했습니다.'});return;
    }
    if(action==='pay-retry-draft'||action==='pay-fill-drafts'||action==='pay-confirm-import-month'){
