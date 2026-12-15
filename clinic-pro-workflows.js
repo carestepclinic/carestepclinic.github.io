@@ -48,7 +48,7 @@
   let registeringPatient=false,registrationQuery='',registrationGuardians=[],resumeGuardian=null;
   let quotes=[],caseOptions=[],cursor=null,quote=null,estimateDraft=null,estimateIdempotency=null,quoteMode='list',rates=null,compareText='';
   let quoteListState='idle',quoteListRequest=0,quoteListReloaded=false,lastEstimateField=null;
-  let noteDrafts=new Map(),sources=[],showSources=false;
+  let noteDrafts=new Map(),sources=[],showSources=false,dictation=null,dictationTarget=null;
   let payrollMonth=date().slice(0,7),payrollResult=null,payrollImport=null,payrollSelection={},payrollChanged=false,payrollRetry=false,showPayrollMatches=false;
   let payrollReviews=new Map(),pendingPayrollImport=null,previousPayrollImport=null;
   let showLinkedPayrollRows=false,payrollJump=null,revealedPayrollRow=null,payrollRestoreLookup=false;
@@ -107,7 +107,7 @@
    if(confirm)confirm.disabled=!canConfirmNote(d);
   }
   function canConfirmNote(d){
-   return d.loaded&&d.approved&&!d.conflict&&!recognizer&&(!d.savedId||noteDirty(d))&&d.output&&Object.values(d.output).some(v=>v.trim());
+   return d.loaded&&d.approved&&!d.conflict&&!voiceActive()&&(!d.savedId||noteDirty(d))&&d.output&&Object.values(d.output).some(v=>v.trim());
   }
   function markNoteDirty(d){
    d.edit++;d.savedId=null;
@@ -328,6 +328,8 @@
     '<div class="cpro-actions">'+btn('save-estimate',isActual?'실제 비용 대조 저장':quoteMode==='issue'?'최초 견적 저장':'변경 견적 추가','class="primary"')+
     btn('cancel-estimate',quote?'견적 이력으로 돌아가기':'견적 목록으로 돌아가기')+'</div></div>';
   }
+  function voiceActive(){return Boolean(recognizer||dictation&&dictation.phase!=='idle');}
+  function voiceDisabled(d){return voiceActive()||d.voicePreview?'disabled':'';}
   function structuredNoteCount(d){
    const count=keys.filter(k=>d.note[k].trim()).length;
    return count?' · '+count+'개 작성':'';
@@ -346,22 +348,27 @@
      '<dl>'+Object.entries(source.notes).filter(([,value])=>value).map(([k,v])=>'<dt>'+noteLabels[k]+'</dt><dd class="cpro-text">'+esc(v)+'</dd>').join('')+'</dl>'+
      btn('use-source','이 기록의 문장 추가','data-index="'+i+'"')+'</details></li>').join('')+(!sources.length?'<li>가져올 기록이 없습니다.</li>':'')+'</ul>':'')+
     textarea('진료 내용','note-freeText',d.note.freeText,freeTextLimit,'rows="5" placeholder="보호자 상담, 검사 소견, 수의사 판단과 치료 계획을 한 번에 적어주세요."')+
-    '<div class="cpro-actions">'+btn('voice','음성 입력','data-key="freeText" aria-label="진료 내용 음성 입력" '+(recognizer?'disabled':''))+
-     (recognizer?btn('stop-voice','음성 입력 종료'):'')+'</div>'+
+    '<div class="cpro-actions">'+btn('voice','음성 입력','data-key="freeText" aria-label="진료 내용 음성 입력" '+voiceDisabled(d))+
+     (recognizer?btn('stop-voice','음성 입력 종료'):'')+
+     (dictation?.phase==='recording'?btn('stop-note-recording','녹음 끝내기','class="primary"'):'')+
+     (dictation&&dictation.phase!=='idle'?btn('cancel-note-recording','취소','aria-label="음성 입력 취소"'):'')+'</div>'+
+    (d.voicePreview?'<div class="cpro-card" data-pro-voice-preview><h4>변환한 문장 확인</h4>'+
+     textarea('변환한 문장','voice-preview',d.voicePreview.text,freeTextLimit,'rows="3"')+
+     '<div class="cpro-actions">'+btn('apply-note-voice','기존 진료 내용에 추가','class="primary"')+btn('discard-note-voice','변환한 문장 지우기')+'</div></div>':'')+
     '<details data-pro-note-structured '+(d.structuredOpen?'open':'')+'><summary>항목별 입력<span data-pro-structured-count>'+structuredNoteCount(d)+'</span></summary>'+
-    '<p>한 칸에 입력한 내용과 항목별 내용을 함께 사용합니다.</p><div class="cpro-grid">'+keys.map(key=>'<div>'+textarea(noteLabels[key],'note-'+key,d.note[key])+btn('voice','음성 입력','data-key="'+key+'" aria-label="'+esc(noteLabels[key]+' 음성 입력')+'" '+(recognizer?'disabled':''))+'</div>').join('')+'</div></details>'+
-    '<div class="cpro-actions">'+btn('local-draft','입력 내용을 초안으로 정리',recognizer?'disabled':'')+btn('preview','AI 전송 내용 미리보기',recognizer?'disabled':'')+'</div></div>'+
+    '<p>한 칸에 입력한 내용과 항목별 내용을 함께 사용합니다.</p><div class="cpro-grid">'+keys.map(key=>'<div>'+textarea(noteLabels[key],'note-'+key,d.note[key])+btn('voice','음성 입력','data-key="'+key+'" aria-label="'+esc(noteLabels[key]+' 음성 입력')+'" '+voiceDisabled(d))+'</div>').join('')+'</div></details>'+
+    '<div class="cpro-actions">'+btn('local-draft','입력 내용을 초안으로 정리',voiceActive()?'disabled':'')+btn('preview','AI 전송 내용 미리보기',voiceActive()?'disabled':'')+'</div></div>'+
     (proof?'<div class="cpro-card" data-pro-ai-preview><h3>AI 전송 전 확인</h3>'+
      (pilot?'<p><strong>진료요약 AI 시범 사용 · '+esc(pilot.recipient)+'</strong></p><p>'+esc(pilot.purpose)+' '+esc(pilot.restriction)+'</p><p>'+esc(pilot.processing)+'</p>':'')+
      '<dl>'+noteKeys.filter(k=>proof.source[k]).map(k=>'<dt>'+(noteLabels[k]||'진료 내용')+'</dt><dd class="cpro-text">'+esc(proof.source[k])+'</dd>').join('')+'</dl>'+
-     (proof.canGenerate?'<label><input type="checkbox" data-pro="proof-reviewed" '+(proof.reviewed?'checked ':'')+(recognizer?'disabled':'')+'> '+(pilot?'표시된 내용에 개인을 알아볼 수 있는 정보가 없고 시범 AI에 전송할 내용을 확인했습니다.':'표시된 내용에 보호자 식별정보가 없고 전송할 내용을 확인했습니다.')+'</label>'+
-      btn('generate','AI로 초안 만들기',proof.reviewed&&!recognizer?'class="primary"':'disabled'):'<p>병원의 AI 전송 조건을 확인할 때까지 ‘입력 내용을 초안으로 정리’를 사용할 수 있습니다.</p>')+'</div>':'')+
+     (proof.canGenerate?'<label><input type="checkbox" data-pro="proof-reviewed" '+(proof.reviewed?'checked ':'')+(voiceActive()?'disabled':'')+'> '+(pilot?'표시된 내용에 개인을 알아볼 수 있는 정보가 없고 시범 AI에 전송할 내용을 확인했습니다.':'표시된 내용에 보호자 식별정보가 없고 전송할 내용을 확인했습니다.')+'</label>'+
+      btn('generate','AI로 초안 만들기',proof.reviewed&&!voiceActive()?'class="primary"':'disabled'):'<p>병원의 AI 전송 조건을 확인할 때까지 ‘입력 내용을 초안으로 정리’를 사용할 수 있습니다.</p>')+'</div>':'')+
     (output?'<div class="cpro-card"><h3>작성 초안 확인</h3>'+(Object.hasOwn(output,'freeText')?textarea(unclassifiedLabel,'output-freeText',output.freeText,freeTextLimit):'')+
      '<div class="cpro-grid">'+[...keys,'guardian'].map(k=>textarea(k==='guardian'?'보호자 설명서':'차트 초안 · '+noteLabels[k],'output-'+k,output[k],4500)).join('')+'</div>'+
      '<label><input type="checkbox" data-pro="note-approved" '+(d.approved?'checked':'')+'> 수의사가 진료 기록과 보호자 안내의 내용을 확인했습니다.</label>'+
      '<div class="cpro-actions">'+btn('copy-chart','기존 차트용 복사',d.approved?'':'disabled')+btn('copy-guardian','보호자 설명 복사',d.approved?'':'disabled')+
      btn('print-guardian','보호자 설명 인쇄·PDF',d.approved?'':'disabled')+
-     btn('note-confirm','수의사 확인 기록 저장',canConfirmNote(d)?'class="primary"':'class="primary" disabled')+btn('note-new','새 진료노트')+'</div></div>':'');
+     btn('note-confirm','수의사 확인 기록 저장',canConfirmNote(d)?'class="primary"':'class="primary" disabled')+btn('note-new','새 진료노트',voiceActive()?'disabled':'')+'</div></div>':'');
   }
   const validPayrollMonth=month=>/^\d{4}-(0[1-9]|1[0-2])$/.test(month);
   const payrollPeriodLabel=period=>period.startsWith('--')?Number(period.slice(2))+'월 (연도 미표기)':period;
@@ -643,7 +650,7 @@
   }
   function changePatient(result){
    if(patient?.id!==result.id){
-    recognizer?.abort();recognizer=null;query='';results=[];sources=[];showSources=false;
+    recognizer?.abort();recognizer=null;cancelNoteDictation(true);query='';results=[];sources=[];showSources=false;
     quoteListRequest++;quoteListState='idle';quotes=[];quote=null;cursor=null;caseOptions=[];quoteMode='list';estimateDraft=null;estimateIdempotency=null;
    }
    patient=result;
@@ -777,13 +784,52 @@
     void logo.decode().catch(()=>logo.remove()).finally(()=>{button.disabled=false;});
    }
   }
+  function cancelNoteDictation(releaseModel=false){
+   dictationTarget=null;
+   dictation?.cancel({releaseModel});
+  }
+  function noteVoicePageHide(){
+   const interrupted=dictation&&dictation.phase!=='idle';
+   cancelNoteDictation(true);
+   if(interrupted&&isCurrent()){status('화면을 벗어나 음성 입력을 종료했습니다.');draw();}
+  }
+  function noteVoiceHidden(){if(document.hidden)noteVoicePageHide();}
+  if(tab==='visitdraft'){
+   document.addEventListener('visibilitychange',noteVoiceHidden);
+   g.addEventListener('pagehide',noteVoicePageHide);
+  }
+  function recordNoteVoice(d,key){
+   if(!g.ClinicNoteDictation?.canRecord()){
+    status('이 브라우저에서는 앱에서 녹음할 수 없습니다. 진료 내용 칸에서 키보드 마이크를 사용할 수 있습니다.',true);return;
+   }
+   if(voiceActive()||d.voicePreview)return;
+   dictationTarget={draft:d,key};
+   const targetCurrent=()=>isCurrent()&&dictationTarget?.draft===currentNote();
+   dictation||=g.ClinicNoteDictation.create({
+    phaseChanged:phase=>{
+     if(!targetCurrent())return;
+     const messages={permission:'마이크 권한을 확인하고 있습니다.',
+      recording:'녹음 중 · 최대 45초. 첫 변환에는 약 65MB의 파일을 내려받을 수 있습니다.',
+      converting:'녹음한 음성을 기기에서 글로 바꾸는 중입니다.',idle:''};
+     status(messages[phase]);draw();
+    },
+    progress:message=>{if(targetCurrent())status(message);},
+    finished:text=>{
+     if(!targetCurrent())return;
+     const {draft,key}=dictationTarget;dictationTarget=null;draft.voicePreview={key,text};
+     status('변환한 문장을 확인한 뒤 진료 내용에 추가해주세요.');draw();
+     root.querySelector('[data-pro="voice-preview"]')?.focus();
+    },
+    failed:message=>{if(targetCurrent()){dictationTarget=null;status(message,true);draw();}}
+   });
+   void dictation.start();
+  }
   async function voice(key){
    const Speech=g.SpeechRecognition||g.webkitSpeechRecognition;
    const d=currentNote();
-   if(!Speech||!('processLocally' in Speech.prototype)||typeof Speech.available!=='function'){
-    status('이 브라우저에는 기기 내 음성 입력이 없습니다. 직접 입력할 수 있습니다.',true);return;
-   }
-   if(recognizer)return;
+   const nativeAvailable=Speech&&'processLocally' in Speech.prototype&&typeof Speech.available==='function';
+   if(!nativeAvailable||g.ClinicNoteDictation?.prefersRecorder()){recordNoteVoice(d,key);return;}
+   if(voiceActive()||d.voicePreview)return;
    try{
     const settings={langs:['ko-KR'],processLocally:true},state=await Speech.available(settings);
     if(!isCurrent()||currentNote()!==d)return;
@@ -821,8 +867,9 @@
     updateNoteInput(currentNote(),field.slice(5),value);
     return;
    }
+   if(field==='voice-preview'){const d=currentNote();if(d.voicePreview)d.voicePreview.text=value;return;}
    if(field==='proof-reviewed'){
-    const proof=currentNote().proof;if(proof){proof.reviewed=value;root.querySelector('[data-pro-action="generate"]').disabled=!value;}return;
+    const proof=currentNote().proof;if(proof){proof.reviewed=value;root.querySelector('[data-pro-action="generate"]').disabled=!value||voiceActive();}return;
    }
    if(field==='note-approved'||field.startsWith('output-')){
     const d=currentNote();
@@ -1112,6 +1159,7 @@
    }
    if(action==='note-open-record'||action==='note-open-recovered'){
     const d=currentNote(),id=(action==='note-open-record'?d.history.items:d.recovered)?.[i]?.id;if(!id)return;
+    cancelNoteDictation(true);
     void run(()=>http('notes/records?'+params({patientId:d.id,id})),r=>{d.record=r.record;d.historyOpen=true;});
     return;
    }
@@ -1124,7 +1172,7 @@
    if(action==='note-new'){
     const d=currentNote();
     if(!d.savedId&&!g.confirm('현재 입력과 초안을 지우고 새 진료노트를 작성할까요?'))return;
-    Object.assign(d,{note:blankNote(),output:null,approved:false,proof:null,structuredOpen:false,intakeIds:[]});
+    Object.assign(d,{note:blankNote(),output:null,approved:false,proof:null,structuredOpen:false,intakeIds:[],voicePreview:null});
     markNoteDirty(d);draw();root.querySelector('[data-pro="note-freeText"]')?.focus();return;
    }
    if(action==='note-confirm'){
@@ -1148,6 +1196,17 @@
    }
    if(action==='voice'){void voice(target.dataset.key);return;}
    if(action==='stop-voice'){recognizer?.stop();return;}
+   if(action==='stop-note-recording'){dictation?.stop();return;}
+   if(action==='cancel-note-recording'){cancelNoteDictation();status('음성 입력을 취소했습니다.');draw();return;}
+   if(action==='discard-note-voice'){currentNote().voicePreview=null;status('변환한 문장을 지웠습니다.');draw();return;}
+   if(action==='apply-note-voice'){
+    const d=currentNote(),preview=d.voicePreview,text=preview?.text.trim();
+    if(!text){status('추가할 문장을 입력해주세요.',true);return;}
+    const value=[d.note[preview.key],text].filter(Boolean).join('\n');
+    if(value.length>(preview.key==='freeText'?freeTextLimit:3500)){status('입력 한도를 넘습니다. 변환한 문장을 줄인 뒤 추가해주세요.',true);return;}
+    d.voicePreview=null;updateNoteInput(d,preview.key,value);status('확인한 문장을 진료 내용에 추가했습니다.');draw();
+    root.querySelector('[data-pro="note-'+preview.key+'"]')?.focus();return;
+   }
    if(action==='local-draft'){
     const d=currentNote();if(Object.values(d.note).some(x=>x.trim())){if(d.output&&!g.confirm('현재 초안을 새 입력 내용으로 바꿀까요?'))return;localDraft(d);}
     else status('정리할 진료 내용을 입력해주세요.',true);return;
@@ -1280,8 +1339,8 @@
     status('');draw();
    }
   };
-  return {open,leave(){if(busy)return false;if(tab==='visitdraft'&&patient)void persistNote(currentNote());active=false;ticket++;if(quoteListState==='loading'){quoteListRequest++;quoteListState='idle';}recognizer?.abort();recognizer=null;return true;},
-   dispose(){disposed=true;active=false;ticket++;recognizer?.abort();recognizer=null;resumeGuardian=null;for(const d of noteDrafts.values())g.clearTimeout(d.timer);noteDrafts.clear();updateUnloadGuard();payrollUploads.clear();restorePayrollComparison();pendingPayrollImport=previousPayrollImport=null;
+  return {open,leave(){if(busy)return false;if(tab==='visitdraft'&&patient)void persistNote(currentNote());active=false;ticket++;if(quoteListState==='loading'){quoteListRequest++;quoteListState='idle';}recognizer?.abort();recognizer=null;cancelNoteDictation(true);return true;},
+   dispose(){disposed=true;active=false;ticket++;recognizer?.abort();recognizer=null;cancelNoteDictation(true);document.removeEventListener('visibilitychange',noteVoiceHidden);g.removeEventListener('pagehide',noteVoicePageHide);resumeGuardian=null;for(const d of noteDrafts.values())g.clearTimeout(d.timer);noteDrafts.clear();updateUnloadGuard();payrollUploads.clear();restorePayrollComparison();pendingPayrollImport=previousPayrollImport=null;
     root.removeEventListener('focusout',rememberEstimateField);lastEstimateField=null;root.replaceChildren();}};
  }
  function available(tab){

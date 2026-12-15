@@ -16,10 +16,10 @@ test.before(async()=>{
    const registration=url.searchParams.has('registration');
    const styles=['clinic-pro-workflows.css',...(registration?registrationStyles:[])];
    res.end('<!DOCTYPE html><html lang="ko"><head><meta name="viewport" content="width=device-width">'+styles.map(file=>'<link rel="stylesheet" href="/'+file+'">').join('')+
-    '<script src="/clinic-pro-payroll.js"></script><script src="/clinic-pro-workflows.js"></script></head><body class="clinic-calm"><main id="work"></main>'+
+    '<script src="/clinic-pro-payroll.js"></script><script src="/clinic-note-dictation.js"></script><script src="/clinic-pro-workflows.js"></script></head><body class="clinic-calm"><main id="work"></main>'+
     (registration?crmDialogs+'<script>window.CarestepStabilization={asset:()=>true};window.saasMode="auth";window.saasMe={clinic:{id:"fixture-clinic"},user:{id:"fixture-user"}};window.toast=()=>{};</script><script src="/patient-crm.js"></script>':'')+'</body></html>');return;
   }
-  if(resource==='/patient-crm.js'||registrationStyles.includes(resource.slice(1))||resource==='/pretendard-variable-1.3.9.woff2'||resource.startsWith('/clinic-pro-')||resource.startsWith('/vendor/pdfjs-5.6.205/')){
+  if(resource==='/patient-crm.js'||registrationStyles.includes(resource.slice(1))||resource==='/pretendard-variable-1.3.9.woff2'||resource.startsWith('/clinic-pro-')||resource==='/clinic-note-dictation.js'||resource.startsWith('/vendor/pdfjs-5.6.205/')){
    const file=path.resolve(root,'.'+resource);
    if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404).end();return;}
    if(resource.endsWith('.mjs')||resource.endsWith('.js'))res.setHeader('Content-Type','application/javascript');
@@ -613,6 +613,64 @@ test('device voice input appends to the single visit note and preview waits for 
  assert.equal(await preview.isEnabled(),true);
  assert.equal(await content.inputValue(),'기존 가상 내용 추가 가상 음성');
  assert.equal(await p.evaluate(()=>calls.some(([path])=>/^\/clinic-pro\/notes(?:\/preview)?$/.test(path))),false);
+});
+
+test('mobile dictation takes one button to start, preserves the draft, and adds only reviewed text',async t=>{
+ const p=await screen(t,'visitdraft',390);
+ const input=p.getByLabel('진료 내용',{exact:true});
+ await input.fill('기존 가상 진료 내용');
+ await p.getByText(/임시저장 완료/).waitFor();
+ await p.evaluate(()=>{
+  window.SpeechRecognition=window.webkitSpeechRecognition=undefined;
+  window.micStops=0;window.voiceJobs=0;window.denyTestMic=true;
+  const wave=()=>{
+   const sampleCount=12000;
+   const data=new ArrayBuffer(44+sampleCount*2),view=new DataView(data);
+   function tag(offset,text){for(let i=0;i<text.length;i++)view.setUint8(offset+i,text.charCodeAt(i));}
+   tag(0,'RIFF');view.setUint32(4,data.byteLength-8,true);tag(8,'WAVE');tag(12,'fmt ');
+   view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,1,true);view.setUint32(24,16000,true);
+   view.setUint32(28,32000,true);view.setUint16(32,2,true);view.setUint16(34,16,true);tag(36,'data');
+   view.setUint32(40,sampleCount*2,true);
+   for(let i=0;i<sampleCount;i++)view.setInt16(44+i*2,Math.sin(i/12)*3000,true);
+   return new Blob([data],{type:'audio/wav'});
+  };
+  navigator.mediaDevices.getUserMedia=async()=>{
+   if(window.denyTestMic){window.denyTestMic=false;throw new DOMException('test mic','NotAllowedError');}
+   return {getTracks:()=>[{stop:()=>{window.micStops++;}}]};
+  };
+  window.MediaRecorder=class {
+   state='inactive';mimeType='audio/wav';
+   start(){this.state='recording';}
+   stop(){this.state='inactive';queueMicrotask(()=>{this.ondataavailable?.({data:wave()});this.onstop?.();});}
+  };
+  window.Worker=class {
+   postMessage(message){
+    window.voiceJobs++;
+    if(message.type!=='transcribe'||!(message.samples instanceof Float32Array))throw new Error('Local samples required');
+    queueMicrotask(()=>this.onmessage?.({data:{type:'result',text:'변환한 가상 문장'}}));
+   }
+   terminate(){}
+  };
+ });
+ const mic=p.getByRole('button',{name:'진료 내용 음성 입력',exact:true});
+ await mic.click();
+ await p.getByText(/마이크 권한을 허용한 뒤/).waitFor();
+ await mic.click();
+ await p.getByRole('button',{name:'녹음 끝내기',exact:true}).waitFor();
+ await p.getByRole('button',{name:'음성 입력 취소',exact:true}).click();
+ assert.equal(await input.inputValue(),'기존 가상 진료 내용');
+ assert.equal(await p.evaluate(()=>voiceJobs),0);
+ await mic.click();
+ await p.getByRole('button',{name:'녹음 끝내기',exact:true}).click();
+ const preview=p.getByLabel('변환한 문장',{exact:true});
+ await preview.waitFor();
+ assert.equal(await input.inputValue(),'기존 가상 진료 내용');
+ await preview.fill('확인한 가상 문장');
+ await p.getByRole('button',{name:'기존 진료 내용에 추가',exact:true}).click();
+ assert.equal(await input.inputValue(),'기존 가상 진료 내용\n확인한 가상 문장');
+ await p.getByText(/임시저장 완료/).waitFor();
+ assert.ok(await p.evaluate(()=>micStops>=2&&voiceJobs===1));
+ assert.equal(await p.evaluate(()=>calls.some(([route])=>route==='/clinic-pro/notes/preview'||route==='/clinic-pro/notes')),false);
 });
 
 test('CARESTEP NOTE restores an editable draft after reload and reopens reviewed records by patient',async t=>{
