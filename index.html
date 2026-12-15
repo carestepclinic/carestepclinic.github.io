@@ -1117,7 +1117,7 @@ body:has(#builder.active-view) #r61-patient-context{position:relative;top:auto}
 <link rel="stylesheet" href="clinic-today-documents.css?v=20261122-today-layout">
 <link rel="stylesheet" href="clinic-today-purchases.css?v=20261117-inline-times">
 <link rel="stylesheet" href="clinic-navigation.css?v=20261215-ai-menus">
-<link rel="stylesheet" href="clinic-settings.css?v=20261108-permissions-wide"><script src="clinic-read-deadline.js?v=20261121-loading"></script><script src="clinic-capabilities.js?v=20261116-resources"></script>
+<link rel="stylesheet" href="clinic-settings.css?v=20261108-permissions-wide"><script src="clinic-read-deadline.js?v=20261121-loading"></script><script src="clinic-capabilities.js?v=20261215-pro-workflows"></script>
 <style id="clinic-onboarding-start">
 #onboarding{font-size:14px;line-height:1.6}
 #onboarding :is(button,input,select){font:inherit}
@@ -4170,6 +4170,10 @@ function saasEnterDemo(){if(!window.ClinicDemo){toast('체험 화면을 불러�
   saasMode='demo';saasMe=null;saasSessionMeta=null;saasSessions=[];saasDiagnostics=[];billingOverviewState=null;billingRedirectHandled=false;legalStatusState=null;configBackupsState=[];clinicDeletionState=null;googleCalendarToken={connected:false,expiresAt:0};googleCalendarTokenClient=null;microsoftCalendarApp=null;microsoftCalendarAccount=null;calendarIntegrationConfig={googleClientId:'',microsoftClientId:'',microsoftTenant:'common',updatedAt:''};centralStudioItems=[];centralContentMeta={loaded:false,count:0,updatedAt:'',error:''};categoryOverrides={};syncPublishedStudioItems();applyCategoryOverrides();window.ClinicDemo.start({exit(){saasMode='auth';showLogin();saasSetAuthStatus('체험을 종료했습니다. 로그인하거나 새 병원을 등록하세요.','');}});
 }
 function saasEntitlements(){return saasMe?.entitlements||null;}
+function saasProWorkflow(feature){
+ const ent=saasEntitlements(),plan=ent?.plan?.planCode||saasMe?.clinic?.plan;
+ return saasMode==='auth'&&!!saasMe&&!ent?.accessBlocked&&ClinicCapabilities.proPlan(plan)&&ent?.plan?.features?.[feature]!==false;
+}
 function saasHasFeature(feature){if(saasMode==='demo'||!saasMe)return true;const e=saasEntitlements();return !e?.accessBlocked&&e?.plan?.features?.[feature]!==false;}
 function saasFeatureMessage(feature){const e=saasEntitlements();if(e?.accessBlocked)return '현재 구독 상태에서는 이 기능을 사용할 수 없습니다. 계정 화면에서 구독 상태를 확인해주세요.';return `${e?.plan?.displayName||saasMe?.clinic?.plan||'현재'} 요금제에서는 이 기능을 사용할 수 없습니다.`;}
 function saasCanView(view){
@@ -11506,8 +11510,8 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 
 <link rel="stylesheet" href="clinic-pro-workflows.css?v=20261215-payroll-ledger-review">
 <script src="clinic-pro-payroll.js?v=20261215-pay-review"></script>
-<script src="clinic-pro-workflows.js?v=20261215-pay-review"></script>
-<script src="clinic-navigation.js?v=20261215-clinic-menu"></script>
+<script src="clinic-pro-workflows.js?v=20261215-pro-workflows"></script>
+<script src="clinic-navigation.js?v=20261215-pro-workflows"></script>
 
 
 
@@ -11537,13 +11541,13 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 
 
 
-<script src="practice-tools.js?v=20261215-clinic-menu"></script>
+<script src="practice-tools.js?v=20261215-pro-workflows"></script>
 <script src="clinic-attendance-notices.js?v=20261214-attendance-notice-date"></script>
-<script>window.CarestepAttendanceNotices=ClinicAttendanceNotices.mount({identity:()=>saasMode==='auth'&&saasMe?.clinic?.id&&saasMe?.user?.id&&!window.ClinicDemo?.active()?saasMe.clinic.id+'|'+saasMe.user.id:'',request:(p,o)=>saasRequest('/saas'+p,o),onChange:()=>renderCareNotificationCenter(),navigate:(date,resumeAttendanceNotice)=>go('practice',{practiceTab:'attendance',attendanceDate:date,attendanceNotice:true,resumeAttendanceNotice})});</script>
+<script>window.CarestepAttendanceNotices=ClinicAttendanceNotices.mount({identity:()=>saasMode==='auth'&&saasMe?.clinic?.id&&saasMe?.user?.id&&!window.ClinicDemo?.active()&&saasProWorkflow('staffAttendance')?saasMe.clinic.id+'|'+saasMe.user.id:'',request:(p,o)=>saasRequest('/saas'+p,o),onChange:()=>renderCareNotificationCenter(),navigate:(date,resumeAttendanceNotice)=>go('practice',{practiceTab:'attendance',attendanceDate:date,attendanceNotice:true,resumeAttendanceNotice})});</script>
 <script src="clinic-today-ward.js?v=20261212-ward-census"></script>
 <script src="clinic-today-purchases.js?v=20261127-summary"></script>
 <script src="clinic-today-documents.js?v=20261127-view-continuity"></script>
-<script src="practice-clinic.js?v=20261212-ward-document-save"></script>
+<script src="practice-clinic.js?v=20261215-pro-workflows"></script>
 <script src="clinic-settings.js?v=20261210-employee-permissions"></script>
 <link rel="stylesheet" href="clinic-followup-tasks.css?v=20261126-followup-preparation">
 <script src="clinic-followup-tasks.js?v=20261203-continuity"></script>

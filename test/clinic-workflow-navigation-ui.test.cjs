@@ -56,6 +56,35 @@ for(const width of [390,1280])test('AI markers match enabled Clinic functions an
 });
 async function load(p,key){await route(p,key);if(key==='surgery')await p.locator('[data-cl-case=cc_surgery]').click();else {const candidates=p.locator('[data-open="cc_'+key+'"],[data-dn-open="cc_'+key+'"],[data-record="cc_'+key+'"],[data-act="open"][data-id="cc_'+key+'"],[data-dn="open"][data-id="cc_'+key+'"]');if(!await candidates.count())throw Error('Missing record selector '+key+' '+await p.locator('[data-body]').innerText());await candidates.first().click();}await p.waitForTimeout(80);}
 
+test('PRO workflow tiers apply to live menu, favorites and direct practice routes',async()=>{
+ const {p,errors}=await page();
+ try{
+  for(const plan of ['BASIC','PILOT','PRO','ENTERPRISE']){
+   const current=await p.evaluate(plan=>{
+    saasMe.clinic.plan=plan;
+    saasMe.entitlements={plan:{planCode:plan}};
+    const nav=document.querySelector('.clinic-navigation');
+    localStorage.setItem('carestep.navigation.favorites:'+JSON.stringify([saasMe.clinic.id,saasMe.user.id]),JSON.stringify(['personnel','attendance']));
+    ClinicNavigation.sync('practice');
+    return Object.fromEntries(['visitdraft','personnel','attendance','dental'].map(tab=>[tab,{
+     available:ClinicNavigation.practiceAllowed(tab),
+     hidden:nav.querySelector('[data-tab="'+tab+'"]').hidden,
+     open:CarestepPractice.prepareTab(tab),
+     favorite:!!nav.querySelector('[data-favorite-route="'+tab+'"]')
+    }]));
+   },plan);
+   const eligible=['PRO','ENTERPRISE'].includes(plan);
+   for(const tab of ['visitdraft','personnel','attendance']){
+    assert.equal(current[tab].available,eligible);
+    assert.equal(current[tab].hidden,!eligible);
+    assert.equal(current[tab].open,eligible);
+   }
+   for(const tab of ['personnel','attendance'])assert.equal(current[tab].favorite,eligible);
+   assert.equal(current.dental.available,true);
+  }
+  assert.deepEqual(errors,[]);
+ }finally{await p.close();}
+});
 test('clinical support and record groups are distinct and names match page titles',async()=>{const {p,errors}=await page();await route(p,'dental');assert.equal(await p.locator('[data-nav-group=records] > summary').innerText(),'진료 기록');assert.equal(await p.locator('[data-nav-group=clinical] > summary').innerText(),'진료 지원');for(const [key,name] of [['surgery','마취 기록'],['dental','치과 기록'],['neuro','신경검사 기록'],['ophthalmic','안과 기록'],['chronic','만성질환 기록']]){await route(p,key);assert.equal(await p.locator('#viewTitle').innerText(),name);assert.equal(await p.locator('.clinic-navigation').getByRole('button',{name,exact:true}).count(),1);}assert.equal(await p.locator('[data-nav-group=clinical] details').count(),0);assert.deepEqual(errors,[]);await p.close();});
 test('permission-restricted groups do not leave orphan headings',async()=>{const {p}=await page();await route(p,'dental');await p.evaluate(()=>{const prior=saasPermission;saasPermission=(key,f)=>key.startsWith('clinical.')&&!key.includes('ward')?false:prior(key,f);ClinicNavigation.permissions();});assert.equal(await p.locator('[data-nav-group=records]').isVisible(),false);assert.equal(await p.locator('[data-nav-group=clinical] > summary').isVisible(),true);assert.equal(await p.locator('[data-nav-group=clinical] [data-tab=protocols]').isVisible(),false);assert.equal(await p.locator('[data-nav-group=clinical] [data-tab=ward]').getAttribute('hidden'),null);await p.close();});
 for(const width of [390,820,1440])test('patient-labelled resume controls retain existing record DOM '+width,async()=>{const {p,errors}=await page(width);await load(p,'surgery');await load(p,'dental');await load(p,'chronic');assert.equal(await p.locator('[data-cs-resume]').count(),3);assert.match(await p.locator('[data-cs-resume=surgery]').innerText(),/합성 마취/);await p.evaluate(()=>{window.keptRecord=document.querySelector('#practiceRoot [data-body]');window.beforeResume=testRequests.length;});await p.locator('[data-cs-resume=dental]').click();await p.waitForFunction(()=>CarestepPractice.route()==='dental');await p.locator('[data-cs-resume=chronic]').click();await p.waitForFunction(()=>CarestepPractice.route()==='chronic');assert.equal(await p.evaluate(()=>keptRecord.isConnected),true);const before=await p.evaluate(()=>testRequests.length);await p.locator('[data-cs-resume=chronic]').click();assert.equal(await p.evaluate(()=>testRequests.length),before);assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);assert.equal(await p.locator('.cs-open-records').count(),1);if(width===390)assert.ok(await p.locator('.cs-patient-header').evaluate(e=>e.getBoundingClientRect().height)<170);await p.emulateMedia({media:'print'});assert.equal(await p.locator('.cs-open-records').isVisible(),false);await p.emulateMedia({media:'screen'});await p.screenshot({path:require('node:path').resolve(root,'../clinic-redesign-preview/workflow10-'+width+'.png'),fullPage:false});assert.deepEqual(errors,[]);await p.close();});

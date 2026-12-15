@@ -40,6 +40,7 @@ window.CarestepPractice=PracticeTools.mount(document.getElementById('practiceRoo
  hospital:()=>({name:hospital.name||saasMe?.clinic?.name||'',logo:hospital.logo||'',address:hospital.address||'',phone:hospital.phone||''}),
  request:(path,options)=>saasRequest('/saas'+path,options),
  ready:()=>saasMode==='auth'&&!!saasMe,
+ proWorkflow:saasProWorkflow,
  identity:()=>[saasMe?.clinic?.id,saasMe?.user?.id,saasSessionMeta?.id,JSON.stringify(saasMe?.permissions||{}),saasMe?.role].join(':'),
  preferencesIdentity:()=>[saasMe?.clinic?.id,saasMe?.user?.id].join(':'),
  preloadConsentSources:carestepPreloadConsentSources,consentEducation:carestepConsentEducation,consentSources:carestepConsentSources,consentSourceDocument:carestepConsentSourceDocument,

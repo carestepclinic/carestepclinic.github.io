@@ -1014,6 +1014,7 @@
  }
  function available(tab){
   const me=typeof saasMe==='undefined'?null:saasMe;
+  if((tab==='visitdraft'||tab==='paycompare')&&g.saasProWorkflow?.(tab==='visitdraft'?'clinicalVisitSummary':'staffPersonnel')===false)return false;
   return allowed(tab,{authenticated:typeof saasMode!=='undefined'&&saasMode==='auth',plan:me?.entitlements?.plan?.planCode||me?.clinic?.plan,
    can:key=>typeof clinicPermissionKeys==='function'&&clinicPermissionKeys(me?.permissions,me?.role).includes(key)});
  }
