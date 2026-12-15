@@ -1,0 +1,435 @@
+(function(g){
+ 'use strict';
+ const endpoint='/clinic-pro/';
+ const labels={estimate:'수술·입원 견적',visitdraft:'진료·보호자 설명 초안',paycompare:'세무사 급여대장 대조'};
+ const noteLabels={subjective:'문진·보호자 진술',objective:'검사·진찰 소견',assessment:'수의사 평가',plan:'치료·관리 계획'};
+ const blankLine=()=>({name:'',quantity:1,unitPrice:''});
+ const keys=Object.keys(noteLabels);
+ const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const money=value=>value===null||value===undefined?'미입력':Number(value).toLocaleString('ko-KR')+'원';
+ const date=()=>new Date(Date.now()+32400000).toISOString().slice(0,10);
+ const pressed=(active)=>active?' class="primary" aria-pressed="true"':' aria-pressed="false"';
+ const btn=(action,text,attrs='')=>'<button type="button" data-pro-action="'+action+'" '+attrs+'>'+esc(text)+'</button>';
+ const input=(label,name,value,opts='')=>'<label>'+esc(label)+'<input data-pro="'+name+'" '+opts+' value="'+esc(value)+'"></label>';
+ const textarea=(label,name,value,max=3500,attrs='')=>'<label>'+esc(label)+'<textarea aria-label="'+esc(label)+'" data-pro="'+name+'" maxlength="'+max+'" '+attrs+'>'+esc(value)+'</textarea></label>';
+ const dateLabel=value=>value?new Date(value).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}):'';
+ const proPlans=new Set(['PRO','ENTERPRISE']);
+ function allowed(tab,{authenticated,plan,can}){
+  if(!authenticated||!proPlans.has(plan))return false;
+  if(tab==='paycompare')return can('personnel.manage');
+  const read=can('patients.read')&&can('records.read');
+  return tab==='estimate'?read:tab==='visitdraft'&&read&&can('records.edit')&&can('clinical.approve');
+ }
+ async function estimateId(patientId){
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(patientId))),byte=>byte.toString(16).padStart(2,'0')).join('');
+  return 'rx_pro_estimate_'+hash+'_'+crypto.randomUUID();
+ }
+ function sourceVisitRow(draft,source){
+  const note={...draft.note};let updates=0;
+  for(const key of keys){
+   const value=String(source.notes[key]||'').trim();
+   if(!value)continue;
+   const addition='['+source.date+' '+source.label+']\n'+value;
+   if(note[key].includes(addition))continue;
+   const next=[note[key],addition].filter(Boolean).join('\n\n');
+   if(next.length>3500)throw Error('원본을 더하면 입력 한도를 넘습니다. 필요한 문장을 골라 추가해주세요.');
+   note[key]=next;
+   updates++;
+  }
+  return updates?note:null;
+ }
+ function mount(root,a,tab){
+  const identity=a.identity(),http=(route,opts)=>a.request(endpoint+route,opts);
+  let active=false,disposed=false,busy=false,ticket=0,access=null,patient=null,query='',results=[],notice='',problem=false,recognizer=null;
+  let quotes=[],caseOptions=[],cursor=null,quote=null,estimateDraft=null,estimateIdempotency=null,quoteMode='list',rates=null,compareText='';
+  let noteDrafts=new Map(),sources=[],showSources=false;
+  let payrollMonth=date().slice(0,7),payrollResult=null,payrollImported=[],payrollSelection={},payrollSource='',payrollChanged=false;
+  const payrollUploads=new Map();
+  const isCurrent=()=>!disposed&&active&&a.ready()&&a.identity()===identity;
+  const send=(route,body,method='POST')=>http(route,{method,body:JSON.stringify(body)});
+  const params=value=>new URLSearchParams(value).toString();
+  const status=(text,error=false)=>{notice=text;problem=error;const node=root.querySelector('[data-pro-status]');if(node){node.textContent=text;node.classList.toggle('pt-error',error);}};
+  const currentNote=()=>{
+   if(!patient)return null;
+   if(!noteDrafts.has(patient.id))noteDrafts.set(patient.id,{note:Object.fromEntries(keys.map(k=>[k,''])),output:null,proof:null,approved:false});
+   return noteDrafts.get(patient.id);
+  };
+  const page=(title,html)=>'<section class="cpro"><header><h2>'+esc(title)+'</h2></header><p data-pro-status role="status" aria-live="polite" class="'+(problem?'pt-error':'')+'">'+esc(notice)+'</p><fieldset data-pro-work '+(busy?'disabled':'')+'>'+html+'</fieldset></section>';
+  const patientPicker=(locked=false)=>'<div class="cpro-card"><h3>환자 선택</h3>'+(patient?'<p><strong>'+esc(patient.name)+'</strong> '+esc(patient.chartNumber||'')+'</p>':'')+
+   (locked?'':input('환자명 또는 차트번호','query',query,'type="search" maxlength="100"')+btn('search','환자 검색')+
+    (results.length?'<div class="cpro-actions">'+results.map((p,i)=>btn('patient',p.name+' · '+(p.chartNumber||p.externalPatientId||p.species||''),'data-index="'+i+'"')).join('')+'</div>':''))+'</div>';
+  function updateEstimateTotal(){
+   const totalNode=root.querySelector('[data-pro-total]');
+   if(!totalNode||!estimateDraft)return;
+   const total=estimateDraft.lines.reduce((sum,row)=>sum+(Number(row.quantity)||0)*(Number(row.unitPrice)||0),0);
+   totalNode.textContent=money(total);
+  }
+  function linesHTML(lines){
+   return '<div class="cpro-lines">'+lines.map((row,i)=>'<div class="cpro-line">'+input('항목','item-name-'+i,row.name,'maxlength="100" required')+
+    input('수량','item-quantity-'+i,row.quantity,'type="number" min="1" max="10000" step="1"')+
+    input('단가 (원)','item-unitPrice-'+i,row.unitPrice,'type="number" min="0" max="100000000" step="1"')+
+    btn('remove-line','삭제','data-index="'+i+'" aria-label="'+(i+1)+'번째 항목 삭제"')+'</div>').join('')+'</div>'+
+    '<div class="cpro-actions">'+btn('add-line','항목 추가')+(rates?.lines.length?'<label>병원 단가표<select data-pro="use-rate"><option value="">항목 선택</option>'+rates.lines.map((r,i)=>'<option value="'+i+'">'+esc(r.name)+' · '+money(r.unitPrice)+'</option>').join('')+'</select></label>':'')+'</div>'+
+    '<p>합계 <strong data-pro-total></strong></p>';
+  }
+  function snapshotHTML(version){
+   return '<table><thead><tr><th scope="col">항목</th><th scope="col">수량</th><th scope="col">단가</th><th scope="col">금액</th></tr></thead><tbody>'+
+   version.lines.map(line=>'<tr><th scope="row">'+esc(line.name)+'</th><td>'+line.quantity+'</td><td>'+money(line.unitPrice)+'</td><td>'+money(line.amount)+'</td></tr>').join('')+
+   '</tbody><tfoot><tr><th scope="row" colspan="3">합계</th><td>'+money(version.total)+'</td></tr></tfoot></table>';
+  }
+  function estimateDifference(previous,current){
+   const amounts=lines=>{const map=new Map();for(const line of lines)map.set(line.name,(map.get(line.name)||0)+line.amount);return map;};
+   const before=amounts(previous.lines),after=amounts(current.lines);
+   const changes=[...new Set([...before.keys(),...after.keys()])].filter(name=>before.get(name)!==after.get(name));
+   if(!changes.length)return '<p>항목별 금액 변경이 없습니다.</p>';
+   return '<p><strong>직전 견적과 달라진 금액</strong></p><ul>'+changes.map(name=>'<li>'+esc(name)+' · '+money(before.get(name)??0)+' → '+money(after.get(name)??0)+'</li>').join('')+'</ul>';
+  }
+  function estimateHistory(){
+   const latest=quote.versions.at(-1),confirmed=quote.confirmations.find(x=>x.version===latest.version);
+   return '<div class="cpro-card"><div class="cpro-actions">'+btn('quote-list','견적 목록')+btn('refresh-quote','최신 이력 조회')+
+    (access.editEstimates?btn('revise','변경 견적 작성')+(confirmed?btn('reconcile','실제 비용 대조'):btn('confirm','보호자 확인 기록')):'')+'</div>'+
+    '<h3>'+esc(latest.title)+' · '+esc(quote.patientName)+'</h3><p>최초 '+money(quote.versions[0].total)+' · 현재 '+money(latest.total)+
+    ' · '+(confirmed?'보호자 확인 기록 있음':'보호자 확인 전')+'</p>'+(quote.linkedCase?'<p>연결한 기록 '+esc(quote.linkedCase.label)+'</p>':'')+
+    quote.versions.map(v=>{
+     const confirmation=quote.confirmations.find(k=>k.version===v.version);
+     return '<details '+(v===latest?'open':'')+'><summary>'+ (v.version===1?'최초 견적':'변경 견적 '+v.version)+' · '+money(v.total)+' · '+dateLabel(v.createdAt)+'</summary>'+
+      (v.reason?'<p>변경 사유 '+esc(v.reason)+'</p>':'')+(v.version>1?estimateDifference(quote.versions[v.version-2],v):'')+snapshotHTML(v)+(v.note?'<p class="cpro-text">'+esc(v.note)+'</p>':'')+
+      (confirmation?'<p>보호자 확인 '+esc(confirmation.checkedOn)+' · '+esc(confirmation.method)+' · '+esc(confirmation.evidence)+'</p>':'')+
+      btn('print','이 버전 인쇄·PDF','data-index="'+v.version+'"')+'</details>';
+    }).join('')+
+    (quote.reconciliations.length?'<h4>실제 비용 대조 이력</h4>'+quote.reconciliations.map(item=>'<details><summary>'+dateLabel(item.recordedAt)+' · 실제 '+money(item.total)+' · 차액 '+money(item.difference)+'</summary><p>대조한 견적 '+item.version+'차 · '+esc(item.note)+'</p>'+snapshotHTML(item)+'</details>').join(''):'')+'</div>';
+  }
+  function estimateHTML(){
+   if(quoteMode==='rates'){
+    return '<div class="cpro-card">'+btn('cancel-estimate','견적으로 돌아가기')+'<h3>병원 단가표 수정</h3>'+
+     textarea('한 줄에 항목명과 단가를 탭이나 쉼표로 구분','rates-text',compareText,11000)+btn('save-rates','단가표 저장')+'</div>';
+   }
+   if(quoteMode==='list'){
+    return patientPicker()+(patient?'<div class="cpro-card"><div class="cpro-actions">'+(access.editEstimates?btn('new-quote','최초 견적 작성','class="primary"'):'')+
+     (access.manageRates&&rates?btn('rates','병원 단가표'):'')+btn('load-quotes','견적 다시 조회')+'</div>'+
+     '<ul class="cpro-list">'+quotes.map((item,i)=>'<li>'+btn('open-quote',item.title+' · '+item.version+'차 · '+money(item.total)+(item.confirmed?' · 보호자 확인':' · 확인 전'),'data-index="'+i+'"')+'</li>').join('')+'</ul>'+
+     (!quotes.length?'<p>이 환자에게 저장된 견적이 없습니다.</p>':'')+(cursor?btn('load-more','이전 견적 더 보기'):'')+'</div>':'');
+   }
+   if(quoteMode==='view')return estimateHistory();
+   if(quoteMode==='confirm'){
+    const v=quote.versions.at(-1);
+    return '<div class="cpro-card"><h3>보호자 확인 · '+esc(quote.patientName)+' · '+v.version+'차 견적</h3>'+snapshotHTML(v)+
+     input('실제 확인일','checkedOn',estimateDraft.checkedOn,'type="date"')+
+     '<label>확인 방법<select data-pro="method">'+['대면','전화','서면'].map(x=>'<option'+(estimateDraft.method===x?' selected':'')+'>'+x+'</option>').join('')+'</select></label>'+
+     textarea('확인한 경위 또는 서면 확인 자료','evidence',estimateDraft.evidence,500)+
+     '<label><input type="checkbox" data-pro="confirmed" '+(estimateDraft.confirmed?'checked':'')+'> 보호자가 위 견적을 확인한 사실을 확인했습니다.</label>'+
+     '<div class="cpro-actions">'+btn('save-estimate','확인 이력 저장','class="primary"')+btn('cancel-estimate','견적 이력으로 돌아가기')+'</div></div>';
+   }
+   const isActual=quoteMode==='reconcile';
+   return '<div class="cpro-card"><h3>'+({issue:'최초 견적',revise:'변경 견적',reconcile:'실제 비용 대조'}[quoteMode])+' · '+esc(patient.name)+'</h3>'+
+    (quoteMode==='issue'?'<div class="cpro-actions">'+btn('estimate-cases','마취·입원 기록 불러오기')+(caseOptions.length?'<label>연결할 기존 기록<select data-pro="caseId"><option value="">연결 없이 작성</option>'+caseOptions.map(r=>'<option value="'+esc(r.id)+'"'+(r.id===estimateDraft.caseId?' selected':'')+'>'+esc(r.label)+'</option>').join('')+'</select></label>':'')+'</div>':'')+
+    (isActual?'<p>비교 기준 '+money(quote.versions.at(-1).total)+'</p>':input('견적 이름','title',estimateDraft.title,'maxlength="140"'))+
+    linesHTML(estimateDraft.lines)+
+    (quoteMode==='revise'?textarea('변경 사유','reason',estimateDraft.reason,500):'')+
+    textarea(isActual?'실제 비용 대조 근거':'안내·비고','note',estimateDraft.note,1000)+
+    '<div class="cpro-actions">'+btn('save-estimate',isActual?'실제 비용 대조 저장':quoteMode==='issue'?'최초 견적 저장':'변경 견적 추가','class="primary"')+
+    btn('cancel-estimate',quote?'견적 이력으로 돌아가기':'견적 목록으로 돌아가기')+'</div></div>';
+  }
+  function noteHTML(){
+   const d=currentNote();
+   if(!d)return patientPicker();
+   const output=d.output,proof=d.proof;
+   return patientPicker()+
+    '<div class="cpro-card"><h3>진료 내용 입력</h3><p>식별정보를 빼고 입력하세요. 지원 브라우저에서는 기기 내 한국어 음성 입력을 사용할 수 있습니다.</p>'+
+    '<div class="cpro-actions">'+btn('sources',showSources?'연결 가능한 기록 닫기':'치과·안과·퇴원 기록 불러오기')+'</div>'+
+    (showSources?'<ul class="cpro-list">'+sources.map((source,i)=>'<li><details><summary>'+esc(source.date+' · '+source.label+' · '+source.state)+'</summary>'+
+     '<dl>'+Object.entries(source.notes).filter(([,value])=>value).map(([k,v])=>'<dt>'+noteLabels[k]+'</dt><dd class="cpro-text">'+esc(v)+'</dd>').join('')+'</dl>'+
+     btn('use-source','이 기록의 문장 추가','data-index="'+i+'"')+'</details></li>').join('')+(!sources.length?'<li>가져올 기록이 없습니다.</li>':'')+'</ul>':'')+
+    '<div class="cpro-grid">'+keys.map(key=>'<div>'+textarea(noteLabels[key],'note-'+key,d.note[key])+btn('voice','이 칸에 말로 입력','data-key="'+key+'" '+(recognizer?'disabled':''))+'</div>').join('')+'</div>'+
+    '<div class="cpro-actions">'+btn('local-draft','입력 내용으로 초안 만들기')+btn('preview','AI 전송 내용 미리보기')+(recognizer?btn('stop-voice','음성 입력 끝내기'):'')+'</div></div>'+
+    (proof?'<div class="cpro-card"><h3>AI 전송 전 확인</h3><dl>'+keys.map(k=>'<dt>'+noteLabels[k]+'</dt><dd class="cpro-text">'+esc(proof.source[k]||'미입력')+'</dd>').join('')+'</dl>'+
+     (proof.canGenerate?'<label><input type="checkbox" data-pro="proof-reviewed" '+(proof.reviewed?'checked':'')+'> 표시된 내용에 보호자 식별정보가 없고 전송할 내용을 확인했습니다.</label>'+
+      btn('generate','AI 초안 만들기',proof.reviewed?'class="primary"':'disabled'):'<p>병원의 AI 전송 조건을 확인할 때까지 입력 내용으로 작성한 초안을 사용할 수 있습니다.</p>')+'</div>':'')+
+    (output?'<div class="cpro-card"><h3>작성 초안 확인</h3><div class="cpro-grid">'+[...keys,'guardian'].map(k=>textarea(k==='guardian'?'보호자 설명서':'차트 초안 · '+noteLabels[k],'output-'+k,output[k],4500)).join('')+'</div>'+
+     '<label><input type="checkbox" data-pro="note-approved" '+(d.approved?'checked':'')+'> 수의사가 진료 기록과 보호자 안내의 내용을 확인했습니다.</label>'+
+     '<div class="cpro-actions">'+btn('copy-chart','기존 차트용 복사',d.approved?'':'disabled')+btn('copy-guardian','보호자 설명 복사',d.approved?'':'disabled')+
+     btn('print-guardian','보호자 설명 인쇄·PDF',d.approved?'':'disabled')+'</div></div>':'');
+  }
+  function payrollHTML(){
+   const areCurrent=payrollResult?.month===payrollMonth&&!payrollChanged;
+   const compared=areCurrent?g.ClinicProPayroll.compare(payrollImported,payrollResult.items,payrollSelection):[];
+   return '<div class="cpro-card">'+input('급여 대상 월','pay-month',payrollMonth,'type="month"')+
+    btn('pay-list','CLINIC 급여 조회')+
+    '<label>세무사 급여대장 PDF·CSV<input type="file" accept=".pdf,.csv,.tsv,.txt,application/pdf,text/csv" data-pro="pay-file"></label>'+
+    textarea('또는 성명 열이 있는 표 붙여넣기','pay-text',compareText,140000)+btn('pay-parse','붙여넣은 표 불러오기')+
+    '<p>급여 대상 월을 먼저 선택하세요. 파일은 이 화면에서만 읽으며 저장된 급여·명세서는 수정하지 않습니다.</p>'+
+    (payrollSource?'<p>불러온 자료 '+esc(payrollSource)+' · '+payrollImported.length+'명 '+btn('pay-clear','불러온 자료 지우기')+'</p>':'')+
+    (areCurrent?'<p>'+esc(payrollMonth)+' CLINIC 급여 '+payrollResult.items.length+'명 조회 완료</p>':'')+'</div>'+
+    compared.map((c,i)=>'<div class="cpro-card" data-pro-pay-result><h3>'+esc(c.row.name)+'</h3>'+
+     '<label>CLINIC 직원<select data-pro="pay-match-'+i+'"><option value="">직원 선택</option>'+c.choices.map(p=>'<option value="'+esc(p.id)+'"'+(c.selected?.id===p.id?' selected':'')+'>'+esc(p.name+' · '+p.stage+(c.choices.filter(x=>x.name===p.name).length>1?' · '+p.id.slice(-8):''))+'</option>').join('')+'</select></label>'+
+     (c.selected?.attendance?'<p>근태 '+(payrollResult.attendanceClosed?'마감 자료':'조회 자료')+' · 근무 '+c.selected.attendance.days+'일 · 승인된 연장 '+c.selected.attendance.overtime+'분 · 야간 '+c.selected.attendance.night+'분 · 휴일 '+c.selected.attendance.holiday+'분'+(c.selected.attendance.unreviewed?' · 미확인 '+c.selected.attendance.unreviewed+'건':'')+'</p>':'')+
+     (c.row.needsReview?'<p class="pt-error">PDF 항목의 합계가 원본 합계와 일치하는지 확인해주세요. 읽은 값은 원본과 직접 대조해야 합니다.</p>':'')+
+     (!c.selected?'<p>같은 이름이 여러 명이거나 병원 자료에 이름이 없어 직접 선택이 필요합니다.</p>':
+      c.selected.stage==='미작성'?'<p>선택한 달에 작성된 급여가 없습니다.</p>':c.mismatch.length?'<table><thead><tr><th scope="col">차이가 있는 항목</th><th scope="col">세무사 자료</th><th scope="col">CLINIC '+esc(c.selected.stage)+'</th></tr></thead><tbody>'+c.mismatch.map(x=>'<tr><th scope="row">'+esc(x.label)+'</th><td>'+money(x.accountant)+'</td><td>'+money(x.clinic)+'</td></tr>').join('')+'</tbody></table>':'<p>불러온 금액이 CLINIC '+esc(c.selected.stage)+'과 일치합니다.</p>')+'</div>').join('');
+  }
+  function draw(){
+   if(!isCurrent())return;
+   root.innerHTML=page(labels[tab],!access?btn('reload','이용 권한 다시 확인'):
+    tab==='estimate'&&access.estimates?estimateHTML():tab==='visitdraft'&&access.notes?noteHTML():tab==='paycompare'&&access.payroll?payrollHTML():
+    '<p>현재 요금제 또는 직원 권한으로 이용할 수 없습니다.</p>');
+   if(tab==='estimate')updateEstimateTotal();
+  }
+  async function run(action,after,options={}){
+   if(!isCurrent()||busy)return;
+   const runId=++ticket;
+   const fieldset=root.querySelector('[data-pro-work]');
+   busy=true;if(fieldset)fieldset.disabled=true;
+   status(options.pending||'처리 중입니다…');
+   try{
+    const result=await action();
+    if(isCurrent()&&runId===ticket){await after?.(result);status(options.success||'');}
+   }catch(e){
+    if(isCurrent()&&runId===ticket){
+     if([401,403].includes(e.status)){access=null;payrollResult=null;quote=null;quotes=[];sources=[];}
+     else if(tab==='paycompare'&&options.payrollQuery)payrollChanged=true;
+     status(e.message||'처리하지 못했습니다. 같은 화면에서 다시 시도해주세요.',true);
+    }
+   }finally{
+    if(runId===ticket){busy=false;draw();}
+   }
+  }
+  async function open(){
+   active=true;
+   const loaded=await run(()=>http('access'),async result=>{
+    access=result;
+    const context=a.patient?.();
+    if(!patient&&tab!=='paycompare'&&context?.id){patient=context;if(tab==='estimate')await loadQuoteListData(false);}
+    if(tab==='estimate'&&result.manageRates&&!rates)rates=await http('rates');
+   });
+   return loaded;
+  }
+  function loadQuoteListData(more){
+   return http('estimates?'+params({patientId:patient.id,...(more&&cursor?{after:cursor}:{})})).then(result=>{
+    if(isCurrent()){quotes=more?[...quotes,...result.items]:result.items;cursor=result.after;}
+   });
+  }
+  function changePatient(result){
+   if(patient?.id!==result.id){recognizer?.abort();recognizer=null;patient=result;query='';results=[];sources=[];showSources=false;quotes=[];quote=null;cursor=null;caseOptions=[];quoteMode='list';estimateDraft=null;estimateIdempotency=null;}
+   if(tab==='estimate')return loadQuoteListData(false);
+  }
+  function startQuote(mode){
+   if(!patient)return;
+   const latest=quote?.versions.at(-1);
+   quoteMode=mode;estimateIdempotency=null;
+   estimateDraft=mode==='confirm'?{confirmed:false,checkedOn:date(),method:'대면',evidence:''}:
+    {title:latest?.title||'',note:mode==='reconcile'?'':latest?.note||'',reason:'',caseId:'',
+     lines:latest?latest.lines.map(({name,quantity,unitPrice})=>({name,quantity,unitPrice})):[blankLine()]};
+   draw();
+  }
+  function changedQuote(){
+   if(!quote)return !!(estimateDraft?.title||estimateDraft?.note||estimateDraft?.lines.some(x=>x.name||x.unitPrice!==''));
+   if(quoteMode==='confirm')return !!(estimateDraft?.confirmed||estimateDraft?.evidence);
+   if(quoteMode==='reconcile')return !!estimateDraft?.note||JSON.stringify(estimateDraft?.lines)!==JSON.stringify(quote.versions.at(-1).lines.map(({name,quantity,unitPrice})=>({name,quantity,unitPrice})));
+   const latest=quote.versions.at(-1);
+   return quoteMode==='revise'&&(estimateDraft.reason||estimateDraft.title!==latest.title||estimateDraft.note!==latest.note||
+    JSON.stringify(estimateDraft.lines)!==JSON.stringify(latest.lines.map(({name,quantity,unitPrice})=>({name,quantity,unitPrice}))));
+  }
+  function startSave(){
+   let payload;
+   return run(async()=>{
+    const d=estimateDraft;
+    const lines=d.lines?.map(row=>{
+     if(!row.name.trim()||row.quantity===''||row.unitPrice==='')throw Error('각 항목의 이름·수량·단가를 입력해주세요.');
+     return {...row,quantity:Number(row.quantity),unitPrice:Number(row.unitPrice)};
+    });
+    const version=quote?.versions.at(-1).version;
+    payload={...d,...(lines?{lines}:{}),action:quoteMode,patientId:patient.id,revision:quote?.revision||0,version};
+    const signature=JSON.stringify(payload);
+    if(estimateIdempotency?.signature!==signature)
+     estimateIdempotency={signature,id:quote?.id||estimateIdempotency?.id||await estimateId(patient.id),requestKey:crypto.randomUUID()};
+    return send('estimates',{...payload,id:estimateIdempotency.id,requestKey:estimateIdempotency.requestKey});
+   },result=>{quote=result;quoteMode='view';estimateDraft=null;estimateIdempotency=null;},{success:'견적 이력에 저장했습니다.'});
+  }
+  function localDraft(d){
+   d.output={...d.note,guardian:[d.note.assessment,d.note.plan].filter(Boolean).join('\n\n')};
+   d.approved=false;draw();
+  }
+  function print(title,markup){
+   const preview=g.open('about:blank','_blank');
+   if(!preview){status('인쇄 창을 열 수 없습니다. 이 페이지의 팝업을 허용해주세요.',true);return;}
+   preview.opener=null;
+   const doc=preview.document;
+   doc.open();doc.write('<!doctype html><html lang="ko"><meta charset="utf-8"><title>'+esc(title)+'</title>'+
+    '<style>body{font:15px/1.6 system-ui,sans-serif;margin:36px;color:#153635}h1{font-size:25px}table{border-collapse:collapse;width:100%;margin:20px 0}th,td{border-bottom:1px solid #adcbc3;padding:8px;text-align:left}thead{background:#e5f2ee}tr{break-inside:avoid}p{white-space:pre-wrap;overflow-wrap:anywhere}@media print{button{display:none}}</style><main>'+
+    markup+'</main><button type="button">인쇄·PDF</button></html>');doc.close();doc.querySelector('button').onclick=()=>preview.print();
+  }
+  async function voice(key){
+   const Speech=g.SpeechRecognition||g.webkitSpeechRecognition;
+   const d=currentNote();
+   if(!Speech||!('processLocally' in Speech.prototype)||typeof Speech.available!=='function'){
+    status('이 브라우저에는 기기 내 음성 입력이 없습니다. 직접 입력할 수 있습니다.',true);return;
+   }
+   if(recognizer)return;
+   try{
+    const settings={langs:['ko-KR'],processLocally:true},state=await Speech.available(settings);
+    if(!isCurrent()||currentNote()!==d)return;
+    if(state!=='available'){
+     if(!['downloadable','downloading'].includes(state)||typeof Speech.install!=='function')throw Error('기기 내 한국어 음성 입력을 사용할 수 없습니다.');
+     if(!g.confirm('기기 내 음성 입력용 한국어 언어팩을 설치할까요?'))return;
+     if(!await Speech.install(settings)||!isCurrent()||currentNote()!==d)return;
+    }
+    const rec=new Speech();recognizer=rec;rec.lang='ko-KR';rec.processLocally=true;rec.continuous=true;
+    rec.onresult=e=>{
+     if(!isCurrent()||currentNote()!==d)return;
+     const spoken=Array.from(e.results).slice(e.resultIndex).filter(r=>r.isFinal).map(r=>r[0].transcript.trim()).join(' ');
+     if(!spoken)return;
+     d.note[key]=[d.note[key],spoken].filter(Boolean).join(' ').slice(0,3500);
+     d.proof=null;d.approved=false;
+     root.querySelector('[data-pro="note-'+key+'"]').value=d.note[key];
+    };
+    rec.onerror=()=>{if(isCurrent())status('음성 입력을 완료하지 못했습니다. 마이크 권한을 확인하거나 직접 입력해주세요.',true);};
+    rec.onend=()=>{recognizer=null;if(isCurrent())draw();};
+    rec.start();status('기기에서 음성을 입력하는 중입니다.');draw();
+   }catch(e){recognizer=null;if(isCurrent())status(e.message||'기기 내 음성 입력을 사용할 수 없습니다.',true);}
+  }
+  root.oninput=e=>{
+   if(!isCurrent())return;const field=e.target.dataset.pro;if(!field)return;
+   const value=e.target.type==='checkbox'?e.target.checked:e.target.value;
+   if(field==='query'){query=value;return;}
+   if(field==='pay-month'){payrollChanged=true;root.querySelectorAll('[data-pro-pay-result]').forEach(n=>n.hidden=true);return;}
+   if(field==='rates-text'||field==='pay-text'){compareText=value;return;}
+   const item=field.match(/^item-(name|quantity|unitPrice)-(\d+)$/);
+   if(item){estimateDraft.lines[+item[2]][item[1]]=value;updateEstimateTotal();return;}
+   if(field.startsWith('note-')&&field!=='note-approved'){
+    const d=currentNote();d.note[field.slice(5)]=value;d.proof=null;d.approved=false;
+    root.querySelector('[data-pro-action="generate"]')?.setAttribute('disabled','');
+    for(const name of ['copy-chart','copy-guardian','print-guardian'])root.querySelector('[data-pro-action="'+name+'"]')?.setAttribute('disabled','');
+    const approval=root.querySelector('[data-pro="note-approved"]');if(approval)approval.checked=false;
+    return;
+   }
+   if(field==='proof-reviewed'){
+    const proof=currentNote().proof;if(proof){proof.reviewed=value;root.querySelector('[data-pro-action="generate"]').disabled=!value;}return;
+   }
+   if(field==='note-approved'||field.startsWith('output-')){
+    const d=currentNote();
+    if(field==='note-approved')d.approved=value;
+    else{d.output[field.slice(7)]=value;d.approved=false;root.querySelector('[data-pro="note-approved"]').checked=false;}
+    for(const name of ['copy-chart','copy-guardian','print-guardian'])root.querySelector('[data-pro-action="'+name+'"]').disabled=!d.approved;
+    return;
+   }
+   if(estimateDraft&&Object.hasOwn(estimateDraft,field))estimateDraft[field]=value;
+  };
+  root.onchange=e=>{
+   if(!isCurrent()||busy)return;const field=e.target.dataset.pro;
+   if(field==='use-rate'&&e.target.value!==''){
+    const rate=rates.lines[+e.target.value];if(estimateDraft.lines.length<40)estimateDraft.lines.length===1&&!estimateDraft.lines[0].name&&estimateDraft.lines[0].unitPrice===''?estimateDraft.lines.splice(0,1,{...rate,quantity:1}):estimateDraft.lines.push({...rate,quantity:1});draw();
+   }
+   if(field==='pay-month'){
+    payrollUploads.set(payrollMonth,{rows:payrollImported,source:payrollSource,selection:payrollSelection,text:compareText});
+    payrollMonth=e.target.value;
+    const prior=payrollUploads.get(payrollMonth);
+    payrollResult=null;payrollSelection=prior?.selection||{};payrollImported=prior?.rows||[];payrollSource=prior?.source||'';compareText=prior?.text||'';payrollChanged=true;draw();
+   }
+   if(field?.startsWith('pay-match-')){payrollSelection[+field.slice(10)]=e.target.value||null;draw();}
+   if(field==='pay-file'&&e.target.files?.[0]){
+    if(!/^\d{4}-\d{2}$/.test(payrollMonth)){status('급여 대상 월을 선택해주세요.',true);return;}
+    const file=e.target.files[0];void run(()=>g.ClinicProPayroll.readFile(file),rows=>{payrollImported=rows;payrollSource=file.name;payrollSelection={};});
+   }
+  };
+  root.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.target.dataset.pro==='query'){
+   e.preventDefault();root.querySelector('[data-pro-action="search"]')?.click();
+  }};
+  root.onclick=e=>{
+   const target=e.target.closest('[data-pro-action]');if(!target||!isCurrent()||busy)return;
+   const action=target.dataset.proAction,i=+target.dataset.index;
+   if(action==='reload'){void open();return;}
+   if(action==='search'){
+    if(!query.trim()){status('환자 검색어를 입력해주세요.',true);return;}
+    void run(()=>a.request('/patient-directory?'+params({q:query.trim(),active:'active',pageSize:20,limit:20,page:1})),r=>{
+     results=r.patients||[];if(!results.length)queueMicrotask(()=>status('검색 결과가 없습니다.'));
+    });return;
+   }
+   if(action==='patient'){void run(()=>changePatient(results[i]));return;}
+   if(action==='load-quotes'||action==='load-more'||action==='quote-list'){
+    if(action==='quote-list'){quote=null;quoteMode='list';estimateDraft=null;estimateIdempotency=null;}
+    void run(()=>loadQuoteListData(action==='load-more'));return;
+   }
+   if(action==='open-quote'||action==='refresh-quote'){
+    const id=action==='open-quote'?quotes[i].id:quote.id;
+    void run(()=>http('estimates?'+params({id})),r=>{quote=r;quoteMode='view';});return;
+   }
+   if(action==='new-quote'){quote=null;startQuote('issue');return;}
+   if(action==='estimate-cases'){void run(()=>http('estimates/cases?'+params({patientId:patient.id})),r=>{caseOptions=r.items;},{success:'조회 가능한 마취·입원 기록을 확인했습니다.'});return;}
+   if(['revise','reconcile','confirm'].includes(action)){startQuote(action);return;}
+   if(action==='add-line'){if(estimateDraft.lines.length<40)estimateDraft.lines.push(blankLine());draw();return;}
+   if(action==='remove-line'){estimateDraft.lines.splice(i,1);if(!estimateDraft.lines.length)estimateDraft.lines.push(blankLine());draw();return;}
+   if(action==='cancel-estimate'){
+    if(quoteMode!=='rates'&&changedQuote()&&!g.confirm('현재 입력 중인 견적 내용을 버릴까요?'))return;
+    quoteMode=quote?'view':'list';estimateDraft=null;estimateIdempotency=null;draw();return;
+   }
+   if(action==='save-estimate'){void startSave();return;}
+   if(action==='rates'){compareText=rates.lines.map(x=>x.name+'\t'+x.unitPrice).join('\n');quoteMode='rates';draw();return;}
+   if(action==='save-rates'){
+    void run(()=>{
+     const lines=compareText.split(/\r?\n/).filter(line=>line.trim()).map(line=>{
+      const p=line.lastIndexOf('\t')>=0?line.lastIndexOf('\t'):line.lastIndexOf(',');
+      if(p<1)throw Error('항목명과 단가 사이에 탭이나 쉼표를 입력해주세요.');
+      const amount=line.slice(p+1).trim();
+      if(!/^\d+$/.test(amount))throw Error('단가는 원 단위 정수로 입력해주세요.');
+      return {name:line.slice(0,p).trim(),quantity:1,unitPrice:Number(amount)};
+     });
+     return send('rates',{lines,revision:rates.revision},'PUT');
+    },r=>{rates=r;quoteMode='list';},{success:'병원 단가표를 저장했습니다.'});return;
+   }
+   if(action==='print'){
+    const version=quote.versions.find(v=>v.version===i);
+    if(version)print('수술·입원 견적', '<h1>수술·입원 견적</h1><p>'+esc(a.clinicName?.()||'')+' · '+esc(quote.patientName)+' · '+esc(version.title)+' · '+i+'차</p><p>'+dateLabel(version.createdAt)+'</p>'+snapshotHTML(version)+'<p>'+esc(version.note)+'</p>');
+    return;
+   }
+   if(action==='sources'){
+    if(showSources){showSources=false;draw();}
+    else void run(()=>http('notes/sources?'+params({patientId:patient.id})),r=>{sources=r.items;showSources=true;});
+    return;
+   }
+   if(action==='use-source'){
+    try{const d=currentNote(),added=sourceVisitRow(d,sources[i]);if(added){d.note=added;d.proof=null;d.approved=false;status('원본 날짜를 표시해 입력란에 추가했습니다.');draw();}else status('이미 추가한 기록입니다.');}
+    catch(e){status(e.message,true);}return;
+   }
+   if(action==='voice'){void voice(target.dataset.key);return;}
+   if(action==='stop-voice'){recognizer?.stop();return;}
+   if(action==='local-draft'){
+    const d=currentNote();if(Object.values(d.note).some(x=>x.trim())){if(d.output&&!g.confirm('현재 초안을 새 입력 내용으로 바꿀까요?'))return;localDraft(d);}
+    else status('정리할 진료 내용을 입력해주세요.',true);return;
+   }
+   if(action==='preview'){
+    const d=currentNote();void run(()=>send('notes/preview',{patientId:patient.id,notes:d.note}),r=>{d.proof={...r,reviewed:false};});return;
+   }
+   if(action==='generate'){
+    const d=currentNote();if(!d.proof?.reviewed||!d.proof.canGenerate)return;
+    if(d.output&&!g.confirm('현재 초안을 새 AI 초안으로 바꿀까요?'))return;
+    void run(()=>send('notes',{patientId:patient.id,notes:d.note,privacyReview:{reviewed:true,publicationDigest:d.proof.publicationDigest,payloadDigest:d.proof.payloadDigest}}),
+     r=>{d.output=r.draft;d.proof=null;d.approved=false;},{pending:'AI 초안을 작성하는 중입니다…',success:'초안을 확인한 뒤 복사하거나 인쇄할 수 있습니다.'});return;
+   }
+   if(['copy-chart','copy-guardian','print-guardian'].includes(action)){
+    const d=currentNote();if(!d.approved)return;
+    const text=action==='copy-chart'?keys.filter(k=>d.output[k]).map(k=>noteLabels[k]+'\n'+d.output[k]).join('\n\n'):d.output.guardian;
+    if(!text?.trim()){status('복사하거나 출력할 내용이 없습니다.',true);return;}
+    if(action==='print-guardian'){print('보호자 진료 안내','<h1>보호자 진료 안내</h1><p>'+esc(patient.name)+'</p><p>'+esc(text)+'</p>');return;}
+    void run(()=>g.navigator.clipboard.writeText(text),null,{success:'복사했습니다.'});return;
+   }
+   if(action==='pay-list'){
+    if(!/^\d{4}-\d{2}$/.test(payrollMonth)){status('대상 월을 선택해주세요.',true);return;}
+    void run(()=>http('payroll?'+params({month:payrollMonth})),r=>{payrollResult=r;payrollChanged=false;},{payrollQuery:true});
+    return;
+   }
+   if(action==='pay-parse'){
+    if(!/^\d{4}-\d{2}$/.test(payrollMonth)){status('급여 대상 월을 선택해주세요.',true);return;}
+    void run(()=>g.ClinicProPayroll.parseTable(compareText),r=>{payrollImported=r;payrollSource='붙여넣은 자료';payrollSelection={};});return;
+   }
+   if(action==='pay-clear'){payrollImported=[];payrollSource='';payrollSelection={};compareText='';draw();}
+  };
+  return {open,leave(){if(busy)return false;active=false;ticket++;recognizer?.abort();recognizer=null;return true;},
+   dispose(){disposed=true;active=false;ticket++;recognizer?.abort();recognizer=null;noteDrafts.clear();payrollUploads.clear();payrollImported=[];payrollResult=null;root.replaceChildren();}};
+ }
+ function available(tab){
+  const me=typeof saasMe==='undefined'?null:saasMe;
+  return allowed(tab,{authenticated:typeof saasMode!=='undefined'&&saasMode==='auth',plan:me?.entitlements?.plan?.planCode||me?.clinic?.plan,
+   can:key=>typeof clinicPermissionKeys==='function'&&clinicPermissionKeys(me?.permissions,me?.role).includes(key)});
+ }
+ g.ClinicProWorkflows={mount,allowed,available};
+})(window);

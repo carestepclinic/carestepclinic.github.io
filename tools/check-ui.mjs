@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 export const uiFiles = new Set([
   'clinic-personnel.js','clinic-personnel-payroll.js','clinic-payroll-estimate.js','clinic-personnel.css',
   'clinic-staff-essentials.js','clinic-attendance.js','clinic-attendance.css','clinic-attendance-notices.js',
-  'clinic-entry.js',
+  'clinic-entry.js','clinic-pro-workflows.js','clinic-pro-payroll.js','clinic-pro-workflows.css',
   'public-inquiry.html','public-inquiry.js','public-inquiry.css',
   'signup-events.js', 'hq-signup.js',
   'hq-operations.js', 'hq-operations.css',

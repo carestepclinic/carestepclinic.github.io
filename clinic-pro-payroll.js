@@ -1,0 +1,158 @@
+(function(g){
+ 'use strict';
+ const key=value=>String(value??'').normalize('NFKC').replace(/[\s·]/g,'').trim();
+ const aliases=new Map(Object.entries({
+  근로소득세:'소득세',지방세:'지방소득세',주민세:'지방소득세',건강보험료:'건강보험',
+  국민연금보험료:'국민연금',고용보험료:'고용보험',장기요양보험:'장기요양보험료',
+  노인장기요양보험료:'장기요양보험료',지급액계:'지급합계',공제액계:'공제합계',
+  세전총액:'지급합계',실지급액:'차인지급액',실수령액:'차인지급액'
+ }));
+ const canonical=value=>aliases.get(key(value))||key(value);
+ const systemColumns=new Set(['성명','이름','직원명','사원번호','입사일','퇴사일','직급','부서','귀속월','지급일','지급합계','공제합계','차인지급액','']);
+ function amount(value){
+  const str=String(value??'').trim();
+  if(!str||str==='-')return null;
+  const normalized=str.replace(/^\(([0-9,]+)\)$/,'-$1').replace(/[,\s원₩]/g,'').replace(/−/g,'-');
+  if(!/^-?\d+$/.test(normalized)||!Number.isSafeInteger(Number(normalized))||Math.abs(Number(normalized))>10000000000)
+   throw Error('숫자로 읽을 수 없는 급여 금액이 있습니다.');
+  return Number(normalized);
+ }
+ function fieldKind(label){
+  const labelKey=canonical(label);
+  if(systemColumns.has(labelKey))return '';
+  return /공제|연금|보험|요양|세액|소득세|지방세|연말정산|주민세|원천징수/.test(labelKey)?'deductions':'earnings';
+ }
+ function entry(name,raw){
+  const fields={earnings:[],deductions:[]},totals={};
+  for(const {label,value} of raw){
+   const field=canonical(label),kind=fieldKind(field),n=amount(value);
+   if(n===null)continue;
+   if(kind)fields[kind].push({name:field,amount:n});
+   else if(['지급합계','공제합계','차인지급액'].includes(field))totals[field]=n;
+  }
+  if(!fields.earnings.length&&!fields.deductions.length)throw Error('직원별 지급·공제 금액을 찾을 수 없습니다.');
+  const gross=fields.earnings.reduce((sum,x)=>sum+x.amount,0),deducted=fields.deductions.reduce((sum,x)=>sum+x.amount,0);
+  const sums={'지급합계':gross,'공제합계':deducted,'차인지급액':gross-deducted};
+  return {name:name.trim(),...fields,totals,needsReview:Object.keys(totals).some(k=>sums[k]!==totals[k])};
+ }
+ function cells(text,separator){
+  const out=[];let row=[],cell='',inQuote=false;
+  const close=()=>{row.push(cell.trim());cell='';};
+  for(let i=0;i<text.length;i++){
+   const ch=text[i];
+   if(ch==='"'){
+    if(inQuote&&text[i+1]==='"'){cell+='"';i++;}
+    else inQuote=!inQuote;
+   }else if(ch===separator&&!inQuote)close();
+   else if(ch==='\n'&&!inQuote){close();if(row.some(Boolean))out.push(row);row=[];}
+   else if(ch!=='\r')cell+=ch;
+  }
+  if(inQuote)throw Error('파일의 따옴표와 구분 기호를 확인해주세요.');
+  close();if(row.some(Boolean))out.push(row);return out;
+ }
+ function parseTable(text){
+  if(typeof text!=='string'||text.length>140000)throw Error('급여대장 표의 크기를 확인해주세요.');
+  const separator=text.includes('\t')?'\t':',',rows=cells(text.replace(/^\uFEFF/,''),separator);
+  const header=rows.findIndex(v=>v.some(h=>['성명','이름','직원명'].includes(key(h))));
+  if(header<0)throw Error('성명과 지급·공제 항목이 있는 머리글을 포함해주세요.');
+  const names=rows[header],index=names.findIndex(h=>['성명','이름','직원명'].includes(key(h)));
+  const extract=rows.slice(header+1).filter(r=>r[index]&&!/^(합계|총계|소계)$/.test(key(r[index])));
+  if(!extract.length||extract.length>300)throw Error('급여대장의 직원 행을 확인해주세요.');
+  return extract.map(row=>{
+   if(row.length>names.length)throw Error('열 수가 일치하지 않습니다. 쉼표가 있는 금액은 따옴표로 묶거나 탭으로 구분해주세요.');
+   return entry(row[index],names.flatMap((label,i)=>fieldKind(label)||['지급합계','공제합계','차인지급액'].includes(canonical(label))?[{label,value:row[i]}]:[]));
+  });
+ }
+ function groupPdfItems(items){
+  const rows=[];
+  for(const item of items){
+   if(!item.str?.trim()||!item.transform)continue;
+   const [,,,,x,y]=item.transform;
+   let row=rows.find(r=>Math.abs(r.y-y)<1.0);
+   if(!row){row={y,parts:[]};rows.push(row);}
+   row.parts.push({x,text:item.str.trim()});
+  }
+  return rows.sort((a,b)=>b.y-a.y).map(row=>row.parts.sort((a,b)=>a.x-b.x));
+ }
+ // Text PDF layout with employee number and name on the first line, allowance and
+ // deduction headings above two reconciliation lines. Reconcile printed totals.
+ function parsePdfPage(items){
+  const rows=groupPdfItems(items),header=rows.findIndex(r=>r.some(x=>key(x.text)==='사원번호')&&r.some(x=>key(x.text)==='성명'));
+  if(header<0)return [];
+  const head=rows[header],nameAt=head.find(x=>key(x.text)==='성명').x;
+  const start=head.find(x=>canonical(x.text)==='기본급')?.x;
+  const deduction=head.find(x=>canonical(x.text)==='국민연금' || canonical(x.text)==='건강보험')?.x;
+  if(!start||!deduction)throw Error('PDF의 기본급·보험료 머리글을 확인해주세요.');
+  const endHeader=rows.findIndex((r,i)=>i>header&&r.some(x=>canonical(x.text)==='지급합계')&&r.some(x=>canonical(x.text)==='차인지급액'));
+  if(endHeader<0||endHeader-header>4)throw Error('지원되는 급여대장 형식인지 확인하거나 표를 복사해서 붙여넣어주세요.');
+  const source=rows.slice(endHeader+1);
+  const nameOf=r=>r.filter(x=>x.x>=nameAt-2&&x.x<start-4).map(x=>x.text).join(' ').trim();
+  const rowStart=r=>r.some(x=>x.x<nameAt-8&&/^[\d-]+$/.test(key(x.text)))&&!!nameOf(r);
+  const starts=source.map((r,i)=>rowStart(r)?i:-1).filter(i=>i>=0);
+  const read=(r,from,to)=>r.filter(x=>x.x>=from-2 && x.x<to-2).map(x=>x.text).join('');
+  function rawValues(headers,line,{allowEmpty=false}={}){
+   return headers.flatMap((h,i)=>{
+    const field=canonical(h.text),value=read(line,h.x,headers[i+1]?.x??Infinity);
+    if(!value&&allowEmpty)return [];
+    if(!fieldKind(field)&&!['지급합계','공제합계','차인지급액'].includes(field))return [];
+    if(/[\s]+/.test(h.text)&&field.startsWith('연말정산')&&value)
+     throw Error('여러 열을 합친 연말정산 항목이 있습니다. 표를 복사하거나 CSV로 대조해주세요.');
+    return [{label:field,value}];
+   });
+  }
+  return starts.map(index=>{
+   const first=source[index],next=source[index+1]??[],last=source[index+2]??[];
+   const base=rawValues(head.filter(x=>x.x>=start),first,{allowEmpty:true});
+   const second=rawValues(rows[endHeader-1].filter(x=>x.x>=deduction-15),next,{allowEmpty:true});
+   const third=rawValues(rows[endHeader].filter(x=>canonical(x.text)==='지급합계'||x.x>=deduction-15),last,{allowEmpty:true});
+   const row=entry(nameOf(first),[...base,...second,...third]);
+   if(!['지급합계','공제합계','차인지급액'].every(k=>Object.hasOwn(row.totals,k)))row.needsReview=true;
+   return row;
+  });
+ }
+ function compare(imported,local,manual={}){
+  const sum=items=>items.reduce((n,x)=>n+x.amount,0);
+  const totals=(source)=>({지급합계:sum(source.earnings),공제합계:sum(source.deductions),차인지급액:sum(source.earnings)-sum(source.deductions)});
+  return imported.map((row,i)=>{
+   const candidates=local.filter(x=>key(x.name)===key(row.name));
+   const selected=Object.hasOwn(manual,i)?local.find(x=>x.id===manual[i])??null:candidates.length===1&&imported.filter(x=>key(x.name)===key(row.name)).length===1?candidates[0]:null;
+   if(!selected||selected.stage==='미작성')return {row,selected,choices:local,mismatch:[]};
+   const mismatch=[];
+   for(const kind of ['earnings','deductions']){
+    const group=lines=>{const map=new Map();for(const {name,amount} of lines){const k=canonical(name);map.set(k,(map.get(k)||0)+amount);}return map;};
+    const a=group(row[kind]),b=group(selected[kind]);
+    for(const label of new Set([...a.keys(),...b.keys()])){
+     const accountant=a.get(label)??null,clinic=b.get(label)??null;
+     if(accountant!==clinic)mismatch.push({label,accountant,clinic});
+    }
+   }
+   const a={...totals(row),...row.totals},b=totals(selected);
+   for(const label of Object.keys(a))if(a[label]!==b[label])mismatch.push({label,accountant:a[label],clinic:b[label]});
+   return {row,selected,choices:local,mismatch};
+  });
+ }
+ async function readFile(input){
+  if(!input||input.size>8*1024*1024)throw Error('8MB 이하의 PDF 또는 CSV 파일을 선택해주세요.');
+  const data=new Uint8Array(await input.arrayBuffer());
+  if(!/^%PDF-/.test(new TextDecoder().decode(data.subarray(0,5)))){
+   let text;try{text=new TextDecoder('utf-8',{fatal:true}).decode(data);}catch{text=new TextDecoder('euc-kr').decode(data);}
+   return parseTable(text);
+  }
+  const {getDocument,GlobalWorkerOptions}=await import('./vendor/pdfjs-5.6.205/pdf.min.mjs');
+  const dir=new URL('./vendor/pdfjs-5.6.205/',g.location.href);
+  GlobalWorkerOptions.workerSrc=new URL('pdf.worker.min.mjs',dir).href;
+  const task=getDocument({data,cMapUrl:new URL('cmaps/',dir).href,cMapPacked:true,useSystemFonts:false,disableFontFace:true,
+   isEvalSupported:false,enableXfa:false,useWasm:false,stopAtErrors:true,verbosity:0});
+  try{
+   const pdf=await task.promise;
+   if(pdf.numPages>30)throw Error('급여대장은 30쪽 이내로 나누어 불러와 주세요.');
+   const lines=[];
+   for(let i=1;i<=pdf.numPages;i++)lines.push(...parsePdfPage((await (await pdf.getPage(i)).getTextContent()).items));
+   if(!lines.length)throw Error('급여 표를 읽을 수 없는 PDF입니다. 이미지형 PDF는 표를 복사하거나 CSV로 불러와 주세요.');
+   if(lines.length>300)throw Error('직원 300명 이하로 나누어 불러와 주세요.');
+   return lines;
+  }finally{await task.destroy();}
+ }
+ const api={parseTable,parsePdfPage,readFile,compare};
+ if(typeof module==='object')module.exports=api;else g.ClinicProPayroll=api;
+})(typeof window==='object'?window:globalThis);

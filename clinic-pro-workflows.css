@@ -1,0 +1,26 @@
+
+.cpro{max-width:1120px;margin:0 auto;color:var(--text,#17343c)}
+.cpro fieldset{border:0;padding:0;margin:0;min-width:0}
+.cpro-card{border:1px solid #cbdcd7;border-radius:12px;background:#fff;padding:18px;margin:12px 0;overflow:auto}
+.cpro h2,.cpro h3,.cpro h4{margin:0 0 10px;color:#173e3c}
+.cpro label{display:block;margin:8px 0;font-weight:600}
+.cpro input:not([type=checkbox]),.cpro textarea,.cpro select{display:block;width:100%;min-width:0;padding:10px;border:1px solid #b4ccc5;border-radius:8px;background:#fff;color:#163b39;font:inherit}
+.cpro input[type=checkbox]{vertical-align:middle;margin:0 6px 0 0;accent-color:#176f66}
+.cpro textarea{min-height:88px;resize:vertical}
+.cpro button{padding:9px 13px;min-height:40px;border:1px solid #b4ccc5;border-radius:8px;background:#fff;color:#174744;font:inherit;cursor:pointer}
+.cpro button.primary{color:#fff;background:#176f66;border-color:#176f66}
+.cpro button:disabled,.cpro fieldset:disabled button{opacity:.6;cursor:default}
+.cpro button:focus-visible,.cpro summary:focus-visible{outline:2px solid #176f66;outline-offset:2px}
+.cpro-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.cpro-line{display:grid;grid-template-columns:minmax(160px,2fr) minmax(84px,.5fr) minmax(110px,1fr) auto;gap:9px;align-items:end}
+.cpro-line>button{margin-bottom:8px}
+.cpro-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}
+.cpro-list{padding:0;list-style:none}.cpro-list li{margin:7px 0}
+.cpro details{border-top:1px solid #d9e5e2;padding:12px 0}.cpro summary{cursor:pointer;font-weight:650}
+.cpro table{border-collapse:collapse;width:100%;margin:12px 0;font-variant-numeric:tabular-nums}
+.cpro td,.cpro th{border-bottom:1px solid #dce9e6;padding:9px;text-align:left}
+.cpro thead,.cpro tfoot{background:#ebf5f2}.cpro-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.cpro dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 12px}
+.cpro dt{font-weight:650}.cpro dd{margin:0}
+.cpro [data-pro-status]:empty{display:none}
+@media(max-width:620px){.cpro-card{padding:12px}.cpro-grid{grid-template-columns:1fr}.cpro-line{grid-template-columns:1fr 1fr 1fr}.cpro-line>label:first-child{grid-column:1/-1}.cpro dl{grid-template-columns:1fr}.cpro td,.cpro th{padding:6px}}
