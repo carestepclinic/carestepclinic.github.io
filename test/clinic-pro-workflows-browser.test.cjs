@@ -47,6 +47,10 @@ async function screen(t,tab,width,review=false,registration=false){
   window.saasRequest=async(path,opts={})=>{
    const method=opts.method||'GET',body=opts.body?JSON.parse(opts.body):null;
    crmCalls.push({path,method,body});
+   if(path.startsWith('/saas/patient-directory?')){
+    const q=new URL('http://localhost'+path).searchParams.get('q');
+    return {guardians:guardians.filter(g=>g.name.includes(q)||g.phone?.includes(q)),patients:[]};
+   }
    if(path==='/saas/data-quality/check'){
     const existing=body.kind==='patient'&&registered.find(p=>p.guardianId===body.guardianId&&p.name===body.name);
     return {candidates:existing?[{exactPatient:true,name:existing.name,patientId:existing.id,guardianId:existing.guardianId}]:[]};
@@ -296,6 +300,53 @@ test('an exact patient match can be selected without another registration',async
  await p.getByRole('status').filter({hasText:'기존 환자를 선택했습니다.'}).waitFor();
  assert.equal(await p.getByRole('heading',{name:/최초 견적 ·/}).count(),0);
  assert.deepEqual(await p.evaluate(()=>crmCalls.map(({path})=>path)),['/saas/data-quality/check','/saas/guardians/fixture-guardian']);
+});
+test('entry registration searches for the guardian and carries entered patient details into one directory save',async t=>{
+ const p=await screen(t,'estimate',390,false,true);
+ await p.evaluate(()=>{
+  window.entryOwner={};
+  window.entryResult=crmRegisterPatientFromEntry(entryOwner,{name:'새 가상 고양이',species:'cat',guardianName:'기존 가상 보호자',weight:4.2,birthDate:'2020-05-01',sex:'female:yes'},{clinicalSpecies:true});
+ });
+ await p.getByRole('button',{name:'기존 가상 보호자 · 010-0000-0000',exact:true}).click();
+ const form=p.locator('#crmPatientDialog');await form.waitFor();
+ for(const [id,value] of Object.entries({Name:'새 가상 고양이',Species:'cat',Weight:'4.2',BirthDate:'2020-05-01',Sex:'female',Neutered:'yes',Guardian:'fixture-guardian'})){
+  assert.equal(await form.locator('#crmPatient'+id).inputValue(),value);
+ }
+ assert.equal(await form.locator('#crmPatientSpecies option[value="other"]').isDisabled(),true);
+ await form.getByRole('button',{name:'저장',exact:true}).click();
+ const result=await p.evaluate(()=>entryResult);
+ assert.equal(result.id,'new-patient-1');
+ assert.equal(result.guardianName,'기존 가상 보호자');
+ const writes=await p.evaluate(()=>crmCalls.filter(c=>c.method==='POST'&&['/saas/guardians','/saas/patients'].includes(c.path)));
+ assert.deepEqual(writes.map(c=>c.path),['/saas/patients']);
+ assert.equal(writes[0].body.latestWeightKg,'4.2');
+ assert.equal(await p.evaluate(()=>calls.some(([,method])=>method!=='GET')),false);
+});
+test('entry guardian cancellation and retry keep permission checks and the saved guardian',async t=>{
+ const p=await screen(t,'visitdraft',1280,false,true);
+ await p.evaluate(()=>{window.entryOwner={};window.entryResult=crmRegisterPatientFromEntry(entryOwner,{name:'가상 신규 환자',guardianName:'가상 신규 보호자',guardianPhone:'010-0000-1234'});});
+ await p.getByRole('button',{name:'새 보호자 등록',exact:true}).click();
+ const guardian=p.locator('#crmGuardianDialog');await guardian.waitFor();
+ assert.equal(await guardian.locator('#crmGuardianName').inputValue(),'가상 신규 보호자');
+ assert.equal(await guardian.locator('#crmGuardianPhone').inputValue(),'010-0000-1234');
+ assert.equal(await guardian.locator('#crmGuardianConsent').isChecked(),false);
+ await guardian.locator('#crmGuardianConsent').check();
+ await guardian.getByRole('button',{name:'저장',exact:true}).click();
+ const form=p.locator('#crmPatientDialog');await form.waitFor();
+ assert.equal(await form.locator('#crmPatientSpecies').inputValue(),'');
+ assert.equal(await form.locator('#crmPatientSpecies').evaluate(el=>el.required),true);
+ await form.getByRole('button',{name:'취소',exact:true}).click();
+ assert.equal((await p.evaluate(()=>entryResult)).resumeGuardian.id,'new-guardian');
+ await p.evaluate(()=>{window.guardianResumeFailure=503;});
+ assert.match(await p.evaluate(()=>crmRegisterPatientFromEntry(entryOwner).catch(e=>e.message)),/같은 보호자로 다시 시도/);
+ await p.evaluate(()=>{window.guardianResumeFailure=0;window.entryResult=crmRegisterPatientFromEntry(entryOwner,{name:'가상 신규 환자',species:'dog'});});
+ await form.waitFor();
+ assert.equal(await form.locator('#crmPatientGuardian').inputValue(),'new-guardian');
+ await form.getByRole('button',{name:'저장',exact:true}).click();
+ assert.equal((await p.evaluate(()=>entryResult)).id,'new-patient-1');
+ assert.deepEqual(await p.evaluate(()=>crmCalls.filter(c=>c.method==='POST'&&['/saas/guardians','/saas/patients'].includes(c.path)).map(c=>c.path)),['/saas/guardians','/saas/patients']);
+ await p.evaluate(()=>{window.patientEdit=false;});
+ assert.equal(await p.evaluate(()=>crmRegisterPatientFromEntry({}).catch(e=>e.status)),403);
 });
 test('explicit payroll periods work in headers and columns without treating pay dates as payroll periods',()=>{
  const table=parseTable('2026년 11월분 근로소득 급여대장\n귀속연월,202611\n성명,급여 대상 월,지급일,기본급\n가상 직원,11월,2026-12-10,100');

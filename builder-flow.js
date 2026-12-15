@@ -130,8 +130,9 @@ function sync(){
  if(!ready)search.open=true;
  const patient=typeof caseInfo==='object'?caseInfo:{};
  const context=global.crmMaterialContext?.();
- text('builderPatientSummary',patient.patientName?(patient.patientName+(patient.guardianName?' · 보호자 '+patient.guardianName:'')):'환자를 선택하거나 표시 이름을 입력하세요');
+ text('builderPatientSummary',patient.patientName?(patient.patientName+(patient.guardianName?' · 보호자 '+patient.guardianName:'')):'환자를 검색하거나 새 환자를 등록하세요');
  text('builderPatientChoose',context?.patientId?'환자 변경':'환자 선택');
+ $('builderRegisterPatient').hidden=!!context?.patientId||!global.crmCanRegisterPatient?.();
  text('builderDraftSummary',$('clinicDraftTools')?.querySelector('input')?.checked?'초안 임시보관 · 켜짐':'초안 임시보관 · 꺼짐');
  const cloud=$('clinicSyncStatus');if(cloud)cloud.setAttribute('aria-label','병원 설정 동기화 상태 · 작성 초안 저장과 별개');
  text('builderMaterialChoice',ready?($('builderContextEducation')?.textContent||'선택한 자료'):'안내자료 검색·선택');
@@ -163,9 +164,24 @@ function mount(){
  settings.append(...[$('saveClinicPreset'),$('deleteClinicPreset'),settingButton].filter(Boolean));toolbar.after(settings);
  const files=details('','builder-file-options');files.id='builderFileOptions';files.firstElementChild.id='builderFileOptionsLabel';$('outputFormatMode').before(files);files.append($('outputFormatMode'),$('batchDownloadMode'));
  root.querySelectorAll('.output-option').forEach(n=>{const badge=el('span','현재 보는 자료','builder-viewing-label');n.querySelector('.output-copy').append(badge);});
- // One visible patient action. Existing CRM selection and guards are reused.
  const patientBox=el('div',null,'builder-patient-summary');patientBox.append(el('strong','',''));patientBox.firstElementChild.id='builderPatientSummary';
  const choose=button('환자 선택',()=>$('openPatientCrmPicker').click());choose.id='builderPatientChoose';patientBox.append(choose);context.before(patientBox);
+ const registerStatus=el('small');registerStatus.setAttribute('role','status');
+ const register=button('새 환자 등록',async()=>{
+  if(!global.crmCanRegisterPatient?.()||global.crmMaterialContext?.()?.patientId)return;
+  const draft=caseInfo;
+  register.disabled=true;registerStatus.textContent='';
+  try{
+   const result=await global.crmRegisterPatientFromEntry(draft,{name:$('patientName').value,guardianName:$('guardianName').value});
+   if(caseInfo!==draft||!root.classList.contains('active-view')||!global.crmCanRegisterPatient?.())return;
+   if(result?.resumeGuardian){registerStatus.textContent='보호자를 저장했습니다. 환자 등록을 이어서 마칠 수 있습니다.';return;}
+   if(!result?.id)return;
+   global.crmUsePatient(result,{id:result.guardianId,name:result.guardianName,phone:result.guardianPhone},{stay:true});
+   registerStatus.textContent='환자를 연결했습니다. 안내자료를 이어서 작성하세요.';
+  }catch(e){if(caseInfo===draft)registerStatus.textContent=e.message||'환자 등록을 완료하지 못했습니다.';}
+  finally{register.disabled=false;sync();if(root.classList.contains('active-view'))(register.hidden?choose:register).focus();}
+ },'btn btn-primary');
+ register.id='builderRegisterPatient';register.hidden=true;patientBox.append(register,registerStatus);
  const source=details('', 'builder-material-choice');source.id='builderMaterialSearch';const title=el('span');title.id='builderMaterialChoice';source.firstElementChild.append(title);search=source;
  const searchLabel=pane.querySelector('[for="templateSearch"]'),searchBox=pane.querySelector('.template-search-wrap');source.append(searchLabel,searchBox);context.after(source);
  $('templateSearch').placeholder='질환명·증상 검색';
@@ -184,6 +200,7 @@ function mount(){
  const note=el('p',null,'builder-help');note.id='builderDeliveryNote';$('selectedOutputSummary').after(note);
  const previewBar=el('div',null,'builder-preview-pages');previewBar.id='builderPreviewPages';const prev=button('이전 쪽',()=>{previewPage--;paintPreview();}),next=button('다음 쪽',()=>{previewPage++;paintPreview();}),count=el('span');prev.id='builderPreviewPrev';next.id='builderPreviewNext';count.id='builderPreviewPage';previewBar.append(prev,count,next);root.querySelector('.preview-toolbar').after(previewBar);
  root.addEventListener('input',requestSync);root.addEventListener('change',requestSync);
+ global.addEventListener('r61-auth-ready',requestSync);
  root.addEventListener('click',event=>{
   const fix=event.target.closest('[data-builder-fix]');if(!fix)return;
   if(fix.dataset.builderFix==='settings'){go('settings');return;}

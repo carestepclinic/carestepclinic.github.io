@@ -7,7 +7,7 @@ async function page(width=1440){const p=await browser.newPage({viewport:{width,h
  const charts={dental:DentalRecord.empty(),neuro:NeuroRecord.blank(),ophthalmic:OphthalmicRecord.blank(),chronic:ChronicRecord.blank({},['ckd'])};
  for(const [category,chart] of Object.entries(charts))records.push({id:'cc_'+category,kind:'consult',status:'active',revision:1,patient_id:'p_'+category,patient:{id:'p_'+category,name:'합성 '+category,species:'dog'},body:{category,species:'dog',weight:5,[category+'Chart']:chart}});
  records.push({id:'cc_surgery',kind:'surgery',status:'active',revision:1,patient_id:'p_surgery',patient:{id:'p_surgery',name:'합성 마취',species:'dog'},created_at:new Date().toISOString(),body:{species:'dog',weight:5,title:'합성 수술',tasks:[],observations:[],measurements:[],anesthesia:[],timeline:[],events:[],medications:[],surgeryChecks:{},anesthesiaSheet:{},phase:'anesthesia'}});
- saasRequest=async(p,o={})=>{testRequests.push({p,o});const b=o.body?JSON.parse(o.body):null;const fallback={ok:true,items:[],members:[{id:'owner',display_name:'시험 수의사'}],courses:[],runs:[],templates:[],patients:[],canManage:true,canRecord:true,userId:'owner',manager:true,next:null};
+ saasRequest=async(p,o={})=>{testRequests.push({p,o});const b=o.body?JSON.parse(o.body):null;const fallback={ok:true,items:[],counts:{active:0,review:0,deleted:0},doctors:[],templates:[],revision:1,members:[{id:'owner',display_name:'시험 수의사'}],courses:[],runs:[],templates:[],patients:[],canManage:true,canRecord:true,userId:'owner',manager:true,next:null};
   if(p.includes('/patient-directory?')){if(searchGate)await searchGate;return {...fallback,patients:directory};}
   if(p.includes('/patient-summary?'))return {patient:directory[0],items:window.priorSource?[{id:priorSource.id,category:'chronic',date:'2026-01-02'}]:[]};if(p.includes('/cases/prior-case?'))return {item:structuredClone(priorSource)};if(p.endsWith('/clinical/rooms'))return {...fallback,items:window.inpatientRooms||[]};
   if(o.method==='POST'&&p.endsWith('/cases')){if(createGate)await createGate;if(saveFail)throw Error('합성 저장 실패');const category=b.kind==='surgery'?'surgery':b.category,id='new_'+category,chart=structuredClone(b[category+'Chart']);let item=records.find(x=>x.id===id);if(!item){item={id,revision:1,kind:b.kind,status:'active',patient_id:b.patientId||'',patient:b.patientId?structuredClone(directory.find(x=>x.id===b.patientId)):{...b.quickPatient,species:b.species},created_at:new Date().toISOString(),body:{species:b.species,weight:b.weight??chart?.weight??null,category:category==='surgery'?undefined:category,quickPatient:b.quickPatient,...(chart?{[category+'Chart']:chart}:{tasks:[],orders:[],measurements:[],anesthesia:[],timeline:[],events:[],medications:[],surgeryChecks:{},anesthesiaSheet:{},phase:'preparation'})}};records.push(item);}return {...fallback,id,revision:item.revision,...(chart?{[category+'Chart']:chart}:{})};}
@@ -26,6 +26,82 @@ async function begin(p,kind){await route(p,kind);await p.locator(newButton[kind]
 async function fill(p,kind){await p.locator('[data-start-mode=quick]').click();await p.locator('[data-start-field=name]').fill('합성 새 환자');await p.locator('[data-start-field=chartNumber]').fill('START-501');await p.locator('[data-start-field=species]').selectOption('dog');await p.locator('[data-start-field=weight]').fill('5.1');if(kind==='chronic')await p.locator('[data-start-option=ckd]').check();}
 async function submit(p){const vet=p.locator('[data-record-start] [name=veterinarianId]');if(await vet.count()&&!await vet.inputValue())await vet.selectOption('owner');await p.locator('[data-start-submit]').click();}
 const writes=p=>p.evaluate(()=>testRequests.filter(r=>r.o.method==='POST').map(r=>({path:r.p,body:JSON.parse(r.o.body)})));
+async function fakeRegistration(p){
+ await p.evaluate(()=>{
+  window.entryDrafts=[];
+  window.crmRegisterPatientFromEntry=async(owner,draft)=>{
+   entryDrafts.push(draft);
+   const result={id:'pet_new',guardianId:'gdn_new',name:draft.name||'등록한 합성 환자',guardianName:draft.guardianName||'합성 보호자',
+    guardianPhone:'010-0000-0001',species:draft.species||'dog',latestWeightKg:draft.weight||5,created:true};
+   directory.push(result);return result;
+  };
+ });
+}
+for(const kind of ['surgery','chronic','healthcheck'])test('new patient registration continues into the same record '+kind,async t=>{
+ const {p,errors}=await page(390);t.after(()=>p.close());await fakeRegistration(p);
+ if(kind==='healthcheck'){await route(p,kind);await p.locator('[data-action=new]').click();}
+ else await begin(p,kind);
+ await fill(p,kind);
+ if(kind==='surgery')await p.locator('[name=chiefComplaint]').fill('입력하던 주호소');
+ await p.locator('[data-start-register]').click();
+ await p.getByText('환자 연결 완료 · 기록 작성 준비',{exact:true}).waitFor();
+ assert.equal(await p.locator('[data-start-field=name]').inputValue(),'합성 새 환자');
+ assert.equal(await p.locator('[data-start-field=weight]').inputValue(),'5.1');
+ if(kind==='chronic')assert.equal(await p.locator('[data-start-option=ckd]').isChecked(),true);
+ if(kind==='surgery')assert.equal(await p.locator('[name=chiefComplaint]').inputValue(),'입력하던 주호소');
+ assert.deepEqual(await writes(p),[]);
+ await submit(p);
+ await p.locator('[data-record-start]').waitFor({state:'detached'});
+ const create=(await writes(p)).find(r=>r.path.endsWith('/cases'));
+ assert.equal(create.body.patientId,'pet_new');
+ assert.equal(create.body.quickPatient,undefined);
+ assert.deepEqual(errors,[]);
+});
+for(const kind of ['consents','bookings','ledger'])test('new patient registration keeps the current document draft '+kind,async t=>{
+ const {p,errors}=await page(390);t.after(()=>p.close());await fakeRegistration(p);await route(p,kind);
+ await p.locator(kind==='ledger'?'[data-ledger=new]':'[data-act=new]').click();
+ const editor=p.locator({consents:'[data-consent-form]',bookings:'[data-booking-form]',ledger:'[data-record]'}[kind]);
+ const text=editor.locator(kind==='ledger'?'[name=procedure]':'[name=title]');
+ await text.fill('유지할 작성 내용');
+ await p.getByRole('button',{name:'새 환자 등록',exact:true}).click();
+ await editor.getByText('등록한 합성 환자',{exact:kind!=='ledger'}).first().waitFor();
+ assert.equal(await text.inputValue(),'유지할 작성 내용');
+ if(kind==='consents')assert.equal(await editor.locator('[name=guardianPhone]').inputValue(),'010-0000-0001');
+ assert.equal((await writes(p)).some(r=>/\/(consents|bookings|ledger)(?:\/|$)/.test(r.path)),false);
+ assert.deepEqual(errors,[]);
+});
+test('ward registration joins the saved patient to the selected room and preserves visit input',async t=>{
+ const {p,errors}=await page();t.after(()=>p.close());await fakeRegistration(p);
+ await p.evaluate(()=>{window.inpatientRooms=[{id:'room-test',name:'합성 입원실',kind:'dog',revision:1,active:true,patientCase:null}];});
+ await route(p,'ward');
+ const room=p.locator('.cl-room[data-id="room-test"]');await room.waitFor({state:'attached'});
+ if(!await room.isVisible())await p.locator('[data-empty-kind=dog] summary').click();
+ await room.click();
+ await p.getByRole('button',{name:'입원 환자 등록',exact:true}).click();
+ const dialog=p.locator('dialog:visible');
+ await dialog.locator('[name=chiefComplaint]').fill('입원 작성 내용');
+ await dialog.getByRole('button',{name:'새 환자 등록',exact:true}).click();
+ await dialog.getByText(/환자 연결 완료/).waitFor();
+ assert.equal(await dialog.locator('[name=chiefComplaint]').inputValue(),'입원 작성 내용');
+ await dialog.getByRole('button',{name:'입원 등록',exact:true}).click();
+ await p.waitForFunction(()=>testRequests.some(r=>r.o.method==='POST'&&r.p.endsWith('/cases')));
+ const created=(await writes(p)).find(r=>r.path.endsWith('/cases')).body;
+ assert.equal(created.patientId,'pet_new');
+ assert.equal(created.roomId,'room-test');
+ assert.equal(created.chiefComplaint,'입원 작성 내용');
+ assert.equal(created.quickPatient,undefined);
+ assert.deepEqual(errors,[]);
+});
+test('builder registration keeps written guidance and only connects the new patient',async t=>{
+ const {p,errors}=await page(390);t.after(()=>p.close());await fakeRegistration(p);
+ await p.evaluate(()=>{go('builder');setWizardStep(1);document.getElementById('patientName').value='가상 안내자료 환자';document.getElementById('caseFeeding').value='작성한 식사 안내';readCaseInfoFromForm();});
+ await p.locator('#builderRegisterPatient').click();
+ await p.waitForFunction(()=>crmMaterialContext()?.patientId==='pet_new');
+ assert.equal(await p.locator('#caseFeeding').inputValue(),'작성한 식사 안내');
+ assert.equal(await p.locator('#patientName').inputValue(),'가상 안내자료 환자');
+ assert.deepEqual(await writes(p),[]);
+ assert.deepEqual(errors,[]);
+});
 for(const kind of kinds)test('untouched new record returns without a discard warning '+kind,async t=>{
  const {p,errors}=await page();t.after(()=>p.close());await begin(p,kind);await p.locator('[data-start-back]').click();assert.equal(await p.locator('[data-cl-discard]:visible').count(),0);await p.locator('[data-record-start]').waitFor({state:'detached'});assert.deepEqual(await writes(p),[]);assert.deepEqual(errors,[]);
 });
@@ -46,7 +122,7 @@ for(const width of [390,1440])for(const kind of kinds)test('common start layout,
  const {p,errors}=await page(width);t.after(()=>p.close());await begin(p,kind);
  assert.equal(await p.locator('[data-start-form]').isVisible(),false);assert.equal(await p.locator('.cs-start-prior').isVisible(),false);assert.equal(await p.locator('[data-start-picked]').isVisible(),false);assert.equal(await p.locator('[data-start-submit]').isEnabled(),false);assert.equal(await p.locator('[data-start-mode-hint]').isVisible(),true);
  if(process.env.ENTRY_SIMPLIFIED_SCREENSHOTS&&kind==='dental')await p.screenshot({path:path.join(process.env.ENTRY_SIMPLIFIED_SCREENSHOTS,'entry-simplified-'+width+'.png')});
- assert.equal(await p.locator('dialog:visible').count(),0);assert.equal(await p.locator('[data-start-mode=registered]').getAttribute('aria-pressed'),'true');assert.deepEqual(await p.locator('.cs-start-modes button').allTextContents(),['환자 검색·선택','직접 입력']);assert.deepEqual(await p.locator('[data-start-form]>.cs-start-grid>label').allTextContents(),['환자명','차트번호 · 선택','동물종선택개고양이','체중 · kg · 선택']);assert.equal(await p.locator('.cs-start-extra').evaluate(e=>e.open),false);assert.equal(await p.locator('[data-start-submit]').innerText(),'기본정보 저장·기록 작성');assert.equal(await p.locator('[data-start-back]').innerText(),'목록으로');
+ assert.equal(await p.locator('dialog:visible').count(),0);assert.equal(await p.locator('[data-start-mode=registered]').getAttribute('aria-pressed'),'true');assert.deepEqual(await p.locator('.cs-start-modes button').allTextContents(),['환자 검색·선택','등록 없이 직접 입력']);assert.deepEqual(await p.locator('[data-start-form]>.cs-start-grid>label').allTextContents(),['환자명','차트번호 · 선택','동물종선택개고양이','체중 · kg · 선택']);assert.equal(await p.locator('.cs-start-extra').evaluate(e=>e.open),false);assert.equal(await p.locator('[data-start-submit]').innerText(),'기본정보 저장·기록 작성');assert.equal(await p.locator('[data-start-back]').innerText(),'목록으로');
  await fill(p,kind);await p.waitForTimeout(1750);assert.deepEqual(await writes(p),[]);assert.equal(await p.locator('.cs-patient-header').count(),0);assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
  if(process.env.RECORD_START_SCREENSHOTS){await p.addStyleTag({content:'@font-face{font-family:PreviewKorean;src:url(data:font/woff2;base64,'+fs.readFileSync(path.join(root,'pretendard-variable-1.3.9.woff2')).toString('base64')+') format("woff2");font-weight:100 900}body,button,input,select,textarea{font-family:PreviewKorean,sans-serif!important}'});await p.evaluate(()=>document.fonts.ready);await p.screenshot({path:path.join(process.env.RECORD_START_SCREENSHOTS,kind+'-'+width+'.png'),fullPage:true});}
  const other=kind==='dental'?'neuro':'dental';await route(p,other);await route(p,kind);assert.equal(await p.locator('[data-start-field=name]').inputValue(),'합성 새 환자');assert.equal(await p.locator('[data-start-field=weight]').inputValue(),'5.1');assert.deepEqual(errors,[]);
@@ -106,8 +182,8 @@ for(const kind of kinds)test('entry mode changes alone stay clean '+kind,async t
 test('switching away from entered dental data keeps the draft and discard protection',async t=>{
  const {p,errors}=await page();t.after(()=>p.close());await begin(p,'dental');await fill(p,'dental');await p.locator('[data-start-mode=registered]').click();await p.locator('[data-start-back]').click();assert.equal(await p.locator('[data-cl-discard]').isVisible(),true);await p.locator('[data-start-stay]').click();await p.locator('[data-start-mode=quick]').click();assert.equal(await p.locator('[data-start-field=name]').inputValue(),'합성 새 환자');assert.equal(await p.locator('[data-start-field=weight]').inputValue(),'5.1');assert.deepEqual(await writes(p),[]);assert.deepEqual(errors,[]);
 });
-for(const width of [390,1440])test('patient search shows progress and offers explicit manual entry for empty results '+width,async t=>{
- const {p,errors}=await page(width);t.after(()=>p.close());await begin(p,'dental');await p.evaluate(()=>{directory=[];searchGate=new Promise(r=>window.releaseSearch=r);});await p.locator('[data-start-search-form] input').fill('보호자 검색어');await p.locator('[data-start-search-form] button').click();assert.equal(await p.locator('[data-start-search-form] button').isDisabled(),true);assert.equal(await p.locator('[data-start-search-form] button').innerText(),'검색 중…');assert.equal(await p.locator('[data-start-search-form] input').evaluate(n=>n.readOnly),true);await p.locator('[data-start-search-form] button').evaluate(n=>n.click());assert.equal(await p.evaluate(()=>testRequests.filter(r=>r.p.includes('/patient-directory?')).length),1);await p.evaluate(()=>{releaseSearch();searchGate=null;});await p.locator('[data-start-empty-quick]').waitFor();assert.equal(await p.locator('[data-start-search-form] button').isEnabled(),true);assert.equal(await p.locator('[data-start-search-form] button').innerText(),'검색');await p.locator('[data-start-empty-quick]').click();assert.equal(await p.locator('[data-start-field=name]').inputValue(),'');assert.equal(await p.locator('[data-start-field=name]').evaluate(n=>n===document.activeElement),true);assert.equal(await p.locator('html').evaluate(n=>n.scrollWidth<=innerWidth+1),true);await p.locator('[data-start-back]').click();await p.locator('[data-record-start]').waitFor({state:'detached'});assert.deepEqual(await writes(p),[]);assert.deepEqual(errors,[]);
+for(const width of [390,1440])test('patient search shows progress and points to registration for empty results '+width,async t=>{
+ const {p,errors}=await page(width);t.after(()=>p.close());await begin(p,'dental');await p.evaluate(()=>{directory=[];searchGate=new Promise(r=>window.releaseSearch=r);});await p.locator('[data-start-search-form] input').fill('보호자 검색어');await p.locator('[data-start-search-form] button').click();assert.equal(await p.locator('[data-start-search-form] button').isDisabled(),true);assert.equal(await p.locator('[data-start-search-form] button').innerText(),'검색 중…');assert.equal(await p.locator('[data-start-search-form] input').evaluate(n=>n.readOnly),true);await p.locator('[data-start-search-form] button').evaluate(n=>n.click());assert.equal(await p.evaluate(()=>testRequests.filter(r=>r.p.includes('/patient-directory?')).length),1);await p.evaluate(()=>{releaseSearch();searchGate=null;});await p.getByText('검색 결과가 없습니다. 처음 방문한 환자는 새 환자 등록을 선택하세요.').waitFor();assert.equal(await p.locator('[data-start-search-form] button').isEnabled(),true);assert.equal(await p.locator('[data-start-search-form] button').innerText(),'검색');assert.equal(await p.locator('[data-start-register]').isEnabled(),true);await p.locator('[data-start-mode=quick]').click();assert.equal(await p.locator('[data-start-field=name]').inputValue(),'');assert.equal(await p.locator('html').evaluate(n=>n.scrollWidth<=innerWidth+1),true);await p.locator('[data-start-back]').click();await p.locator('[data-record-start]').waitFor({state:'detached'});assert.deepEqual(await writes(p),[]);assert.deepEqual(errors,[]);
 });
 test('search failures restore retry and old searches cannot replace a newer mode request',async t=>{
  const {p,errors}=await page();t.after(()=>p.close());await begin(p,'dental');await p.evaluate(()=>{const original=saasRequest;window.rejectSearch=true;saasRequest=async(...args)=>{if(rejectSearch&&args[0].includes('/patient-directory?')){rejectSearch=false;throw Error('연결 실패');}return original(...args);};});await p.locator('[data-start-search-form] input').fill('합성');await p.locator('[data-start-search-form] button').click();await p.waitForFunction(()=>document.querySelector('[data-start-results]').textContent.includes('검색 실패'));assert.equal(await p.locator('[data-start-search-form] button').isEnabled(),true);

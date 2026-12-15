@@ -169,7 +169,49 @@
    f.onsubmit=e=>{e.preventDefault();if(busy)return;d.syncDraft();if(save.disabled)return;const t=usable.find(x=>x.id===f.elements.template.value);if(!t){error(d.querySelector('[data-status]'),Error('공개된 업무지침으로 업무 서식을 먼저 만들어주세요.'));return;}const b={...Object.fromEntries(new FormData(f)),revision:old?.revision,templateId:t.id,templateRevision:t.revision,assigneeId:f.elements.assignee.value,weekdays:[...f.querySelectorAll('[name=weekday]:checked')].map(x=>Number(x.value)),skipDates:f.elements.skipDates.value.split(/\s+/).filter(Boolean)};action(save,()=>a.request('/operations/schedules'+(old?'/'+old.id:''),{method:old?'PUT':'POST',body:JSON.stringify(b)}),async()=>{close();await schedules();});};}
 
   function patientPicker(container,onPick,options={}){const shortcuts=(options.shortcuts||[]).filter(x=>String(x.value||'').trim());container.innerHTML='<form data-search-form class="pt-bar"><label>환자·보호자·전화번호 검색<input name="q" type="search" maxlength="80" required></label><button>환자 검색</button></form>'+(shortcuts.length?'<div class="pt-bar" data-search-shortcuts>'+shortcuts.map((x,i)=>'<button type="button" data-search-shortcut="'+i+'" title="'+esc(x.value)+'" aria-label="'+esc(x.label+' '+x.value+' 검색')+'">'+esc(x.label)+' 검색</button>').join('')+'</div>':'')+'<div data-results aria-live="polite"></div>';let seq=0;const f=container.querySelector('form'),out=container.querySelector('[data-results]'),reset=()=>{seq++;out.replaceChildren();options.onReset?.();};f.elements.q.addEventListener('input',reset);f.onsubmit=async e=>{e.preventDefault();reset();const query=f.elements.q.value.trim(),k=scope,n=seq;if(!query){out.textContent='검색어를 입력해주세요.';return;}out.textContent='검색 중…';const valid=()=>current(k)&&n===seq&&container.isConnected&&f.elements.q.value.trim()===query;try{const r=await a.request('/patient-directory?q='+encodeURIComponent(query)+'&active=active&pageSize=20');if(!valid())return;out.innerHTML=(r.patients||[]).map(p=>'<button type="button" class="pt-patient-option" data-pick="'+esc(p.id)+'"><b>'+esc(p.name)+'</b> · 보호자 '+esc(p.guardianName)+' · 연락처 '+esc(p.guardianPhone||('끝 '+(p.guardianPhoneLast4||'미입력')))+'</button>').join('')||'<p>일치하는 환자가 없습니다. 검색어를 바꿔주세요.</p>';if(r.pagination?.total>20)out.insertAdjacentHTML('beforeend','<p>결과가 많습니다. 보호자명이나 전화번호로 범위를 좁혀주세요.</p>');out.querySelectorAll('[data-pick]').forEach(btn=>btn.onclick=()=>{if(valid()&&btn.isConnected)onPick(r.patients.find(x=>x.id===btn.dataset.pick));});}catch(e){if(valid())error(out,e);}};container.querySelectorAll('[data-search-shortcut]').forEach(btn=>btn.onclick=()=>{f.elements.q.value=String(shortcuts[Number(btn.dataset.searchShortcut)].value).trim().slice(0,80);return f.onsubmit({preventDefault(){}});});}
-  function matchInside(d,r){const box=document.createElement('section');d.querySelector('[data-optional-match]').append(box);box.innerHTML='<h3>연결할 환자 찾기</h3><div data-picker></div><div data-selected></div>';let selection=0;patientPicker(box.querySelector('[data-picker]'),p=>{const version=++selection,el=box.querySelector('[data-selected]');el.innerHTML=`<p><b>${esc(p.name)} · 보호자 ${esc(p.guardianName)}</b> · 전화 끝 ${esc(p.guardianPhoneLast4||'미입력')}</p><label class="pt-choice"><input data-match-confirm type="checkbox">제출한 보호자명·환자명·연락처와 대조했습니다.</label><button data-match-save class="pt-primary">이 환자에 연결</button>`;el.querySelector('[data-match-save]').onclick=e=>{if(version!==selection||!el.isConnected||!e.target.isConnected)return;if(!el.querySelector('[data-match-confirm]').checked){error(d.querySelector('[data-status]'),Error('보호자·환자·연락처를 대조해주세요.'));return;}action(e.target,()=>a.request('/intakes/'+r.id,{method:'PATCH',body:JSON.stringify({action:'match',revision:r.revision,patientId:p.id,confirm:true})}),async()=>{close();await open();});};},{onReset:()=>{selection++;box.querySelector('[data-selected]').replaceChildren();const existing=d.querySelector('[data-confirm]');if(existing)existing.checked=false;},shortcuts:[{label:'환자명',value:r.body?.patientName},{label:'보호자명',value:r.body?.guardianName},{label:'연락처',value:r.body?.phone}]});}
+  function matchInside(d,r){
+   const box=document.createElement('section');
+   d.querySelector('[data-optional-match]').append(box);
+   box.innerHTML='<h3>연결할 환자 찾기</h3><div data-picker></div><div data-selected></div>';
+   let selection=0;
+   function selectPatient(p){
+    const version=++selection,el=box.querySelector('[data-selected]');
+    const phoneEnd=p.guardianPhoneLast4||String(p.guardianPhone||'').replace(/\D/g,'').slice(-4);
+    el.innerHTML='<p><b>'+esc(p.name)+' · 보호자 '+esc(p.guardianName)+'</b> · 전화 끝 '+esc(phoneEnd||'미입력')+'</p>'+
+     '<label class="pt-choice"><input data-match-confirm type="checkbox">제출한 보호자명·환자명·연락처와 대조했습니다.</label><button data-match-save class="pt-primary">이 환자에 연결</button>';
+    el.querySelector('[data-match-save]').onclick=e=>{
+     if(version!==selection||!el.isConnected||!e.target.isConnected)return;
+     if(!el.querySelector('[data-match-confirm]').checked){error(d.querySelector('[data-status]'),Error('보호자·환자·연락처를 대조해주세요.'));return;}
+     action(e.target,()=>a.request('/intakes/'+r.id,{method:'PATCH',body:JSON.stringify({action:'match',revision:r.revision,patientId:p.id,confirm:true})}),async()=>{close();await open();});
+    };
+   }
+   patientPicker(box.querySelector('[data-picker]'),selectPatient,{onReset:()=>{
+    selection++;box.querySelector('[data-selected]').replaceChildren();
+    const existing=d.querySelector('[data-confirm]');if(existing)existing.checked=false;
+   },shortcuts:[{label:'환자명',value:r.body?.patientName},{label:'보호자명',value:r.body?.guardianName},{label:'연락처',value:r.body?.phone}]});
+   if(!g.crmCanRegisterPatient?.())return;
+   const register=document.createElement('button'),registrationStatus=document.createElement('p');
+   register.type='button';register.className='pt-primary';register.dataset.intakeRegister='';register.textContent='새 환자 등록';
+   registrationStatus.setAttribute('role','status');
+   box.querySelector('[data-selected]').before(register,registrationStatus);
+   const context=scope;
+   register.onclick=async()=>{
+    if(!current(context)||dialog!==d||!g.crmCanRegisterPatient?.())return;
+    register.disabled=true;registrationStatus.textContent='';
+    try{
+     const body=r.body;
+     const species=({개:'dog',강아지:'dog',고양이:'cat',기타:'other'})[body.species]||body.species;
+     const result=await g.crmRegisterPatientFromEntry(d,{name:body.patientName,guardianName:body.guardianName,guardianPhone:body.phone,species});
+     if(!current(context)||dialog!==d||!g.crmCanRegisterPatient?.())return;
+     if(result?.resumeGuardian){registrationStatus.textContent='보호자를 저장했습니다. 환자 등록을 이어서 마칠 수 있습니다.';return;}
+     if(!result?.id)return;
+     selectPatient(result);
+     registrationStatus.textContent='문진 내용과 새 환자 정보를 대조한 뒤 연결하세요.';
+     box.querySelector('[data-match-confirm]')?.focus();
+    }catch(e){if(current(context)&&dialog===d)registrationStatus.textContent=e.message||'환자를 등록하지 못했습니다.';}
+    finally{if(register.isConnected)register.disabled=false;}
+   };
+  }
   async function advancedCalculator(){
    calculatorDispose?.();calculatorDispose=null;privateLibrary?.dispose();privateLibrary=null;
    const b=root.querySelector('[data-body]'),k=scope;calculatorBody=b;calculatorPatient=a.patient()?.id||'';const initialPatientId=calculatorPatient,calcEpoch=++calculatorGeneration;let preparation=null,rxWorkflow=null,medicationAssist=null,prescriptionSafety=null,referenceUI=null,workspace=null,simple=null,batch=null,domestic=null,ease=null,strengths=null,emergency=null,anesthesia=null,settingsHub=null,presetsState="loading",fluidPlan=null,criQuick=null,streamline=null,organized=null;let selected=clinicalCalcPatient===false?null:clinicalCalcPatient||a.patient(),weightInfo=null,presets={items:[],canManage:false};

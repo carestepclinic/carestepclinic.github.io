@@ -5,6 +5,7 @@
   const $crm=id=>document.getElementById(id);
   const crmState={rows:[],patients:[],selectedGuardian:null,selectedPatientId:'',query:'',active:'active',sort:'recent',page:1,pageSize:30,pagination:{page:1,total:0,totalPages:1},loading:false,error:'',loaded:false,listLoadedAt:'',hint:'',workspace:null,workspaceLoading:false,dialogScrollY:0,listReturn:null,lastWorkedId:'',dirty:false,metrics:{guardians:0,patients:0,activePatients:0,inactivePatients:0,homeLinked:0},demoGuardians:[]};
   let crmLoadRevision=0,crmPending=null,crmGuardianRevision=0,crmGuardianPending=null,crmGuardianAbort=null,crmWorkspaceRevision=0,crmScope=crmScopeKey(),crmRegistration=null;
+  const crmEntryContinuations=new WeakMap();
   function crmScopeKey(){if(typeof saasMode!=='undefined'&&saasMode==='demo')return 'demo';if(typeof saasMode==='undefined'||saasMode!=='auth'||typeof saasMe==='undefined')return '';const clinic=crmCanonicalId(saasMe?.clinic?.id),user=crmCanonicalId(saasMe?.user?.id);return clinic&&user?JSON.stringify([clinic,user]):'';}
   function crmSyncScope(){
     const scope=crmScopeKey();
@@ -263,7 +264,7 @@
   function crmRegistrationCurrent(flow){
     return !!flow&&crmRegistration===flow&&crmScopeCurrent(flow.scope)&&crmRegistrationAllowed();
   }
-  async function crmRegisterPatient(guardian=null,{resume=false}={}){
+  async function crmRegisterPatient(guardian=null,{resume=false,entry=null}={}){
     if(!crmRegistrationAllowed())throw Object.assign(Error('환자 등록 권한을 확인해주세요.'),{status:403});
     const scope=crmSyncScope();
     if(guardian&&!crmCanonicalId(guardian.id))throw Error('연결할 보호자를 다시 선택해주세요.');
@@ -276,9 +277,88 @@
     if(!scope||crmRegistration||crmSaving||['crmGuardianDialog','crmPatientDialog'].some(id=>$crm(id)?.open))
       throw Error('열려 있는 환자·보호자 등록을 먼저 마쳐주세요.');
     return new Promise(resolve=>{
-      crmRegistration={scope,guardian,resolve,rememberGuardian:resume,dialog:guardian?'crmPatientDialog':'crmGuardianDialog'};
-      if(guardian)crmOpenPatient(null,guardian.id,guardian);else crmOpenGuardian();
+      const dialog=guardian?'crmPatientDialog':entry?'crmEntryGuardianDialog':'crmGuardianDialog';
+      const flow=crmRegistration={scope,guardian,resolve,rememberGuardian:resume,dialog,entry};
+      if(guardian)crmOpenRegistrationPatient(flow);
+      else if(entry)crmOpenEntryGuardian(flow);
+      else crmOpenGuardian();
     });
+  }
+  async function crmRegisterPatientFromEntry(owner,draft={},options={}){
+    const scope=crmScopeKey(),saved=crmEntryContinuations.get(owner);
+    const entry={draft,clinicalSpecies:!!options.clinicalSpecies};
+    let result;
+    if(saved?.scope===scope){
+      try{result=await crmRegisterPatient(saved.guardian,{resume:true,entry});}
+      catch(error){
+        const code=Number(error.status||error.statusCode||0);
+        if(code!==404){
+          if(code===401||code===403)throw error;
+          throw Error('저장한 보호자를 불러오지 못했습니다. 같은 보호자로 다시 시도할 수 있습니다.');
+        }
+        crmEntryContinuations.delete(owner);
+        result=await crmRegisterPatient(null,{entry:{...entry,notice:'저장한 보호자를 찾을 수 없습니다. 보호자를 다시 검색해주세요.'}});
+      }
+    }else result=await crmRegisterPatient(null,{entry});
+    if(result?.resumeGuardian){
+      crmEntryContinuations.set(owner,{scope,guardian:result.resumeGuardian});
+      return result;
+    }
+    if(result?.id)crmEntryContinuations.delete(owner);
+    return result;
+  }
+  function crmOpenEntryGuardian(flow){
+    const dialog=document.createElement('dialog');
+    dialog.id=flow.dialog;dialog.className='patient-crm-dialog';
+    dialog.setAttribute('aria-labelledby','crmEntryGuardianTitle');
+    dialog.innerHTML='<form class="patient-crm-dialog-card"><div class="patient-crm-dialog-head"><div><h4 id="crmEntryGuardianTitle">새 환자 등록 · 보호자 선택</h4><p>기존 보호자를 검색하거나 새 보호자를 등록하세요.</p></div></div>'+
+      '<label for="crmEntryGuardianQuery">보호자명 또는 연락처</label><input id="crmEntryGuardianQuery" class="input" type="search" maxlength="100">'+
+      '<div class="patient-crm-dialog-actions"><button type="submit" class="btn btn-primary">보호자 검색</button><button type="button" class="btn btn-secondary" data-entry-new-guardian>새 보호자 등록</button></div>'+
+      '<p role="status" data-entry-guardian-status></p><div class="patient-crm-list" data-entry-guardian-results></div>'+
+      '<div class="patient-crm-dialog-actions"><button type="button" class="btn btn-ghost" data-entry-cancel>작성으로 돌아가기</button></div></form>';
+    const form=dialog.querySelector('form'),input=dialog.querySelector('input'),status=dialog.querySelector('[data-entry-guardian-status]'),results=dialog.querySelector('[data-entry-guardian-results]');
+    const draft=flow.entry.draft;
+    input.value=draft.guardianPhone||draft.guardianName||'';
+    status.textContent=flow.entry.notice||'';
+    let request=0;
+    const current=()=>dialog.open&&crmRegistrationCurrent(flow)&&flow.dialog===dialog.id;
+    function close(){crmDialog(dialog.id,false,true);}
+    dialog.addEventListener('close',()=>{if(crmRegistration?.dialog===dialog.id)crmFinishRegistration();dialog.remove();});
+    dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
+    dialog.querySelector('[data-entry-cancel]').onclick=close;
+    dialog.querySelector('[data-entry-new-guardian]').onclick=()=>{
+      if(!current())return;
+      flow.dialog='crmGuardianDialog';close();
+      crmOpenGuardian();
+      $crm('crmGuardianName').value=String(draft.guardianName||'').slice(0,60);
+      $crm('crmGuardianPhone').value=crmFormatPhone(draft.guardianPhone);
+      crmState.dialogBaseline.value=crmDraftValue($crm('crmGuardianDialog'));
+    };
+    input.oninput=()=>{request++;status.textContent='';results.replaceChildren();};
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      if(!current())return;
+      const q=input.value.trim(),token=++request;
+      results.replaceChildren();
+      if(!q){status.textContent='검색어를 입력해주세요.';return;}
+      status.textContent='보호자 검색 중…';
+      try{
+        const data=await crmApi('/saas/patient-directory?'+new URLSearchParams({q,active:'all',pageSize:'20',page:'1'}));
+        if(!current()||token!==request)return;
+        const guardians=(data.guardians||[]).filter(guardian=>crmCanonicalId(guardian?.id)&&guardian.name);
+        status.textContent=guardians.length?'환자와 연결할 보호자를 선택하세요.':'검색 결과가 없습니다. 다른 이름이나 연락처로 검색하거나 새 보호자를 등록하세요.';
+        for(const guardian of guardians){
+          const button=document.createElement('button');
+          button.type='button';button.className='btn btn-secondary';
+          button.textContent=[guardian.name,guardian.phone].filter(Boolean).join(' · ');
+          button.onclick=()=>{if(!current()||token!==request)return;crmContinueRegistration(flow,guardian);};
+          results.append(button);
+        }
+      }catch(error){if(current()&&token===request)status.textContent=error.message||'보호자 검색에 실패했습니다. 다시 시도해주세요.';}
+    };
+    document.body.append(dialog);crmDialog(dialog.id);
+    input.focus();
+    if(input.value&&!flow.entry.notice)form.requestSubmit();
   }
   function crmFinishRegistration(patient=null,created=true){
     const flow=crmRegistration;
@@ -287,13 +367,41 @@
     const guardian=flow.guardian;
     const resumeGuardian=!patient&&flow.rememberGuardian&&guardian?.id&&flow.scope===crmScopeKey()&&crmRegistrationAllowed()?
       {id:guardian.id,name:guardian.name}:null;
-    flow.resolve(patient?{...patient,guardianName:guardian?.name||'',created}:resumeGuardian?{resumeGuardian}:null);
+    flow.resolve(patient?{...patient,guardianName:guardian?.name||'',guardianPhone:guardian?.phone||'',created}:resumeGuardian?{resumeGuardian}:null);
   }
   function crmContinueRegistration(flow,guardian,rememberGuardian=false){
     if(!crmRegistrationCurrent(flow)||!guardian?.id)throw Error('보호자를 확인하지 못했습니다. 등록 권한과 보호자 정보를 확인해주세요.');
+    const previous=flow.dialog;
     flow.guardian=guardian;flow.rememberGuardian=rememberGuardian;flow.dialog='crmPatientDialog';
-    crmState.dirty=false;crmDialog('crmGuardianDialog',false,true);
+    crmState.dirty=false;crmDialog(previous,false,true);
+    crmOpenRegistrationPatient(flow);
+  }
+  function crmOpenRegistrationPatient(flow){
+    const {guardian,entry}=flow;
     crmOpenPatient(null,guardian.id,guardian);
+    if(!entry)return;
+    const draft=entry.draft;
+    const quickSex=String(draft.sex||'').split(':');
+    $crm('crmPatientName').value=String(draft.name||'').slice(0,60);
+    const species=$crm('crmPatientSpecies');
+    if(entry.clinicalSpecies)species.querySelector('[value="other"]').disabled=true;
+    if([...species.options].some(option=>option.value===draft.species&&!option.disabled))species.value=draft.species;
+    else{
+      const placeholder=new Option('동물종 선택','');
+      species.prepend(placeholder);species.value='';species.required=true;
+      const dialog=$crm('crmPatientDialog');
+      dialog.addEventListener('close',()=>{placeholder.remove();species.required=false;},{once:true});
+    }
+    if(entry.clinicalSpecies)$crm('crmPatientDialog').addEventListener('close',()=>{species.querySelector('[value="other"]').disabled=false;},{once:true});
+    $crm('crmPatientBreed').value=String(draft.breed||'').slice(0,80);
+    $crm('crmPatientBirthDate').value=draft.birthDate||'';
+    $crm('crmPatientSex').value=['male','female'].includes(quickSex[0])?quickSex[0]:'unknown';
+    const neutered=String(draft.neutered||quickSex[1]||'');
+    $crm('crmPatientNeutered').value=['yes','no'].includes(neutered)?neutered:'unknown';
+    const weight=Number(draft.weight);
+    if(weight>=0.01&&weight<=200)$crm('crmPatientWeight').value=weight;
+    crmBreedPaintHint();
+    crmState.dialogBaseline.value=crmDraftValue($crm('crmPatientDialog'));
   }
   async function crmUseRegisteredDuplicate(flow,candidate){
     const detail=await crmApi('/saas/guardians/'+encodeURIComponent(candidate.guardianId),{method:'GET'});
@@ -310,9 +418,9 @@
     const retry=document.createElement('button');retry.type='button';retry.className='btn btn-secondary';retry.textContent='저장된 정보 다시 조회';retry.onclick=async()=>{if(!crmScopeCurrent(scope))return;retry.disabled=true;try{await crmRefreshAfterSaved(guardianId,patientId,scope);}catch{message.textContent='저장 완료 · 조회 재시도 실패. 입력 내용을 다시 저장하지 마세요.';}finally{retry.disabled=false;}};
     box.append(message,retry);$crm('patients')?.prepend(box);toast(message.textContent);
   }
-  async function crmSaveGuardian(e){e.preventDefault();if(crmSaving)return;const scope=crmScopeKey(),flow=crmRegistration?.dialog==='crmGuardianDialog'?crmRegistration:null;if(flow&&!crmRegistrationCurrent(flow)){crmStatus('crmGuardianStatus','보호자 등록 권한을 확인해주세요.','error');return;}let saved=null;const id=$crm('crmGuardianId').value,body={name:$crm('crmGuardianName').value.trim(),phone:crmFormatPhone($crm('crmGuardianPhone').value),memo:$crm('crmGuardianMemo').value.trim(),homeStatus:$crm('crmGuardianHomeStatus').value,consentConfirmed:!!$crm('crmGuardianConsent').checked};if(!body.name){crmStatus('crmGuardianStatus','보호자명을 입력해주세요.','error');return;}if(!body.consentConfirmed){crmStatus('crmGuardianStatus','개인정보 저장 안내와 병원의 수집 근거 확인이 필요합니다.','error');return;}const btn=$crm('crmGuardianSave');btn.disabled=true;crmSaving=true;try{const quality=await crmQualityCheck('guardian',id,body);if(flow&&!crmRegistrationCurrent(flow))return;if(quality.normalized?.phone){body.phone=quality.normalized.phone;$crm('crmGuardianPhone').value=body.phone;}const exact=(quality.candidates||[]).find(x=>x.exactPhone);if(exact&&!id){if(crmState.dirty&&!confirm(flow?'같은 번호의 기존 보호자에게 환자를 등록할까요?':'현재 입력을 닫고 기존 보호자 정보를 열까요?'))return;if(flow){crmContinueRegistration(flow,{id:exact.guardianId,name:exact.name,phone:exact.phone});return;}crmState.dirty=false;crmStatus('crmGuardianStatus',`같은 번호의 보호자 “${exact.name}”가 있습니다. 기존 보호자를 열었습니다.`,'error');crmDialog('crmGuardianDialog',false,true);await crmLoad();await crmSelectGuardian(exact.guardianId);return;}const warning=crmQualityMessage(quality);if(warning&&!confirm(`정보 품질 확인\n\n${warning}\n\n그래도 저장할까요?`))return;if(!crmScopeCurrent(scope)||flow&&!crmRegistrationCurrent(flow))return;const d=await crmApi(id?'/saas/guardians/'+encodeURIComponent(id):'/saas/guardians',{method:id?'PUT':'POST',body:JSON.stringify(body)});if(!crmScopeCurrent(scope))return;if(!d?.guardian?.id)throw Error('저장 결과 확인 필요 · 목록을 조회해주세요.');saved=d.guardian;if(flow){crmSearchCache.clear();crmContinueRegistration(flow,saved,true);return;}crmState.dirty=false;crmDialog('crmGuardianDialog',false,true);crmState.selectedGuardian={...d.guardian,patients:crmState.selectedGuardian?.id===d.guardian.id?(crmState.selectedGuardian.patients||[]):[]};await crmRefreshAfterSaved(d.guardian.id,'',scope);if(typeof toast==='function')toast(id?'보호자 정보를 수정했습니다.':'보호자를 등록했습니다. 이어서 환자를 등록할 수 있습니다.');}catch(err){if(!crmScopeCurrent(scope))return;if(saved)crmSavedRefreshNotice(saved.id,'',scope,saved.name||body.name);else crmStatus('crmGuardianStatus',err.message||'저장 결과를 확인하지 못했습니다.','error');}finally{btn.disabled=false;crmSaving=false;}}
+  async function crmSaveGuardian(e){e.preventDefault();if(crmSaving)return;const scope=crmScopeKey(),flow=crmRegistration?.dialog==='crmGuardianDialog'?crmRegistration:null;if(flow&&!crmRegistrationCurrent(flow)){crmStatus('crmGuardianStatus','보호자 등록 권한을 확인해주세요.','error');return;}let saved=null;const id=$crm('crmGuardianId').value,body={name:$crm('crmGuardianName').value.trim(),phone:crmFormatPhone($crm('crmGuardianPhone').value),memo:$crm('crmGuardianMemo').value.trim(),homeStatus:$crm('crmGuardianHomeStatus').value,consentConfirmed:!!$crm('crmGuardianConsent').checked};if(!body.name){crmStatus('crmGuardianStatus','보호자명을 입력해주세요.','error');return;}if(!body.consentConfirmed){crmStatus('crmGuardianStatus','개인정보 저장 안내와 병원의 수집 근거 확인이 필요합니다.','error');return;}const btn=$crm('crmGuardianSave');btn.disabled=true;crmSaving=true;try{const quality=await crmQualityCheck('guardian',id,body);if(flow&&!crmRegistrationCurrent(flow))return;if(quality.normalized?.phone){body.phone=quality.normalized.phone;$crm('crmGuardianPhone').value=body.phone;}const exact=(quality.candidates||[]).find(x=>x.exactPhone);if(exact&&!id){if((flow?.entry||crmState.dirty)&&!confirm(flow?'같은 번호의 기존 보호자에게 환자를 등록할까요?':'현재 입력을 닫고 기존 보호자 정보를 열까요?'))return;if(flow){crmContinueRegistration(flow,{id:exact.guardianId,name:exact.name,phone:exact.phone});return;}crmState.dirty=false;crmStatus('crmGuardianStatus',`같은 번호의 보호자 “${exact.name}”가 있습니다. 기존 보호자를 열었습니다.`,'error');crmDialog('crmGuardianDialog',false,true);await crmLoad();await crmSelectGuardian(exact.guardianId);return;}const warning=crmQualityMessage(quality);if(warning&&!confirm(`정보 품질 확인\n\n${warning}\n\n그래도 저장할까요?`))return;if(!crmScopeCurrent(scope)||flow&&!crmRegistrationCurrent(flow))return;const d=await crmApi(id?'/saas/guardians/'+encodeURIComponent(id):'/saas/guardians',{method:id?'PUT':'POST',body:JSON.stringify(body)});if(!crmScopeCurrent(scope))return;if(!d?.guardian?.id)throw Error('저장 결과 확인 필요 · 목록을 조회해주세요.');saved=d.guardian;if(flow){crmSearchCache.clear();crmContinueRegistration(flow,saved,true);return;}crmState.dirty=false;crmDialog('crmGuardianDialog',false,true);crmState.selectedGuardian={...d.guardian,patients:crmState.selectedGuardian?.id===d.guardian.id?(crmState.selectedGuardian.patients||[]):[]};await crmRefreshAfterSaved(d.guardian.id,'',scope);if(typeof toast==='function')toast(id?'보호자 정보를 수정했습니다.':'보호자를 등록했습니다. 이어서 환자를 등록할 수 있습니다.');}catch(err){if(!crmScopeCurrent(scope))return;if(saved)crmSavedRefreshNotice(saved.id,'',scope,saved.name||body.name);else crmStatus('crmGuardianStatus',err.message||'저장 결과를 확인하지 못했습니다.','error');}finally{btn.disabled=false;crmSaving=false;}}
   function crmOpenPatient(p=null,guardianId='',registrationGuardian=null){if(!crmAuthReady())return;if(!crmState.rows.length&&!p&&!guardianId&&!crmState.selectedGuardian){if(typeof toast==='function')toast('보호자를 먼저 등록해주세요.');crmOpenGuardian();return;}$crm('crmPatientForm').reset();$crm('crmPatientId').value=p?.id||'';$crm('crmPatientHomeState').hidden=!p;$crm('crmPatientHomeState').dataset.expectedActive=String(p?.active!==false&&p?.active!==0);$crm('crmPatientForm').querySelector('[name=crmPatientActive][value='+((p?.active===false||p?.active===0)?'inactive':'active')+']').checked=true;const currentGuardianId=p?.guardianId||guardianId||crmState.selectedGuardian?.id||crmState.rows[0]?.id||'';const guardianOptions=registrationGuardian?[registrationGuardian]:[...crmState.rows];if(currentGuardianId&&!guardianOptions.some(g=>String(g.id)===String(currentGuardianId))){const existing=String(crmState.selectedGuardian?.id)===String(currentGuardianId)?crmState.selectedGuardian:String(activeCrmPatient?.guardianId)===String(currentGuardianId)?activeCrmPatient.guardian:{id:currentGuardianId,name:'현재 연결 보호자',phone:''};guardianOptions.unshift(existing);}$crm('crmPatientGuardian').innerHTML=guardianOptions.map(g=>`<option value="${crmEscape(g.id)}">${crmEscape(g.name)} · ${crmEscape(g.phone||'번호 없음')}</option>`).join('');$crm('crmPatientGuardian').value=currentGuardianId;$crm('crmPatientName').value=p?.name||'';$crm('crmPatientSpecies').value=p?.species||'dog';$crm('crmPatientBreed').value=p?.breed||'';$crm('crmPatientSex').value=p?.sex||'unknown';$crm('crmPatientBirthDate').value=p?.birthDate||'';$crm('crmPatientNeutered').value=p?.neutered||'unknown';$crm('crmPatientWeight').value=p?.latestWeightKg||'';$crm('crmPatientConditions').value=p?.mainConditions||'';$crm('crmPatientNotes').value=p?.notes||'';$crm('crmPatientDialogTitle').textContent=p?'환자 정보 수정':'새 환자 등록';crmStatus('crmPatientStatus');crmBreedOpen(false);crmBreedPaintHint();crmDialog('crmPatientDialog');}
-  async function crmSavePatient(e){e.preventDefault();if(crmSaving)return;const scope=crmScopeKey(),flow=crmRegistration?.dialog==='crmPatientDialog'?crmRegistration:null;if(flow&&!crmRegistrationCurrent(flow)){crmStatus('crmPatientStatus','환자 등록 권한을 확인해주세요.','error');return;}let saved=null;const id=$crm('crmPatientId').value,species=$crm('crmPatientSpecies').value,breedRaw=$crm('crmPatientBreed').value.trim(),breedMatch=crmBreedExact(breedRaw,species),body={guardianId:$crm('crmPatientGuardian').value,name:$crm('crmPatientName').value.trim(),species,breed:breedMatch?.name||breedRaw,sex:$crm('crmPatientSex').value,birthDate:$crm('crmPatientBirthDate').value,neutered:$crm('crmPatientNeutered').value,latestWeightKg:$crm('crmPatientWeight').value,mainConditions:$crm('crmPatientConditions').value.trim(),notes:$crm('crmPatientNotes').value.trim()};if(id){body.active=$crm('crmPatientForm').querySelector('[name=crmPatientActive]:checked').value==='active';body.expectedActive=$crm('crmPatientHomeState').dataset.expectedActive==='true';if(body.active!==body.expectedActive&&!confirm(body.active?'다시 관리 대상으로 변경하면 연결 보호자에게 기존 공개 기록과 남은 일정이 표시됩니다. 관리 대상으로 변경할까요?':'이 환자를 모든 연결 보호자의 HOME에서 숨기고 새 알림 대상에서 제외할까요? 병원 기록과 연결은 보존됩니다.'))return;}if(!body.guardianId||!body.name){crmStatus('crmPatientStatus','보호자와 환자명을 입력해주세요.','error');return;}if(flow&&body.guardianId!==flow.guardian?.id){crmStatus('crmPatientStatus','선택한 보호자를 다시 확인해주세요.','error');return;}const btn=$crm('crmPatientSave'),saveLabel=btn.textContent;btn.disabled=true;btn.textContent='저장 중…';btn.setAttribute?.('aria-busy','true');crmSaving=true;try{const quality=await crmQualityCheck('patient',id,body),exact=(quality.candidates||[]).find(x=>x.exactPatient);if(flow&&!crmRegistrationCurrent(flow))return;if(exact&&!id){if(crmState.dirty&&!confirm(flow?'같은 보호자의 기존 환자를 선택할까요?':'현재 입력을 닫고 기존 환자 정보를 열까요?'))return;if(flow){await crmUseRegisteredDuplicate(flow,exact);return;}crmState.dirty=false;crmDialog('crmPatientDialog',false,true);await crmLoad();crmState.selectedPatientId=exact.patientId;await crmSelectGuardian(exact.guardianId);toast(`같은 보호자의 “${exact.name}” 환자를 열었습니다.`);return;}const warning=crmQualityMessage(quality);if(warning&&!confirm(`환자 정보 품질 확인\n\n${warning}\n\n그래도 저장할까요?`))return;if(!crmScopeCurrent(scope)||flow&&!crmRegistrationCurrent(flow))return;const d=await crmApi(id?'/saas/patients/'+encodeURIComponent(id):'/saas/patients',{method:id?'PUT':'POST',body:JSON.stringify(body)});if(!crmScopeCurrent(scope))return;if(!d?.patient?.id)throw Error('저장 결과 확인 필요 · 목록을 조회해주세요.');saved=d.patient;if(breedMatch)crmBreedRemember(species,breedMatch.name);crmState.dirty=false;crmDialog('crmPatientDialog',false,true);if(flow){crmSearchCache.clear();crmFinishRegistration(crmRegistrationCurrent(flow)&&saved.guardianId===flow.guardian?.id?saved:null);return;}crmState.selectedPatientId=d.patient.id;if(d.patient.active===false){crmState.active='all';if($crm('patientCrmActive'))$crm('patientCrmActive').value='all';}if(activeCrmPatient?.patientId===d.patient.id)activeCrmPatient={...activeCrmPatient,patient:d.patient};crmState.workspace=null;await crmRefreshAfterSaved(d.patient.guardianId,d.patient.id,scope);if(typeof toast==='function')toast(id?'환자 정보를 수정했습니다.':'환자를 등록했습니다.');}catch(err){if(!crmScopeCurrent(scope))return;if(saved)crmSavedRefreshNotice(saved.guardianId,saved.id,scope,saved.name||body.name);else crmStatus('crmPatientStatus',err.message||'저장 결과를 확인하지 못했습니다.','error');}finally{crmSaving=false;btn.disabled=false;btn.textContent=saveLabel;btn.removeAttribute?.('aria-busy');}}
+  async function crmSavePatient(e){e.preventDefault();if(crmSaving)return;const scope=crmScopeKey(),flow=crmRegistration?.dialog==='crmPatientDialog'?crmRegistration:null;if(flow&&!crmRegistrationCurrent(flow)){crmStatus('crmPatientStatus','환자 등록 권한을 확인해주세요.','error');return;}let saved=null;const id=$crm('crmPatientId').value,species=$crm('crmPatientSpecies').value,breedRaw=$crm('crmPatientBreed').value.trim(),breedMatch=crmBreedExact(breedRaw,species),body={guardianId:$crm('crmPatientGuardian').value,name:$crm('crmPatientName').value.trim(),species,breed:breedMatch?.name||breedRaw,sex:$crm('crmPatientSex').value,birthDate:$crm('crmPatientBirthDate').value,neutered:$crm('crmPatientNeutered').value,latestWeightKg:$crm('crmPatientWeight').value,mainConditions:$crm('crmPatientConditions').value.trim(),notes:$crm('crmPatientNotes').value.trim()};if(id){body.active=$crm('crmPatientForm').querySelector('[name=crmPatientActive]:checked').value==='active';body.expectedActive=$crm('crmPatientHomeState').dataset.expectedActive==='true';if(body.active!==body.expectedActive&&!confirm(body.active?'다시 관리 대상으로 변경하면 연결 보호자에게 기존 공개 기록과 남은 일정이 표시됩니다. 관리 대상으로 변경할까요?':'이 환자를 모든 연결 보호자의 HOME에서 숨기고 새 알림 대상에서 제외할까요? 병원 기록과 연결은 보존됩니다.'))return;}if(!body.guardianId||!body.name){crmStatus('crmPatientStatus','보호자와 환자명을 입력해주세요.','error');return;}if(flow&&body.guardianId!==flow.guardian?.id){crmStatus('crmPatientStatus','선택한 보호자를 다시 확인해주세요.','error');return;}const btn=$crm('crmPatientSave'),saveLabel=btn.textContent;btn.disabled=true;btn.textContent='저장 중…';btn.setAttribute?.('aria-busy','true');crmSaving=true;try{const quality=await crmQualityCheck('patient',id,body),exact=(quality.candidates||[]).find(x=>x.exactPatient);if(flow&&!crmRegistrationCurrent(flow))return;if(exact&&!id){if((flow?.entry||crmState.dirty)&&!confirm(flow?'같은 보호자의 기존 환자를 선택할까요?':'현재 입력을 닫고 기존 환자 정보를 열까요?'))return;if(flow){await crmUseRegisteredDuplicate(flow,exact);return;}crmState.dirty=false;crmDialog('crmPatientDialog',false,true);await crmLoad();crmState.selectedPatientId=exact.patientId;await crmSelectGuardian(exact.guardianId);toast(`같은 보호자의 “${exact.name}” 환자를 열었습니다.`);return;}const warning=crmQualityMessage(quality);if(warning&&!confirm(`환자 정보 품질 확인\n\n${warning}\n\n그래도 저장할까요?`))return;if(!crmScopeCurrent(scope)||flow&&!crmRegistrationCurrent(flow))return;const d=await crmApi(id?'/saas/patients/'+encodeURIComponent(id):'/saas/patients',{method:id?'PUT':'POST',body:JSON.stringify(body)});if(!crmScopeCurrent(scope))return;if(!d?.patient?.id)throw Error('저장 결과 확인 필요 · 목록을 조회해주세요.');saved=d.patient;if(breedMatch)crmBreedRemember(species,breedMatch.name);crmState.dirty=false;crmDialog('crmPatientDialog',false,true);if(flow){crmSearchCache.clear();crmFinishRegistration(crmRegistrationCurrent(flow)&&saved.guardianId===flow.guardian?.id?saved:null);return;}crmState.selectedPatientId=d.patient.id;if(d.patient.active===false){crmState.active='all';if($crm('patientCrmActive'))$crm('patientCrmActive').value='all';}if(activeCrmPatient?.patientId===d.patient.id)activeCrmPatient={...activeCrmPatient,patient:d.patient};crmState.workspace=null;await crmRefreshAfterSaved(d.patient.guardianId,d.patient.id,scope);if(typeof toast==='function')toast(id?'환자 정보를 수정했습니다.':'환자를 등록했습니다.');}catch(err){if(!crmScopeCurrent(scope))return;if(saved)crmSavedRefreshNotice(saved.guardianId,saved.id,scope,saved.name||body.name);else crmStatus('crmPatientStatus',err.message||'저장 결과를 확인하지 못했습니다.','error');}finally{crmSaving=false;btn.disabled=false;btn.textContent=saveLabel;btn.removeAttribute?.('aria-busy');}}
   function crmImpactText(i={}){return `연결 환자 ${i.patients||0}마리 · HOME 연결 ${i.activeHomeLinks||0}건 · 예정 후속관리 ${i.scheduledFollowups||0}건 · 타임라인 ${i.timelineEvents||0}건`;}
   async function crmDeleteGuardian(g){try{const d=await crmApi('/saas/guardians/'+encodeURIComponent(g.id)+'/deletion-impact',{method:'GET'});if(!confirm(`“${g.name}” 보호자를 삭제할까요?\n\n영향 범위: ${crmImpactText(d.impact)}\n\nHome 연결과 관련 기록도 삭제되며 되돌릴 수 없습니다.`))return;await crmApi('/saas/guardians/'+encodeURIComponent(g.id)+'?confirmImpact=1',{method:'DELETE'});crmState.selectedGuardian=null;await crmLoad();crmRenderDetail();if(typeof toast==='function')toast('보호자와 연결 환자 정보를 삭제했습니다.');}catch(e){if(typeof toast==='function')toast(e.message||'삭제하지 못했습니다.');}}
   async function crmDeletePatient(p){if(!p)return;try{const d=await crmApi('/saas/patients/'+encodeURIComponent(p.id)+'/deletion-impact',{method:'GET'});if(!confirm(`“${p.name}” 환자를 삭제할까요?\n\n영향 범위: ${crmImpactText(d.impact)}\n\nHome 연결과 관련 기록도 삭제되며 되돌릴 수 없습니다.`))return;await crmApi('/saas/patients/'+encodeURIComponent(p.id)+'?confirmImpact=1',{method:'DELETE'});crmState.selectedPatientId='';await crmLoad();if(crmState.selectedGuardian)await crmSelectGuardian(crmState.selectedGuardian.id);if(typeof toast==='function')toast('환자 정보를 삭제했습니다.');}catch(e){if(typeof toast==='function')toast(e.message||'삭제하지 못했습니다.');}}
@@ -379,6 +487,8 @@ async function crmOpenPatientRecord(guardianId,patientId){patientId=crmCanonical
   }
   window.crmClinicalMaterials=async(c,step=1)=>{const scope=crmSyncScope();if(!scope||!c.patient.id)return false;const d=await crmApi('/saas/patients/'+encodeURIComponent(c.patient.id)+'/workspace',{method:'GET'});if(!crmScopeCurrent(scope)||d.patient?.id!==c.patient.id||!d.guardian?.id)throw Error('환자·보호자 연결을 확인해주세요.');if(!await showCaseResetGuard())return false;if(!crmScopeCurrent(scope))return false;if(!forceNewCaseReset('','library'))return false;crmUsePatient(d.patient,d.guardian,{stay:true});const fields={dischargeDate:window.ClinicReliability.today(),caseProcedure:c.title||'',recheckMode:c.followupDate?'custom':'',recheckManual:c.followupDate||''};for(const [id,value] of Object.entries(fields)){const el=$crm(id);if(el)el.value=value;}readCaseInfoFromForm();caseInfo.procedure=c.title||'';if(c.followupDate)caseInfo.recheckManual=c.followupDate;go('builder');setWizardStep(step);if(c.selectedMedications?.length){medications=c.selectedMedications.map(x=>({...blankMedication(),...x}));renderMedicationRows();updateMedicationPreview();updateReadiness();}window.ClinicConnections?.showMaterialReference(c);toast('환자와 진료명을 연결했습니다. 안내자료·복약 내용을 확인해주세요.');return true;};
   window.crmMaterialContext=crmMaterialContext;window.crmPrepareMaterialPatient=crmPrepareMaterialPatient;
+  window.crmRegisterPatientFromEntry=crmRegisterPatientFromEntry;
+  window.crmCanRegisterPatient=crmRegistrationAllowed;
   window.crmWorkspaceSelection=()=>crmState.workspace?{patientId:crmState.workspace.patient.id,guardianId:crmState.workspace.guardian.id}:null;window.crmOpenConfirmedQuick=crmOpenConfirmedQuick;window.crmRegisterPatient=crmRegisterPatient;window.crmOpen=crmOpen;window.crmLoad=crmLoad;window.crmUsePatient=crmUsePatient;window.crmOpenPatientRecord=crmOpenPatientRecord;window.crmQuickRecordFor=crmQuickRecordFor;window.crmSyncFollowupPhone=crmSyncFollowupPhone;window.crmApiRequest=crmApi;window.crmCurrentPatient=()=>{crmSyncScope();return activeCrmPatient;};window.crmClearPatientSelection=crmClearPatientSelection;window.crmUnifiedSearchItems=()=>crmState.rows.flatMap(g=>(g.patients||[]).map(p=>({type:'patient',id:p.id,guardianId:g.id,title:p.name||'환자',meta:`보호자 ${g.name||''} · ${String(g.phone||'').replace(/\D/g,'').slice(-4)||'번호 없음'} · ${p.breed||crmSpeciesLabel(p.species)}`,search:`${p.name||''} ${g.name||''} ${String(g.phone||'').replace(/\D/g,'').slice(-4)} ${p.breed||''} ${p.mainConditions||''}`})));
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',crmBind);else crmBind();
 })();

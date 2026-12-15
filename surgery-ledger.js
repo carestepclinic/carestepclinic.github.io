@@ -320,7 +320,7 @@ function mount(root,a){
   shell('<div class="sl-toolbar"><div><strong class="sl-heading">'+(doc.id?'수술 기록':'새 수술 기록')+'</strong></div><div>'+btn('back','목록으로')+(canEdit?btn('save','저장','primary'):'')+(editable()&&doc.id?'<details class="sl-more"><summary>더 보기</summary>'+btn(doc.status==='deleted'?'restore':'delete',doc.status==='deleted'?'복원':'휴지통으로 이동',doc.status==='deleted'?'':'sl-danger')+'</details>':'')+'</div></div>'+
    '<div data-preferences-notice role="status"></div>'+
    (doc.status==='deleted'?'<p class="sl-help">휴지통의 기록입니다. 복원 후 수정할 수 있습니다.</p>':'')+
-   (canEdit?'<details class="sl-card sl-loader"'+(!doc.id&&!r.patientId?' open':'')+'><summary><span><strong>환자·기록 불러오기</strong><small>'+esc(r.patientId?'연결 환자 · '+[r.patientName,r.chartNumber].filter(Boolean).join(' · '):doc.id?'기존 수술 기록 · 필요할 때 환자나 기록을 연결하세요.':'환자 연결 없이도 작성할 수 있습니다.')+'</small></span><span class="sl-loader-state"><span class="sl-when-closed">펼치기</span><span class="sl-when-open">접기</span></span></summary><div class="sl-loader-body"><form data-source-search class="sl-source"><label>환자 검색<input data-patient-q placeholder="환자명·차트번호"></label>'+btn('patients','환자 검색')+btn('booking','수술일 일정')+btn('bundle','진단·수술 묶음')+(a.can('clinical.anesthesia.read')?'<button type="button" data-ledger="anesthesia"'+(!r.patientId?' disabled title="등록 환자를 먼저 연결해주세요."':'')+'>마취 기록</button>':'')+'</form>'+(!r.patientId&&a.can('clinical.anesthesia.read')?'<small>환자를 연결하면 마취 기록을 불러올 수 있습니다.</small>':'')+(r.patientId?'<div class="sl-link-actions">'+btn('unlink-patient','연결 해제 후 직접 입력')+'</div>':'')+'<div data-source-results></div><div data-source-preview></div></div></details>':'')+
+   (canEdit?'<details class="sl-card sl-loader"'+(!doc.id&&!r.patientId?' open':'')+'><summary><span><strong>환자·기록 불러오기</strong><small>'+esc(r.patientId?'연결 환자 · '+[r.patientName,r.chartNumber].filter(Boolean).join(' · '):doc.id?'기존 수술 기록 · 필요할 때 환자나 기록을 연결하세요.':'새 환자는 등록한 뒤 이 기록에 연결할 수 있습니다.')+'</small></span><span class="sl-loader-state"><span class="sl-when-closed">펼치기</span><span class="sl-when-open">접기</span></span></summary><div class="sl-loader-body"><form data-source-search class="sl-source"><label>환자 검색<input data-patient-q placeholder="환자명·차트번호"></label>'+btn('patients','환자 검색')+(!r.patientId&&!doc.pendingCreate&&g.crmCanRegisterPatient?.()?btn('patient-register','새 환자 등록','primary'):'')+btn('booking','수술일 일정')+btn('bundle','진단·수술 묶음')+(a.can('clinical.anesthesia.read')?'<button type="button" data-ledger="anesthesia"'+(!r.patientId?' disabled title="등록 환자를 먼저 연결해주세요."':'')+'>마취 기록</button>':'')+'</form>'+(!r.patientId&&a.can('clinical.anesthesia.read')?'<small>환자를 연결하면 마취 기록을 불러올 수 있습니다.</small>':'')+(r.patientId?'<div class="sl-link-actions">'+btn('unlink-patient','연결 해제 후 직접 입력')+'</div>':'')+'<div data-source-results></div><div data-source-preview></div></div></details>':'')+
    '<form data-record><fieldset '+(!canEdit?'disabled':'')+'>'+groups.map(([title,keys])=>'<section class="sl-card"><div class="sl-panel-heading"><h3>'+title+'</h3>'+(title==='참여 인력'?'<small data-staff-notice role="status"></small>':'')+(title==='환자 정보'&&r.patientId?'<div class="sl-linked-patient"><small>연결 환자 · '+esc(r.patientName)+' · '+esc(r.chartNumber||'차트번호 없음')+'</small>'+(canEdit?btn('change-patient','환자 변경'):'')+'</div>':'')+'</div><div class="sl-grid '+(keys.includes('diagnosis')?'sl-clinical-grid':'')+'">'+keys.map(k=>input(k,r)).join('')+'</div></section>').join('')+'</fieldset></form>'+
    (canEdit?'<div class="sl-savebar"><small data-ledger-feedback>입력 후 저장해주세요.</small><div>'+btn('save-new','저장 후 새 기록')+btn('save-list','저장 후 목록','primary')+'</div></div>':'')+
    settings.map(([key])=>'<datalist id="sl-'+key+'">'+(preferences?.[key]||[]).map(v=>'<option value="'+esc(v)+'"></option>').join('')+'</datalist>').join('')+
@@ -570,6 +570,22 @@ function mount(root,a){
    case 'unlink-patient':{
     if(!editable()||!g.confirm('환자 연결을 해제하고 직접 입력할까요? 수술 기록의 입력 내용은 유지됩니다.'))break;
     doc.body.record={...read(),patientId:''};dirty=true;edit();message('환자 연결을 해제했습니다. 입력 내용을 확인한 뒤 저장해주세요.');break;
+   }
+   case 'patient-register':{
+    const working=doc,form=root.querySelector('[data-record]'),record=read();
+    if(!editable()||record.patientId||working.pendingCreate||!g.crmCanRegisterPatient?.())break;
+    const result=await g.crmRegisterPatientFromEntry(working,{name:record.patientName,species:speciesKey(record.species),breed:record.breed,weight:record.weight});
+    if(!alive()||!editable()||doc!==working||!form?.isConnected||!g.crmCanRegisterPatient?.())break;
+    if(result?.resumeGuardian){message('보호자를 저장했습니다. 환자 등록을 이어서 마칠 수 있습니다.');break;}
+    if(!result?.id)break;
+    const normalized=value=>String(value||'').trim().normalize('NFKC').toLocaleLowerCase('ko-KR');
+    const different=record.patientName&&normalized(record.patientName)!==normalized(result.name);
+    if(different&&!g.confirm('입력한 환자명과 등록한 환자명이 다릅니다. 현재 수술 내용을 등록한 환자에게 연결할까요?'))break;
+    const identity=patientSource({patient:result},record.date).record;
+    working.body.record={...record,patientId:result.id,patientName:result.name,chartNumber:identity.chartNumber||(different?'':record.chartNumber)||'',
+     species:identity.species||record.species,breed:identity.breed||record.breed,age:identity.age||record.age,sex:record.sex||identity.sex};
+    dirty=true;edit();message('환자를 연결했습니다. 수술 내용을 이어서 작성하세요.');
+    root.querySelector('[name=procedure]')?.focus();break;
    }
    case 'bundle':case 'patients':case 'booking':case 'anesthesia':await source(key);break;
    case 'cancel-source':sourceDraft=null;root.querySelector('[data-source-preview]').replaceChildren();break;
