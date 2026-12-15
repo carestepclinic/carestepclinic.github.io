@@ -39,9 +39,10 @@ async function screen(t,tab,width,review=false,registration=false){
   window.payrollEdits={};window.reviewVisits=[];
   const patient={id:'synthetic-case',name:'가상 환자'};
   const oldGuardian={id:'fixture-guardian',name:'기존 가상 보호자',phone:'010-0000-0000'};
-  const registered=[{...patient,guardianId:oldGuardian.id,active:true}];
+  const registered=[{...patient,guardianId:oldGuardian.id,guardianName:oldGuardian.name,species:'cat',active:true}];
   const guardians=[oldGuardian];
   window.crmCalls=[];window.patientEdit=true;window.holdNewHistory=false;window.failNewHistory=false;
+  window.guardianResumeFailure=0;window.extraPatientMatches=[];
   window.saasPermission=key=>key!=='patients.edit'||patientEdit;
   window.saasRequest=async(path,opts={})=>{
    const method=opts.method||'GET',body=opts.body?JSON.parse(opts.body):null;
@@ -57,7 +58,9 @@ async function screen(t,tab,width,review=false,registration=false){
     const patient={...body,id:'new-patient-'+registered.length,active:true};registered.push(patient);return {patient};
    }
    if(path.startsWith('/saas/guardians/')&&method==='GET'){
-    const id=path.split('/').at(-1);return {guardian:guardians.find(g=>g.id===id),patients:registered.filter(p=>p.guardianId===id)};
+    const id=path.split('/').at(-1);
+    if(id==='new-guardian'&&guardianResumeFailure)throw Object.assign(Error('가상 보호자 조회 실패'),{status:guardianResumeFailure});
+    return {guardian:guardians.find(g=>g.id===id),patients:registered.filter(p=>p.guardianId===id)};
    }
    throw Error('예상 밖 CRM 요청 '+path);
   };
@@ -92,7 +95,7 @@ async function screen(t,tab,width,review=false,registration=false){
    if(path==='/clinic-pro/notes/preview')return {source:JSON.parse(opts.body).notes,canGenerate:false,publicationDigest:'mock',payloadDigest:'mock'};
    if(registration&&path.startsWith('/patient-directory?')){
     const input=new URL('http://localhost'+path).searchParams;
-    return input.get('active')==='all'?{guardians:[oldGuardian],patients:[]}:{patients:registered.filter(p=>p.name.includes(input.get('q')))};
+    return input.get('active')==='all'?{guardians:[oldGuardian],patients:[]}:{patients:[...registered,...extraPatientMatches].filter(p=>p.name.includes(input.get('q')))};
    }
    if(path.startsWith('/clinic-pro/payroll?')){
     if(payrollFailure){const status=payrollFailure;window.payrollFailure=0;throw Object.assign(Error('가상 급여 조회 실패'),{status});}
@@ -123,7 +126,7 @@ test('CSV and TSV compare values and require manual identity for duplicate names
  assert.equal(compare(input,local,{0:null}).matches[0].selected,null);
  assert.equal(parseTable('성명\t기본급\t공제합계\n가상 직원\t2000000\t0').rows[0].needsReview,false);
 });
-test('estimate opens a blank draft immediately after registering a patient and lets history retry without clearing inputs',async t=>{
+test('estimate opens immediately after registration and history retry reports its result and restores the edited field',async t=>{
  const p=await screen(t,'estimate',390,false,true);
  await p.evaluate(()=>{window.holdNewHistory=true;window.failNewHistory=true;});
  await p.getByRole('button',{name:'새 환자 등록',exact:true}).click();
@@ -144,16 +147,33 @@ test('estimate opens a blank draft immediately after registering a patient and l
  assert.equal(await title.evaluate(el=>el===document.activeElement),true);
  await p.getByText('보호자 기존 가상 보호자 · 동물종 고양이',{exact:true}).waitFor();
  await title.fill('신규 환자 작성 중');
+ const note=p.getByLabel('안내·비고');
+ await note.fill('작성 중인 비고');
+ await note.evaluate(el=>el.setSelectionRange(2,4));
  await p.evaluate(()=>releaseNewHistory());
- await p.getByRole('alert').filter({hasText:'견적 목록을 불러오지 못했습니다.'}).waitFor();
+ const error=p.getByRole('alert').filter({hasText:'견적 목록을 불러오지 못했습니다.'});
+ await error.waitFor();
  assert.equal(await p.getByText('이 환자에게 저장된 견적이 없습니다.',{exact:true}).count(),0);
- await p.getByRole('button',{name:'견적 목록 다시 조회'}).click();
- await p.getByRole('alert').waitFor({state:'hidden'});
+ await p.evaluate(()=>{window.holdNewHistory=true;window.failNewHistory=true;window.releaseNewHistory=null;});
+ const retry=p.getByRole('button',{name:'견적 목록 다시 조회'});
+ await retry.click();
+ await p.waitForFunction(()=>typeof releaseNewHistory==='function');
+ await title.focus();
+ await p.evaluate(()=>releaseNewHistory());
+ await error.waitFor();
+ assert.equal(await title.evaluate(el=>el===document.activeElement),true);
+ await note.focus();
+ await note.evaluate(el=>el.setSelectionRange(2,4));
+ await retry.click();
+ await p.getByRole('status').filter({hasText:'견적 목록 조회 완료 · 0건'}).waitFor();
+ assert.equal(await note.evaluate(el=>el===document.activeElement),true);
+ assert.deepEqual(await note.evaluate(el=>[el.selectionStart,el.selectionEnd]),[2,4]);
+ assert.equal(await note.inputValue(),'작성 중인 비고');
  assert.equal(await title.inputValue(),'신규 환자 작성 중');
  const requests=await p.evaluate(()=>({crm:crmCalls,pro:calls}));
  assert.equal(requests.crm.filter(x=>x.method==='POST'&&x.path==='/saas/patients').length,1);
  assert.equal(requests.crm.some(x=>x.path==='/saas/guardians'),false);
- assert.equal(requests.pro.filter(([path])=>path==='/clinic-pro/estimates?patientId=new-patient-1').length,2);
+ assert.equal(requests.pro.filter(([path])=>path==='/clinic-pro/estimates?patientId=new-patient-1').length,3);
  assert.equal(requests.pro.some(([,method])=>method!=='GET'),false);
 });
 test('visit drafts keep existing text through guardian and patient registration and respect edit permissions',async t=>{
@@ -191,7 +211,7 @@ test('visit drafts keep existing text through guardian and patient registration 
  assert.equal(await note.inputValue(),'');
  await p.getByLabel('환자명 또는 차트번호').fill('가상 환자');
  await p.getByRole('button',{name:'환자 검색'}).click();
- await p.getByRole('button',{name:'가상 환자 ·',exact:true}).click();
+ await p.getByRole('button',{name:'가상 환자 · 보호자 기존 가상 보호자 · 동물종 고양이',exact:true}).click();
  assert.equal(await note.inputValue(),'기존 환자의 작성 중 소견');
  assert.equal(await p.evaluate(()=>calls.some(([,method])=>method!=='GET')),false);
  assert.deepEqual(await p.evaluate(()=>crmCalls.filter(x=>['/saas/patients','/saas/guardians'].includes(x.path)).map(x=>x.path)),['/saas/guardians','/saas/patients']);
@@ -201,6 +221,68 @@ test('visit drafts keep existing text through guardian and patient registration 
  assert.equal(await p.getByRole('button',{name:'새 환자 등록',exact:true}).count(),0);
  assert.equal(await p.evaluate(()=>crmRegisterPatient().catch(error=>error.status)),403);
  assert.equal(await note.inputValue(),'기존 환자의 작성 중 소견');
+});
+test('patient results distinguish identical names by guardian and show species and available chart numbers',async t=>{
+ for(const tab of ['estimate','visitdraft']){
+  const p=await screen(t,tab,1280,false,true);
+  await p.evaluate(()=>{window.extraPatientMatches=[
+   {id:'second-patient',name:'가상 환자',guardianName:'두 번째 가상 보호자',species:'cat',chartNumber:'DEMO-002'},
+   {id:'third-patient',name:'가상 환자',guardianName:'세 번째 가상 보호자',species:'dog'}
+  ];});
+  await p.getByLabel('환자명 또는 차트번호').fill('가상 환자');
+  await p.getByRole('button',{name:'환자 검색',exact:true}).click();
+  await p.getByRole('button',{name:'가상 환자 · 보호자 기존 가상 보호자 · 동물종 고양이',exact:true}).waitFor();
+  await p.getByRole('button',{name:'가상 환자 · 보호자 세 번째 가상 보호자 · 동물종 개',exact:true}).waitFor();
+  await p.getByRole('button',{name:'가상 환자 · 보호자 두 번째 가상 보호자 · 동물종 고양이 · 차트번호 DEMO-002',exact:true}).click();
+  await p.locator('[data-pro-patient-context]').getByText(/보호자 두 번째 가상 보호자 · 동물종 고양이 · 차트번호 DEMO-002/).waitFor();
+  assert.equal(await p.evaluate(()=>crmCalls.length),0);
+ }
+});
+test('resuming patient registration retries a temporary guardian lookup failure and returns to search when the guardian is missing',async t=>{
+ const p=await screen(t,'visitdraft',390,false,true);
+ const note=p.locator('[data-pro="note-subjective"]');
+ await note.fill('작성 중인 설명');
+ await p.getByRole('button',{name:'새 환자 등록',exact:true}).click();
+ await p.getByRole('button',{name:'새 보호자와 환자 등록'}).click();
+ const guardian=p.locator('#crmGuardianDialog');
+ await guardian.locator('#crmGuardianName').fill('저장한 가상 보호자');
+ await guardian.locator('#crmGuardianConsent').check();
+ await guardian.getByRole('button',{name:'저장',exact:true}).click();
+ const patient=p.locator('#crmPatientDialog');
+ await patient.getByRole('button',{name:'취소',exact:true}).click();
+ const resume=p.getByRole('button',{name:'이 보호자에게 환자 등록 이어가기'});
+ await p.evaluate(()=>{window.guardianResumeFailure=503;});
+ await resume.click();
+ await p.getByRole('status').filter({hasText:'같은 보호자로 다시 시도할 수 있습니다.'}).waitFor();
+ assert.equal(await resume.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await note.inputValue(),'작성 중인 설명');
+ await p.evaluate(()=>{window.guardianResumeFailure=0;});
+ await resume.click();
+ assert.equal(await patient.locator('#crmPatientGuardian').inputValue(),'new-guardian');
+ await patient.getByRole('button',{name:'취소',exact:true}).click();
+ await p.evaluate(()=>{window.guardianResumeFailure=403;});
+ await resume.click();
+ await p.getByRole('button',{name:'이용 권한 다시 확인'}).waitFor();
+ assert.equal(await resume.count(),0);
+ assert.equal(await patient.isVisible(),false);
+ await p.getByRole('button',{name:'이용 권한 다시 확인'}).click();
+ await resume.waitFor();
+ assert.equal(await note.inputValue(),'작성 중인 설명');
+ await p.evaluate(()=>{window.guardianResumeFailure=404;});
+ await resume.click();
+ await p.getByRole('status').filter({hasText:'저장한 보호자를 찾을 수 없습니다. 보호자를 다시 검색해주세요.'}).waitFor();
+ assert.equal(await resume.count(),0);
+ const search=p.getByLabel('보호자명·전화번호 또는 연결된 환자명');
+ assert.equal(await search.inputValue(),'저장한 가상 보호자');
+ assert.equal(await search.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await note.inputValue(),'작성 중인 설명');
+ await search.fill('기존 가상 보호자');
+ await p.getByRole('button',{name:'보호자 검색',exact:true}).click();
+ await p.getByRole('button',{name:/기존 가상 보호자에게 환자 등록/}).click();
+ assert.equal(await patient.locator('#crmPatientGuardian').inputValue(),'fixture-guardian');
+ await patient.getByRole('button',{name:'취소',exact:true}).click();
+ assert.equal(await note.inputValue(),'작성 중인 설명');
+ assert.deepEqual(await p.evaluate(()=>crmCalls.filter(x=>x.method==='POST'&&['/saas/patients','/saas/guardians'].includes(x.path)).map(x=>x.path)),['/saas/guardians']);
 });
 test('an exact patient match can be selected without another registration',async t=>{
  const p=await screen(t,'estimate',1280,false,true);

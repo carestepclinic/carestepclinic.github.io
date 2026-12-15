@@ -13,6 +13,7 @@
  const input=(label,name,value,opts='')=>'<label>'+esc(label)+'<input data-pro="'+name+'" '+opts+' value="'+esc(value)+'"></label>';
  const textarea=(label,name,value,max=3500,attrs='')=>'<label>'+esc(label)+'<textarea aria-label="'+esc(label)+'" data-pro="'+name+'" maxlength="'+max+'" '+attrs+'>'+esc(value)+'</textarea></label>';
  const dateLabel=value=>value?new Date(value).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}):'';
+ const speciesLabels=new Map([['dog','개'],['cat','고양이'],['other','기타']]);
  const proPlans=new Set(['PRO','ENTERPRISE']);
  function allowed(tab,{authenticated,plan,can}){
   if(!authenticated||!proPlans.has(plan))return false;
@@ -43,7 +44,7 @@
   let active=false,disposed=false,busy=false,ticket=0,access=null,patient=null,query='',results=[],notice='',problem=false,recognizer=null;
   let registeringPatient=false,registrationQuery='',registrationGuardians=[],resumeGuardian=null;
   let quotes=[],caseOptions=[],cursor=null,quote=null,estimateDraft=null,estimateIdempotency=null,quoteMode='list',rates=null,compareText='';
-  let quoteListState='idle',quoteListRequest=0;
+  let quoteListState='idle',quoteListRequest=0,quoteListReloaded=false,lastEstimateField=null;
   let noteDrafts=new Map(),sources=[],showSources=false;
   let payrollMonth=date().slice(0,7),payrollResult=null,payrollImport=null,payrollSelection={},payrollChanged=false,payrollRetry=false,showPayrollMatches=false;
   let payrollReviews=new Map(),pendingPayrollImport=null,previousPayrollImport=null;
@@ -63,7 +64,7 @@
    (tab==='estimate'?quoteMode==='list'&&access?.editEstimates:tab==='visitdraft'&&access?.notes);
   function patientContext(includeName=false){
    if(!patient)return '';
-   const species={dog:'개',cat:'고양이',other:'기타'}[patient.species];
+   const species=speciesLabels.get(patient.species);
    const chart=patient.chartNumber||patient.externalPatientId;
    const parts=[
     includeName?'선택 환자 <strong>'+esc(patient.name)+'</strong>':'',
@@ -72,6 +73,11 @@
     chart?'차트번호 '+esc(chart):''
    ].filter(Boolean);
    return parts.length?'<p data-pro-patient-context>'+parts.join(' · ')+'</p>':'';
+  }
+  function patientResultLabel(result){
+   const chart=result.chartNumber||result.externalPatientId;
+   return [result.name,result.guardianName?'보호자 '+result.guardianName:'보호자 미입력',
+    '동물종 '+(speciesLabels.get(result.species)||'미확인'),chart?'차트번호 '+chart:''].filter(Boolean).join(' · ');
   }
   function patientPicker(showSelection=true){
    const registration=registeringPatient&&canRegisterPatient();
@@ -84,7 +90,7 @@
       guardian.name+'에게 환자 등록'+(guardian.phone?' · '+guardian.phone:''),'data-index="'+i+'"')).join('')+'</div>':
      input('환자명 또는 차트번호','query',query,'type="search" maxlength="100"')+
      '<div class="cpro-actions">'+btn('search','환자 검색')+(canRegisterPatient()?btn('register-patient','새 환자 등록'):'')+'</div>'+
-     (results.length?'<div class="cpro-actions">'+results.map((p,i)=>btn('patient',p.name+' · '+(p.chartNumber||p.externalPatientId||p.species||''),'data-index="'+i+'"')).join('')+'</div>':''))+resume+'</div>';
+     (results.length?'<div class="cpro-actions">'+results.map((p,i)=>btn('patient',patientResultLabel(p),'data-index="'+i+'"')).join('')+'</div>':''))+resume+'</div>';
   }
   function updateEstimateTotal(){
    const totalNode=root.querySelector('[data-pro-total]');
@@ -132,10 +138,11 @@
    const more=full&&cursor?btn('load-more','이전 견적 더 보기'):'';
    if(quoteListState==='loading')return '<p role="status">견적 목록을 불러오는 중입니다.</p>'+entries;
    if(quoteListState==='error')return '<p role="alert">견적 목록을 불러오지 못했습니다.</p>'+btn('load-quotes','견적 목록 다시 조회')+entries+more;
-   if(!full)return '';
+   const result=quoteListState==='ready'&&quoteListReloaded?'<p role="status">견적 목록 조회 완료 · '+quotes.length+'건'+(cursor?' 이상':'')+'</p>':'';
+   if(!full)return result;
    const controls=btn('load-quotes','견적 다시 조회');
    if(quoteListState!=='ready')return controls;
-   return controls+(entries||'<p>이 환자에게 저장된 견적이 없습니다.</p>')+more;
+   return result+controls+(entries||'<p>이 환자에게 저장된 견적이 없습니다.</p>')+more;
   }
   function estimateHTML(){
    if(quoteMode==='rates'){
@@ -157,7 +164,7 @@
      '<div class="cpro-actions">'+btn('save-estimate','확인 이력 저장','class="primary"')+btn('cancel-estimate','견적 이력으로 돌아가기')+'</div></div>';
    }
    const isActual=quoteMode==='reconcile';
-   return '<div class="cpro-card"><h3>'+({issue:'최초 견적',revise:'변경 견적',reconcile:'실제 비용 대조'}[quoteMode])+' · '+esc(patient.name)+'</h3>'+patientContext()+
+   return '<div class="cpro-card" data-pro-estimate-editor><h3>'+({issue:'최초 견적',revise:'변경 견적',reconcile:'실제 비용 대조'}[quoteMode])+' · '+esc(patient.name)+'</h3>'+patientContext()+
     (quoteMode==='issue'?'<div data-pro-quote-index="editing">'+quoteListHTML(false)+'</div>':'')+
     (quoteMode==='issue'?'<div class="cpro-actions">'+btn('estimate-cases','마취·입원 기록 불러오기')+(caseOptions.length?'<label>연결할 기존 기록<select data-pro="caseId"><option value="">연결 없이 작성</option>'+caseOptions.map(r=>'<option value="'+esc(r.id)+'"'+(r.id===estimateDraft.caseId?' selected':'')+'>'+esc(r.label)+'</option>').join('')+'</select></label>':'')+'</div>':'')+
     (isActual?'<p>비교 기준 '+money(quote.versions.at(-1).total)+'</p>':input('견적 이름','title',estimateDraft.title,'maxlength="140"'))+
@@ -387,15 +394,18 @@
    const index=root.querySelector('[data-pro-quote-index]');
    if(index)index.innerHTML=quoteListHTML(index.dataset.proQuoteIndex==='list');
   }
-  async function loadQuoteListData(more=false){
+  async function loadQuoteListData(more=false,{reload=false}={}){
    if(!isCurrent()||!access?.estimates||!patient?.id||quoteListState==='loading')return;
    const patientId=patient.id,request=++quoteListRequest;
    const current=()=>isCurrent()&&patient?.id===patientId&&request===quoteListRequest;
+   const editor=reload&&quoteMode==='issue'?root.querySelector('[data-pro-estimate-editor]'):null;
+   const restoreField=editor?.contains(lastEstimateField)?lastEstimateField:editor?.querySelector('[data-pro="title"]');
+   quoteListReloaded=false;
    quoteListState='loading';paintQuoteList();
    try{
     const result=await http('estimates?'+params({patientId,...(more&&cursor?{after:cursor}:{})}));
     if(!current())return;
-    quotes=more?[...quotes,...result.items]:result.items;cursor=result.after;quoteListState='ready';
+    quotes=more?[...quotes,...result.items]:result.items;cursor=result.after;quoteListState='ready';quoteListReloaded=reload;
    }catch(error){
     if(!current())return;
     if([401,403].includes(Number(error.status||error.statusCode))){
@@ -404,7 +414,11 @@
     }
     quoteListState='error';
    }
-   if(current())paintQuoteList();
+   if(!current())return;
+   paintQuoteList();
+   if(restoreField?.isConnected&&root.ownerDocument.activeElement===root.ownerDocument.body){
+    restoreField.focus();
+   }
   }
   function changePatient(result){
    if(patient?.id!==result.id){
@@ -415,8 +429,26 @@
   }
   function registerPatient(guardian,{resume=false}={}){
    if(!canRegisterPatient()||!registeringPatient)return;
-   let selected=null,savedGuardian=null;
-   void run(()=>g.crmRegisterPatient(guardian,{resume}),result=>{
+   let selected=null,savedGuardian=null,missingGuardian=false,retryGuardian=false;
+   void run(async()=>{
+    try{return await g.crmRegisterPatient(guardian,{resume});}
+    catch(error){
+     if(!resume)throw error;
+     const code=Number(error.status||error.statusCode||0);
+     if(code===404){missingGuardian=true;return null;}
+     if(!code||code===408||code===429||code>=500){
+      retryGuardian=true;
+      throw Error('저장한 보호자 정보를 불러오지 못했습니다. 같은 보호자로 다시 시도할 수 있습니다.');
+     }
+     throw error;
+    }
+   },result=>{
+    if(missingGuardian){
+     if(resumeGuardian?.id===guardian.id)resumeGuardian=null;
+     registrationQuery=guardian.name||'';
+     registrationGuardians=[];
+     return;
+    }
     if(result?.resumeGuardian?.id){resumeGuardian=savedGuardian=result.resumeGuardian;return;}
     if(!result?.id)return;
     selected=result;registeringPatient=false;registrationGuardians=[];
@@ -424,7 +456,13 @@
     changePatient(result);
     if(tab==='estimate'&&result.created)startQuote('issue');
    }).then(()=>{
-    if(!isCurrent()||problem)return;
+    if(!isCurrent())return;
+    if(missingGuardian){
+     status('저장한 보호자를 찾을 수 없습니다. 보호자를 다시 검색해주세요.',true);
+     root.querySelector('[data-pro="registration-query"]')?.focus();return;
+    }
+    if(retryGuardian)root.querySelector('[data-pro-action="register-resume"]')?.focus();
+    if(problem)return;
     if(savedGuardian){
      status('보호자를 저장했습니다. 이 보호자로 환자 등록을 이어서 할 수 있습니다.');
      root.querySelector('[data-pro-action="register-resume"]')?.focus();return;
@@ -620,6 +658,11 @@
     importPayroll(()=>g.ClinicProPayroll.readFile(file),file.name);
    }
   };
+  function rememberEstimateField(e){
+   const field=e.target;
+   if(field.matches('input[data-pro],textarea[data-pro]')&&field.closest('[data-pro-estimate-editor]'))lastEstimateField=field;
+  }
+  if(tab==='estimate')root.addEventListener('focusout',rememberEstimateField);
   root.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&['query','registration-query'].includes(e.target.dataset.pro)){
    e.preventDefault();root.querySelector('[data-pro-action="search"]')?.click();
   }};
@@ -667,7 +710,7 @@
    }
    if(action==='load-quotes'||action==='load-more'||action==='quote-list'){
     if(action==='quote-list'){quote=null;quoteMode='list';estimateDraft=null;estimateIdempotency=null;draw();}
-    void loadQuoteListData(action==='load-more');return;
+    void loadQuoteListData(action==='load-more',{reload:action==='load-quotes'});return;
    }
    if(action==='open-quote'||action==='refresh-quote'){
     const id=action==='open-quote'?quotes[i].id:quote.id;
@@ -826,7 +869,8 @@
    }
   };
   return {open,leave(){if(busy)return false;active=false;ticket++;if(quoteListState==='loading'){quoteListRequest++;quoteListState='idle';}recognizer?.abort();recognizer=null;return true;},
-   dispose(){disposed=true;active=false;ticket++;recognizer?.abort();recognizer=null;resumeGuardian=null;noteDrafts.clear();payrollUploads.clear();restorePayrollComparison();pendingPayrollImport=previousPayrollImport=null;root.replaceChildren();}};
+   dispose(){disposed=true;active=false;ticket++;recognizer?.abort();recognizer=null;resumeGuardian=null;noteDrafts.clear();payrollUploads.clear();restorePayrollComparison();pendingPayrollImport=previousPayrollImport=null;
+    root.removeEventListener('focusout',rememberEstimateField);lastEstimateField=null;root.replaceChildren();}};
  }
  function available(tab){
   const me=typeof saasMe==='undefined'?null:saasMe;
