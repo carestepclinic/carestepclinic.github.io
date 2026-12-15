@@ -10,3 +10,38 @@ test('save wording preserves partial prescription saves and never calls a server
 function crmFixture(){const d=new JSDOM('<div class="clinic-patient-columns"></div><div id="patientCrmList"></div><div id="patientCrmResultMeta"></div><div id="patientCrmPagination"></div><div id="patientCrmDetail"></div><button id="patientCrmSearchClear"></button>');const state={patients:[],pagination:{total:0,page:1,totalPages:1},metrics:{patients:0},active:'active',query:'',loaded:true,loading:false,error:'',pageSize:30};const c={document:d.window.document,crmState:state,$crm:id=>d.window.document.getElementById(id),crmScopeKey:()=> 'a',crmLoadingRows:()=>'<p>조회 중</p>',crmEscape:x=>String(x),crmLoad(){}};vm.createContext(c);vm.runInContext(crm.slice(crm.indexOf('  function crmRenderList('),crm.indexOf('  async function crmSelectGuardian(')),c);return {d,c,state};}
 test('empty directory distinguishes first registration from no matching search and removes empty pagination',()=>{const f=crmFixture();f.c.crmRenderList();assert.match(f.d.window.document.getElementById('patientCrmList').textContent,/등록된 환자가 없습니다/);assert.equal(f.d.window.document.getElementById('patientCrmPagination').hidden,true);assert.equal(f.d.window.document.getElementById('patientCrmDetail').hidden,true);assert.equal(f.d.window.document.getElementById('patientCrmSearchClear').hidden,true);assert.doesNotMatch(f.d.window.document.getElementById('patientCrmResultMeta').textContent,/1\/1/);f.state.query='없는 환자';f.c.crmRenderList();assert.match(f.d.window.document.getElementById('patientCrmList').textContent,/조건에 맞는/);assert.equal(f.d.window.document.getElementById('patientCrmSearchClear').hidden,false);f.d.window.close();});
 test('directory pagination remains available for more results and hides during failures',()=>{const f=crmFixture();Object.assign(f.state.pagination,{total:45,totalPages:2,hasNext:true});f.c.crmRenderPagination();assert.equal(f.d.window.document.getElementById('patientCrmPagination').hidden,false);assert.equal(f.d.window.document.querySelector('[data-crm-page=next]').disabled,false);f.state.error='접속 오류';f.c.crmRenderPagination();assert.equal(f.d.window.document.getElementById('patientCrmPagination').hidden,true);f.d.window.close();});
+
+test('retired estimate is excluded from Clinic menus and saved routes',()=>{
+ const dom=new JSDOM(html,{runScripts:'outside-only',url:'https://clinic.example.test'});
+ const w=dom.window;
+ try{
+  const requests=[];
+  w.saasMode='auth';
+  w.saasMe={role:'owner',clinic:{id:'fixture-clinic',plan:'PRO'},user:{id:'fixture-owner'}};
+  w.saasEntitlements=()=>({});
+  w.saasHasFeature=()=>true;
+  w.saasCanView=()=>true;
+  w.saasPermission=()=>true;
+  w.clinicPermissionKeys=()=>['patients.read','records.read','records.edit','clinical.approve','personnel.manage'];
+  for(const file of ['clinic-pro-workflows.js','practice-tools.js','clinic-navigation.js'])w.eval(fs.readFileSync(file,'utf8'));
+  const nav=w.ClinicNavigation;
+  w.CarestepPractice=w.PracticeTools.mount(w.document.querySelector('#practiceRoot'),{
+   ready:()=>true,identity:()=> 'fixture-scope',can:()=>true,request:(route)=>requests.push(route)
+  });
+  const storageKey=JSON.stringify([w.saasMe.clinic.id,w.saasMe.user.id]);
+  w.localStorage.setItem('carestep.navigation.favorites:'+storageKey,JSON.stringify(['estimate','healthcheck']));
+  w.sessionStorage.setItem('carestep.navigation.route:'+storageKey,JSON.stringify({view:'practice',route:{practiceTab:'estimate'}}));
+  nav.sync('practice');
+  assert.equal(nav.resume('practice').practiceTab,undefined);
+  assert.equal(w.CarestepPractice.prepareTab('estimate'),false);
+  assert.equal(w.CarestepPractice.route(),'ops');
+  assert.equal(w.document.querySelector('[data-tab="estimate"],[data-favorite-route="estimate"],[data-rail-favorite="estimate"]'),null);
+  assert.ok(w.document.querySelector('[data-favorite-route="healthcheck"]'));
+  assert.equal(w.CarestepPractice.prepareTab('visitdraft'),true);
+  assert.equal(w.CarestepPractice.route(),'visitdraft');
+  assert.equal(w.CarestepPractice.prepareTab('estimate'),false);
+  assert.equal(w.CarestepPractice.route(),'visitdraft');
+  assert.equal(w.CarestepPractice.prepareTab('bookings'),true);
+  assert.deepEqual(requests,[]);
+ }finally{w.close();}
+});
