@@ -15,6 +15,10 @@
 /* Subtle grouping without another submenu or repeated category headings. */
 .clinic-navigation .nav-submenu>.nav-section-start{margin-top:9px}
 
+.sidebar .cs-nav-ai{display:inline-flex;align-items:center;margin-inline-start:5px;padding:1px 5px;border:1px solid #b6d6ce;border-radius:5px;background:var(--cs-tint,#e8f2ef);color:var(--cs-accent-hover,#125c56);font-size:10px;font-weight:750;line-height:1.25;white-space:nowrap;vertical-align:1px}
+.sidebar .cs-nav-ai[hidden]{display:none}
+.cs-nav-rail .cs-nav-ai{margin-inline-start:3px;padding-inline:3px;font-size:9px;vertical-align:0}
+
 /* Keep work navigation scrollable while settings and account stay within reach. */
 .clinic-navigation-ready .nav-list{overflow:hidden;padding-right:0;gap:0}
 .cs-nav-main{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding-right:4px;display:flex;flex-direction:column;gap:5px}

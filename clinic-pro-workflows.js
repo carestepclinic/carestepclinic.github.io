@@ -1,7 +1,7 @@
 (function(g){
  'use strict';
  const endpoint='/clinic-pro/';
- const labels={estimate:'수술·입원 견적',visitdraft:'진료·보호자 설명 초안',paycompare:'세무사 급여대장 대조'};
+ const labels={estimate:'수술·입원 견적',visitdraft:'진료 요약·보호자 안내',paycompare:'세무사 급여대장 대조'};
  const noteLabels={subjective:'문진·보호자 진술',objective:'검사·진찰 소견',assessment:'수의사 평가',plan:'치료·관리 계획'};
  const blankLine=()=>({name:'',quantity:1,unitPrice:''});
  const keys=Object.keys(noteLabels);
@@ -184,11 +184,11 @@
     (showSources?'<ul class="cpro-list">'+sources.map((source,i)=>'<li><details><summary>'+esc(source.date+' · '+source.label+' · '+source.state)+'</summary>'+
      '<dl>'+Object.entries(source.notes).filter(([,value])=>value).map(([k,v])=>'<dt>'+noteLabels[k]+'</dt><dd class="cpro-text">'+esc(v)+'</dd>').join('')+'</dl>'+
      btn('use-source','이 기록의 문장 추가','data-index="'+i+'"')+'</details></li>').join('')+(!sources.length?'<li>가져올 기록이 없습니다.</li>':'')+'</ul>':'')+
-    '<div class="cpro-grid">'+keys.map(key=>'<div>'+textarea(noteLabels[key],'note-'+key,d.note[key])+btn('voice','이 칸에 말로 입력','data-key="'+key+'" '+(recognizer?'disabled':''))+'</div>').join('')+'</div>'+
-    '<div class="cpro-actions">'+btn('local-draft','입력 내용으로 초안 만들기')+btn('preview','AI 전송 내용 미리보기')+(recognizer?btn('stop-voice','음성 입력 끝내기'):'')+'</div></div>'+
+    '<div class="cpro-grid">'+keys.map(key=>'<div>'+textarea(noteLabels[key],'note-'+key,d.note[key])+btn('voice','음성 입력','data-key="'+key+'" aria-label="'+esc(noteLabels[key]+' 음성 입력')+'" '+(recognizer?'disabled':''))+'</div>').join('')+'</div>'+
+    '<div class="cpro-actions">'+btn('local-draft','입력 내용을 초안으로 정리')+btn('preview','AI 전송 내용 미리보기')+(recognizer?btn('stop-voice','음성 입력 종료'):'')+'</div></div>'+
     (proof?'<div class="cpro-card"><h3>AI 전송 전 확인</h3><dl>'+keys.map(k=>'<dt>'+noteLabels[k]+'</dt><dd class="cpro-text">'+esc(proof.source[k]||'미입력')+'</dd>').join('')+'</dl>'+
      (proof.canGenerate?'<label><input type="checkbox" data-pro="proof-reviewed" '+(proof.reviewed?'checked':'')+'> 표시된 내용에 보호자 식별정보가 없고 전송할 내용을 확인했습니다.</label>'+
-      btn('generate','AI 초안 만들기',proof.reviewed?'class="primary"':'disabled'):'<p>병원의 AI 전송 조건을 확인할 때까지 입력 내용으로 작성한 초안을 사용할 수 있습니다.</p>')+'</div>':'')+
+      btn('generate','AI로 초안 만들기',proof.reviewed?'class="primary"':'disabled'):'<p>병원의 AI 전송 조건을 확인할 때까지 ‘입력 내용을 초안으로 정리’를 사용할 수 있습니다.</p>')+'</div>':'')+
     (output?'<div class="cpro-card"><h3>작성 초안 확인</h3><div class="cpro-grid">'+[...keys,'guardian'].map(k=>textarea(k==='guardian'?'보호자 설명서':'차트 초안 · '+noteLabels[k],'output-'+k,output[k],4500)).join('')+'</div>'+
      '<label><input type="checkbox" data-pro="note-approved" '+(d.approved?'checked':'')+'> 수의사가 진료 기록과 보호자 안내의 내용을 확인했습니다.</label>'+
      '<div class="cpro-actions">'+btn('copy-chart','기존 차트용 복사',d.approved?'':'disabled')+btn('copy-guardian','보호자 설명 복사',d.approved?'':'disabled')+
@@ -546,7 +546,7 @@
     };
     rec.onerror=()=>{if(isCurrent())status('음성 입력을 완료하지 못했습니다. 마이크 권한을 확인하거나 직접 입력해주세요.',true);};
     rec.onend=()=>{recognizer=null;if(isCurrent())draw();};
-    rec.start();status('기기에서 음성을 입력하는 중입니다.');draw();
+    rec.start();status('기기에서 음성을 글로 바꾸는 중입니다.');draw();
    }catch(e){recognizer=null;if(isCurrent())status(e.message||'기기 내 음성 입력을 사용할 수 없습니다.',true);}
   }
   root.oninput=e=>{

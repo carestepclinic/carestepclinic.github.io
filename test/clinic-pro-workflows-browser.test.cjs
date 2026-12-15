@@ -39,7 +39,7 @@ async function screen(t,tab,width,review=false,registration=false){
  await page.route('**/*',route=>{if(new URL(route.request().url()).origin===base)return route.continue();outside.push(route.request().url());return route.abort();});
  await page.goto(base+(registration?'/?registration=1':''));page.setDefaultTimeout(8000);
  await page.evaluate(({tab,review,registration})=>{
-  window.quoteStore=null;window.failNext=false;window.calls=[];window.payrollFailure=0;window.extraPayroll=[];
+  window.quoteStore=null;window.failNext=false;window.calls=[];window.payrollFailure=0;window.extraPayroll=[];window.canGenerateNotes=false;
   window.payrollEdits={};window.reviewVisits=[];
   const patient={id:'synthetic-case',name:'가상 환자'};
   const oldGuardian={id:'fixture-guardian',name:'기존 가상 보호자',phone:'010-0000-0000'};
@@ -100,7 +100,7 @@ async function screen(t,tab,width,review=false,registration=false){
     return stored;
    }
    if(path.startsWith('/clinic-pro/notes/sources'))return {items:[{id:'e1',label:'안과 기록',date:'2026-12-14',state:'기록 완료',notes:{assessment:'가상 원본 소견',plan:'가상 원본 계획'}}]};
-   if(path==='/clinic-pro/notes/preview')return {source:JSON.parse(opts.body).notes,canGenerate:false,publicationDigest:'mock',payloadDigest:'mock'};
+   if(path==='/clinic-pro/notes/preview')return {source:JSON.parse(opts.body).notes,canGenerate:canGenerateNotes,publicationDigest:'mock',payloadDigest:'mock'};
    if(registration&&path.startsWith('/patient-directory?')){
     const input=new URL('http://localhost'+path).searchParams;
     return input.get('active')==='all'?{guardians:[oldGuardian],patients:[]}:{patients:[...registered,...extraPatientMatches].filter(p=>p.name.includes(input.get('q')))};
@@ -479,13 +479,15 @@ for(const width of [390,1280])test('estimate preserves originals and resumes an 
 });
 test('visit notes reuse source only on selection and require review before copying',async t=>{
  const p=await screen(t,'visitdraft',1280);
+ await p.getByRole('button',{name:'수의사 평가 음성 입력',exact:true}).waitFor();
  await p.getByLabel('수의사 평가',{exact:true}).fill('현재 작성 중인 내용');
  await p.getByRole('button',{name:'치과·안과·퇴원 기록 불러오기'}).click();
  await p.getByText(/2026-12-14 · 안과 기록/).click();
  assert.equal(await p.getByLabel('수의사 평가',{exact:true}).inputValue(),'현재 작성 중인 내용');
  await p.getByRole('button',{name:'이 기록의 문장 추가'}).click();
  assert.match(await p.getByLabel('수의사 평가',{exact:true}).inputValue(),/현재 작성 중인 내용[\s\S]*가상 원본 소견/);
- await p.getByRole('button',{name:'입력 내용으로 초안 만들기'}).click();
+ await p.getByRole('button',{name:'입력 내용을 초안으로 정리'}).click();
+ assert.equal(await p.evaluate(()=>calls.some(([,method])=>method!=='GET')),false);
  const copy=p.getByRole('button',{name:'기존 차트용 복사'});
  assert.equal(await copy.isDisabled(),true);
  await p.getByLabel(/수의사가 진료 기록/).check();
@@ -494,7 +496,14 @@ test('visit notes reuse source only on selection and require review before copyi
  assert.equal(await copy.isDisabled(),true);
  await p.getByRole('button',{name:'AI 전송 내용 미리보기'}).click();
  await p.getByText(/병원의 AI 전송 조건/).waitFor();
- assert.equal(await p.getByRole('button',{name:'AI 초안 만들기'}).count(),0);
+ const generate=p.getByRole('button',{name:'AI로 초안 만들기',exact:true});
+ assert.equal(await generate.count(),0);
+ await p.evaluate(()=>{window.canGenerateNotes=true;});
+ await p.getByRole('button',{name:'AI 전송 내용 미리보기'}).click();
+ await generate.waitFor();
+ assert.equal(await generate.isDisabled(),true);
+ await p.getByLabel(/전송할 내용을 확인했습니다/).check();
+ assert.equal(await generate.isEnabled(),true);
 });
 test('payroll compares a locally loaded CSV against only the selected month',async t=>{
  const p=await screen(t,'paycompare',390);
