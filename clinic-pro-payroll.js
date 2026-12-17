@@ -150,7 +150,7 @@
   });
   return {rows:entries,periods:headingPeriods(rows.slice(0,header).map(row=>row.map(part=>part.text).join(' ')))};
  }
- function compare(imported,local,manual={},confirmed=[]){
+ function compare(imported,local,manual={},confirmed=[],paused=[]){
   const people=new Map(local.map(person=>[person.id,person]));
   const byNumber=new Map();
   for(const row of imported){
@@ -159,7 +159,9 @@
   }
   const matches=imported.map((row,i)=>{
    const name=key(row.name),number=employeeNumber(row),rememberable=!!number&&number.length<=60&&byNumber.get(number)===1;
-   const link=rememberable?confirmed.find(item=>item.number===number&&item.sourceName===name):null;
+   const matchesIdentity=item=>item.number===number&&item.sourceName===name;
+   const link=rememberable?confirmed.find(matchesIdentity):null;
+   const pausedFrom=number?paused.find(matchesIdentity)?.pausedMonth:null;
    const person=people.get(link?.personId);
    const remembered=person&&person.stored!==false&&key(person.name)===key(link.personName)?person:null;
    const candidates=local.filter(item=>key(item.name)===name);
@@ -167,8 +169,8 @@
    const explicitlySelected=Object.hasOwn(manual,i);
    const selected=explicitlySelected?people.get(manual[i])??null:remembered??suggestion;
    const reusing=!!selected&&selected.id===remembered?.id;
-   return {index:i,row,selected,mismatch:[],rememberable,remembered:reusing,rememberedFrom:reusing?link.confirmedMonth:null,
-    verified:!!selected&&(explicitlySelected||reusing)};
+   return {index:i,row,selected,mismatch:[],rememberable,savedLink:link,pausedFrom,remembered:reusing,rememberedFrom:reusing?link.confirmedMonth:null,
+    verified:!pausedFrom&&!!selected&&(explicitlySelected||reusing)};
   });
   const linked=new Map();
   for(const {selected} of matches)if(selected)linked.set(selected.id,(linked.get(selected.id)||0)+1);

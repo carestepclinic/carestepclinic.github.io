@@ -60,7 +60,7 @@
   const status=(text,error=false)=>{notice=text;problem=error;const node=root.querySelector('[data-pro-status]');if(node){node.textContent=text;node.classList.toggle('pt-error',error);}};
   const noteState=id=>{
    if(!noteDrafts.has(id))noteDrafts.set(id,{id,note:blankNote(),structuredOpen:false,output:null,proof:null,approved:false,
-    loaded:false,intakeIds:[],intakes:[],history:{items:[],next:null},record:null,revision:0,edit:0,savedEdit:0});
+    loaded:false,intakeIds:[],intakeAddendumIds:[],intakeSelections:new Set(),intakes:[],history:{items:[],next:null},record:null,revision:0,edit:0,savedEdit:0});
    return noteDrafts.get(id);
   };
   const currentNote=()=>patient?noteState(patient.id):null;
@@ -109,8 +109,9 @@
    if(start)start.textContent=!d.savedId&&noteHasDraft(d)?'작성 중인 진료노트 이어쓰기':'오늘 진료노트 시작';
    const alert=root.querySelector('[data-pro-note-freshness]');
    if(alert){
-    if(Boolean(alert.firstElementChild)!==Boolean(d.outputSourceChangedAt))alert.innerHTML=noteFreshnessHTML(d);
-    if(d.outputSourceChangedAt){
+    const mode=noteComparisonMode(d);
+    if((alert.firstElementChild?.dataset.noteCompareMode||'')!==mode)alert.innerHTML=noteFreshnessHTML(d);
+    if(mode){
      const parts=noteComparison(d);
      for(const [part,text] of Object.entries(parts)){
       const node=alert.querySelector('[data-note-comparison="'+part+'"]');
@@ -132,18 +133,18 @@
   }
   function noteHasDraft(d){return !!d.output||Object.values(d.note).some(value=>value.trim());}
   function markNoteSourceChanged(d){
-   d.proof=null;d.approved=false;
+   d.proof=null;d.approved=false;d.outputSourceReviewed=false;d.reviewedComparisonOpen=false;
    if(d.output)d.outputSourceChangedAt=new Date().toISOString();
   }
   function setNoteDraft(d,value){
-   Object.assign(d,{note:{...blankNote(),...value?.notes},output:value?.output||null,intakeIds:value?.intakeIds||[],
-    revision:value?.revision||0,updatedAt:value?.updatedAt||'',approved:false,proof:null,savedId:null,
-    outputSourceChangedAt:value?.outputSourceChangedAt||null,
+   Object.assign(d,{note:{...blankNote(),...value?.notes},output:value?.output||null,intakeIds:value?.intakeIds||[],intakeAddendumIds:value?.intakeAddendumIds||[],
+    intakeSelections:new Set(),reviewedComparisonOpen:false,revision:value?.revision||0,updatedAt:value?.updatedAt||'',approved:false,proof:null,savedId:null,
+    outputSourceChangedAt:value?.outputSourceChangedAt||null,outputSourceReviewed:!!value?.outputSourceReviewed,
     structuredOpen:keys.some(k=>Boolean(value?.notes?.[k]))});
    d.savedEdit=d.edit;
   }
   function addIntake(d,intake){
-   if(!intake||d.intakeIds.includes(intake.id))return false;
+   if(!intake?.text||d.intakeIds.includes(intake.id))return false;
    if(d.intakeIds.length>=16)throw Error('한 진료노트에는 최대 16건의 문진을 연결할 수 있습니다.');
    const text=[d.note.freeText,'[사전문진 · '+intake.date+' · 보호자 답변]\n'+intake.text].filter(Boolean).join('\n\n');
    if(text.length>freeTextLimit)throw Error('사전문진을 추가하면 입력 한도를 넘습니다. 필요한 내용을 골라 입력해주세요.');
@@ -188,7 +189,7 @@
    g.clearTimeout(d.timer);d.timer=null;d.error='';
    const edit=d.edit;
    const body={patientId:d.id,revision:d.revision,notes:{...d.note},output:d.output&&{...d.output},intakeIds:[...d.intakeIds],
-    outputSourceChangedAt:d.outputSourceChangedAt||null};
+    intakeAddendumIds:[...d.intakeAddendumIds],outputSourceChangedAt:d.outputSourceChangedAt||null,outputSourceReviewed:!!d.outputSourceReviewed};
    d.pending=send('notes/workspace',body,'PUT').then(r=>{
     d.revision=r.revision;d.updatedAt=r.updatedAt;d.savedEdit=edit;
     return true;
@@ -227,9 +228,20 @@
    if(!d.intakes.length)return '<p>이 환자에게 연결된 사전문진이 없습니다. 환자 관리의 사전문진에서 접수와 연결 상태를 확인할 수 있습니다.</p>'+retry;
    return '<ul class="cpro-list">'+d.intakes.map((item,i)=>{
     const added=d.intakeIds.includes(item.id);
+    const additions=item.addenda||[],unread=additions.filter(answer=>!d.intakeAddendumIds.includes(answer.id));
+    const checked=unread.some(answer=>d.intakeSelections.has(answer.id));
+    const newAnswers=additions.length?'<div data-note-addenda><h4>보호자 추가 답변</h4><ul class="cpro-list">'+additions.map(answer=>{
+     const used=d.intakeAddendumIds.includes(answer.id),label='추가 답변 · '+dateLabel(answer.submittedAt);
+     return '<li>'+(used?'<strong>'+esc(label)+' · 가져옴</strong>':
+      '<label><input type="checkbox" data-intake-addendum="'+esc(answer.id)+'" '+(d.intakeSelections.has(answer.id)?'checked':'')+'>'+esc(label)+'</label>')+
+      '<p class="cpro-text">'+esc(answer.text)+'</p></li>';
+    }).join('')+'</ul>'+
+     (unread.length?btn('note-add-intake-addenda','선택한 추가 답변 넣기','data-index="'+i+'" '+(checked?'':'disabled')):'')+'</div>':'';
     return '<li><details '+(d.openIntakeId===item.id?'open':'')+'><summary>'+esc(item.date+(item.current?' · 오늘 방문':' · 다른 날짜'))+
-     (added?' · 가져옴':'')+'</summary><p class="cpro-text">'+esc(item.text)+'</p>'+
-     btn('note-add-intake',added?'가져온 문진':'진료 내용에 추가','data-index="'+i+'" '+(added?'disabled':''))+'</details></li>';
+     (added?' · 가져옴':'')+(unread.length?' · 새 답변 '+unread.length+'건':'')+'</summary>'+
+     (item.submittedAt?'<p>문진 제출 '+esc(dateLabel(item.submittedAt))+'</p>':'')+
+     (item.text?'<p class="cpro-text">'+esc(item.text)+'</p>'+btn('note-add-intake',added?'가져온 문진':'진료 내용에 추가','data-index="'+i+'" '+(added?'disabled':'')):'')+
+     newAnswers+'</details></li>';
    }).join('')+'</ul>'+retry;
   }
   function paintNoteIntakes(d){
@@ -416,15 +428,19 @@
    return {stamp:dateLabel(d.outputSourceChangedAt),source:content(d.note,noteKeys,'진료 내용'),
     draft:content(d.output,[...noteKeys,'guardian'],unclassifiedLabel)};
   }
+  function noteComparisonMode(d){return d.outputSourceChangedAt?'required':d.outputSourceReviewed&&!d.savedId?'reviewed':'';}
   function noteFreshnessHTML(d){
-   if(!d.outputSourceChangedAt)return '';
+   const mode=noteComparisonMode(d);
+   if(!mode)return '';
    const {stamp,source,draft}=noteComparison(d);
    const pane=(part,label,text)=>'<section class="cpro-note-compare-pane"><h4>'+label+'</h4>'+
     '<div class="cpro-text cpro-note-compare-text" tabindex="0" role="region" aria-label="'+label+'" data-note-comparison="'+part+'">'+esc(text)+'</div></section>';
-   return '<p class="pt-error" role="status"><strong>원문 변경됨</strong> · <span data-note-comparison="stamp">'+esc(stamp)+'</span>'+
-    '<br>원문과 초안을 대조해주세요. 아래에서 초안을 수정할 수 있습니다.</p>'+
-    '<div class="cpro-grid" aria-label="원문과 초안 비교">'+pane('source','현재 원문',source)+pane('draft','현재 초안',draft)+'</div>'+
-    '<div class="cpro-actions">'+btn('note-show-input','진료 내용 수정')+btn('note-check-output','현재 원문과 초안 대조 완료',voiceActive()?'disabled':'')+'</div>';
+   const comparison='<div class="cpro-grid" aria-label="원문과 초안 비교">'+pane('source','현재 원문',source)+pane('draft','현재 초안',draft)+'</div>';
+   if(mode==='reviewed')return '<details data-note-compare-mode="reviewed" '+(d.reviewedComparisonOpen?'open':'')+'>'+
+    '<summary>원문과 초안 비교 다시 보기</summary>'+comparison+'</details>';
+   return '<div data-note-compare-mode="required"><p class="pt-error" role="status"><strong>원문 변경됨</strong> · <span data-note-comparison="stamp">'+esc(stamp)+'</span>'+
+    '<br>원문과 초안을 대조해주세요. 아래에서 초안을 수정할 수 있습니다.</p>'+comparison+
+    '<div class="cpro-actions">'+btn('note-show-input','진료 내용 수정')+btn('note-check-output','현재 원문과 초안 대조 완료',voiceActive()?'disabled':'')+'</div></div>';
   }
   function noteHTML(){
    const d=currentNote();
@@ -500,7 +516,8 @@
   const sourceLocation=row=>'원본 '+(row.pageNumber?row.pageNumber+'쪽 ':'')+row.rowNumber+'행';
   const jumpToPayrollRow=(match,origin)=>btn('pay-jump-row',sourceLocation(match.row)+' 보기',
    'data-index="'+match.index+'" data-pay-jump-origin="'+esc(origin)+'"');
-  const comparePayroll=(people=payrollResult.items,links=payrollResult?.links)=>g.ClinicProPayroll.compare(payrollImport.rows,people,payrollSelection,links||[]);
+  const comparePayroll=(people=payrollResult.items,links=payrollResult?.links,paused=payrollResult?.pausedLinks)=>
+   g.ClinicProPayroll.compare(payrollImport.rows,people,payrollSelection,links||[],paused||[]);
   function payrollOriginalCheck(row){
    if(!a.canImportPayroll)return row.needsReview?'<p class="pt-error">불러온 항목의 합계를 원본과 대조해주세요.</p>':'';
    const problem=g.ClinicProPayroll.importProblem(row);
@@ -511,14 +528,22 @@
      (source===null?'표기 없음':money(source))+' · 항목 합계 '+money(read)+(gap===null?'':' · 차이 '+money(Math.abs(gap)))+'</li>').join('')+'</ul>':'')+'</div>';
   }
   function payrollLinkHTML(match){
-   const {selected,row,duplicate,verified,rememberable,remembered,rememberedFrom,index}=match;
-   if(!a.canImportPayroll||!selected||duplicate)return '';
-   if(remembered)return '<p>관리자가 확인한 사원번호 연결'+(rememberedFrom?' · '+esc(rememberedFrom)+' 확인':'')+'</p>';
+   const {selected,row,duplicate,verified,rememberable,remembered,rememberedFrom,index,savedLink,pausedFrom}=match;
+   if(!a.canImportPayroll)return '';
+   const disabled=pendingPayrollImport?' disabled':'';
+   const pause=savedLink?'<details><summary>자동 연결 재사용 중지</summary>'+
+    '<p>'+esc(savedLink.personName)+' · 사원번호 '+esc(row.employeeNumber)+'</p>'+
+    '<label>중지 시작 월<input type="month" data-pay-pause-month value="'+esc(payrollMonth)+'"></label>'+
+    btn('pay-pause-link','지정한 월부터 재사용 중지','data-index="'+index+'"'+disabled)+'</details>':'';
+   const stopped=pausedFrom?'<p>'+esc(pausedFrom)+'부터 자동 연결 재사용 중지 · 관리자 재확인 필요</p>':'';
+   if(remembered)return '<p>관리자가 확인한 사원번호 연결'+(rememberedFrom?' · '+esc(rememberedFrom)+' 확인':'')+'</p>'+pause;
+   if(!selected||duplicate)return stopped+pause;
    const canRemember=rememberable&&selected.stored!==false&&Number.isInteger(payrollResult.linkRevision);
    const identity='<p>원본 사원번호 '+esc(row.employeeNumber||'미표기')+' · 연결할 직원 '+esc(selected.name+(selected.job?' · '+selected.job:''))+'</p>';
-   if(verified&&!canRemember)return '<p>이번 달 확인된 직원 연결</p>';
-   return identity+(!verified?'<p>직원 후보를 확인하면 명세서 초안에 반영할 수 있습니다.</p>':'')+
-    btn('pay-confirm-link',canRemember?'연결 확인 · 다음 달에도 사용':'이 직원 확인','data-index="'+index+'"'+(pendingPayrollImport?' disabled':''));
+   if(pausedFrom&&!canRemember)return stopped+identity;
+   if(verified&&!canRemember)return '<p>이번 달 확인된 직원 연결</p>'+pause;
+   return stopped+identity+(!verified&&!pausedFrom?'<p>직원 후보를 확인하면 명세서 초안에 반영할 수 있습니다.</p>':'')+
+    btn('pay-confirm-link',pausedFrom?'관리자 재확인 · 연결 다시 사용':canRemember?'연결 확인 · 다음 달에도 사용':'이 직원 확인','data-index="'+index+'"'+disabled)+pause;
   }
   function payrollRowHTML(match,choices,linked,showSource=false){
    const {index,row,selected,duplicate,mismatch}=match;
@@ -560,9 +585,9 @@
    payrollReviews.delete(personId);
    payrollReviews.set(personId,{row,before:includePayrollIssues(before,match)});
   }
-  function trackRefreshedPayrollIssues(items,links){
+  function trackRefreshedPayrollIssues(items,links,paused){
    if(!payrollImport||!payrollReviews.size)return;
-   const {matches,unlinked}=comparePayroll(items,links);
+   const {matches,unlinked}=comparePayroll(items,links,paused);
    const singleLinks=new Map(matches.filter(match=>match.selected&&!match.duplicate).map(match=>[match.selected.id,match]));
    for(const [id,review] of payrollReviews){
     if(review.changed)continue;
@@ -699,6 +724,8 @@
    if(structured)structured.ontoggle=()=>{
     if(structured.isConnected)currentNote().structuredOpen=structured.open;
    };
+   const reviewed=root.querySelector('[data-note-compare-mode="reviewed"]');
+   if(reviewed)reviewed.ontoggle=()=>{if(reviewed.isConnected)currentNote().reviewedComparisonOpen=reviewed.open;};
    const history=root.querySelector('[data-pro-note-history]');
    if(history)history.ontoggle=()=>{if(history.isConnected)currentNote().historyOpen=history.open;};
    const linkedRows=root.querySelector('[data-pay-linked-rows]');
@@ -865,7 +892,7 @@
    const {freeText,...structured}=d.note;
    d.output={...structured,guardian:[structured.assessment,structured.plan].filter(Boolean).join('\n\n')};
    if(freeText.trim())d.output.freeText=freeText;
-   d.approved=false;d.outputSourceChangedAt=null;markNoteDirty(d);draw();
+   d.approved=false;d.outputSourceChangedAt=null;d.outputSourceReviewed=false;markNoteDirty(d);draw();
   }
   function updateNoteInput(d,key,value){
    if(d.note[key]===value)return;
@@ -1070,7 +1097,16 @@
    }catch(e){recognizer=null;if(isCurrent())status(e.message||'기기 내 음성 입력을 사용할 수 없습니다.',true);}
   }
   root.oninput=e=>{
-   if(!isCurrent())return;const field=e.target.dataset.pro;if(!field)return;
+   if(!isCurrent())return;
+   const addition=e.target.dataset.intakeAddendum;
+   if(addition){
+    const d=currentNote(),section=e.target.closest('[data-note-addenda]');
+    if(e.target.checked)d.intakeSelections.add(addition);else d.intakeSelections.delete(addition);
+    d.openIntakeId=d.intakes.find(item=>item.addenda?.some(answer=>answer.id===addition))?.id||d.openIntakeId;
+    section.querySelector('[data-pro-action="note-add-intake-addenda"]').disabled=!section.querySelector('input:checked');
+    return;
+   }
+   const field=e.target.dataset.pro;if(!field)return;
    const value=e.target.type==='checkbox'?e.target.checked:e.target.value;
    if(field==='query'){query=value;return;}
    if(field==='registration-query'){
@@ -1127,7 +1163,7 @@
     const result=await http('payroll?'+params({month}));
     if(!isCurrent()||month!==payrollMonth)return;
     if(result?.month!==month||!Array.isArray(result?.items))throw Error('선택한 월의 급여를 확인하지 못했습니다. 다시 조회해주세요.');
-    trackRefreshedPayrollIssues(result.items,result.links);
+    trackRefreshedPayrollIssues(result.items,result.links,result.pausedLinks||[]);
     payrollResult=result;payrollChanged=false;payrollRetry=false;payrollRestoreLookup=false;
    }catch(error){
     if(!payrollRestoreLookup||[401,403].includes(Number(error.status||error.statusCode)))throw error;
@@ -1395,6 +1431,19 @@
     catch(error){status(error.message,true);}
     return;
    }
+   if(action==='note-add-intake-addenda'){
+    const d=currentNote(),item=d.intakes[i];
+    const selected=(item?.addenda||[]).filter(answer=>d.intakeSelections.has(answer.id)&&!d.intakeAddendumIds.includes(answer.id));
+    if(!selected.length)return;
+    const text=[d.note.freeText,...selected.map(answer=>'[사전문진 추가 답변 · '+dateLabel(answer.submittedAt)+']\n'+answer.text)].filter(Boolean).join('\n\n');
+    if(text.length>freeTextLimit||d.intakeAddendumIds.length+selected.length>100){
+     status('추가 답변을 넣으면 입력 한도를 넘습니다. 필요한 답변만 선택해주세요.',true);return;
+    }
+    for(const answer of selected){d.intakeAddendumIds.push(answer.id);d.intakeSelections.delete(answer.id);}
+    d.openIntakeId=item.id;
+    updateNoteInput(d,'freeText',text);status('선택한 추가 답변 '+selected.length+'건을 진료 내용에 추가했습니다.');draw();
+    return;
+   }
    if(action==='note-restore-recovered'){
     const d=currentNote(),record=d.record;if(!record?.recovered)return;
     if((d.output||Object.values(d.note).some(v=>v.trim()))&&!g.confirm('병합 전 초안을 가져와 현재 작성 중인 초안을 바꿀까요?'))return;
@@ -1418,7 +1467,7 @@
    if(action==='note-check-output'){
     const d=currentNote();
     if(!d.outputSourceChangedAt||voiceActive())return;
-    d.outputSourceChangedAt=null;markNoteDirty(d);draw();
+    d.outputSourceChangedAt=null;d.outputSourceReviewed=true;d.reviewedComparisonOpen=false;markNoteDirty(d);draw();
     root.querySelector('[data-pro="note-approved"]')?.focus();return;
    }
    if(action==='note-today'||action==='note-new'){
@@ -1429,7 +1478,8 @@
      if(!g.confirm('현재 입력과 초안을 지우고 새 진료노트를 작성할까요?'))return;
     }
     Object.assign(d,{note:blankNote(),output:null,approved:false,proof:null,structuredOpen:false,intakeIds:[],
-     voicePreview:null,outputSourceChangedAt:null,intakesOpen:true,openIntakeId:null});
+     voicePreview:null,outputSourceChangedAt:null,outputSourceReviewed:false,reviewedComparisonOpen:false,
+     intakeAddendumIds:[],intakeSelections:new Set(),intakesOpen:true,openIntakeId:null});
     if(d.savedId||action==='note-new')markNoteDirty(d);
     draw();root.querySelector('[data-pro="note-freeText"]')?.focus();
     void fetchNoteIntakes(d,{today:true});return;
@@ -1493,7 +1543,7 @@
     if(proof.pilot)Object.assign(privacyReview,{nonPersonalEvidence:true,pilotVersion:proof.pilot.version,pilotDigest:proof.pilot.digest});
     else privacyReview.publicationDigest=proof.publicationDigest;
     void run(()=>send('notes',{patientId:patient.id,notes:d.note,privacyReview}),
-     r=>{d.output=r.draft;d.proof=null;d.approved=false;d.outputSourceChangedAt=null;markNoteDirty(d);},{pending:'AI 초안을 작성하는 중입니다…',success:'초안을 확인한 뒤 복사하거나 인쇄할 수 있습니다.'});return;
+     r=>{d.output=r.draft;d.proof=null;d.approved=false;d.outputSourceChangedAt=null;d.outputSourceReviewed=false;markNoteDirty(d);},{pending:'AI 초안을 작성하는 중입니다…',success:'초안을 확인한 뒤 복사하거나 인쇄할 수 있습니다.'});return;
    }
    if(['copy-chart','copy-guardian','print-guardian'].includes(action)){
     const d=currentNote();if(d.record?.recovered||!d.record&&!d.approved)return;
@@ -1503,27 +1553,39 @@
     if(action==='print-guardian'){printGuardian(text);return;}
     void run(()=>g.navigator.clipboard.writeText(text),null,{success:'복사했습니다.'});return;
    }
-   if(action==='pay-confirm-link'){
+   if(action==='pay-confirm-link'||action==='pay-pause-link'){
     if(!access?.payroll||!a.canImportPayroll||!payrollImport||pendingPayrollImport||payrollChanged||payrollResult?.month!==payrollMonth)return;
-    const match=comparePayroll().matches[i];
-    if(!match?.selected||match.duplicate)return;
+    const match=comparePayroll().matches[i],pausing=action==='pay-pause-link';
+    if(pausing?!match?.savedLink:!match?.selected||match.duplicate)return;
+    const month=pausing?target.closest('details').querySelector('[data-pay-pause-month]').value:payrollMonth;
+    if(!validPayrollMonth(month)){status('자동 연결을 중지할 시작 월을 선택해주세요.',true);return;}
+    const canRemember=match.rememberable&&match.selected?.stored!==false&&Number.isInteger(payrollResult.linkRevision);
+    if(!pausing&&match.pausedFrom&&!canRemember)return;
     void run(async()=>{
-     if(match.rememberable&&match.selected.stored!==false&&Number.isInteger(payrollResult.linkRevision)){
-      const route='payroll?'+params({month:payrollMonth});
+     if(pausing||canRemember){
+      const operation=pausing?{action:'pause'}:{personId:match.selected.id};
+      let saved;
       try{
-       const saved=await send(route,{personId:match.selected.id,number:match.row.employeeNumber,sourceName:match.row.name,
+       saved=await send('payroll?'+params({month}),{...operation,number:match.row.employeeNumber,sourceName:match.row.name,
         revision:payrollResult.linkRevision,confirmed:true},'PUT');
-       if(!isCurrent())return;
-       payrollResult={...payrollResult,links:saved.links,linkRevision:saved.linkRevision};
       }catch(error){
-       if(error.status===409)await refreshPayroll();
+       if(Number(error.status||error.statusCode)===409)await refreshPayroll();
        throw error;
       }
+      if(!isCurrent())return;
+      if(month!==payrollMonth){
+       try{await refreshPayroll();}
+       catch(error){
+        if([401,403].includes(Number(error.status||error.statusCode)))throw error;
+        throw Error(month+'부터 직원 연결 재사용을 중지했습니다. 현재 월의 급여를 다시 조회해주세요.');
+       }
+      }else payrollResult={...payrollResult,links:saved.links,pausedLinks:saved.pausedLinks,linkRevision:saved.linkRevision};
      }
-     if(!isCurrent())return;
+     if(!isCurrent()||pausing)return;
      payrollSelection[i]=match.selected.id;
      await fillPayrollDrafts(i);
-    },null,{pending:'직원 연결을 확인하고 있습니다.'});return;
+    },null,pausing?{pending:'직원 연결 재사용을 중지하고 있습니다.',success:month+'부터 직원 연결 재사용을 중지했습니다.'}:
+     {pending:'직원 연결을 확인하고 있습니다.'});return;
    }
    if(action==='pay-retry-draft'||action==='pay-fill-drafts'||action==='pay-confirm-import-month'){
     if(!payrollImport||pendingPayrollImport||!a.canImportPayroll)return;
@@ -1609,7 +1671,12 @@
    }
    if(action==='pay-dismiss-pending'){
     pendingPayrollImport=null;status('');draw();
-    root.querySelector('[data-pro="pay-file"]')?.focus();return;
+    if(payrollImport?.awaitingDrafts&&payrollSourceMonthConfirmed()){
+     void run(payrollResult?.month===payrollMonth&&!payrollChanged?finishPayrollImport:loadPayrollImport).then(()=>{
+      if(isCurrent())root.querySelector(payrollRetry?'[data-pro-action="pay-list"]':'[data-pay-result-focus]')?.focus();
+     });
+    }else root.querySelector('[data-pro="pay-file"]')?.focus();
+    return;
    }
    if(action==='pay-restore'){
     if(!access?.payroll||!previousPayrollImport)return;
