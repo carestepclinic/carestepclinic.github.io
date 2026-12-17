@@ -905,7 +905,7 @@ for(const width of [390,1280])test('CARESTEP NOTE always offers intake lookup an
  assert.equal(await content.inputValue(),'이미 작성한 가상 진료 내용');
  await p.evaluate(()=>{window.testNoteIntakes=[{id:'in-just-linked',date:'2026-12-15',current:true,text:'최근에 연결한 가상 사전문진'}];});
  await retry.click();
- await panel.getByText('2026-12-15 · 오늘 방문',{exact:true}).click();
+ await panel.getByText('최근에 연결한 가상 사전문진',{exact:true}).waitFor();
  assert.equal(await content.inputValue(),'이미 작성한 가상 진료 내용');
  await panel.getByRole('button',{name:'진료 내용에 추가'}).click();
  assert.match(await content.inputValue(),/^이미 작성한 가상 진료 내용[\s\S]*최근에 연결한 가상 사전문진$/);
@@ -1354,11 +1354,21 @@ test('CARESTEP NOTE starts the next visit using an offered intake and keeps prev
  await p.getByLabel(/수의사가 진료 기록/).check();
  await p.getByRole('button',{name:'수의사 확인 기록 저장',exact:true}).click();
  await p.getByText('수의사 확인 기록을 저장했습니다.',{exact:true}).waitFor();
- await p.evaluate(()=>{window.testNoteIntakes=[{id:'second-visit',date:'2026-12-17',current:true,text:'새 방문 문진'}];});
+ await p.evaluate(()=>{
+  window.noteIntakeLookupError=503;
+  window.testNoteIntakes=[
+   {id:'second-visit',date:'2026-12-17',current:true,text:'새 방문 문진'},
+   {id:'previous-visit',date:'2026-12-16',current:false,text:'이전 방문 문진'}
+  ];
+ });
  await p.getByRole('button',{name:'오늘 진료노트 시작'}).click();
  assert.equal(await input.inputValue(),'');
+ await p.getByText(/사전문진을 불러오지 못했습니다/).waitFor();
+ await p.getByRole('button',{name:'사전문진 다시 조회',exact:true}).click();
  const intake=p.getByText('새 방문 문진',{exact:true});
  await intake.waitFor();
+ assert.equal(await p.getByText('이전 방문 문진',{exact:true}).isVisible(),false);
+ assert.equal(await input.inputValue(),'');
  await p.getByRole('button',{name:'진료 내용에 추가',exact:true}).click();
  assert.match(await input.inputValue(),/새 방문 문진/);
  await p.getByText(/임시저장 완료/).waitFor();
@@ -1368,8 +1378,8 @@ test('CARESTEP NOTE starts the next visit using an offered intake and keeps prev
  await p.getByRole('button',{name:'작성 중인 초안으로 돌아가기'}).click();
  assert.match(await input.inputValue(),/새 방문 문진/);
 });
-test('CARESTEP NOTE keeps stale output on reload and requires review against the new source',async t=>{
- const p=await screen(t,'visitdraft',390,false,false,true);
+for(const width of [390,1280])test('CARESTEP NOTE compares the current source and draft and preserves final review at '+width,async t=>{
+ const p=await screen(t,'visitdraft',width,false,false,true);
  const input=p.getByLabel('진료 내용',{exact:true}),output=p.getByLabel('미분류 진료 메모',{exact:true});
  const approval=p.getByLabel(/수의사가 진료 기록/),seal=p.getByRole('button',{name:'수의사 확인 기록 저장'});
  await input.fill('이전 가상 원문');
@@ -1382,9 +1392,19 @@ test('CARESTEP NOTE keeps stale output on reload and requires review against the
  await p.reloadVisit();
  await p.getByText('원문 변경됨',{exact:true}).waitFor();
  assert.equal(await output.inputValue(),'이전 가상 원문');
+ const sourcePane=p.getByRole('region',{name:'현재 원문',exact:true});
+ const draftPane=p.getByRole('region',{name:'현재 초안',exact:true});
+ assert.match(await sourcePane.innerText(),/고친 가상 원문/);
+ assert.match(await draftPane.innerText(),/이전 가상 원문/);
+ const [sourceRect,draftRect]=await Promise.all([sourcePane.boundingBox(),draftPane.boundingBox()]);
+ if(width===390)assert.ok(draftRect.y>sourceRect.y);
+ else assert.ok(draftRect.x>sourceRect.x);
  await output.fill('의료진이 고친 초안');
+ assert.match(await draftPane.innerText(),/의료진이 고친 초안/);
+ assert.equal(await output.evaluate(el=>document.activeElement===el),true);
  assert.equal(await seal.isDisabled(),true);
  await p.getByRole('button',{name:'현재 원문과 초안 대조 완료'}).click();
+ assert.equal(await seal.isDisabled(),true);
  await approval.check();
  assert.equal(await seal.isEnabled(),true);
 });
@@ -1402,7 +1422,7 @@ test('ledger waits for manager confirmation and resumes an eligible draft after 
      if(opts.method==='PUT'){
       const b=JSON.parse(opts.body);
       if(b.confirmed!==true)throw Error('Explicit confirmation required');
-      probeLinks.push({personId:b.personId,personName:name,sourceName:b.sourceName.replace(/\s/g,''),number:b.number});
+      probeLinks.push({personId:b.personId,personName:name,sourceName:b.sourceName.replace(/\s/g,''),number:b.number,confirmedMonth:month});
       return {links:probeLinks,linkRevision:++window.probeRevision};
      }
      if(window.probeReadFail){window.probeReadFail=false;throw Object.assign(Error('가상 최초 조회 오류'),{status:503});}
@@ -1446,4 +1466,16 @@ test('ledger waits for manager confirmation and resumes an eligible draft after 
  await importLedger('2027-01','S02');
  await confirm.waitFor();
  assert.equal(await p.evaluate(()=>probeWrites.length),2);
+ await month.fill('2027-02');
+ await p.evaluate(()=>{window.probeReadFail=true;});
+ await importLedger('2027-02');
+ await p.getByText('가상 최초 조회 오류',{exact:true}).waitFor();
+ await month.fill('2027-03');
+ await month.fill('2027-02');
+ await p.getByText('명세서 초안에 저장했습니다.',{exact:true}).waitFor();
+ assert.match(await p.locator('[data-pay-draft-progress]').innerText(),/반영 완료\s+1건/);
+ assert.deepEqual(await p.evaluate(()=>probeWrites.map(write=>write.month)),['2026-11','2026-12','2027-02']);
+ await p.getByRole('button',{name:'CLINIC 급여 새로고침',exact:true}).click();
+ await p.getByText('2027-02 CLINIC 급여 1명 조회 완료',{exact:true}).waitFor();
+ assert.equal(await p.evaluate(()=>probeWrites.length),3);
 });

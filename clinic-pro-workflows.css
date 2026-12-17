@@ -20,6 +20,9 @@
 .cpro table{border-collapse:collapse;width:100%;margin:12px 0;font-variant-numeric:tabular-nums}
 .cpro td,.cpro th{border-bottom:1px solid #dce9e6;padding:9px;text-align:left}
 .cpro thead,.cpro tfoot{background:#ebf5f2}.cpro-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.cpro-note-compare-pane{display:flex;flex-direction:column;min-width:0;border:1px solid #d9e5e2;border-radius:8px;padding:12px;background:#f6faf8}
+.cpro-note-compare-text{overflow:auto;max-height:18rem;line-height:1.55}
+.cpro-note-compare-text:focus-visible{outline:2px solid #176f66;outline-offset:2px}
 .cpro dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 12px}
 .cpro dt{font-weight:650}.cpro dd{margin:0}
 .cpro [data-pro-status]:empty{display:none}

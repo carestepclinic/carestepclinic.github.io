@@ -166,8 +166,9 @@
    const suggestion=candidates.length===1&&imported.filter(item=>key(item.name)===name).length===1?candidates[0]:null;
    const explicitlySelected=Object.hasOwn(manual,i);
    const selected=explicitlySelected?people.get(manual[i])??null:remembered??suggestion;
-   return {index:i,row,selected,mismatch:[],rememberable,remembered:!!selected&&selected.id===remembered?.id,
-    verified:!!selected&&(explicitlySelected||selected.id===remembered?.id)};
+   const reusing=!!selected&&selected.id===remembered?.id;
+   return {index:i,row,selected,mismatch:[],rememberable,remembered:reusing,rememberedFrom:reusing?link.confirmedMonth:null,
+    verified:!!selected&&(explicitlySelected||reusing)};
   });
   const linked=new Map();
   for(const {selected} of matches)if(selected)linked.set(selected.id,(linked.get(selected.id)||0)+1);

@@ -109,8 +109,14 @@
    if(start)start.textContent=!d.savedId&&noteHasDraft(d)?'작성 중인 진료노트 이어쓰기':'오늘 진료노트 시작';
    const alert=root.querySelector('[data-pro-note-freshness]');
    if(alert){
-    const html=noteFreshnessHTML(d);
-    if(alert.innerHTML!==html)alert.innerHTML=html;
+    if(Boolean(alert.firstElementChild)!==Boolean(d.outputSourceChangedAt))alert.innerHTML=noteFreshnessHTML(d);
+    if(d.outputSourceChangedAt){
+     const parts=noteComparison(d);
+     for(const [part,text] of Object.entries(parts)){
+      const node=alert.querySelector('[data-note-comparison="'+part+'"]');
+      if(node&&node.textContent!==text)node.textContent=text;
+     }
+    }
    }
    const approval=root.querySelector('[data-pro="note-approved"]');
    if(approval)approval.disabled=Boolean(d.outputSourceChangedAt);
@@ -242,7 +248,10 @@
     const workspace=await readNoteWorkspace(d.id);
     if(current()){
      d.intakes=workspace.intakes||[];
-     if(today)d.openIntakeId=d.intakes.find(item=>item.current)?.id||null;
+     if(today){
+      const intake=d.intakes.find(item=>item.current);
+      if(intake)d.openIntakeId=intake.id;
+     }
     }
    }catch(error){
     if(!current())return;
@@ -397,11 +406,25 @@
    const count=keys.filter(k=>d.note[k].trim()).length;
    return count?' · '+count+'개 작성':'';
   }
+  function noteComparison(d){
+   const content=(value,fields,freeTextLabel)=>fields.flatMap(key=>{
+    const text=value?.[key]?.trim();
+    if(!text)return [];
+    const label=key==='freeText'?freeTextLabel:key==='guardian'?'보호자 설명서':noteLabels[key];
+    return [label+'\n'+text];
+   }).join('\n\n')||'작성한 내용 없음';
+   return {stamp:dateLabel(d.outputSourceChangedAt),source:content(d.note,noteKeys,'진료 내용'),
+    draft:content(d.output,[...noteKeys,'guardian'],unclassifiedLabel)};
+  }
   function noteFreshnessHTML(d){
    if(!d.outputSourceChangedAt)return '';
-   return '<p class="pt-error" role="status"><strong>원문 변경됨</strong> · '+esc(dateLabel(d.outputSourceChangedAt))+
-    '<br>현재 진료 내용과 기존 초안을 대조해주세요. 초안을 직접 수정하거나 입력란에서 다시 만들 수 있습니다.</p>'+
-    '<div class="cpro-actions">'+btn('note-show-input','현재 진료 내용 보기')+btn('note-check-output','현재 원문과 초안 대조 완료',voiceActive()?'disabled':'')+'</div>';
+   const {stamp,source,draft}=noteComparison(d);
+   const pane=(part,label,text)=>'<section class="cpro-note-compare-pane"><h4>'+label+'</h4>'+
+    '<div class="cpro-text cpro-note-compare-text" tabindex="0" role="region" aria-label="'+label+'" data-note-comparison="'+part+'">'+esc(text)+'</div></section>';
+   return '<p class="pt-error" role="status"><strong>원문 변경됨</strong> · <span data-note-comparison="stamp">'+esc(stamp)+'</span>'+
+    '<br>원문과 초안을 대조해주세요. 아래에서 초안을 수정할 수 있습니다.</p>'+
+    '<div class="cpro-grid" aria-label="원문과 초안 비교">'+pane('source','현재 원문',source)+pane('draft','현재 초안',draft)+'</div>'+
+    '<div class="cpro-actions">'+btn('note-show-input','진료 내용 수정')+btn('note-check-output','현재 원문과 초안 대조 완료',voiceActive()?'disabled':'')+'</div>';
   }
   function noteHTML(){
    const d=currentNote();
@@ -488,9 +511,9 @@
      (source===null?'표기 없음':money(source))+' · 항목 합계 '+money(read)+(gap===null?'':' · 차이 '+money(Math.abs(gap)))+'</li>').join('')+'</ul>':'')+'</div>';
   }
   function payrollLinkHTML(match){
-   const {selected,row,duplicate,verified,rememberable,remembered,index}=match;
+   const {selected,row,duplicate,verified,rememberable,remembered,rememberedFrom,index}=match;
    if(!a.canImportPayroll||!selected||duplicate)return '';
-   if(remembered)return '<p>관리자가 확인한 사원번호 연결</p>';
+   if(remembered)return '<p>관리자가 확인한 사원번호 연결'+(rememberedFrom?' · '+esc(rememberedFrom)+' 확인':'')+'</p>';
    const canRemember=rememberable&&selected.stored!==false&&Number.isInteger(payrollResult.linkRevision);
    const identity='<p>원본 사원번호 '+esc(row.employeeNumber||'미표기')+' · 연결할 직원 '+esc(selected.name+(selected.job?' · '+selected.job:''))+'</p>';
    if(verified&&!canRemember)return '<p>이번 달 확인된 직원 연결</p>';
@@ -714,7 +737,7 @@
      if(id)await loadNoteWorkspace(id);
     }else if(!patient&&tab!=='paycompare'&&context?.id)patient=context;
     if(tab==='estimate'&&result.manageRates&&!rates)rates=await http('rates');
-    if(tab==='paycompare'&&result.payroll&&payrollImport)await refreshPayroll();
+    if(tab==='paycompare'&&result.payroll&&payrollImport)await loadPayrollImport();
    });
    if(tab==='estimate'&&quoteListState==='idle')void loadQuoteListData();
    if(returning&&isCurrent())(root.querySelector('[data-pay-review-focus]')||root.querySelector('[data-pro-action="pay-list"],[data-pro-action="reload"]'))?.focus();
@@ -1229,7 +1252,7 @@
    }
    if(field==='pay-month'){
     selectPayrollMonth(e.target.value);status('');draw();
-    if(payrollImport)void run(refreshPayroll);
+    if(payrollImport)void run(loadPayrollImport);
    }
    if(field?.startsWith('pay-match-')){
     if(!access?.payroll||payrollChanged||payrollResult?.month!==payrollMonth||!payrollImport)return;
@@ -1358,7 +1381,7 @@
      if(!d.intakesOpen){paintNoteIntakes(d);return;}
     }else root.querySelector('[data-pro-action="note-intakes"]')?.focus();
     if(d.intakeLookup)paintNoteIntakes(d);
-    else void fetchNoteIntakes(d);
+    else void fetchNoteIntakes(d,{today:action==='note-intakes-retry'});
     return;
    }
    if(action==='note-add-intake'){
@@ -1514,7 +1537,7 @@
    }
    if(action==='pay-list'){
     if(!validPayrollMonth(payrollMonth)){status('급여 대상 월을 선택해주세요.',true);return;}
-    void run(payrollRetry?loadPayrollImport:refreshPayroll).then(()=>{
+    void run(loadPayrollImport).then(()=>{
      if(isCurrent())root.querySelector('[data-pay-review-focus],[data-pay-result-focus]')?.focus();
     });
     return;
@@ -1594,7 +1617,7 @@
     if(compareText===payrollImport?.pastedText&&previous.imported.pastedText!==undefined)compareText=previous.imported.pastedText;
     previousPayrollImport=null;restorePayrollComparison(previous);payrollRestoreLookup=true;
     status('');draw();
-    void run(refreshPayroll,null,{success:'이전 급여대장과 직원 연결, 재대조 내역을 복원했습니다.'}).then(()=>{
+    void run(loadPayrollImport,null,{success:'이전 급여대장과 직원 연결, 재대조 내역을 복원했습니다.'}).then(()=>{
      if(isCurrent())root.querySelector(payrollRetry?'[data-pro-action="pay-list"],[data-pro-action="reload"]':'[data-pay-review-focus]')?.focus();
     });return;
    }
