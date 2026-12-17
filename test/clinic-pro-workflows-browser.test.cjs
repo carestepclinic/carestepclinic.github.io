@@ -118,7 +118,7 @@ async function screen(t,tab,width,review=false,registration=false,visitStorageTe
      if(failNoteSave){window.failNoteSave=false;throw Error('가상 일시적 연결 실패');}
      const revision=(store.draft?.revision||0)+1;
      const updatedAt='2026-12-15T02:00:00Z';
-     store.draft={notes:body.notes,output:body.output,intakeIds:body.intakeIds,revision,updatedAt};syncNotes();
+     store.draft={notes:body.notes,output:body.output,intakeIds:body.intakeIds,outputSourceChangedAt:body.outputSourceChangedAt,revision,updatedAt};syncNotes();
      return {revision,updatedAt};
     }
     if(url.pathname.endsWith('/workspace')){
@@ -1007,7 +1007,7 @@ test('accountant ledger creates safe drafts and compares changed amounts before 
    request:async (route,opts={})=>{
     const url=new URL(route,'http://localhost'),month=url.searchParams.get('month'),id=url.searchParams.get('id');
     if(url.pathname==='/clinic-pro/access')return {available:true,payroll:true};
-    if(url.pathname==='/clinic-pro/payroll')return {month,items:people.map(person=>{
+    if(url.pathname==='/clinic-pro/payroll')return {month,linkRevision:1,links:people.map((person,i)=>({number:'S'+(i+1),sourceName:person.name.replace(/\s/g,''),personId:person.id,personName:person.name})),items:people.map(person=>{
      const item=importRecords[person.id],saved=item.draft||item.versions.at(-1);
      return {...person,stage:item.draft?'초안':saved?'확정':'미작성',earnings:saved?.earnings||[],deductions:saved?.deductions||[]};
     })};
@@ -1025,7 +1025,7 @@ test('accountant ledger creates safe drafts and compares changed amounts before 
   window.proView=ClinicProWorkflows.mount(document.querySelector('#work'),adapter,'paycompare');
   await proView.open('2026-11');
  });
- const body='성명,기본급,건강보험,지급합계,공제합계,차인지급액\n가상 첫 직원,2200000,50000,2200000,50000,2150000\n가상 검토 직원,2200000,55000,2200000,55000,2145000\n가상 확정 직원,2200000,50000,2200000,50000,2150000\n가상 합계 오류,2200000,50000,2300000,50000,2150000\n가상 작성 중,2200000,50000,2200000,50000,2150000';
+ const body='성명,사원번호,기본급,건강보험,지급합계,공제합계,차인지급액\n가상 첫 직원,S1,2200000,50000,2200000,50000,2150000\n가상 검토 직원,S2,2200000,55000,2200000,55000,2145000\n가상 확정 직원,S3,2200000,50000,2200000,50000,2150000\n가상 합계 오류,S4,2200000,50000,2300000,50000,2150000\n가상 작성 중,S5,2200000,50000,2200000,50000,2150000';
  const upload=async month=>p.getByLabel('세무사 급여대장 PDF·CSV').setInputFiles({name:'synthetic.csv',mimeType:'text/csv',buffer:Buffer.from(month+'\n'+body)});
  const confirm=p.getByRole('button',{name:'2026-11 자료로 확인하고 초안 채우기'});
  await upload('11월분 근로소득 급여대장');
@@ -1341,4 +1341,109 @@ test('supported PDF is parsed locally with no payroll-file network upload',async
   await p.getByText(/원본 1쪽 · 급여 행 1 · 사원번호 1 · 지급합계 2,150,000원/).waitFor();
   assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method!=='GET').length),0);
  }finally{await render.close();}
+});
+
+test('CARESTEP NOTE starts the next visit using an offered intake and keeps previous records and drafts',async t=>{
+ const p=await screen(t,'visitdraft',390,false,false,true);
+ const input=p.getByLabel('진료 내용',{exact:true});
+ const continued=p.getByRole('button',{name:'작성 중인 진료노트 이어쓰기'});
+ await input.fill('이전 가상 진료 내용');
+ await continued.click();
+ assert.equal(await input.inputValue(),'이전 가상 진료 내용');
+ await p.getByRole('button',{name:'입력 내용을 초안으로 정리'}).click();
+ await p.getByLabel(/수의사가 진료 기록/).check();
+ await p.getByRole('button',{name:'수의사 확인 기록 저장',exact:true}).click();
+ await p.getByText('수의사 확인 기록을 저장했습니다.',{exact:true}).waitFor();
+ await p.evaluate(()=>{window.testNoteIntakes=[{id:'second-visit',date:'2026-12-17',current:true,text:'새 방문 문진'}];});
+ await p.getByRole('button',{name:'오늘 진료노트 시작'}).click();
+ assert.equal(await input.inputValue(),'');
+ const intake=p.getByText('새 방문 문진',{exact:true});
+ await intake.waitFor();
+ await p.getByRole('button',{name:'진료 내용에 추가',exact:true}).click();
+ assert.match(await input.inputValue(),/새 방문 문진/);
+ await p.getByText(/임시저장 완료/).waitFor();
+ await p.getByRole('button',{name:/기록 열기/}).click();
+ await p.getByRole('heading',{name:'저장한 진료노트',exact:true}).waitFor();
+ assert.equal(await p.locator('dd').filter({hasText:'이전 가상 진료 내용'}).count(),2);
+ await p.getByRole('button',{name:'작성 중인 초안으로 돌아가기'}).click();
+ assert.match(await input.inputValue(),/새 방문 문진/);
+});
+test('CARESTEP NOTE keeps stale output on reload and requires review against the new source',async t=>{
+ const p=await screen(t,'visitdraft',390,false,false,true);
+ const input=p.getByLabel('진료 내용',{exact:true}),output=p.getByLabel('미분류 진료 메모',{exact:true});
+ const approval=p.getByLabel(/수의사가 진료 기록/),seal=p.getByRole('button',{name:'수의사 확인 기록 저장'});
+ await input.fill('이전 가상 원문');
+ await p.getByRole('button',{name:'입력 내용을 초안으로 정리'}).click();
+ await input.fill('고친 가상 원문');
+ assert.equal(await output.inputValue(),'이전 가상 원문');
+ await p.getByText('원문 변경됨',{exact:true}).waitFor();
+ assert.equal(await approval.isDisabled(),true);
+ await p.getByText(/임시저장 완료/).waitFor();
+ await p.reloadVisit();
+ await p.getByText('원문 변경됨',{exact:true}).waitFor();
+ assert.equal(await output.inputValue(),'이전 가상 원문');
+ await output.fill('의료진이 고친 초안');
+ assert.equal(await seal.isDisabled(),true);
+ await p.getByRole('button',{name:'현재 원문과 초안 대조 완료'}).click();
+ await approval.check();
+ assert.equal(await seal.isEnabled(),true);
+});
+test('ledger waits for manager confirmation and resumes an eligible draft after a subsequent month lookup retry',async t=>{
+ const p=await screen(t,'paycompare',390);
+ await p.evaluate(async()=>{
+  proView.dispose();
+  window.probeWrites=[];window.probeLinks=[];window.probeRevision=0;window.probeReadFail=false;
+  const id='person-1',name='가상 직원',drafts={};
+  const adapter={identity:()=>1,ready:()=>true,clinicName:()=> '가상 병원',canImportPayroll:()=>true,
+   request:async (route,opts={})=>{
+    const url=new URL(route,'http://localhost'),month=url.searchParams.get('month');
+    if(url.pathname==='/clinic-pro/access')return {available:true,payroll:true};
+    if(url.pathname==='/clinic-pro/payroll'){
+     if(opts.method==='PUT'){
+      const b=JSON.parse(opts.body);
+      if(b.confirmed!==true)throw Error('Explicit confirmation required');
+      probeLinks.push({personId:b.personId,personName:name,sourceName:b.sourceName.replace(/\s/g,''),number:b.number});
+      return {links:probeLinks,linkRevision:++window.probeRevision};
+     }
+     if(window.probeReadFail){window.probeReadFail=false;throw Object.assign(Error('가상 최초 조회 오류'),{status:503});}
+     const draft=drafts[month];
+     return {month,linkRevision:probeRevision,links:probeLinks,items:[{id,name,stored:true,stage:draft?'초안':'미작성',earnings:draft?.earnings||[],deductions:draft?.deductions||[]}]};
+    }
+    if(opts.method==='POST'){
+     const body=JSON.parse(opts.body);
+     drafts[body.month]=body.draft;probeWrites.push({id:body.id,month:body.month});return {ok:true};
+    }
+    if(url.pathname==='/personnel'){
+     if(month)return {manager:true,month,revision:Number(Boolean(drafts[month])),draft:drafts[month]||null,versions:[],preparation:{token:'fixture'}};
+     return {manager:true,stored:true,revision:1,card:{id}};
+    }
+    throw Error('Unexpected synthetic route: '+route);
+   }
+  };
+  window.proView=ClinicProWorkflows.mount(document.getElementById('work'),adapter,'paycompare');
+  await window.proView.open('2026-11');
+ });
+ const upload=p.getByLabel('세무사 급여대장 PDF·CSV'),month=p.getByLabel('급여 대상 월');
+ const importLedger=(period,number='S01')=>upload.setInputFiles({name:'synthetic.csv',mimeType:'text/csv',buffer:Buffer.from(
+  '귀속연월,'+period+'\n성명,사원번호,기본급,건강보험료,지급합계,공제합계,차인지급액\n가상 직원,'+number+',2000000,50000,2000000,50000,1950000')});
+ await importLedger('2026-11');
+ const confirm=p.getByRole('button',{name:'연결 확인 · 다음 달에도 사용',exact:true});
+ await confirm.waitFor();
+ assert.equal(await p.evaluate(()=>probeWrites.length),0);
+ assert.equal(await p.evaluate(()=>probeLinks.length),0);
+ await confirm.click();
+ await p.getByText('명세서 초안에 저장했습니다.',{exact:true}).waitFor();
+ assert.equal(await p.evaluate(()=>probeLinks.length),1);
+ await month.fill('2026-12');
+ await p.evaluate(()=>{window.probeReadFail=true;});
+ await importLedger('2026-12');
+ await p.getByText('가상 최초 조회 오류',{exact:true}).waitFor();
+ await p.getByRole('button',{name:'CLINIC 급여 조회 다시 시도',exact:true}).click();
+ await p.getByText('명세서 초안에 저장했습니다.',{exact:true}).waitFor();
+ assert.deepEqual(await p.evaluate(()=>probeWrites),[{id:'person-1',month:'2026-11'},{id:'person-1',month:'2026-12'}]);
+ assert.match(await p.locator('[data-pay-draft-progress]').innerText(),/반영 완료\s+1건/);
+ await month.fill('2027-01');
+ await importLedger('2027-01','S02');
+ await confirm.waitFor();
+ assert.equal(await p.evaluate(()=>probeWrites.length),2);
 });

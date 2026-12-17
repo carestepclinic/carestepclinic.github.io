@@ -150,11 +150,24 @@
   });
   return {rows:entries,periods:headingPeriods(rows.slice(0,header).map(row=>row.map(part=>part.text).join(' ')))};
  }
- function compare(imported,local,manual={}){
+ function compare(imported,local,manual={},confirmed=[]){
+  const people=new Map(local.map(person=>[person.id,person]));
+  const byNumber=new Map();
+  for(const row of imported){
+   const number=employeeNumber(row);
+   if(number)byNumber.set(number,(byNumber.get(number)||0)+1);
+  }
   const matches=imported.map((row,i)=>{
-   const candidates=local.filter(x=>key(x.name)===key(row.name));
-   const selected=Object.hasOwn(manual,i)?local.find(x=>x.id===manual[i])??null:candidates.length===1&&imported.filter(x=>key(x.name)===key(row.name)).length===1?candidates[0]:null;
-   return {index:i,row,selected,mismatch:[]};
+   const name=key(row.name),number=employeeNumber(row),rememberable=!!number&&number.length<=60&&byNumber.get(number)===1;
+   const link=rememberable?confirmed.find(item=>item.number===number&&item.sourceName===name):null;
+   const person=people.get(link?.personId);
+   const remembered=person&&person.stored!==false&&key(person.name)===key(link.personName)?person:null;
+   const candidates=local.filter(item=>key(item.name)===name);
+   const suggestion=candidates.length===1&&imported.filter(item=>key(item.name)===name).length===1?candidates[0]:null;
+   const explicitlySelected=Object.hasOwn(manual,i);
+   const selected=explicitlySelected?people.get(manual[i])??null:remembered??suggestion;
+   return {index:i,row,selected,mismatch:[],rememberable,remembered:!!selected&&selected.id===remembered?.id,
+    verified:!!selected&&(explicitlySelected||selected.id===remembered?.id)};
   });
   const linked=new Map();
   for(const {selected} of matches)if(selected)linked.set(selected.id,(linked.get(selected.id)||0)+1);
