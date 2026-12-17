@@ -566,6 +566,9 @@
     (totals.length?'<ul class="cpro-list">'+totals.map(({label,source,read,gap})=>'<li>'+esc(label)+' · 원본 '+
      (source===null?'표기 없음':money(source))+' · 항목 합계 '+money(read)+(gap===null?'':' · 차이 '+money(Math.abs(gap)))+'</li>').join('')+'</ul>':'')+'</div>';
   }
+  function payrollEmployeeLabel({id,name,job,stage},sameName){
+   return [name,job,stage,sameName?id.slice(-8):''].filter(Boolean).join(' · ');
+  }
   function payrollLinkState(result,{number,sourceName}){
    const same=link=>link.number===number&&link.sourceName===sourceName;
    return {active:result?.links?.find(same),paused:result?.pausedLinks?.find(same)};
@@ -591,17 +594,12 @@
    const pause=savedLink||edit?'<details data-pay-pause-form="'+index+'" '+(edit?.open?'open':'')+'><summary>자동 연결 재사용 중지</summary>'+
     '<p>'+esc(savedLink?.personName||row.name)+' · 사원번호 '+esc(row.employeeNumber)+'</p>'+
     '<label>중지 시작 월<input type="month" data-pay-pause-month="'+index+'" value="'+esc(edit?.month??payrollMonth)+'"></label>'+
-    '<p role="status" data-pay-pause-notice '+(edit?.notice?'':'hidden')+'>'+esc(edit?.notice||'')+'</p>'+
+    '<p role="status" tabindex="-1" data-pay-pause-notice '+(edit?.notice?'':'hidden')+'>'+esc(edit?.notice||'')+'</p>'+
     '<div class="cpro-actions">'+btn('pay-check-pause','중지 시작 월 다시 조회','data-index="'+index+'"'+disabled)+
     btn('pay-pause-link','지정한 월부터 재사용 중지','data-index="'+index+'"'+(Number.isInteger(edit?.revision)?disabled:' disabled'))+'</div></details>':'';
    const held=draftImports.get(index);
-   const {active,paused}=payrollLinkState(payrollResult,match.accountantSource);
-   const latest=active?active.personName+' · '+active.confirmedMonth+' 확인':paused?paused.pausedMonth+'부터 재사용 중지':'확인된 연결 없음';
-   const stopped=(held?.row===row&&held.linkChanged?'<section aria-label="변경된 직원 연결 비교">'+
-    '<p class="pt-error" role="status">직원 연결이 변경되어 이 행의 급여 반영을 보류했습니다.</p>'+
-    '<dl><dt>이전 직원</dt><dd>'+esc(held.linkChanged.employee)+'</dd><dt>최신 연결 직원</dt><dd>'+esc(latest)+
-    '</dd><dt>급여 적용 월</dt><dd>'+esc(held.linkChanged.month)+'</dd></dl></section>':'')+
-    (pausedFrom?'<p>'+esc(pausedFrom)+'부터 자동 연결 재사용 중지 · 관리자 재확인 필요</p>':'');
+   const comparison=held?.row===row&&held.linkChanged?payrollHeldLinkHTML(held.linkChanged,match.accountantSource):'';
+   const stopped=comparison+(pausedFrom?'<p>'+esc(pausedFrom)+'부터 자동 연결 재사용 중지 · 관리자 재확인 필요</p>':'');
    if(remembered)return stopped+'<p>관리자가 확인한 사원번호 연결'+(rememberedFrom?' · '+esc(rememberedFrom)+' 확인':'')+'</p>'+pause;
    if(!selected||duplicate)return stopped+pause;
    const canRemember=rememberable&&selected.stored!==false&&Number.isInteger(payrollResult.linkRevision);
@@ -610,6 +608,18 @@
    if(verified&&!canRemember)return stopped+'<p>이번 달 확인된 직원 연결</p>'+pause;
    return stopped+identity+(!verified&&!pausedFrom?'<p>직원 후보를 확인하면 명세서 초안에 반영할 수 있습니다.</p>':'')+
     btn('pay-confirm-link',pausedFrom?'관리자 재확인 · 연결 다시 사용':canRemember?'연결 확인 · 다음 달에도 사용':'이 직원 확인','data-index="'+index+'"'+disabled)+pause;
+  }
+  function payrollHeldLinkHTML({employee,month},source){
+   const people=payrollResult.items;
+   const {active,paused}=payrollLinkState(payrollResult,source);
+   const current=active?{id:active.personId,name:active.personName,job:people.find(person=>person.id===active.personId)?.job}:null;
+   const roster=current?[...people,employee,current]:[...people,employee];
+   const label=person=>payrollEmployeeLabel(person,roster.some(other=>other.id!==person.id&&other.name===person.name));
+   const latest=current?label(current)+' · '+active.confirmedMonth+' 확인':paused?paused.pausedMonth+'부터 재사용 중지':'확인된 연결 없음';
+   return '<section aria-label="변경된 직원 연결 비교">'+
+    '<p class="pt-error" role="status">직원 연결이 변경되어 이 행의 급여 반영을 보류했습니다.</p>'+
+    '<dl><dt>이전 직원</dt><dd>'+esc(label(employee))+'</dd><dt>최신 연결 직원</dt><dd>'+esc(latest)+
+    '</dd><dt>급여 적용 월</dt><dd>'+esc(month)+'</dd></dl></section>';
   }
   function payrollRowHTML(match,choices,linked,showSource=false){
    const {index,row,selected,duplicate,mismatch}=match;
@@ -718,7 +728,7 @@
    const {matches,unlinked}=comparePayroll(people);
    const nameCounts=new Map();
    for(const {name} of people)nameCounts.set(name,(nameCounts.get(name)||0)+1);
-   const choices=people.map(p=>({id:p.id,value:esc(p.id),label:esc(p.name+(p.job?' · '+p.job:'')+' · '+p.stage+(nameCounts.get(p.name)>1?' · '+p.id.slice(-8):''))}));
+   const choices=people.map(p=>({id:p.id,value:esc(p.id),label:esc(payrollEmployeeLabel(p,nameCounts.get(p.name)>1))}));
    const linked=new Map();
    for(const match of matches){
     if(!match.selected)continue;
@@ -1313,8 +1323,8 @@
     if(code===401||code===403)throw error;
     if(isCurrent()&&error.details?.code==='PAYROLL_EMPLOYEE_LINK_CHANGED'){
      payrollSelection[match.index]=null;
-     const {name,job}=match.selected;
-     report({...priorReview,linkChanged:{employee:name+(job?' · '+job:''),month},retry:false});
+     const {id,name,job}=match.selected;
+     report({...priorReview,linkChanged:{employee:{id,name,job},month},retry:false});
      return 'link-changed';
     }
     if(isCurrent())report({...priorReview,retry:true,message:code===409?
@@ -1678,7 +1688,15 @@
     const month=target.closest('details').querySelector('[data-pay-pause-month]').value;
     if(!validPayrollMonth(month)){status('자동 연결을 중지할 시작 월을 선택해주세요.',true);return;}
     const match=comparePayroll().matches[i];
-    if(match)void run(()=>checkPayrollPause(match,month),null,{pending:'중지 시작 월의 연결을 조회하고 있습니다.'});
+    if(match)void run(()=>checkPayrollPause(match,month),null,{pending:'중지 시작 월의 연결을 조회하고 있습니다.'}).then(()=>{
+     if(!isCurrent()||payrollImport?.rows[i]!==match.row)return;
+     const form=root.querySelector('[data-pay-pause-form="'+i+'"]'),edit=payrollPauseEdits.get(match.row);
+     if(!form||edit?.month!==month){
+      if(!access)root.querySelector('[data-pro-action="reload"]')?.focus();
+      return;
+     }
+     form.querySelector(Number.isInteger(edit.revision)?'[data-pay-pause-notice]':'[data-pro-action="pay-check-pause"]')?.focus();
+    });
     return;
    }
    if(action==='pay-confirm-link'||action==='pay-pause-link'){

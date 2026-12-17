@@ -1491,7 +1491,7 @@ test('ledger waits for manager confirmation and resumes an eligible draft after 
       throw Object.assign(Error('가상 중지 시작 월 조회 실패'),{status:503});
      }
      const draft=drafts[month];
-     return {month,...linksFor(month),items:[{id,name,stored:true,stage:draft?'초안':'미작성',earnings:draft?.earnings||[],deductions:draft?.deductions||[]},
+     return {month,...linksFor(month),items:[{id,name,job:'가상 원무팀',stored:true,stage:draft?'초안':'미작성',earnings:draft?.earnings||[],deductions:draft?.deductions||[]},
       ...(window.probeOtherEmployee?[window.probeOtherEmployee]:[])]};
     }
     if(opts.method==='POST'){
@@ -1572,8 +1572,18 @@ test('ledger waits for manager confirmation and resumes an eligible draft after 
  assert.equal(await startMonth.isVisible(),true);
  assert.equal(await pause.isDisabled(),true);
  assert.equal(await p.evaluate(()=>probePauses.length),1);
- await p.getByRole('button',{name:'중지 시작 월 다시 조회',exact:true}).click();
- await p.getByText(/2027-04의 최신 상태/).waitFor();
+ const retryPause=p.getByRole('button',{name:'중지 시작 월 다시 조회',exact:true});
+ await p.evaluate(()=>{window.probeTargetFail='2027-04';});
+ await retryPause.focus();
+ await p.keyboard.press('Enter');
+ await p.waitForFunction(()=>window.probeTargetFail===''&&document.activeElement?.matches('[data-pro-action="pay-check-pause"]:enabled'));
+ assert.equal(await startMonth.inputValue(),'2027-04');
+ assert.equal(await pause.isDisabled(),true);
+ await p.keyboard.press('Enter');
+ const result=p.getByText(/2027-04의 최신 상태/);
+ await result.waitFor();
+ await p.waitForFunction(()=>document.activeElement?.matches('[data-pay-pause-notice]'));
+ assert.equal(await startMonth.inputValue(),'2027-04');
  assert.equal(await pause.isEnabled(),true);
  await pause.click();
  await p.getByText('2027-04부터 직원 연결 재사용을 중지했습니다.',{exact:true}).waitFor();
@@ -1615,14 +1625,14 @@ test('ledger waits for manager confirmation and resumes an eligible draft after 
  await p.getByRole('button',{name:'CLINIC 급여 조회 다시 시도',exact:true}).click();
  await p.getByText('2027-06 CLINIC 급여 1명 조회 완료',{exact:true}).waitFor();
  await p.evaluate(()=>{
-  window.probeOtherEmployee={id:'person-2',name:'가상 새 직원',stored:true,stage:'미작성',earnings:[],deductions:[]};
-  window.probeLinks.push({sourceName:'가상직원',number:'S01',month:'2027-06',confirmedMonth:'2027-06',personId:'person-2',personName:'가상 새 직원'});
+  window.probeOtherEmployee={id:'person-2',name:'가상 직원',job:'가상 진료팀',stored:true,stage:'미작성',earnings:[],deductions:[]};
+  window.probeLinks.push({sourceName:'가상직원',number:'S01',month:'2027-06',confirmedMonth:'2027-06',personId:'person-2',personName:'가상 직원'});
   window.probeRevision++;
  });
  await dismiss.click();
  const held=p.getByRole('region',{name:'변경된 직원 연결 비교',exact:true});
- await held.getByText('가상 새 직원 · 2027-06 확인',{exact:true}).waitFor();
- assert.equal(await held.getByText('가상 직원',{exact:true}).isVisible(),true);
+ await held.getByText('가상 직원 · 가상 진료팀 · person-2 · 2027-06 확인',{exact:true}).waitFor();
+ assert.equal(await held.getByText('가상 직원 · 가상 원무팀 · person-1',{exact:true}).isVisible(),true);
  assert.equal(await held.getByText('2027-06',{exact:true}).isVisible(),true);
  assert.equal(await p.evaluate(()=>probeWrites.length),5);
 });
