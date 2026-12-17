@@ -160,7 +160,8 @@
   const matches=imported.map((row,i)=>{
    const name=key(row.name),number=employeeNumber(row),rememberable=!!number&&number.length<=60&&byNumber.get(number)===1;
    const matchesIdentity=item=>item.number===number&&item.sourceName===name;
-   const link=rememberable?confirmed.find(matchesIdentity):null;
+   const sourceLink=confirmed.find(matchesIdentity);
+   const link=rememberable?sourceLink:null;
    const pausedFrom=number?paused.find(matchesIdentity)?.pausedMonth:null;
    const person=people.get(link?.personId);
    const remembered=person&&person.stored!==false&&key(person.name)===key(link.personName)?person:null;
@@ -169,7 +170,9 @@
    const explicitlySelected=Object.hasOwn(manual,i);
    const selected=explicitlySelected?people.get(manual[i])??null:remembered??suggestion;
    const reusing=!!selected&&selected.id===remembered?.id;
-   return {index:i,row,selected,mismatch:[],rememberable,savedLink:link,pausedFrom,remembered:reusing,rememberedFrom:reusing?link.confirmedMonth:null,
+   const accountantSource={number:number.length<=60?number:'',sourceName:name.length<=100?name:'',
+    expectedPersonId:sourceLink?.personId||'',expectedPersonName:sourceLink?.personName||''};
+   return {index:i,row,selected,mismatch:[],rememberable,savedLink:link,pausedFrom,accountantSource,remembered:reusing,rememberedFrom:reusing?link.confirmedMonth:null,
     verified:!pausedFrom&&!!selected&&(explicitlySelected||reusing)};
   });
   const linked=new Map();
