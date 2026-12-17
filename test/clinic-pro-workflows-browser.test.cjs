@@ -1481,7 +1481,8 @@ test('ledger waits for manager confirmation and resumes an eligible draft after 
        }
       }
       probeLinks.push({sourceName:b.sourceName.replace(/\s/g,''),number:b.number,month,
-       ...(b.action==='pause'?{pausedMonth:month}:{personId:b.personId,personName:name,confirmedMonth:month})});
+       ...(b.action==='pause'?{pausedMonth:month}:{personId:b.personId,
+        personName:b.personId===id?name:window.probeOtherEmployee.name,confirmedMonth:month})});
       window.probeRevision++;
       return linksFor(month);
      }
@@ -1490,7 +1491,7 @@ test('ledger waits for manager confirmation and resumes an eligible draft after 
       window.probeTargetFail='';
       throw Object.assign(Error('가상 중지 시작 월 조회 실패'),{status:503});
      }
-     const draft=drafts[month];
+     const draft=drafts[month]||window.probePriorDrafts?.[month];
      return {month,...linksFor(month),items:[{id,name,job:'가상 원무팀',stored:true,stage:draft?'초안':'미작성',earnings:draft?.earnings||[],deductions:draft?.deductions||[]},
       ...(window.probeOtherEmployee?[window.probeOtherEmployee]:[])]};
     }
@@ -1498,13 +1499,16 @@ test('ledger waits for manager confirmation and resumes an eligible draft after 
      const body=JSON.parse(opts.body),source=body.accountantSource;
      const {links,pausedLinks}=linksFor(body.month);
      const same=link=>link.number===source.number&&link.sourceName===source.sourceName;
-     if(pausedLinks.some(same)||(links.find(same)?.personId||'')!==source.expectedPersonId)
+     const active=links.find(same),currentName=body.id===id?name:window.probeOtherEmployee.name;
+     if(pausedLinks.some(same)||(active?.personId||'')!==source.expectedPersonId||(active?.personName||'')!==source.expectedPersonName||
+      (active?.personId===body.id&&active.personName!==currentName))
       throw Object.assign(Error('직원 연결 변경'),{status:409,details:{code:'PAYROLL_EMPLOYEE_LINK_CHANGED'}});
      drafts[body.month]=body.draft;probeWrites.push({id:body.id,month:body.month});return {ok:true};
     }
     if(url.pathname==='/personnel'){
-     if(month)return {manager:true,month,revision:Number(Boolean(drafts[month])),draft:drafts[month]||null,versions:[],preparation:{token:'fixture'}};
-     return {manager:true,stored:true,revision:1,card:{id}};
+     const draft=drafts[month]||window.probePriorDrafts?.[month]||null;
+     if(month)return {manager:true,month,revision:Number(Boolean(draft)),draft,versions:[],preparation:{token:'fixture'}};
+     return {manager:true,stored:true,revision:1,card:{id:url.searchParams.get('id')}};
     }
     throw Error('Unexpected synthetic route: '+route);
    }
@@ -1652,4 +1656,28 @@ test('ledger waits for manager confirmation and resumes an eligible draft after 
  assert.equal(await held.getByText('정정한 가상 직원 · 가상 진료팀',{exact:true}).isVisible(),true);
  assert.equal(await held.getByText('2027-06',{exact:true}).isVisible(),true);
  assert.equal(await p.evaluate(()=>probeWrites.length),5);
+
+ // The newer file still uses the old name, now shared by a different employee.
+ await p.evaluate(()=>{
+  window.probePriorDrafts={'2027-07':{note:'기존 급여 메모',earnings:[{name:'기본급',amount:1800000}],deductions:[]}};
+ });
+ await month.fill('2027-07');
+ await importLedger('2027-07');
+ const row=p.locator('[data-pay-source-row="0"]');
+ const renamed=row.getByRole('region',{name:'직원 이름 정정 비교',exact:true});
+ await renamed.getByText('가상 직원 · 가상 진료팀 · person-2 · 2027-06 확인',{exact:true}).waitFor();
+ assert.equal(await renamed.getByText('정정한 가상 직원 · 가상 진료팀',{exact:true}).isVisible(),true);
+ const person=row.getByLabel('CLINIC 직원');
+ assert.equal(await person.inputValue(),'');
+ const reconfirm=row.getByRole('button',{name:'정정된 직원 연결 확인 · 다음 달에도 사용',exact:true});
+ assert.equal(await reconfirm.count(),0);
+ await person.selectOption('person-2');
+ await p.getByRole('button',{name:'확인된 직원 초안 다시 확인',exact:true}).click();
+ assert.equal(await p.evaluate(()=>probeWrites.length),5);
+ await reconfirm.click();
+ await p.getByText('기존 초안과 다른 항목입니다.',{exact:false}).waitFor();
+ assert.equal(await p.evaluate(()=>probeWrites.length),5);
+ assert.equal(await p.getByRole('checkbox',{name:/기본급/}).isChecked(),false);
+ assert.deepEqual(await p.evaluate(()=>probeLinks.filter(link=>link.number==='S01'&&link.personId==='person-2').map(({month,personName})=>[month,personName])),
+  [['2027-06','가상 직원'],['2027-07','정정한 가상 직원']]);
 });

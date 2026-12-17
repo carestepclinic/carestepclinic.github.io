@@ -588,7 +588,7 @@
    }
   }
   function payrollLinkHTML(match){
-   const {selected,row,duplicate,verified,rememberable,remembered,rememberedFrom,index,savedLink,pausedFrom}=match;
+   const {selected,row,duplicate,verified,rememberable,remembered,rememberedFrom,index,savedLink,pausedFrom,nameCorrection}=match;
    if(!a.canImportPayroll)return '';
    const disabled=pendingPayrollImport?' disabled':'',edit=payrollPauseEdits.get(row);
    const pause=savedLink||edit?'<details data-pay-pause-form="'+index+'" '+(edit?.open?'open':'')+'><summary>자동 연결 재사용 중지</summary>'+
@@ -597,17 +597,24 @@
     '<p role="status" tabindex="-1" data-pay-pause-notice '+(edit?.notice?'':'hidden')+'>'+esc(edit?.notice||'')+'</p>'+
     '<div class="cpro-actions">'+btn('pay-check-pause','중지 시작 월 다시 조회','data-index="'+index+'"'+disabled)+
     btn('pay-pause-link','지정한 월부터 재사용 중지','data-index="'+index+'"'+(Number.isInteger(edit?.revision)?disabled:' disabled'))+'</div></details>':'';
-   const held=draftImports.get(index);
-   const comparison=held?.row===row&&held.linkChanged?payrollHeldLinkHTML(held.linkChanged,match.accountantSource):'';
-   const stopped=comparison+(pausedFrom?'<p>'+esc(pausedFrom)+'부터 자동 연결 재사용 중지 · 관리자 재확인 필요</p>':'');
+   const stopped=pausedFrom?'<p>'+esc(pausedFrom)+'부터 자동 연결 재사용 중지 · 관리자 재확인 필요</p>':'';
    if(remembered)return stopped+'<p>관리자가 확인한 사원번호 연결'+(rememberedFrom?' · '+esc(rememberedFrom)+' 확인':'')+'</p>'+pause;
    if(!selected||duplicate)return stopped+pause;
    const canRemember=rememberable&&selected.stored!==false&&Number.isInteger(payrollResult.linkRevision);
    const identity='<p>원본 사원번호 '+esc(row.employeeNumber||'미표기')+' · 연결할 직원 '+esc(selected.name+(selected.job?' · '+selected.job:''))+'</p>';
+   if(nameCorrection&&!canRemember)return stopped+identity+'<p>원본 사원번호와 저장된 인사카드를 확인한 뒤 연결을 다시 확인해주세요.</p>'+pause;
    if(pausedFrom&&!canRemember)return stopped+identity+pause;
    if(verified&&!canRemember)return stopped+'<p>이번 달 확인된 직원 연결</p>'+pause;
-   return stopped+identity+(!verified&&!pausedFrom?'<p>직원 후보를 확인하면 명세서 초안에 반영할 수 있습니다.</p>':'')+
-    btn('pay-confirm-link',pausedFrom?'관리자 재확인 · 연결 다시 사용':canRemember?'연결 확인 · 다음 달에도 사용':'이 직원 확인','data-index="'+index+'"'+disabled)+pause;
+   return stopped+identity+(!verified&&!pausedFrom&&!nameCorrection?'<p>직원 후보를 확인하면 명세서 초안에 반영할 수 있습니다.</p>':'')+
+    btn('pay-confirm-link',pausedFrom?'관리자 재확인 · 연결 다시 사용':nameCorrection?'정정된 직원 연결 확인 · 다음 달에도 사용':canRemember?'연결 확인 · 다음 달에도 사용':'이 직원 확인','data-index="'+index+'"'+disabled)+pause;
+  }
+  function payrollNameCorrectionHTML({link,person}){
+   const otherHasName=name=>payrollResult.items.some(other=>other.id!==person.id&&other.name===name);
+   const before=payrollEmployeeLabel({id:person.id,name:link.personName,job:person.job},otherHasName(link.personName));
+   const current=payrollEmployeeLabel({id:person.id,name:person.name,job:person.job},otherHasName(person.name));
+   return '<section aria-label="직원 이름 정정 비교"><p>이름이 정정되었습니다. 인사카드를 확인한 뒤 연결할 직원을 선택해주세요.</p>'+
+    '<dl><dt>연결 확인 당시 직원</dt><dd>'+esc(before)+' · '+esc(link.confirmedMonth)+' 확인</dd>'+
+    '<dt>현재 인사카드 이름</dt><dd>'+esc(current)+'</dd></dl></section>';
   }
   function payrollHeldLinkHTML({employee,month},source){
    const people=payrollResult.items;
@@ -625,7 +632,10 @@
     '<dt>급여 적용 월</dt><dd>'+esc(month)+'</dd></dl></section>';
   }
   function payrollRowHTML(match,choices,linked,showSource=false){
-   const {index,row,selected,duplicate,mismatch}=match;
+   const {index,row,selected,duplicate,mismatch,nameCorrection,accountantSource}=match;
+   const held=draftImports.get(index);
+   const comparison=a.canImportPayroll&&(held?.row===row&&held.linkChanged?payrollHeldLinkHTML(held.linkChanged,accountantSource):
+    nameCorrection?payrollNameCorrectionHTML(nameCorrection):'');
    const otherRows=id=>(linked.get(id)||[]).filter(item=>item.index!==index);
    const options=choices.map(p=>{
     const other=otherRows(p.id);
@@ -636,7 +646,7 @@
     (payrollJump&&revealedPayrollRow===index?btn('pay-back-row','이전 위치로 돌아가기'):'')+
     (showSource?'<p>원본 '+(row.pageNumber?row.pageNumber+'쪽 · ':'')+'급여 행 '+row.rowNumber+
      (row.employeeNumber?' · 사원번호 '+esc(row.employeeNumber):'')+' · 지급합계 '+money(row.totals['지급합계']??row.earnings.reduce((sum,item)=>sum+item.amount,0))+'</p>':'')+
-    '<label>CLINIC 직원<select data-pro="pay-match-'+index+'"><option value="">직원 선택</option>'+options+'</select></label>'+
+    (comparison||'')+'<label>CLINIC 직원<select data-pro="pay-match-'+index+'"><option value="">직원 선택</option>'+options+'</select></label>'+
     payrollLinkHTML(match)+payrollOriginalCheck(row)+
     (duplicate?'<p class="pt-error">같은 CLINIC 직원에 원본 행이 여러 개 연결돼 있습니다. 직원 선택을 확인해주세요.</p><div class="cpro-actions">'+
      otherRows(selected.id).map(other=>jumpToPayrollRow(other,'row:'+index)).join('')+'</div>':
@@ -1719,7 +1729,7 @@
     if(pausing&&(pauseEdit?.month!==month||!Number.isInteger(revision)))return;
     if(pausing)payrollPauseEdits.set(match.row,{month,open:true});
     const canRemember=match.rememberable&&match.selected?.stored!==false&&Number.isInteger(revision);
-    if(!pausing&&match.pausedFrom&&!canRemember)return;
+    if(!pausing&&(match.pausedFrom||match.nameCorrection)&&!canRemember)return;
     void run(async()=>{
      if(pausing||canRemember){
       const operation=pausing?{action:'pause'}:{personId:match.selected.id};
