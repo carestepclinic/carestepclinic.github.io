@@ -6,6 +6,7 @@ const homeTypes=new Set(['pdf','summary','medcheck']);
 let root,search,manual,delivery='home',previewPage=0,queued=false;
 let previewTimer=0,previewPending=false,previewKey='',previewEnlarged=false,stepBefore=0;
 let previewFitPosition=null;
+let dateAlignmentTimer=0,dateScrollLeft=0,touchStartLeft=null;
 const panelPositions={};let writeFocus=null;
 function previewVisible(){return root?.classList.contains('active-view')&&!(matchMedia('(max-width:1050px)').matches&&root.dataset.panel==='write');}
 function queuePreview(){
@@ -99,6 +100,7 @@ function fitPreview(){
  const width=Math.max(0,wrap.clientWidth-24);
  const enlarged=previewEnlarged&&medicationPreviewActive()&&matchMedia('(max-width:1050px)').matches;
  const viewport=$('builderPreviewViewport');
+ const zoomChanged=viewport.classList.contains('builder-preview-enlarged')!==enlarged;
  viewport.classList.toggle('builder-preview-enlarged',enlarged);
  viewport.tabIndex=enlarged?0:-1;
  $('builderPreviewFit').setAttribute('aria-pressed',String(!enlarged));
@@ -109,11 +111,46 @@ function fitPreview(){
   const natural=n.scrollWidth;
   if(!(n===doc&&enlarged)&&width>0&&natural>width)n.style.zoom=String(Math.min(1,width/natural));
  }
+ if(zoomChanged)syncDateAlignment(viewport);
 }
 function medicationWeeks(page){return [...(page?.querySelectorAll('.med-check-week')||[])];}
-function readPreviewPosition(viewport,page){
+function currentMedicationWeek(viewport,page){
  const top=viewport.getBoundingClientRect().top,weeks=medicationWeeks(page);
- const week=weeks.find(section=>section.getBoundingClientRect().bottom>top)||weeks.at(-1);
+ return weeks.find(section=>section.getBoundingClientRect().bottom>top)||weeks.at(-1);
+}
+function syncDateAlignment(viewport){
+ clearTimeout(dateAlignmentTimer);dateAlignmentTimer=0;
+ dateScrollLeft=viewport.scrollLeft;touchStartLeft=null;
+}
+function dateAlignmentEnabled(viewport){
+ return previewVisible()&&viewport.classList.contains('builder-preview-enlarged')&&matchMedia('(max-width:380px)').matches;
+}
+function queueDateAlignment(viewport){
+ clearTimeout(dateAlignmentTimer);dateAlignmentTimer=0;
+ if(touchStartLeft!==null||!dateAlignmentEnabled(viewport))return;
+ dateAlignmentTimer=setTimeout(()=>{
+  dateAlignmentTimer=0;
+  const week=currentMedicationWeek(viewport,previewPages()[previewPage]);
+  const columns=week?.querySelectorAll('thead th');
+  if(!columns||columns.length<2)return;
+  const nameWidth=columns[0].getBoundingClientRect().width;
+  const dateStart=viewport.getBoundingClientRect().left+viewport.clientLeft+nameWidth;
+  const dateWidth=viewport.clientWidth-nameWidth;
+  const limit=viewport.scrollWidth-viewport.clientWidth,left=viewport.scrollLeft;
+  let nearest=left,distance=Infinity;
+  for(const column of [...columns].slice(1)){
+   const bounds=column.getBoundingClientRect();
+   // Wider columns in a short week need their dates and checkboxes centered in view.
+   const offset=left+bounds.left-dateStart+Math.max(0,(bounds.width-dateWidth)/2);
+   const target=Math.round(Math.max(0,Math.min(limit,offset)));
+   if(Math.abs(target-left)<distance){nearest=target;distance=Math.abs(target-left);}
+  }
+  viewport.scrollTo({left:nearest,behavior:'instant'});
+  dateScrollLeft=viewport.scrollLeft;
+ },160);
+}
+function readPreviewPosition(viewport,page){
+ const week=currentMedicationWeek(viewport,page);
  if(!week)return null;
  return {page:previewPage,startDay:week.dataset.startDay,endDay:week.dataset.endDay,left:viewport.scrollLeft,top:viewport.scrollTop};
 }
@@ -128,6 +165,7 @@ function restorePreviewPosition(viewport,page,position){
   else if(week!==weeks[0])top=viewport.scrollTop+week.getBoundingClientRect().top-viewport.getBoundingClientRect().top;
  }
  viewport.scrollTo({left:week?position.left:0,top,behavior:'instant'});
+ syncDateAlignment(viewport);
 }
 function changePreviewPage(index){
  const viewport=$('builderPreviewViewport'),pages=previewPages(),previous=previewPage;
@@ -328,6 +366,23 @@ function mount(){
  viewport.setAttribute('role','region');viewport.setAttribute('aria-label','문서 미리보기');
  $('pdfDocument').before(viewport);viewport.append($('pdfDocument'));
  viewport.after(previewBarBottom);
+ viewport.addEventListener('scroll',()=>{
+  if(viewport.scrollLeft===dateScrollLeft&&!dateAlignmentTimer)return;
+  dateScrollLeft=viewport.scrollLeft;
+  queueDateAlignment(viewport);
+ },{passive:true});
+ viewport.addEventListener('touchstart',()=>{
+  clearTimeout(dateAlignmentTimer);dateAlignmentTimer=0;
+  touchStartLeft=viewport.scrollLeft;
+ },{passive:true});
+ const releasePreviewTouch=event=>{
+  if(event.touches.length)return;
+  const moved=touchStartLeft!==null&&viewport.scrollLeft!==touchStartLeft;
+  touchStartLeft=null;
+  if(moved)queueDateAlignment(viewport);
+ };
+ viewport.addEventListener('touchend',releasePreviewTouch,{passive:true});
+ viewport.addEventListener('touchcancel',releasePreviewTouch,{passive:true});
 
  const picker=el('dialog',null,'builder-preview-picker');picker.id='builderPreviewPagePicker';
  picker.setAttribute('aria-labelledby','builderPreviewPickerTitle');
@@ -355,7 +410,7 @@ function mount(){
  global.addEventListener('carestep:output-rendered',()=>{
   const key=previewIdentity();
   if(key!==previewKey){previewPage=0;previewEnlarged=false;previewFitPosition=null;if(picker.open)picker.close();}
-  previewKey=key;paintPreview();requestSync();
+  previewKey=key;paintPreview();syncDateAlignment(viewport);requestSync();
  });
  new MutationObserver(requestSync).observe(root,{attributes:true,attributeFilter:['class']});
  if(global.ResizeObserver)new ResizeObserver(()=>{fitPreview();if(previewVisible()&&previewPending)queuePreview();}).observe(root.querySelector('.preview-wrap'));

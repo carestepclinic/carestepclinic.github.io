@@ -224,6 +224,71 @@ test('mobile checklist reopens at the saved position only while navigating the s
  assert.deepEqual(errors,[]);
 });
 
+test('narrow checklist aligns date columns after a pan and preserves week navigation',async t=>{
+ const {p,errors}=await page(t,320);
+ await openMedicationChecklist(p);
+ const draft=await p.evaluate(()=>({medications,extra:$('caseExtra').value}));
+ await p.locator('[data-builder-panel=preview]').click();
+ const zoom=p.locator('#builderPreviewEnlarge'),fit=p.locator('#builderPreviewFit');
+ const viewport=p.locator('#builderPreviewViewport'),jump=p.locator('#builderPreviewPageJump');
+ await zoom.click();
+ const scrollLeft=()=>viewport.evaluate(el=>el.scrollLeft);
+ const dateGeometry=day=>viewport.evaluate((el,column)=>{
+  const table=el.querySelector('.med-check-page:not(.builder-page-hidden) .med-check-table');
+  const corner=table.querySelector('thead th').getBoundingClientRect();
+  const head=table.querySelectorAll('thead th')[column].getBoundingClientRect();
+  const frame=el.getBoundingClientRect();
+  const cell=table.querySelectorAll('tbody tr:first-child td')[column];
+  const slots=[...cell.querySelectorAll('.med-check-time-label,.med-check-box')].map(node=>node.getBoundingClientRect());
+  return {offset:head.left-corner.right,space:el.clientWidth-corner.width,
+   fits:slots.length>0&&slots.every(slot=>slot.left>=corner.right-1&&slot.right<=frame.right+1)};
+ },day);
+ await viewport.evaluate(el=>{
+  el.dispatchEvent(new TouchEvent('touchstart'));
+  el.scrollLeft=75;
+ });
+ await p.waitForTimeout(240);
+ assert.equal(await scrollLeft(),75);
+ assert.equal((await dateGeometry(2)).fits,false);
+ await viewport.evaluate(el=>el.dispatchEvent(new TouchEvent('touchend')));
+ await p.waitForFunction(()=>document.getElementById('builderPreviewViewport').scrollLeft!==75);
+ const aligned=await scrollLeft();
+ const second=await dateGeometry(2);
+ assert.ok(Math.abs(second.offset)<1.5&&second.fits,JSON.stringify(second));
+ await viewport.evaluate(el=>{el.scrollTop=140;});
+ await p.waitForTimeout(200);
+ assert.equal(await scrollLeft(),aligned);
+
+ await viewport.evaluate(el=>{el.scrollLeft=el.scrollWidth;});
+ await p.waitForFunction(()=>{
+  const el=document.getElementById('builderPreviewViewport');
+  const table=el.querySelector('.med-check-page:not(.builder-page-hidden) .med-check-table');
+  const headers=table.querySelectorAll('thead th');
+  return Math.abs(headers[headers.length-1].getBoundingClientRect().left-headers[0].getBoundingClientRect().right)<1.5;
+ });
+ assert.equal((await dateGeometry(7)).fits,true);
+ const last=await scrollLeft();
+ await fit.click();
+ await p.locator('#builderPreviewNext').click();
+ await zoom.click();
+ assert.equal(await scrollLeft(),last);
+ const newWeek=await p.locator('#pdfDocument .med-check-page').evaluateAll(pages=>
+  pages.findIndex(page=>!page.querySelector('.med-check-week[data-start-day="1"]')));
+ assert.ok(newWeek>1);
+ await fit.click();
+ await jump.click();
+ await p.locator('#builderPreviewPageChoices button').nth(newWeek).click();
+ await zoom.click();
+ await p.waitForTimeout(200);
+ assert.equal(await scrollLeft(),0);
+ await jump.click();
+ await p.locator('#builderPreviewPageChoices button').last().click();
+ await viewport.evaluate(el=>{el.scrollLeft=210;});
+ await p.waitForFunction(()=>document.getElementById('builderPreviewViewport').scrollLeft!==210);
+ assert.equal((await dateGeometry(1)).fits,true);
+ assert.deepEqual(await p.evaluate(()=>({medications,extra:$('caseExtra').value})),draft);
+ assert.deepEqual(errors,[]);
+});
 test('recheck date stays visible and can override the calculated date',async t=>{const {p}=await page(t);await p.evaluate(()=>{document.getElementById('dischargeDate').value='2028-02-28';readCaseInfoFromForm();setWizardStep(4);});assert.equal(await p.locator('#recheckManual').isVisible(),true);await p.locator('#recheckMode').selectOption('3');assert.equal(await p.locator('#recheckManual').inputValue(),'2028-03-02');await p.locator('#recheckManual').fill('2027-01-15');assert.equal(await p.locator('#recheckMode').inputValue(),'custom');assert.equal(await p.evaluate(()=>recheckIsoDate()),'2027-01-15');await p.locator('#recheckManual').fill('');assert.equal(await p.locator('#recheckMode').inputValue(),'');assert.equal(await p.locator('#downloadCalendarBtn').isDisabled(),true);});
 test('draft status remains explicit and toggles existing tab-only storage',async t=>{const {p}=await page(t);assert.match(await p.locator('#builderDraftSummary').innerText(),/꺼짐/);await p.locator('#builderDraftSummary').click();await p.locator('#clinicDraftTools input').check();await p.waitForTimeout(100);assert.match(await p.locator('#builderDraftSummary').innerText(),/켜짐/);assert.match(await p.locator('.builder-storage-help').innerText(),/보관·게시 안내/);assert.equal(await p.locator('#clinicDraftTools input').count(),1);});
 test('mobile preview switches back without losing inputs',async t=>{const {p}=await page(t,390);await p.evaluate(()=>setWizardStep(2));await p.locator('#caseActivity').fill('검증 활동 지시');await p.locator('[data-builder-panel=preview]').click();assert.equal(await p.locator('.builder-controls').isVisible(),false);assert.equal(await p.locator('.preview-wrap').isVisible(),true);assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);await p.locator('[data-builder-panel=write]').click();assert.equal(await p.locator('#caseActivity').inputValue(),'검증 활동 지시');});
