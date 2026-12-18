@@ -184,6 +184,7 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   check($('[data-consent-completion]').textContent.includes('이번에 입력한 서명이 저장'),'하단에 이번 요청의 서명 저장 확인 누락');
   check(JSON.stringify(draft('signed'))===archived,'다른 서명 원본 변경');
  });
+ const draftActionsBlocked=()=>['edit','print'].every(action=>$('[data-act='+action+']')?.disabled);
  for(const uncertain of [false,true])await run('이미 보관된 서명 원본은 이번 서명 완료와 구분 '+uncertain,async()=>{
   await F.reset();await click('[data-consent=draft]');await click('[data-consent-form] [type=submit]');
   const archived=JSON.stringify(draft('signed'));
@@ -201,14 +202,17 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   const open='[data-act=open-signed-consent]';
   const preserves=()=>all('.su-sign-panel input:checked').length===3&&['doctor','guardian'].every(key=>$('[data-sign-state='+key+']').textContent==='서명 입력 완료');
   check($(open)&&preserves()&&!$('[data-consent-dialog]')&&!$('[data-act=sign]'),'다른 화면의 서명을 자동으로 열거나 입력이 사라졌습니다.');
+  check(draftActionsBlocked(),'서명 완료된 문서의 이전 초안 수정·인쇄가 계속 가능합니다.');
   F.consentReadFail(true);await click(open);
   check(!$('[data-consent-dialog]')&&preserves()&&$('[data-sign-save-status]').textContent.includes('서명 원본을 불러오지 못했습니다'),'서명 원본 조회 실패 시 입력 보존 또는 재시도 안내 누락');
   F.consentReadFail(false);
   $(open).click();await decide('cancel');
   check($(open)&&preserves()&&$('[data-sign-save-status]').textContent.includes('이미 서명된 원본이 있습니다'),'서명 원본 열기 취소 후 입력 또는 안내 소실');
+  check(draftActionsBlocked(),'서명 원본 열기 취소 후 이전 초안의 버튼이 다시 활성화됐습니다.');
   $(open).click();await decide('discard');
   check($('[data-consent-completion]').textContent.includes('이미 서명된 원본')&&$('[data-consent-completion]').closest('.su-complete-dock').dataset.csState==='attention'&&!$('[data-sign]'),'다른 화면의 서명을 이번 저장으로 표시');
   check(all('[data-ink-signature] polyline').length===2&&JSON.stringify(draft())===signed,'이미 서명된 원본 표시 또는 보존 실패');
+  check($('.su-complete-dock [data-act=print]')?.disabled===false,'서명 원본 인쇄 버튼이 비활성화됐습니다.');
   check(F.calls.filter(c=>c.method==='POST'&&c.path.endsWith('/consents/draft/sign')).length===1,'다른 화면의 서명 원본에 저장 재시도');
   check(JSON.stringify(draft('signed'))===archived,'다른 동의서 원본 변경');
  });
@@ -255,11 +259,14 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   const preserves=()=>all('.su-sign-panel input:checked').length===3&&['doctor','guardian'].every(key=>$('[data-sign-state='+key+']').textContent==='서명 입력 완료');
   check($(back)&&preserves()&&!$('[data-consent-dialog]')&&!$('[data-act=reload-consent-sign]'),'삭제된 초안에서 서명 소실 또는 재조회 표시');
   check($('[data-sign-save-status]').textContent.includes('휴지통으로 이동'),'서명란 옆에 삭제 사유가 표시되지 않았습니다.');
+  check(draftActionsBlocked(),'삭제된 초안의 수정·인쇄가 계속 가능합니다.');
   $(back).click();await decide('cancel');
-  check($(back)&&preserves(),'목록 복귀를 취소했는데 서명 또는 확인 항목이 사라졌습니다.');
+  check($(back)&&preserves()&&draftActionsBlocked(),'목록 복귀를 취소했는데 입력 또는 초안 버튼 비활성화가 해제됐습니다.');
+  F.consentReadFail(!duringOpen);
   $(back).click();await decide('discard');
   await wait(()=>$('[data-consent-list]'));
-  check(!$('[data-consent=draft]'),'삭제된 초안이 진행 중 목록에 남아 있습니다.');
+  if(!duringOpen)check($('[data-consent-scope]').textContent.includes('열었던 문서를 갱신하지 못했습니다'),'목록 복귀 중 조회 실패 상황을 검증하지 못했습니다.');
+  check(!$('[data-consent=draft]'),'확인된 삭제 상태가 진행 중 목록에 반영되지 않았습니다.');
   check(draft().deleted&&draft().status==='draft'&&JSON.stringify(draft('signed'))===archived,'삭제 상태 또는 이미 서명된 원본 변경');
   check(F.calls.filter(c=>c.method==='POST').length===1,'목록 복귀 중 추가 저장 요청 발생');
  });
@@ -273,6 +280,7 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   draft().body.signatures=structuredClone(draft('signed').body.signatures);
   await click('[data-act=reload-consent-sign]');
   check($('[data-act=open-signed-consent]')&&!$('[data-consent-dialog]')&&all('.su-sign-panel input:checked').length===3,'원본 열기를 선택하기 전에 이동 확인이 표시되거나 입력이 사라졌습니다.');
+  check(draftActionsBlocked(),'최신 조회에서 서명 상태가 확인된 뒤에도 이전 초안 수정·인쇄가 가능합니다.');
  });
  await run('이미 저장된 초안은 다시 쓰지 않고 최신본을 열어 기존 검토·서명 절차 유지',async()=>{
   await F.reset();await click('[data-consent=draft]');
