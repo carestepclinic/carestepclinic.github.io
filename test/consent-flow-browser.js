@@ -23,7 +23,7 @@ function consentFixture(){
   if((o.method||'GET')==='GET'){if(consentReadFail)throw Error('합성 동의서 조회 실패');const d=docs.find(d=>d.id===id);if(!d)throw Error('없음');return {document:structuredClone(d)};}
   if(fail)throw Error('합성 저장 실패');
   if(action==='delete'||action==='restore'){const d=docs.find(x=>x.id===id);if(d.status!=='draft'||d.revision!==b.revision)throw Error('삭제 불가');d.deleted=action==='delete';d.revision++;return {document:structuredClone(d)};}
-  if(action==='sign'){const d=docs.find(d=>d.id===id);if(d.body.patientReviewFields?.length)throw Error('환자 변경 후 재확인 필요');if(b.revision!==d.revision)throw Error('버전 충돌');d.body.signatures={doctor:b.doctorSignature,guardian:b.guardianSignature};d.status='signed';d.signedAt=new Date().toISOString();d.revision++;if(signSaveDisconnect){signSaveDisconnect=false;throw Error('합성 서명 저장 응답 끊김');}return {document:structuredClone(d)};}
+  if(action==='sign'){const d=docs.find(d=>d.id===id);if(d.body.patientReviewFields?.length)throw Error('환자 변경 후 재확인 필요');if(d.status!=='draft'||b.revision!==d.revision||d.hash!==b.hash)throw Object.assign(Error('버전 충돌'),{status:409});const store=lines=>lines.map(line=>line.map(point=>point.map(value=>Math.round(value*10000)/10000)));d.body.signatures={doctor:store(b.doctorSignature),guardian:store(b.guardianSignature)};d.status='signed';d.signedAt=new Date().toISOString();d.revision++;if(signSaveDisconnect){signSaveDisconnect=false;throw Error('합성 서명 저장 응답 끊김');}return {document:structuredClone(d)};}
   const old=docs.find(d=>d.id===id),d=make(id||'new-'+docs.length,b.body);d.revision=old?old.revision+1:1;if(old)docs[docs.indexOf(old)]=d;else docs.unshift(d);return {document:structuredClone(d)};
  }};
  window.confirm=()=>true;
@@ -180,7 +180,27 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
    check(reads()===initialReads+2&&signRequests()===1,'서명 상태 재시도에서 다시 저장함');
   }
   check($('[data-consent-record-status]').textContent.includes('서명 완료')&&all('[data-ink-signature] polyline').length===2,'저장된 서명 원본 표시 실패');
+  check($('[data-su-message]').textContent.includes('이번에 입력한 서명이 저장'),'이번 요청의 서명 저장 확인 누락');
   check(JSON.stringify(draft('signed'))===archived,'다른 서명 원본 변경');
+ });
+ for(const uncertain of [false,true])await run('이미 보관된 서명 원본은 이번 서명 완료와 구분 '+uncertain,async()=>{
+  await F.reset();await click('[data-consent=draft]');await click('[data-consent-form] [type=submit]');
+  const archived=JSON.stringify(draft('signed'));
+  for(const key of ['oralExplained','costExplained','ownerConsented'])$('[name='+key+']').click();
+  draw('doctor');draw('guardian');
+  Object.assign(draft(),{status:'signed',signedAt:'2026-11-18T03:00:00Z',revision:draft().revision+1});
+  draft().body.signatures={doctor:[[[.14,.2],[.62,.39]]],guardian:[[[.2,.3],[.61,.75]]]};
+  const signed=JSON.stringify(draft());
+  F.fail(uncertain);F.consentReadFail(uncertain);
+  await click('[data-act=sign]');
+  if(uncertain){
+   check($('[data-act=check-consent-sign]')&&all('.su-sign-panel input:checked').length===3,'원본 재조회 실패 시 서명 확인 항목 소실');
+   F.consentReadFail(false);await click('[data-act=check-consent-sign]');
+  }
+  check($('[data-su-message]').textContent.includes('이미 서명된 원본')&&!$('[data-sign]'),'다른 화면의 서명을 이번 저장으로 표시');
+  check(all('[data-ink-signature] polyline').length===2&&JSON.stringify(draft())===signed,'이미 서명된 원본 표시 또는 보존 실패');
+  check(F.calls.filter(c=>c.method==='POST'&&c.path.endsWith('/consents/draft/sign')).length===1,'다른 화면의 서명 원본에 저장 재시도');
+  check(JSON.stringify(draft('signed'))===archived,'다른 동의서 원본 변경');
  });
  await run('서명 직전 저장된 본문이 바뀌어도 입력을 보존하고 최신 본문에 재서명 요구',async()=>{
   await F.reset();await click('[data-consent=draft]');await click('[data-consent-form] [type=submit]');
@@ -192,6 +212,12 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   check($('[data-act=reload-consent-sign]')&&all('.su-sign-panel input:checked').length===3&&$('[data-sign-state=guardian]').textContent==='서명 입력 완료','최신 원본 변경 후 서명·확인 소실');
   $('[data-act=reload-consent-sign]').click();await decide('cancel');
   check($('[data-act=reload-consent-sign]')&&all('.su-sign-panel input:checked').length===3,'최신 원본 열기 취소 후 서명·확인 소실');
+  F.consentReadFail(true);
+  $('[data-act=reload-consent-sign]').click();await decide('discard');await ready();
+  check($('[data-sign-save-status]').textContent.includes('불러오지 못했습니다')&&all('.su-sign-panel input:checked').length===3&&$('[data-sign-state=doctor]').textContent==='서명 입력 완료'&&$('[data-sign-state=guardian]').textContent==='서명 입력 완료','조회 실패로 서명 또는 확인 항목 소실');
+  $('[data-act=back]').click();await decide('cancel');
+  check($('[data-act=reload-consent-sign]')&&all('.su-sign-panel input:checked').length===3,'조회 실패 후 다시 이동할 때 입력 보호 누락');
+  F.consentReadFail(false);
   $('[data-act=reload-consent-sign]').click();await decide('discard');await ready();
   check($('[name=cost]').value==='다른 PC에서 새로 저장한 비용'&&!$('[data-sign]'),'최신 본문 검토 없이 서명 재사용');
   check(draft().status==='draft'&&JSON.stringify(draft('signed'))===archived,'서명 원본 변경');
