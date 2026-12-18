@@ -237,7 +237,16 @@ test('closing a long mobile preview restores visibility, focus, search and expan
  assert.equal(openBefore.length,2);
  const body=preview.locator('.su-source-preview-body');
  assert.ok(await body.evaluate(el=>el.scrollHeight>el.clientHeight));
- await body.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+ const scroll=await body.evaluate(el=>{el.scrollTop=el.scrollHeight;return el.scrollTop;});
+ await fixture(()=>{
+  const f=document.querySelector('#fixture-frame').contentWindow.ConsentFixture,p=f.prefs();
+  p.templates[0].body.method='현재 승인 설명과 무관한 병원 서식 수정';
+  f.replacePrefs({...p,revision:p.revision+1});
+ });
+ await frame.locator('[data-consent-form] .su-toolbar [data-act=consent-operations]').click();
+ await frame.locator('[data-operation-fresh]').filter({hasText:'버전 3'}).waitFor();
+ await frame.locator('[data-operation-close]').click();
+ assert.equal(await body.evaluate(el=>el.scrollTop),scroll);
  await preview.getByRole('button',{name:'미리보기 닫기'}).click();
  assert.equal(await frame.locator('[data-consent-auto-query]').inputValue(),query);
  assert.deepEqual(await results.locator('details[open] summary').allTextContents(),openBefore);
@@ -273,4 +282,75 @@ test('operations merge different fields and matching edits before an explicit sa
  const after=await getRecords();
  assert.deepEqual(after.draft,original.draft);
  assert.deepEqual(after.signed,original.signed);
+});
+
+for(const width of [390,1200])test('search reads current hospital templates and waits for selections before applying revised text '+width,async t=>{
+ const {frame,search,read,fixture,results,status,getRecords}=await setup(t,width);
+ const initial=await getRecords(),query='합성 원내 교정술';
+ const refresh=frame.locator('[data-act=refresh-consent-sources]');
+ await search(query);
+ await fixture(()=>{
+  const f=document.querySelector('#fixture-frame').contentWindow.ConsentFixture,p=f.prefs();
+  p.templates[0].body.method='다른 PC에서 저장한 최신 원내 설명';
+  f.replacePrefs({...p,revision:p.revision+1});
+ });
+ const method=await read('method');
+ await search(query);
+ const card=results.getByRole('button',{name:/합성 원내 교정술.*서식 변경됨.*미리보기/});
+ await card.waitFor();
+ await refresh.click();
+ await card.click();
+ const panel=frame.locator('[data-consent-replacement]');
+ const choice=panel.locator('.su-replace-row').filter({hasText:'다른 PC에서 저장한 최신 원내 설명'}).locator('[data-replace-field]');
+ assert.match(await panel.innerText(),/병원 서식 본문이 변경되었습니다/);
+ assert.equal(await choice.isChecked(),false);
+ assert.equal(await panel.getByRole('button',{name:'선택 항목 적용'}).isDisabled(),true);
+ assert.equal(await read('method'),method);
+ await choice.check();
+ await panel.getByRole('button',{name:'선택 항목 적용'}).click();
+ assert.equal(await read('method'),'다른 PC에서 저장한 최신 원내 설명');
+ assert.deepEqual(await getRecords(),initial);
+
+ await fixture(()=>document.querySelector('#fixture-frame').contentWindow.ConsentFixture.prefsFail(true));
+ await refresh.click();
+ await status.filter({hasText:'병원 서식 조회 실패'}).waitFor();
+ assert.equal(await card.count(),0);
+ assert.equal(await read('method'),'다른 PC에서 저장한 최신 원내 설명');
+ await fixture(()=>document.querySelector('#fixture-frame').contentWindow.ConsentFixture.prefsFail(false));
+ await search(query);
+ assert.equal(await card.count(),0);
+ assert.match(await results.innerText(),/합성 원내 교정술/);
+ assert.deepEqual(await getRecords(),initial);
+});
+
+test('identical operation edits and reverted changes cannot be saved again',async t=>{
+ const {frame,fixture,getRecords}=await setup(t,390,true);
+ const old={emergencyContact:'기존 연락 안내'};
+ const shared={emergencyContact:'양쪽에서 함께 입력한 연락 안내'};
+ await fixture(ops=>document.querySelector('#fixture-frame').contentWindow.ConsentFixture.externalPrefs(ops),old);
+ const initial=await getRecords();
+ await frame.locator('[data-consent-form] .su-toolbar [data-act=consent-operations]').click();
+ const field=frame.locator('[data-operation=emergencyContact]'),save=frame.locator('[data-operation-save]');
+ assert.equal(await save.isDisabled(),true);
+ await field.fill('  기존 연락 안내  ');
+ assert.equal(await save.isDisabled(),true);
+ await field.fill(shared.emergencyContact);
+ assert.equal(await save.isEnabled(),true);
+ await fixture(ops=>document.querySelector('#fixture-frame').contentWindow.ConsentFixture.externalPrefs(ops),shared);
+ await save.click();
+ await frame.locator('[data-operation-status]').filter({hasText:'충돌'}).waitFor();
+ const snapshot=await getRecords();
+ await frame.locator('[data-operation-retry]').click();
+ await frame.locator('[data-operation-status]').filter({hasText:'이미 최신 설정입니다.'}).waitFor();
+ assert.equal(await frame.locator('[data-operation-choice]').count(),0);
+ assert.equal(await field.inputValue(),shared.emergencyContact);
+ assert.equal(await save.isDisabled(),true);
+ await field.fill('이후 추가로 수정한 연락 안내');
+ assert.equal(await save.isEnabled(),true);
+ await field.fill(shared.emergencyContact);
+ assert.equal(await save.isDisabled(),true);
+ await frame.locator('[data-operation-close]').click();
+ assert.deepEqual(await getRecords(),snapshot);
+ assert.deepEqual(snapshot.draft,initial.draft);
+ assert.deepEqual(snapshot.signed,initial.signed);
 });
