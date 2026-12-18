@@ -29,8 +29,11 @@ async function sheet(t,meds,width=1200,options={}){
 }
 async function checkFits(p){const checks=await p.locator('#printTest .pdf-page').evaluateAll(pages=>pages.map(page=>{const footer=page.querySelector('.pdf-footer').getBoundingClientRect();const tail=page.querySelector('.med-check-recheck');return {width:page.getBoundingClientRect().width,height:page.getBoundingClientRect().height,overlap:tail?tail.getBoundingClientRect().bottom>footer.top-3:false,wide:page.scrollWidth>page.clientWidth+1,clipped:page.scrollHeight>page.clientHeight+1};}));assert.ok(checks.every(v=>v.width===794&&v.height===1123&&!v.overlap&&!v.wide&&!v.clipped),JSON.stringify(checks));}
 for(const width of [390,1200])test('downloaded medication PDF freezes the preview line breaks and keeps the draft '+width,async t=>{
+ const longDose='가상 용량 1/2단위 · 이 문구의 줄바꿈 위치 검증 확인';
+ const longWord='아'.repeat(26);
  const meds=[med({dose:'1포',frequency:'하루 3회',times:'00:00, 08:00, 16:00',meal:'식사와 무관'}),
-  med({name:'검증용 긴 약품 이름 '.repeat(4),dose:'1/2정 · 처방 라벨의 용량을 확인합니다. '.repeat(5),duration:'7'})];
+  med({name:'검증용 긴 약품 이름 '.repeat(4),dose:longDose,frequency:'하루 4회 · 시험 출력에서 각 입력 문장 보존 확인',duration:'7'}),
+  med({name:'공백 없는 설명 검증약',dose:longWord,duration:'7'})];
  const {p,errors}=await sheet(t,meds,width,{date:'2026-12-18',now:'2026-12-18T03:35:00Z'});
  await p.evaluate(()=>document.fonts.ready);
  const result=await p.evaluate(async()=>{
@@ -41,7 +44,8 @@ for(const width of [390,1200])test('downloaded medication PDF freezes the previe
   reference.style.position='absolute';
   reference.style.left='-10000px';
   document.body.append(reference);
-  const expected=[...reference.querySelectorAll(fields)].map(field=>{
+  const referenceFields=[...reference.querySelectorAll(fields)];
+  const expected=referenceFields.map(field=>{
    field.classList.remove('med-check-fixed-lines');
    field.textContent=field.textContent;
    const range=document.createRange(),lines=new Map(),text=field.firstChild;
@@ -51,6 +55,10 @@ for(const width of [390,1200])test('downloaded medication PDF freezes the previe
     if(box.width)lines.set(line,(lines.get(line)||'')+text.data[i]);
    }
    return [...lines.values()].map(line=>line.replace(/\s+/g,' ').trim());
+  });
+  const descriptions=[1,2].map(index=>{
+   const field=reference.querySelector('tr[data-med-index="'+index+'"] .med-check-med > span');
+   return {text:field.textContent,lines:expected[referenceFields.indexOf(field)]};
   });
   reference.remove();
   const rendered=[];
@@ -74,9 +82,15 @@ for(const width of [390,1200])test('downloaded medication PDF freezes the previe
   const before=$('pdfDocument').innerHTML;
   $('caseExtra').value='PDF를 저장해도 유지할 작성 내용';
   await exportPdfElement('synthetic.pdf',{save:false,silent:true});
-  return {expected,rendered,draft:$('caseExtra').value,medications,sourceUnchanged:before===$('pdfDocument').innerHTML};
+  return {expected,rendered,descriptions,draft:$('caseExtra').value,medications,sourceUnchanged:before===$('pdfDocument').innerHTML};
  });
  assert.ok(result.expected.some(lines=>lines.length>2));
+ const [spaced,unbroken]=result.descriptions;
+ assert.ok(spaced.lines.length>1);
+ assert.equal(spaced.lines.join(' '),spaced.text);
+ const wordFragments=unbroken.lines.flatMap(line=>line.match(/아+/g)||[]);
+ assert.ok(wordFragments.length>1);
+ assert.equal(wordFragments.join(''),longWord);
  assert.deepEqual(result.rendered.map(field=>field.lines),result.expected);
  assert.ok(result.rendered.every(field=>field.wrapping==='nowrap'));
  assert.equal(result.draft,'PDF를 저장해도 유지할 작성 내용');
