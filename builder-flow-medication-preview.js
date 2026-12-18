@@ -110,9 +110,23 @@ function fitPreview(){
  }
 }
 function changePreviewPage(index){
+ const viewport=$('builderPreviewViewport'),pages=previewPages();
  const previous=previewPage;
+ const enlarged=viewport.classList.contains('builder-preview-enlarged')&&!!pages[previous];
+ const left=enlarged?viewport.scrollLeft:0;
+ const viewportTop=enlarged?viewport.getBoundingClientRect().top:0;
+ const weeks=enlarged?[...pages[previous].querySelectorAll('.med-check-week')]:[];
+ const currentWeek=weeks.find(week=>week.getBoundingClientRect().bottom>viewportTop)||weeks.at(-1);
  previewPage=index;paintPreview();
- if(previewPage!==previous)$('builderPreviewViewport').scrollTop=0;
+ if(previewPage===previous)return;
+ viewport.scrollTop=0;
+ if(!enlarged)return;
+ const destination=[...pages[previewPage].querySelectorAll('.med-check-week')];
+ const continuation=currentWeek&&destination.find(week=>week.dataset.startDay===currentWeek.dataset.startDay&&week.dataset.endDay===currentWeek.dataset.endDay);
+ viewport.scrollLeft=continuation?left:0;
+ if(continuation&&continuation!==destination[0]){
+  viewport.scrollTop=continuation.getBoundingClientRect().top-viewport.getBoundingClientRect().top;
+ }
 }
 function fillPreviewPageChoices(pages){
  const list=$('builderPreviewPageChoices'),picker=$('builderPreviewPagePicker');

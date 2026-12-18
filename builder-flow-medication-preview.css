@@ -65,6 +65,7 @@ body.builder-guide-active #clinicSyncStatus[data-state="error"],body.builder-gui
  #builder .builder-preview-enlarged .med-check-table thead th{position:sticky;top:0;z-index:3;box-shadow:0 1px 0 #dfe5ed}
  #builder .builder-preview-enlarged .med-check-table .med-check-med{position:sticky;left:0;z-index:2;background:#fff;box-shadow:1px 0 0 #dfe5ed}
  #builder .builder-preview-enlarged .med-check-table thead th:first-child{left:0;z-index:4;box-shadow:1px 1px 0 #dfe5ed}
+ #builder .builder-preview-enlarged [data-med-check-week-label]::after{content:attr(data-med-check-week-label);display:block;font-size:9px;font-weight:600;line-height:1.3;margin-top:2px}
 }
 #builder .builder-preview-zoom{display:none}
 #builder .builder-preview-zoom small{flex-basis:100%;color:var(--care-ui-muted,#435973);text-align:center}

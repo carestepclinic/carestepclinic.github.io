@@ -5931,7 +5931,8 @@ function medicationCheckWeekHtml(block){
     return `<tr data-med-index="${m.checkIndex}"><td class="med-check-med">${nameHtml}${scheduleHtml}${missingTimeHtml}</td>${cells}</tr>`;
   }).join('');
   const partLabel=block.partCount?' · 표 '+block.partNumber+'/'+block.partCount:'';
-  return `<section class="med-check-week" data-start-day="${block.startDay}" data-end-day="${block.endDay}"><h2>${block.startDay===block.endDay?block.startDay:block.startDay+'-'+block.endDay}일차${partLabel}</h2><table class="med-check-table"><colgroup><col style="width:190px">${days.map(()=>'<col>').join('')}</colgroup><thead><tr><th scope="col">약 · 1회 용량 / 복용법</th>${heads}</tr></thead><tbody>${rows}</tbody></table></section>`;
+  const weekLabel=(block.startDay===block.endDay?block.startDay:block.startDay+'-'+block.endDay)+'일차'+partLabel;
+  return `<section class="med-check-week" data-start-day="${block.startDay}" data-end-day="${block.endDay}"><h2>${weekLabel}</h2><table class="med-check-table"><colgroup><col style="width:190px">${days.map(()=>'<col>').join('')}</colgroup><thead><tr><th scope="col" data-med-check-week-label="${weekLabel}">약 · 1회 용량 / 복용법</th>${heads}</tr></thead><tbody>${rows}</tbody></table></section>`;
 }
 function medicationCheckPages(rows,maxDays){
   if(!maxDays)return [];
@@ -11730,8 +11731,8 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 <script src="clinic-settings.js?v=20261210-employee-permissions"></script>
 <link rel="stylesheet" href="clinic-followup-tasks.css?v=20261126-followup-preparation">
 <script src="clinic-followup-tasks.js?v=20261203-continuity"></script>
-<link rel="stylesheet" href="builder-flow-medication-preview.css?v=20261218-sticky-preview">
-<script src="builder-flow-medication-preview.js?v=20261218-sticky-preview"></script>
+<link rel="stylesheet" href="builder-flow-medication-preview.css?v=20261218-week-context">
+<script src="builder-flow-medication-preview.js?v=20261218-week-context"></script>
 <link rel="stylesheet" href="clinic-calm.css?v=20261215-registration-design">
 <link rel="stylesheet" href="clinic-workflow-state.css?v=20261129-inactive-status">
 <script src="signup-events.js?v=20261127-monitor"></script>

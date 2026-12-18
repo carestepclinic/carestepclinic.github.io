@@ -132,10 +132,12 @@ test('mobile checklist enlargement scrolls within the preview and keeps the chos
    left:el.scrollLeft,top:el.scrollTop,
    headerTop:header.getBoundingClientRect().top-frame.top,
    nameLeft:med.getBoundingClientRect().left-frame.left,
-   cornerLeft:corner.getBoundingClientRect().left-frame.left
+   cornerLeft:corner.getBoundingClientRect().left-frame.left,
+   weekText:getComputedStyle(corner,'::after').content
   };
  });
  assert.ok(sticky.left>300&&sticky.top>100,JSON.stringify(sticky));
+ assert.match(sticky.weekText,/1-7일차 · 표 1\//);
  assert.ok(Math.abs(sticky.headerTop)<2&&Math.abs(sticky.nameLeft)<2&&Math.abs(sticky.cornerLeft)<2,JSON.stringify(sticky));
  const bottom=p.getByRole('group',{name:'표 하단 쪽 이동'});
  const bottomJump=bottom.getByRole('button',{name:/쪽 이동/});
@@ -145,13 +147,24 @@ test('mobile checklist enlargement scrolls within the preview and keeps the chos
  assert.match(await jump.innerText(),/^2 \/ /);
  assert.match(await bottomJump.innerText(),/^2 \/ /);
  assert.equal(await viewport.evaluate(el=>el.scrollTop),0);
+ assert.equal(await viewport.evaluate(el=>el.scrollLeft),sticky.left);
+ const secondHeading=p.locator('#pdfDocument .med-check-page:visible .med-check-table thead th:first-child').first();
+ assert.match(await secondHeading.evaluate(el=>getComputedStyle(el,'::after').content),/1-7일차 · 표 2\//);
  await previous.click();
  assert.match(await bottomJump.innerText(),/^1 \/ /);
+ assert.equal(await viewport.evaluate(el=>el.scrollLeft),sticky.left);
  await bottomJump.click();
  const picker=p.getByRole('dialog',{name:'쪽 이동'});
  await p.keyboard.press('Escape');
  assert.equal(await picker.isVisible(),false);
  assert.equal(await p.evaluate(()=>document.activeElement.id),'builderPreviewPageJumpBottom');
+ const differentWeekPage=await p.locator('#pdfDocument .med-check-page').evaluateAll(pages=>
+  pages.findIndex(page=>!page.querySelector('.med-check-week[data-start-day="1"]')));
+ assert.ok(differentWeekPage>1);
+ await bottomJump.click();
+ await p.locator('#builderPreviewPageChoices button').nth(differentWeekPage).click();
+ assert.equal(await viewport.evaluate(el=>el.scrollLeft),0);
+ assert.equal(await viewport.evaluate(el=>el.scrollTop),0);
  await bottomJump.click();
  await p.locator('#builderPreviewPageChoices [data-preview-page="1"]').click();
  assert.match(await jump.innerText(),/^2 \/ /);
