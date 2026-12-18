@@ -97,6 +97,37 @@ test('calculator opens the prescription workspace first and retains inputs acros
  assert.equal(requests.filter(x=>x==='/practice-emergency.js').length,1);
 });
 
+test('calculator keeps the draft across menus only for the same account, patient and permissions',async t=>{
+ const {p}=await fixture(t,390);
+ const selectPatient=id=>p.evaluate(id=>{window.crmMaterialContext=()=>({patientId:id,patient:{name:'가상 환자',species:'dog'},guardian:{name:'가상 보호자'}});},id);
+ const weight=p.locator('[data-common-weight]');
+ const open=async()=>{await goTab(p,'calc');await weight.waitFor();};
+ await selectPatient('patient-1');
+ await open();
+ await weight.fill('4.5');
+ await goTab(p,'ops');
+ await open();
+ assert.equal(await weight.inputValue(),'4.5');
+
+ await goTab(p,'ops');
+ await selectPatient('patient-2');
+ await open();
+ assert.equal(await weight.inputValue(),'');
+ await weight.fill('7.2');
+ await goTab(p,'ops');
+ await p.evaluate(()=>{saasMe.user.id='second-owner';CarestepPractice.sync();});
+ await open();
+ assert.equal(await weight.inputValue(),'');
+ await weight.fill('6.3');
+ await goTab(p,'ops');
+ await p.evaluate(()=>{saasMe.role='staff';saasMe.permissions={mode:'custom',keys:['operations.read']};CarestepPractice.sync();});
+ assert.equal(await p.evaluate(()=>saasPermission('clinical.calculate')),false);
+ assert.equal(await weight.count(),0);
+ await p.evaluate(()=>{saasMe.role='owner';delete saasMe.permissions;CarestepPractice.sync();});
+ await open();
+ assert.equal(await weight.inputValue(),'');
+});
+
 test('chronic choices module loads in dependency order and survives navigation reuse',async t=>{const {p,requests}=await fixture(t);await goTab(p,'chronic');await p.locator('[data-act=new]').waitFor();assert.equal(await p.evaluate(()=>typeof ChronicChoices.setup),'function');assert.equal(requests.filter(x=>x==='/chronic-choices.js').length,1);assert.ok(requests.indexOf('/chronic-choices.js')<requests.indexOf('/chronic-record.js'));await goTab(p,'neuro');await p.locator('[data-nr=new]').waitFor();await goTab(p,'chronic');await p.locator('[data-act=new]').waitFor();assert.equal(requests.filter(x=>x==='/chronic-choices.js').length,1);});
 
 test('healthcheck refresh loads the current versioned script and stylesheet again',async t=>{

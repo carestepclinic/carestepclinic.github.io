@@ -11590,7 +11590,7 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 
 
 
-<script src="practice-tools.js?v=20261218-menu-changes"></script>
+<script src="practice-tools.js?v=20261218-calculator-draft"></script>
 <script src="clinic-attendance-notices.js?v=20261214-attendance-notice-date"></script>
 <script>window.CarestepAttendanceNotices=ClinicAttendanceNotices.mount({identity:()=>saasMode==='auth'&&saasMe?.clinic?.id&&saasMe?.user?.id&&!window.ClinicDemo?.active()&&saasProWorkflow('staffAttendance')?saasMe.clinic.id+'|'+saasMe.user.id:'',request:(p,o)=>saasRequest('/saas'+p,o),onChange:()=>renderCareNotificationCenter(),navigate:(date,resumeAttendanceNotice)=>go('practice',{practiceTab:'attendance',attendanceDate:date,attendanceNotice:true,resumeAttendanceNotice})});</script>
 <script src="clinic-today-ward.js?v=20261218-mobile"></script>
