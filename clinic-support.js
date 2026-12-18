@@ -357,11 +357,23 @@
  function clearConsentCandidates(){clearConsentPending();autoCandidates=[];root.querySelector('[data-consent-auto-choices]')?.replaceChildren();}
  function autoConsentQuery(){return consentLookupQuery(readConsent(),root.querySelector('[data-consent-auto-query]')?.value||'');}
  function autoConsentContext(){const b=readConsent();return JSON.stringify([consentLoadEpoch,doc.id,b.patientId,b.patientName,b.species,b.kind,b.title,b.diagnosis,autoConsentQuery()]);}
+ function currentConsentTemplate(reference){
+  return consentPrefs().templates.find(t=>{
+   if(isAnesthesiaPreset(t))return false;
+   const current=consentTemplateOrigin(t,'method');
+   return current.sourceId===reference.sourceId&&current.variantId===reference.variantId;
+  });
+ }
+ function consentTemplateVersions(templates){
+  return (templates||[]).map(t=>consentTemplateOrigin(t,'method').variantId).sort().join('|');
+ }
  function consentSearchCandidates(query,b,items){
   const animal=consentSpecies(b.species)||consentSpecies(query);
   const knownSpecies=item=>consentSpecies(item.species)||(item.sourceKind==='template'?'':consentSpecies(item.title));
   const speciesOrder=item=>{const known=knownSpecies(item);return animal&&known===animal?0:known==='both'?1:known?2:3;};
-  const candidates=[...consentSuggestedTemplates(consentPrefs().templates,query,animal||b.species),...rankConsentSources(items,query,b.species,b.kind)];
+  const templates=consentPrefs().templates;
+  const saved=consentSuggestedTemplates(templates,query,animal||b.species).map(({item,index})=>({item,templateOrigin:consentTemplateOrigin(templates[index],'method')}));
+  const candidates=[...saved,...rankConsentSources(items,query,b.species,b.kind)];
   const unique=new Map();
   for(const entry of candidates){
    const item=entry.item,id=JSON.stringify([item.sourceKind,item.id,item.variantId||'']);
@@ -409,7 +421,7 @@
   if(autoCandidates.length)drawConsentCandidates(query,b);
  }
  async function readConsentCandidatePreview(entry,form,key){
-  const item=entry.item,template=item.sourceKind==='template'?consentPrefs().templates[entry.index]:null;
+  const item=entry.item,template=entry.templateOrigin?currentConsentTemplate(entry.templateOrigin):null;
   if(item.sourceKind==='template'&&(!template||template.name!==item.title||template.body.kind!==item.kind||!consentTemplateMatches(template,readConsent().species)))throw Error('병원 서식이 바뀌었습니다. 다시 찾아주세요.');
   const source=template?item:await a.consentSourceDocument(item);
   if(!alive()||!form.isConnected||key!==autoConsentContext())return null;
@@ -441,8 +453,11 @@
   const selected=autoCandidates[index],current=readConsent();
   if(!selected||!canEdit())return;
   if(selected.item.kind===current.kind){
-   if(selected.item.sourceKind==='template')applySuggestedTemplate(selected.index);
-   else await applyAutoConsentSource(index);
+   if(selected.item.sourceKind==='template'){
+    const template=currentConsentTemplate(selected.templateOrigin);
+    if(!template){root.querySelector('[data-consent-auto-status]').textContent='병원 서식이 변경되었습니다. 설명을 다시 찾아주세요.';return;}
+    applySuggestedTemplate(template);
+   }else await applyAutoConsentSource(index);
    return;
   }
   const form=root.querySelector('[data-consent-form]'),key=autoConsentContext(),notice=root.querySelector('[data-consent-auto-status]');
@@ -456,7 +471,8 @@
   const index=consentKindPreview?.index;
   clearConsentPending();
   const button=index===undefined?null:root.querySelector('[data-consent-auto-choice="'+index+'"]');
-  (button?.closest('details:not([open])')?.querySelector('summary')||button)?.focus({preventScroll:true});
+  const target=button?.closest('details:not([open])')?.querySelector('summary')||button;
+  target?.focus({preventScroll:true});target?.scrollIntoView({block:'nearest',inline:'nearest'});
  }
  async function useConsentKindPreview(useCurrent=false){
   const preview=consentKindPreview,form=root.querySelector('[data-consent-form]');
@@ -489,21 +505,36 @@
    catch(e){if(alive()&&form.isConnected)notice.textContent='현재 초안을 저장하지 못했습니다. 입력을 유지했으니 같은 화면에서 다시 시도해주세요.';throw e;}
    if(!alive()||!canEdit()||!form.isConnected)return;
   }
+  const template=entry.templateOrigin?currentConsentTemplate(entry.templateOrigin):null;
+  if(entry.item.sourceKind==='template'&&!template){notice.textContent='병원 서식이 변경되었습니다. 설명을 다시 찾아주세요.';return;}
   const next=consentBodyForKind(kind,body);
   for(const key of ['signatures','confirmations','annotations','supersedes'])delete next[key];
   next.plannedAt='';
   doc={status:'draft',body:next};editConsent();dirty=true;
   root.querySelector('[data-consent-auto-query]').value=query;
   autoCandidates=[entry];
-  if(entry.item.sourceKind==='template')applySuggestedTemplate(entry.index);
+  if(template)applySuggestedTemplate(template);
   else await applyAutoConsentSource(0,detail.source);
  }
- function applySuggestedTemplate(index){clearConsentPending();const t=consentPrefs().templates[index],b=readConsent();if(!t||isAnesthesiaPreset(t)||t.body.kind!==b.kind)return;if(!checkConsentTemplateSpecies(t,b))return;const changes=sections.filter(([key])=>t.body[key]).map(([key])=>({key,before:b[key]||'',after:key==='diagnosis'?'[환자별 진단 확인 필요] '+t.body[key].replace(/^\[환자별 진단 확인 필요\]\s*/, ''):t.body[key],needsReview:true,source:consentTemplateOrigin(t,key,consentPrefs().revision)})).filter(c=>c.before!==c.after);if(t.body.title&&(!b.title?.trim()||b.title===titles[b.kind]))changes.unshift({key:'title',before:b.title||'',after:t.body.title});proposeConsentTemplate(t,changes,{origin:'병원 서식 · '+t.name,warnings:['동물종·진료 범위·개별 위험을 확인해주세요. 비용과 마취 계획은 현재 입력을 유지합니다.']});}
+ function applySuggestedTemplate(template){
+  clearConsentPending();
+  const b=readConsent(),form=root.querySelector('[data-consent-form]');
+  if(!template||isAnesthesiaPreset(template)||template.body.kind!==b.kind||!checkConsentTemplateSpecies(template,b))return;
+  const candidates=sections.filter(([key])=>template.body[key]).map(([key])=>({
+   key,after:key==='diagnosis'?'[환자별 진단 확인 필요] '+template.body[key].replace(/^\[환자별 진단 확인 필요\]\s*/, ''):template.body[key],
+   needsReview:true,source:consentTemplateOrigin(template,key)
+  }));
+  if(template.body.title)candidates.unshift({key:'title',after:template.body.title,defaultTitleOnly:true});
+  proposeConsentTemplate(template,candidates,{origin:'병원 서식 · '+template.name,warnings:['동물종·진료 범위·개별 위험을 확인해주세요. 비용과 마취 계획은 현재 입력을 유지합니다.']},form,b);
+ }
  async function applyAutoConsentSource(index,verified){const form=root.querySelector('[data-consent-form]'),notice=root.querySelector('[data-consent-auto-status]'),key=autoConsentContext(),chosen=autoCandidates[index]?.item;if(!chosen)return;const ranked=rankConsentSources([chosen],autoConsentQuery(),readConsent().species);if(!ranked.length){notice.textContent='검색 조건이 바뀌었습니다. 다시 찾아주세요.';return;}if(chosen.sourceKind==='prepared'&&!consentSourceCompatible(chosen,readConsent().kind)){notice.textContent='동의서 종류가 바뀌었습니다. 다시 찾아주세요.';return;}const chosenKind=readConsent().kind,related=[chosen],kinds=new Set([chosen.sourceKind]);for(const x of autoCandidates){if(related.length>=3)break;if(!kinds.has(x.item.sourceKind)&&relatedConsentSources(chosen,x.item)){related.push(x.item);kinds.add(x.item.sourceKind);}}
   notice.textContent='최신 공개 자료의 내용을 확인하는 중…';try{const results=await Promise.allSettled(related.map((s,i)=>i===0&&verified?Promise.resolve(verified):a.consentSourceDocument(s)));if(!alive()||!form.isConnected)return;if(key!==autoConsentContext()){notice.textContent='진료명·환자 정보가 바뀌었습니다. 다시 찾아주세요.';return;}if(results[0].status==='rejected')throw results[0].reason;const fields={},origins={},warnings=[...autoWarnings];for(let i=0;i<results.length;i++){const r=results[i];if(r.status==='rejected'){warnings.push(related[i].title+' 본문 조회 실패');continue;}const animal=consentSpecies(readConsent().species)||consentSpecies(autoConsentQuery()),sourceAnimal=consentSpecies(r.value.species)||consentSpecies(r.value.title),speciesMismatch=animal&&sourceAnimal&&animal!=='both'&&sourceAnimal!=='both'&&animal!==sourceAnimal,linked=i>0&&relatedConsentSources(chosen,{...related[i],...r.value});if(r.value.sourceKind==='prepared'&&!consentSourceCompatible(r.value,chosenKind)){warnings.push('진료 종류 변경 · 제외');continue;}if(speciesMismatch||!linked&&!rankConsentSources([r.value],autoConsentQuery(),readConsent().species).length){warnings.push(r.value.title+' 내용 변경 · 제외');continue;}for(const [k,v] of Object.entries(consentSourceFields(r.value,chosenKind)))if(!fields[k]){fields[k]=k==='method'&&r.value.sourceKind==='prepared'?consentPatientMethod(v,r.value):v;origins[k]={sourceId:r.value.id,variantId:r.value.variantId,title:r.value.title,revision:r.value.revision||0,reviewedBy:r.value.reviewedBy||'',reviewedAt:r.value.reviewedAt||''};}}
-  const changes=[],tooLong=[];for(const [field,value] of Object.entries(fields)){const n=form.elements[field];if(!n)continue;if(value.length>Number(n.maxLength||6000))tooLong.push(field);if(n.value!==value)changes.push({key:field,before:n.value,after:value,source:origins[field]});}
-  const currentTitle=form.elements.title.value,procedure=consentSourceTitle(results[0].value);if(procedure&&procedure.length<=200&&(!currentTitle.trim()||currentTitle===titles[chosenKind]))changes.unshift({key:'title',before:currentTitle,after:procedure});
-  const current=readConsent();if(Object.keys(origins).some(k=>consentSameSource(current,origins[k],k))){showConsentRepeat(changes,{warnings,origin:'승인 설명'});return;}
+  const candidates=Object.entries(fields).map(([key,after])=>({key,after,source:origins[key]}));
+  const procedure=consentSourceTitle(results[0].value);
+  if(procedure&&procedure.length<=consentLimit('title'))candidates.unshift({key:'title',after:procedure,defaultTitleOnly:true});
+  const current=readConsent(),changes=currentConsentChanges(candidates,form,current);
+  if(Object.keys(origins).some(k=>consentSameSource(current,origins[k],k))){showConsentRepeat(candidates,{warnings,origin:'승인 설명'});return;}
+  const tooLong=consentChangeLimits(candidates).map(c=>c.key);
   if(!changes.length){notice.textContent='적용할 새 설명이 없습니다. 기존 내용은 유지됩니다.'+(tooLong.length?' · '+tooLong.map(key=>consentFieldLabel(key)+' '+consentLimit(key).toLocaleString()+'자 초과').join(' · '):'');return;}
   if(blockConsentLength(changes))return;
   proposeConsentReplacement(changes,{warnings,origin:'승인 설명'});
@@ -514,12 +545,70 @@
  function consentFieldLabel(key){return sectionFields(readConsent()).find(([k])=>k===key)?.[1]||({title:'진료명·동의서 제목',generalAnesthesia:'전신마취',cost:'예상 진료비·비용 변동 안내'})[key]||key;}
  function blockConsentLength(changes){const invalid=consentChangeLimits(changes);if(!invalid.length)return false;pendingReplacement=null;root.querySelector('[data-consent-replacement]')?.replaceChildren();const message='설명을 적용하지 않았습니다. '+invalid.map(x=>consentFieldLabel(x.key)+' '+x.length.toLocaleString()+' / '+x.limit.toLocaleString()+'자 ('+(x.length-x.limit).toLocaleString()+'자 초과)').join(' · ')+'. HQ 설명·환자별 질문 또는 병원 서식을 줄인 뒤 다시 찾아주세요. 현재 입력은 모두 유지됩니다.';root.querySelector('[data-consent-auto-status]').textContent=message;error(message);return true;}
  function refreshConsentReplacementSelection(){const panel=root.querySelector('[data-consent-replacement]'),button=panel?.querySelector('[data-act=apply-consent-replacement]');if(button)button.disabled=!panel.querySelector('[data-replace-field]:checked');}
- function proposeConsentReplacement(changes,{warnings=[],origin='설명',reapply=false}={}){if(readConsent().kind==='surgery')changes=changes.map(c=>c.key==='method'?{...c,after:consentOptionalSurgeryRows(c.after).text}:c);clearConsentPending();const form=root.querySelector('[data-consent-form]'),notice=root.querySelector('[data-consent-auto-status]');if(blockConsentLength(changes))return;if(!changes.length){notice.textContent='적용할 새 내용이 없습니다.';return;}pendingReplacement={changes,context:explanationContext(readConsent()),warnings,origin,form};if(changes.some(c=>String(c.before).trim()&&!untouchedConsentPreset(readConsent(),c.key)&&!(c.key==='title'&&c.before===titles[readConsent().kind])&&!c.appendOnly)){const allSelected=origin==='승인 설명'&&!reapply,show=v=>typeof v==='boolean'?(v?'포함':'포함하지 않음'):v||'비어 있음';root.querySelector('[data-consent-replacement]').innerHTML='<h4>바꿀 항목 선택</h4><p>'+(allSelected?'모든 항목이 선택되어 있습니다. 유지할 내용은 선택을 해제한 뒤 적용하세요.':'빈 항목과 수정하지 않은 기본 문구가 기본 선택됩니다. 직접 작성한 설명과 비용은 선택한 경우에만 바뀝니다.')+'</p>'+changes.map((c,i)=>'<section class="su-replace-row"><label class="su-check"><input type="checkbox" data-replace-field="'+i+'"'+(allSelected||c.before===''||untouchedConsentPreset(readConsent(),c.key)||c.key==='title'&&c.before===titles[readConsent().kind]?' checked':'')+'>'+esc(consentFieldLabel(c.key))+'</label><div class="su-grid"><div><small>현재 내용</small><p>'+esc(show(c.before))+'</p></div><div><small>새 내용</small><p>'+esc(show(c.after))+'</p></div></div></section>').join('')+'<div class="su-actions"><button type="button" data-act="apply-consent-replacement" class="su-primary" disabled>선택 항목 적용</button><button type="button" data-act="cancel-consent-replacement">취소</button></div>';refreshConsentReplacementSelection();notice.textContent=origin+' · 바꿀 항목을 선택해주세요.'+(warnings.length?' · '+warnings.join(' · '):'');return;}commitConsentReplacement(changes);}
- function showConsentRepeat(changes,{warnings=[],origin}){if(blockConsentLength(changes))return;const form=root.querySelector('[data-consent-form]'),notice=root.querySelector('[data-consent-auto-status]');pendingReplacement=null;root.querySelector('[data-consent-auto-choices]').replaceChildren();pendingRepeat={changes,warnings,origin,form,context:explanationContext(readConsent()),snapshot:consentSnapshot()};root.querySelector('[data-consent-replacement]').innerHTML='<p>이미 적용된 설명입니다. 작성한 환자별 내용은 유지됩니다.</p><div class="su-actions"><button type="button" data-act="consent-fill-missing">누락 항목만 채우기</button><button type="button" data-act="consent-reapply-all">전체 재적용</button><button type="button" data-act="cancel-consent-replacement">닫기</button></div>';notice.textContent='이미 적용됨 · 전체 재적용도 바꿀 항목을 비교한 뒤 선택합니다.';}
- function proposeConsentTemplate(t,changes,options){const b=readConsent();if(sections.some(([key])=>consentSameSource(b,consentTemplateOrigin(t,key),key))){showConsentRepeat(changes,options);return;}proposeConsentReplacement(changes,options);}
- function repeatConsentSource(all){const p=pendingRepeat;if(!p||p.form!==root.querySelector('[data-consent-form]')||p.context!==explanationContext(readConsent())||p.snapshot!==consentSnapshot()){error('입력이 변경되었습니다. 설명을 다시 찾아주세요.','attention');return;}const changes=all?p.changes:p.changes.filter(c=>!String(c.before).trim()||untouchedConsentPreset(readConsent(),c.key)||c.key==='title'&&c.before===titles[readConsent().kind]);pendingRepeat=null;root.querySelector('[data-consent-replacement]').replaceChildren();if(!changes.length){root.querySelector('[data-consent-auto-status]').textContent=all?'이미 같은 설명입니다. 환자별 내용을 확인해주세요.':'누락된 설명 항목이 없습니다. 작성 중인 환자별 입력은 유지됩니다.';return;}proposeConsentReplacement(changes,{...p,reapply:all});}
+ function proposeConsentReplacement(changes,{warnings=[],origin='설명',reapply=false}={}){if(readConsent().kind==='surgery')changes=changes.map(c=>c.key==='method'?{...c,after:consentOptionalSurgeryRows(c.after).text}:c);clearConsentPending();const form=root.querySelector('[data-consent-form]'),notice=root.querySelector('[data-consent-auto-status]');if(blockConsentLength(changes))return;if(!changes.length){notice.textContent='적용할 새 내용이 없습니다.';return;}pendingReplacement={changes,context:explanationContext(readConsent()),warnings,origin,form};if(reapply||changes.some(c=>String(c.before).trim()&&!untouchedConsentPreset(readConsent(),c.key)&&!(c.key==='title'&&c.before===titles[readConsent().kind])&&!c.appendOnly)){const allSelected=origin==='승인 설명'&&!reapply,show=v=>typeof v==='boolean'?(v?'포함':'포함하지 않음'):v||'비어 있음';root.querySelector('[data-consent-replacement]').innerHTML='<h4>바꿀 항목 선택</h4><p>'+(allSelected?'모든 항목이 선택되어 있습니다. 유지할 내용은 선택을 해제한 뒤 적용하세요.':'미입력 항목과 수정하지 않은 기본 문구가 기본 선택됩니다. 직접 수정하거나 지운 내용은 선택한 경우에만 바뀝니다.')+'</p>'+changes.map((c,i)=>'<section class="su-replace-row"><label class="su-check"><input type="checkbox" data-replace-field="'+i+'"'+(!c.manuallyChanged&&(allSelected||c.before===''||untouchedConsentPreset(readConsent(),c.key)||c.key==='title'&&c.before===titles[readConsent().kind])?' checked':'')+'>'+esc(consentFieldLabel(c.key))+'</label><div class="su-grid"><div><small>현재 내용</small><p>'+esc(show(c.before))+'</p></div><div><small>새 내용</small><p>'+esc(show(c.after))+'</p></div></div></section>').join('')+'<div class="su-actions"><button type="button" data-act="apply-consent-replacement" class="su-primary" disabled>선택 항목 적용</button><button type="button" data-act="cancel-consent-replacement">취소</button></div>';refreshConsentReplacementSelection();notice.textContent=origin+' · 바꿀 항목을 선택해주세요.'+(warnings.length?' · '+warnings.join(' · '):'');return;}commitConsentReplacement(changes);}
+ function currentConsentChanges(candidates,form,b){
+  return candidates.flatMap(c=>{
+   const field=form.elements[c.key];
+   if(!field)return [];
+   const before=consentValue(field);
+   if(before===c.after||c.defaultTitleOnly&&before.trim()&&before!==titles[b.kind])return [];
+   return [{...c,before}];
+  });
+ }
+ function canRepeatConsent(p){
+  const form=root.querySelector('[data-consent-form]');
+  return !!p&&!!form&&p.form===form&&p.context===explanationContext(readConsent())&&
+   (p.template?!!currentConsentTemplate(p.template):p.query===autoConsentQuery());
+ }
+ function showConsentRepeat(candidates,{warnings=[],origin,template=null}){
+  const form=root.querySelector('[data-consent-form]'),b=readConsent(),notice=root.querySelector('[data-consent-auto-status]');
+  if(blockConsentLength(currentConsentChanges(candidates,form,b)))return;
+  pendingReplacement=null;
+  root.querySelector('[data-consent-auto-choices]').replaceChildren();
+  const original=Object.fromEntries(candidates.filter(c=>form.elements[c.key]).map(c=>[c.key,consentValue(form.elements[c.key])]));
+  pendingRepeat={candidates,warnings,origin,form,template,original,context:explanationContext(b),query:autoConsentQuery()};
+  root.querySelector('[data-consent-replacement]').innerHTML='<p>이미 적용된 설명입니다. 작성한 환자별 내용은 유지됩니다.</p><div class="su-actions"><button type="button" data-act="consent-fill-missing">누락 항목만 채우기</button><button type="button" data-act="consent-reapply-all">전체 재적용</button><button type="button" data-act="cancel-consent-replacement">닫기</button></div>';
+  notice.textContent='이미 적용됨 · 전체 재적용도 바꿀 항목을 비교한 뒤 선택합니다.';
+ }
+ function proposeConsentTemplate(t,candidates,options,form,b){
+  const template=consentTemplateOrigin(t,'method');
+  if(sections.some(([key])=>consentSameSource(b,consentTemplateOrigin(t,key),key))){
+   showConsentRepeat(candidates,{...options,template});return;
+  }
+  proposeConsentReplacement(currentConsentChanges(candidates,form,b),options);
+ }
+ function repeatConsentSource(all){
+  const p=pendingRepeat;
+  if(!canRepeatConsent(p)){error('환자·진료 또는 자료가 변경되었습니다. 설명을 다시 찾아주세요.','attention');return;}
+  const b=readConsent(),current=currentConsentChanges(p.candidates,p.form,b);
+  const changes=all?current.map(c=>{
+   const lastApplied=b.explanationSources?.[c.key]?.text;
+   return {...c,manuallyChanged:c.before!==p.original[c.key]||(lastApplied!=null&&c.before!==lastApplied)};
+  }):current.filter(c=>!String(c.before).trim()||untouchedConsentPreset(b,c.key)||c.key==='title'&&c.before===titles[b.kind]);
+  pendingRepeat=null;
+  root.querySelector('[data-consent-replacement]').replaceChildren();
+  if(!changes.length){
+   root.querySelector('[data-consent-auto-status]').textContent=all?'이미 같은 설명입니다. 환자별 내용을 확인해주세요.':'누락된 설명 항목이 없습니다. 작성 중인 환자별 입력은 유지됩니다.';
+   return;
+  }
+  proposeConsentReplacement(changes,{...p,reapply:all});
+ }
  function checkConsentTemplateSpecies(t,b){if(consentTemplateMatches(t,b.species))return true;error('현재 환자의 동물종과 다른 서식입니다. 동물종에 맞는 서식을 선택해주세요.','attention');return false;}
- function applyConsentTemplate(index){clearConsentPending();const t=consentPrefs().templates[index],f=root.querySelector('[data-consent-form]');if(!t||isAnesthesiaPreset(t))return;if(!checkConsentTemplateSpecies(t,readConsent()))return;if(t.body.kind!==readConsent().kind){error('먼저 동의서 종류를 선택한 서식과 맞춰주세요.','attention');return;}const changes=[];for(const key of consentTemplateKeys.filter(k=>k!=='kind')){const n=f.elements[key];if(!n)continue;const after=t.body[key]??(n.type==='checkbox'?false:'');if(typeof after==='string'&&after.length>consentLimit(key)){error(consentFieldLabel(key)+' 서식이 '+consentLimit(key).toLocaleString()+'자를 넘습니다. 서식을 수정해주세요.');return;}const before=consentValue(n);if(before!==after&&!(typeof after==='string'&&!after.trim()))changes.push({key,before,after,needsReview:patientReviewKeys.includes(key),source:consentTemplateOrigin(t,key,consentPrefs().revision)});}proposeConsentTemplate(t,changes,{origin:'병원 서식 · '+t.name});}
+ function applyConsentTemplate(index){
+  clearConsentPending();
+  const t=consentPrefs().templates[index],f=root.querySelector('[data-consent-form]'),b=readConsent();
+  if(!t||isAnesthesiaPreset(t)||!checkConsentTemplateSpecies(t,b))return;
+  if(t.body.kind!==b.kind){error('먼저 동의서 종류를 선택한 서식과 맞춰주세요.','attention');return;}
+  const candidates=[];
+  for(const key of consentTemplateKeys.filter(k=>k!=='kind')){
+   const n=f.elements[key];
+   if(!n)continue;
+   const after=t.body[key]??(n.type==='checkbox'?false:'');
+   if(typeof after==='string'&&after.length>consentLimit(key)){error(consentFieldLabel(key)+' 서식이 '+consentLimit(key).toLocaleString()+'자를 넘습니다. 서식을 수정해주세요.');return;}
+   if(typeof after!=='string'||after.trim())candidates.push({key,after,needsReview:patientReviewKeys.includes(key),source:consentTemplateOrigin(t,key)});
+  }
+  proposeConsentTemplate(t,candidates,{origin:'병원 서식 · '+t.name},f,b);
+ }
  function commitConsentReplacement(changes){const p=pendingReplacement,f=root.querySelector('[data-consent-form]');if(!p||f!==p.form||p.context!==explanationContext(readConsent())){error('환자·진료가 변경되었습니다. 설명을 다시 찾아주세요.','attention');return;}if(!changes.length){error('적용할 항목을 선택해주세요.','attention');return;}if(changes.some(c=>consentValue(f.elements[c.key])!==c.before)){error('비교 중 직접 수정한 내용이 있습니다. 설명을 다시 불러와주세요.','attention');return;}doc.body.explanationSources||={};autoApplied=changes.map(c=>({...c,previousSource:doc.body.explanationSources[c.key],previousReview:(doc.body.patientReviewFields||[]).includes(c.key)}));for(const c of changes)putConsentValue(f.elements[c.key],c.after);const context=explanationContext(readConsent());for(const c of changes){if(c.source)doc.body.explanationSources[c.key]={...c.source,text:c.after,context};else delete doc.body.explanationSources[c.key];if(c.needsReview||consentHasPlaceholder(c.after))doc.body.patientReviewFields=[...new Set([...(doc.body.patientReviewFields||[]),c.key].filter(k=>patientReviewKeys.includes(k)))];}root.querySelector('[data-consent-replacement]').replaceChildren();root.querySelector('[data-consent-auto-choices]').replaceChildren();root.querySelector('[data-act=undo-consent-auto]').hidden=false;root.querySelector('[data-consent-auto-status]').textContent=changes.length+'개 항목 적용 · '+p.origin+(p.warnings.length?' · '+p.warnings.join(' · '):'');pendingReplacement=null;syncConsentDirty();error('');}
  function refreshConsentExplanation(){const b=readConsent();for(const key of patientReviewKeys){const n=root.querySelector('[name="'+key+'"]');if(!n)continue;let info=n.parentElement.querySelector('[data-explanation-source]');const source=b.explanationSources?.[key];if(!source){info?.remove();continue;}if(!info){info=document.createElement('div');info.dataset.explanationSource=key;n.after(info);}info.className='su-explanation-source';info.hidden=true;info.textContent='출처 · '+source.title+(source.revision?' · v'+source.revision:'');}refreshDraftEditors();organizeConsentInputs();refreshPresetStatus();refreshClinicalReview();refreshAnesthesiaNotice();g.SurgeryConsentForm?.sync(root.querySelector('[data-consent-form]'),b);const linear=root.querySelector('.su-linear-form');if(linear){const review=linear.querySelector('[data-clinical-review]');if(review)review.hidden=true;}}
 
@@ -558,7 +647,7 @@
   const body=readConsent(),doctors=root.querySelector('[data-consent-doctors]'),doctorOpen=root.querySelector('[data-consent-doctor-fields]')?.open,manageOpen=doctors?.querySelector('[data-consent-tools]')?.open;
   syncConsentTemplateTools(previous);
   refreshConsentTemplatePicker();refreshAnesthesiaPresetStatus();if(doctors){doctors.innerHTML=consentDoctors(body);doctors.querySelector('[data-consent-doctor-fields]').open=!!doctorOpen;doctors.querySelector('[data-consent-tools]').open=!!manageOpen;}
-  if(previous&&JSON.stringify(previous.templates)!==JSON.stringify(sharedPrefs?.templates))clearConsentPending();markConsentFields();limitConsentManagement();updateConsentReadiness();refreshDraftEditors();
+  if(previous&&consentTemplateVersions(previous.templates)!==consentTemplateVersions(sharedPrefs?.templates))clearConsentPending();markConsentFields();limitConsentManagement();updateConsentReadiness();refreshDraftEditors();
  }
  async function reloadConsentTools(){await loadConsentPrefs();if(alive()&&prefsError)error(prefsError);}
  function consentTemplateEdit(index){const saved=sharedPrefs?.templates?.[index],name=root.querySelector('[data-consent-template-rename="'+index+'"]'),species=root.querySelector('[data-template-species-edit="'+index+'"]');if(!saved||!name)return null;const nextName=name.value.trim(),nextSpecies=sharedPrefs.templateSpeciesEnabled&&species?species.value:(saved.species||'unknown');return {name:nextName,species:nextSpecies,changed:nextName!==saved.name||nextSpecies!==(saved.species||'unknown')};}
@@ -647,15 +736,32 @@
   const normalized=p=>Object.fromEntries(consentOperations.map(([key])=>[key,String(p.operations?.[key]||'').trim()]));
   const access=()=>{dialog.querySelector('[data-operation-access]').textContent=!sharedPrefs?'최신 설정을 불러오지 못했습니다. 입력은 유지되며 다시 조회한 뒤 저장할 수 있습니다.':!sharedPrefs.operationsEnabled?'운영 설정 기능을 사용할 수 없습니다.':!sharedPrefs.canManage?'보기 전용 · 병원 설정 권한이 있는 담당자가 수정합니다.':'';for(const n of dialog.querySelectorAll('[data-operation]'))n.readOnly=saving||comparing||!editable();save.disabled=saving||comparing||!editable()||sharedPrefs.revision!==baseline.revision;retry.disabled=saving;};
   const fresh=()=>{dialog.querySelector('[data-operation-fresh]').textContent=sharedPrefs?'최신 설정 조회 완료 · 버전 '+baseline.revision+' · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}):'';};
+  const rebase=(values,message)=>{
+   for(const [key,value] of Object.entries(values))dialog.querySelector('[data-operation="'+key+'"]').value=value;
+   baseline=latest;baselineLoaded=true;latest=null;comparing=false;panel.hidden=true;panel.replaceChildren();retry.hidden=true;
+   fresh();access();status.textContent=message;
+  };
   const recovery=message=>{status.textContent=message+' 입력은 유지됩니다. 최신 설정과 비교한 뒤 다시 저장해주세요.';retry.hidden=false;access();};
   const close=()=>{if(saving)return;if(JSON.stringify(edited())!==JSON.stringify(normalized(baseline))&&!g.confirm('저장하지 않은 병원 운영 설정을 닫을까요?'))return;dialog.close();dialog.remove();};
   dialog.querySelector('[data-operation-close]').onclick=close;dialog.oncancel=e=>{e.preventDefault();close();};
-  retry.onclick=async()=>{if(saving||comparing)return;saving=true;access();status.textContent='최신 설정을 불러오는 중…';await loadConsentPrefs();saving=false;if(!alive()||!dialog.isConnected)return;if(!sharedPrefs){recovery('최신 설정 조회에 실패했습니다.');return;}latest=consentPrefs();if(!baselineLoaded){baseline=latest;baselineLoaded=true;for(const [key,value] of Object.entries(normalized(latest)))dialog.querySelector('[data-operation="'+key+'"]').value=value;latest=null;retry.hidden=true;fresh();access();status.textContent='최신 설정을 불러왔습니다.';return;}const mine=edited(),current=normalized(latest),keys=consentOperations.filter(([key])=>mine[key]!==current[key]);
-   if(!keys.length){baseline=latest;latest=null;retry.hidden=true;fresh();access();status.textContent='최신 설정과 같은 내용입니다.';return;}
-   comparing=true;panel.hidden=false;panel.innerHTML='<h4>내 입력과 최신 설정 비교</h4><p class="su-small">각 항목에서 사용할 내용을 선택하세요. 선택한 내용은 입력칸에만 반영되며, 저장 버튼을 눌러야 병원에 적용됩니다.</p>'+keys.map(([key,label])=>'<fieldset><legend>'+esc(label)+'</legend><div class="su-operation-compare"><label><input type="radio" name="operation-choice-'+key+'" value="mine" data-operation-choice="'+key+'"> 내 입력<pre>'+esc(mine[key]||'(비어 있음)')+'</pre></label><label><input type="radio" name="operation-choice-'+key+'" value="latest" data-operation-choice="'+key+'"> 최신 설정<pre>'+esc(current[key]||'(비어 있음)')+'</pre></label></div></fieldset>').join('')+'<div class="su-actions"><button type="button" data-operation-compare-cancel>내 입력으로 돌아가기</button><button type="button" data-operation-compare-apply disabled>선택한 내용으로 계속 작성</button></div>';retry.hidden=true;access();status.textContent=editable()?'내용이 다른 '+keys.length+'개 항목을 선택해주세요.':'설정 수정 권한이 없습니다. 내용을 확인하거나 담당자에게 요청해주세요.';
+  retry.onclick=async()=>{if(saving||comparing)return;saving=true;access();status.textContent='최신 설정을 불러오는 중…';await loadConsentPrefs();saving=false;if(!alive()||!dialog.isConnected)return;if(!sharedPrefs){recovery('최신 설정 조회에 실패했습니다.');return;}latest=consentPrefs();
+   const current=normalized(latest);
+   if(!baselineLoaded){rebase(current,'최신 설정을 불러왔습니다.');return;}
+   const original=normalized(baseline),mine=edited(),merged={...current};
+   const keys=consentOperations.filter(([key])=>{
+    if(mine[key]===original[key])return false;
+    merged[key]=mine[key];
+    return current[key]!==original[key]&&current[key]!==mine[key];
+   });
+   if(!keys.length){
+    const changes=consentOperations.some(([key])=>merged[key]!==current[key]);
+    rebase(merged,changes?'내 입력과 최신 설정을 반영했습니다. 확인 후 병원 설정 저장을 눌러주세요.':'최신 설정을 불러왔습니다.');
+    return;
+   }
+   comparing=true;panel.hidden=false;panel.innerHTML='<h4>내 입력과 최신 설정 비교</h4><p class="su-small">각 항목에서 사용할 내용을 선택하세요. 선택한 내용은 입력칸에만 반영되며, 저장 버튼을 눌러야 병원에 적용됩니다.</p>'+keys.map(([key,label])=>'<fieldset><legend>'+esc(label)+'</legend><div class="su-operation-compare"><label><input type="radio" name="operation-choice-'+key+'" value="mine" data-operation-choice="'+key+'"> 내 입력<pre>'+esc(mine[key]||'(비어 있음)')+'</pre></label><label><input type="radio" name="operation-choice-'+key+'" value="latest" data-operation-choice="'+key+'"> 최신 설정<pre>'+esc(current[key]||'(비어 있음)')+'</pre></label></div></fieldset>').join('')+'<div class="su-actions"><button type="button" data-operation-compare-cancel>내 입력으로 돌아가기</button><button type="button" data-operation-compare-apply disabled>선택한 내용으로 계속 작성</button></div>';retry.hidden=true;access();status.textContent=editable()?'같은 항목을 함께 수정한 '+keys.length+'곳의 내용을 선택해주세요.':'설정 수정 권한이 없습니다. 내용을 확인하거나 담당자에게 요청해주세요.';
    panel.scrollIntoView({block:'start'});panel.querySelector('input')?.focus({preventScroll:true});const apply=panel.querySelector('[data-operation-compare-apply]');panel.onchange=()=>{apply.disabled=!editable()||keys.some(([key])=>!panel.querySelector('[data-operation-choice="'+key+'"]:checked'));};
    panel.querySelector('[data-operation-compare-cancel]').onclick=()=>{comparing=false;latest=null;panel.hidden=true;panel.replaceChildren();retry.hidden=false;access();status.textContent='내 입력을 유지했습니다. 저장하려면 최신 설정과 다시 비교해주세요.';};
-   apply.onclick=()=>{if(!editable()||keys.some(([key])=>!panel.querySelector('[data-operation-choice="'+key+'"]:checked')))return;for(const [key] of keys){const choice=panel.querySelector('[data-operation-choice="'+key+'"]:checked').value;dialog.querySelector('[data-operation="'+key+'"]').value=choice==='latest'?current[key]:mine[key];}baseline=latest;latest=null;comparing=false;panel.hidden=true;panel.replaceChildren();retry.hidden=true;fresh();access();status.textContent='선택한 내용을 입력칸에 반영했습니다. 확인 후 병원 설정 저장을 눌러주세요.';};
+   apply.onclick=()=>{if(!editable()||keys.some(([key])=>!panel.querySelector('[data-operation-choice="'+key+'"]:checked')))return;for(const [key] of keys){const choice=panel.querySelector('[data-operation-choice="'+key+'"]:checked').value;merged[key]=choice==='latest'?current[key]:mine[key];}rebase(merged,'선택한 내용과 최신 설정을 입력칸에 반영했습니다. 확인 후 병원 설정 저장을 눌러주세요.');};
   };
   save.onclick=async()=>{if(saving||comparing||!editable())return;if(sharedPrefs.revision!==baseline.revision){recovery('다른 화면에서 설정이 바뀌었습니다.');return;}const operations=edited();saving=true;access();status.textContent='저장 중…';try{await storeConsentPrefs({...consentPrefs(),operations});if(!alive())return;dialog.close();dialog.remove();if(root.querySelector('[data-consent-form]'))refreshDraftEditors();error('병원 운영 설정을 저장했습니다. 기존 동의서의 내용은 유지됩니다.','complete');}catch(e){if(!alive()||!dialog.isConnected)return;if(!sharedPrefs||sharedPrefs.revision!==baseline.revision)recovery(e.message);else status.textContent=e.message+' 입력은 유지됩니다. 다시 저장해주세요.';}finally{saving=false;if(dialog.isConnected)access();}};
   fresh();access();if(!sharedPrefs){retry.hidden=false;retry.textContent='다시 불러오기';}dialog.showModal();if(target&&consentOperations.some(([key])=>key===target)){const n=dialog.querySelector('[data-operation="'+target+'"]');n.focus();n.scrollIntoView({block:'center'});}
@@ -814,7 +920,7 @@
   }catch(e){if(alive()&&form.isConnected)status.textContent=e.message||'환자 등록을 완료하지 못했습니다. 다시 시도해주세요.';}
  }
 
- root.oninput=e=>{if(e.target.closest('[data-resource-settings]')){syncResourceDirty();return;}if(e.target.matches('[data-replace-field]')){refreshConsentReplacementSelection();return;}if(e.target.matches('[data-consent-template-rename],[data-template-species-edit]')){refreshConsentTemplateEdits();return;}if(e.target.matches('[data-consent-template-name]')){const select=root.querySelector('[data-consent-template-species]'),existing=consentPrefs().templates.find(t=>t.name===e.target.value.trim());if(select.dataset.explicit!=='true')select.value=existing?.species||'unknown';return;}if(e.target.matches('[data-draft-input]')){changeDraftInput(e.target);return;}if(e.target.matches('[data-draft-option],[data-draft-side],[data-anesthesia-plan],[data-discharge-medication]'))return;if(e.target.closest('[data-consent-search]')){if(e.target.matches('[data-filter=search]')){search=e.target.value;queueConsentSearch();}return;}if(e.target.matches('[data-consent-template],[data-consent-doctor]')||e.target.closest('[data-consent-tools]'))return;if(e.target.closest('[data-consent-auto]')){clearConsentCandidates();return;}if(e.target.closest('[data-consent-education]')){clearConsentPending();if(e.target.matches('[data-education-query]')){resetConsentEducation('검색이 변경되었습니다. 적용할 자료를 다시 선택해주세요.');renderEducationResults();}return;}if(mode==='consents'&&e.target.closest('[data-consent-form]')){if(e.target.matches('[data-patient-query]')||e.target.name==='kind')return;if(patientReviewKeys.includes(e.target.name)&&doc.body.explanationSources?.[e.target.name])doc.body.patientReviewFields=[...new Set([...(doc.body.patientReviewFields||[]),e.target.name])];if(['patientName','chartNumber','species'].includes(e.target.name)&&doc.body.patientName&&String(e.target.value).trim()!==String(doc.body[e.target.name]||'').trim())flagConsentPatientReview();if(['patientName','chartNumber'].includes(e.target.name))doc.body.patientId='';if(['title','diagnosis','species','patientName','chartNumber'].includes(e.target.name))clearConsentCandidates();syncConsentDirty();if(e.target.name==='guardianName'||e.target.name==='patientName'||e.target.name==='chartNumber')patientSummary();if(['doctorName','licenseNumber'].includes(e.target.name))consentDoctorSummary();return;}if(mode==='bookings'&&e.target.name==='title')templateManager();if(e.target.matches('[data-template-name]'))return;if(e.target.matches('[data-staff-search]')){const q=e.target.value.trim().toLowerCase();root.querySelectorAll('[name=staffIds]').forEach(n=>n.closest('label').hidden=!!q&&!n.closest('label').textContent.toLowerCase().includes(q));return;}if(e.target.matches('[data-time-date],[data-time-start],[data-time-duration]')){dirty=true;syncCompactTime();return;}if(e.target.matches('[data-booking-query]')){clearFeedback();bookingQuery=e.target.value;renderBookingView();return;}if(e.target.matches('[data-filter="search"]')){search=e.target.value;renderConsentRows();}else if(e.target.closest('form')||e.target.closest('.su-sign-panel')){if(['patientName','chartNumber'].includes(e.target.name)){const b=mode==='consents'?doc?.body:booking?.body;if(b)b.patientId='';patientSummary();}if(!e.target.matches('[data-patient-query]'))dirty=true;if(['startAt','endAt','resourceIds','staffIds'].includes(e.target.name))schedulePreflight();}};
+ root.oninput=e=>{if(e.target.closest('[data-resource-settings]')){syncResourceDirty();return;}if(e.target.matches('[data-replace-field]')){refreshConsentReplacementSelection();return;}if(e.target.matches('[data-consent-template-rename],[data-template-species-edit]')){refreshConsentTemplateEdits();return;}if(e.target.matches('[data-consent-template-name]')){const select=root.querySelector('[data-consent-template-species]'),existing=consentPrefs().templates.find(t=>t.name===e.target.value.trim());if(select.dataset.explicit!=='true')select.value=existing?.species||'unknown';return;}if(e.target.matches('[data-draft-input]')){changeDraftInput(e.target);return;}if(e.target.matches('[data-draft-option],[data-draft-side],[data-anesthesia-plan],[data-discharge-medication]'))return;if(e.target.closest('[data-consent-search]')){if(e.target.matches('[data-filter=search]')){search=e.target.value;queueConsentSearch();}return;}if(e.target.matches('[data-consent-template],[data-consent-doctor]')||e.target.closest('[data-consent-tools]'))return;if(e.target.closest('[data-consent-auto]')){clearConsentCandidates();return;}if(e.target.closest('[data-consent-education]')){clearConsentPending();if(e.target.matches('[data-education-query]')){resetConsentEducation('검색이 변경되었습니다. 적용할 자료를 다시 선택해주세요.');renderEducationResults();}return;}if(mode==='consents'&&e.target.closest('[data-consent-form]')){if(e.target.matches('[data-patient-query]')||e.target.name==='kind')return;if(patientReviewKeys.includes(e.target.name)&&doc.body.explanationSources?.[e.target.name])doc.body.patientReviewFields=[...new Set([...(doc.body.patientReviewFields||[]),e.target.name])];if(['patientName','chartNumber','species'].includes(e.target.name)&&doc.body.patientName&&String(e.target.value).trim()!==String(doc.body[e.target.name]||'').trim())flagConsentPatientReview();if(['patientName','chartNumber'].includes(e.target.name))doc.body.patientId='';if(['title','diagnosis','species','patientName','chartNumber'].includes(e.target.name)&&!(e.target.name==='diagnosis'&&canRepeatConsent(pendingRepeat)))clearConsentCandidates();syncConsentDirty();if(e.target.name==='guardianName'||e.target.name==='patientName'||e.target.name==='chartNumber')patientSummary();if(['doctorName','licenseNumber'].includes(e.target.name))consentDoctorSummary();return;}if(mode==='bookings'&&e.target.name==='title')templateManager();if(e.target.matches('[data-template-name]'))return;if(e.target.matches('[data-staff-search]')){const q=e.target.value.trim().toLowerCase();root.querySelectorAll('[name=staffIds]').forEach(n=>n.closest('label').hidden=!!q&&!n.closest('label').textContent.toLowerCase().includes(q));return;}if(e.target.matches('[data-time-date],[data-time-start],[data-time-duration]')){dirty=true;syncCompactTime();return;}if(e.target.matches('[data-booking-query]')){clearFeedback();bookingQuery=e.target.value;renderBookingView();return;}if(e.target.matches('[data-filter="search"]')){search=e.target.value;renderConsentRows();}else if(e.target.closest('form')||e.target.closest('.su-sign-panel')){if(['patientName','chartNumber'].includes(e.target.name)){const b=mode==='consents'?doc?.body:booking?.body;if(b)b.patientId='';patientSummary();}if(!e.target.matches('[data-patient-query]'))dirty=true;if(['startAt','endAt','resourceIds','staffIds'].includes(e.target.name))schedulePreflight();}};
  root.onkeydown=e=>{if(e.target.closest('[data-consent-dialog]'))return;if(e.key==='Enter'&&!e.isComposing&&e.target.matches('[data-consent-auto-query]')){e.preventDefault();run(autoFillConsent);return;}if(e.key==='Enter'&&!e.isComposing&&e.target.closest('[data-consent-tools],[data-consent-education],[data-consent-auto]')&&!e.target.closest('button')){e.preventDefault();return;}if(e.target.closest('[data-template-tools]')&&e.key==='Enter'&&!e.isComposing&&!e.target.closest('button')){e.preventDefault();const index=e.target.dataset.templateName;if(index!==undefined)root.querySelector('[data-template-rename="'+index+'"]')?.click();return;}if(cancelLock&&e.key==='Enter'&&!e.target.closest('button')){e.preventDefault();return;}if(cancelLock&&e.key==='Escape'){e.preventDefault();dismissCancellation();return;}if(e.key==='Tab'&&panelOpen&&g.matchMedia('(max-width:650px)').matches){const items=Array.from(root.querySelectorAll('.su-booking-panel button:not(:disabled),.su-booking-panel input:not(:disabled),.su-booking-panel textarea:not(:disabled),.su-booking-panel select:not(:disabled),.su-booking-panel summary')).filter(x=>!x.closest('fieldset[disabled]')&&x.getClientRects().length&&getComputedStyle(x).visibility!=='hidden'&&x.type!=='hidden');if(e.shiftKey&&document.activeElement===items[0]){e.preventDefault();items.at(-1)?.focus();}else if(!e.shiftKey&&document.activeElement===items.at(-1)){e.preventDefault();items[0]?.focus();}}if(e.key==='Escape'&&panelOpen){e.preventDefault();closeBooking();return;}if(e.key==='Enter'&&!e.isComposing&&e.target.matches('[data-patient-query]')){e.preventDefault();run(patientSearch);}};
  root.onchange=e=>{if(e.target.closest('[data-resource-settings]')){syncResourceDirty();return;}if(e.target.matches('[data-replace-field]')){refreshConsentReplacementSelection();return;}if(e.target.matches('[data-consent-template-rename],[data-template-species-edit]')){refreshConsentTemplateEdits();return;}if(e.target.matches('[data-education-target],[data-education-mode]')){clearConsentPending();return;}if(e.target.matches('[data-consent-template-species]')){e.target.dataset.explicit='true';return;}if(e.target.matches('[data-draft-side]')){changeConsentSide(e.target);return;}if(e.target.matches('[data-discharge-medication]')){run(()=>changeDischargeMedication(e.target));return;}if(e.target.matches('[data-draft-option]')){changeDraftInput(e.target);return;}if(e.target.matches('[data-anesthesia-plan]')){run(()=>changeAnesthesiaPlan(e.target.value));return;}if(e.target.closest('.su-sign-panel')){dirty=true;refreshConsentSigning();return;}if(e.target.matches('[data-consent-kind],[data-consent-from],[data-consent-to],[data-filter=status]')){consentKind=root.querySelector('[data-consent-kind]').value;consentFrom=root.querySelector('[data-consent-from]').value;consentTo=root.querySelector('[data-consent-to]').value;status=root.querySelector('[data-filter=status]').value;queueConsentSearch(true);return;}if(e.target.matches('[data-consent-template]')){clearConsentPending();if(e.target.value!=='')applyConsentTemplate(Number(e.target.value));return;}if(e.target.matches('[data-consent-doctor]')){if(!e.target.value){root.querySelector('[data-consent-doctor-fields]').open=true;return;}const p=consentPrefs(),d=consentDoctorChoices()[Number(e.target.value)];if(!d)return;root.querySelector('[name=doctorName]').value=d.name;root.querySelector('[name=licenseNumber]').value=d.license;consentDoctorSummary();root.querySelector('[data-consent-doctor-fields]').open=!d.license;syncConsentDirty();p.lastDoctor=d.name+'|'+d.license;rememberConsentDoctor(p.lastDoctor);return;}if(e.target.closest('[data-consent-form]')&&e.target.name!=='kind'){syncConsentDirty();return;}if(e.target.matches('[data-time-date],[data-time-start],[data-time-duration]')){dirty=true;syncCompactTime();return;}if(e.target.matches('[data-booking-template]')){pendingTemplate=null;root.querySelector('[data-template-repair]').replaceChildren();const t=readTemplates()[Number(e.target.value)];if(e.target.value!==''&&t)chooseTemplate(t);return;}if(e.target.matches('[data-booking-staff]')){clearFeedback();bookingStaff=e.target.value;renderBookingView();return;}if(e.target.closest('[data-booking-form]')&&['startAt','endAt'].includes(e.target.name)){durationChanged();dirty=true;schedulePreflight();return;}if(['resourceIds','staffIds'].includes(e.target.name)){selectionSummary();schedulePreflight();}if(e.target.name==='kind'&&e.target.closest('[data-consent-form]')){const next=e.target.value,form=e.target.form;e.target.value=doc.body.kind;run(()=>changeConsentKind(next,form));return;}if(!e.target.dataset.filter)return;clearFeedback();if(panelOpen){closeBooking();if(panelOpen){if(e.target.dataset.filter==='inactive')e.target.checked=includeInactive;else e.target.value=e.target.dataset.filter==='day'?date:resourceFilter;return;}}run(async(_,signal)=>{if(e.target.dataset.filter==='status')status=e.target.value;if(e.target.dataset.filter==='day'){if(!validDay(e.target.value)){e.target.value=date;return;}date=e.target.value;}if(e.target.dataset.filter==='inactive'){includeInactive=e.target.checked;listBookings();return;}if(e.target.dataset.filter==='resource'){resourceFilter=e.target.value;listBookings();return;}await load(false,signal);if(mode==='consents'&&consentKind)await searchAllConsents();},{readOnly:mode==='bookings'&&e.target.dataset.filter==='day'});};
  root.onclick=e=>{const button=e.target.closest('button');if(button?.dataset.act==='stop-consent-search'&&alive()){consentStop=true;button.disabled=true;return;}if(!button||(button.type==='submit'&&button.closest('form')&&!button.dataset.act)||busy||!alive())return;const act=button.dataset.act;

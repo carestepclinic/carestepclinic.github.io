@@ -184,3 +184,93 @@ test('selecting an exact same-kind result continues through comparison without a
  assert.equal(await read('cost'),'새로 적은 비용');
  assert.equal((await getRecords()).writes.length,0);
 });
+
+
+test('a saved search result selects the same template after another screen reorders templates',async t=>{
+ const {frame,search,read,status,fixture,results,getRecords}=await setup(t,390);
+ await fixture(async()=>{
+  const f=document.querySelector('#fixture-frame').contentWindow.ConsentFixture,p=f.prefs();
+  p.templates.push({name:'다른 병원 서식',species:'dog',body:{kind:'surgery',title:'다른 수술',method:'선택하지 않은 수술 문구'}});
+  f.replacePrefs(p);await f.reset();
+ });
+ await frame.locator('[data-act=new]').click();
+ await search('합성 원내 교정술');
+ const card=results.getByRole('button',{name:/합성 원내 교정술.*이 설명 불러오기/});
+ const settings=frame.locator('[data-consent-form] .su-toolbar [data-act=consent-operations]');
+ const original=await getRecords();
+ await fixture(()=>{
+  const f=document.querySelector('#fixture-frame').contentWindow.ConsentFixture,p=f.prefs();
+  f.replacePrefs({...p,revision:p.revision+1,templates:p.templates.reverse()});
+ });
+ await settings.click();
+ await frame.locator('[data-operation-fresh]').filter({hasText:'버전 3'}).waitFor();
+ await frame.locator('[data-operation-close]').click();
+ await card.click();
+ assert.equal(await read('title'),'합성 원내 교정술');
+ assert.equal(await read('method'),'원내 수술 설명');
+ assert.deepEqual(await getRecords(),original);
+
+ await search('합성 원내 교정술');
+ await fixture(()=>{
+  const f=document.querySelector('#fixture-frame').contentWindow.ConsentFixture,p=f.prefs();
+  p.templates.find(t=>t.name==='합성 질환 병원 서식').body.method='다른 PC에서 바꾼 설명';
+  f.replacePrefs({...p,revision:p.revision+1});
+ });
+ await settings.click();
+ await frame.locator('[data-operation-fresh]').filter({hasText:'버전 4'}).waitFor();
+ await frame.locator('[data-operation-close]').click();
+ await card.click();
+ assert.match(await status.innerText(),/서식이 변경되었습니다/);
+ assert.equal(await read('method'),'원내 수술 설명');
+ assert.deepEqual(await getRecords(),original);
+});
+
+test('closing a long mobile preview restores visibility, focus, search and expanded results',async t=>{
+ const {page,frame,search,fixture,preview,openOther,target,results,getRecords}=await setup(t,390,true);
+ await page.locator('#fixture-frame').evaluate(el=>el.style.height='560px');
+ await fixture(()=>document.querySelector('#fixture-frame').contentWindow.ConsentFixture.autoMode('source-picker-long-preview'));
+ const original=await getRecords(),query='합성 질환';
+ await search(query);
+ await results.getByText('같은 종류 더 보기',{exact:false}).click();
+ await openOther();
+ const openBefore=await results.locator('details[open] summary').allTextContents();
+ assert.equal(openBefore.length,2);
+ const body=preview.locator('.su-source-preview-body');
+ assert.ok(await body.evaluate(el=>el.scrollHeight>el.clientHeight));
+ await body.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+ await preview.getByRole('button',{name:'미리보기 닫기'}).click();
+ assert.equal(await frame.locator('[data-consent-auto-query]').inputValue(),query);
+ assert.deepEqual(await results.locator('details[open] summary').allTextContents(),openBefore);
+ assert.ok(await target.evaluate(el=>{const r=el.getBoundingClientRect();return document.activeElement===el&&r.bottom>0&&r.top<innerHeight;}));
+ assert.deepEqual(await getRecords(),original);
+});
+
+test('operations merge different fields and matching edits before an explicit save',async t=>{
+ const {frame,fixture,getRecords}=await setup(t,390,true);
+ const old={emergencyContact:'기존 연락 안내',inpatientUpdates:'기존 입원 안내',standardProcedures:'기존 지침'};
+ const shared='두 곳에서 같은 내용으로 고친 지침';
+ await fixture((operations)=>document.querySelector('#fixture-frame').contentWindow.ConsentFixture.externalPrefs(operations),old);
+ const original=await getRecords();
+ await frame.locator('[data-consent-form] .su-toolbar [data-act=consent-operations]').click();
+ const field=key=>frame.locator('[data-operation="'+key+'"]');
+ const save=frame.locator('[data-operation-save]'),panel=frame.locator('[data-operation-conflict]');
+ const merged={...old,emergencyContact:'내가 작성한 연락 안내',inpatientUpdates:'다른 PC의 입원 안내',standardProcedures:shared};
+ await field('emergencyContact').fill(merged.emergencyContact);
+ await field('standardProcedures').fill(shared);
+ await fixture(operations=>document.querySelector('#fixture-frame').contentWindow.ConsentFixture.externalPrefs(operations),{...merged,emergencyContact:old.emergencyContact});
+ await save.click();
+ await frame.locator('[data-operation-status]').filter({hasText:'충돌'}).waitFor();
+ const attempts=(await getRecords()).writes.length;
+ await frame.locator('[data-operation-retry]').click();
+ await frame.locator('[data-operation-status]').filter({hasText:'내 입력과 최신 설정을 반영했습니다'}).waitFor();
+ assert.equal(await panel.isVisible(),false);
+ assert.equal((await getRecords()).writes.length,attempts);
+ for(const [key,value] of Object.entries(merged))assert.equal(await field(key).inputValue(),value);
+ await save.click();
+ await frame.locator('[data-consent-operations-dialog]').waitFor({state:'detached'});
+ const saved=await fixture(()=>document.querySelector('#fixture-frame').contentWindow.ConsentFixture.prefs().operations);
+ for(const [key,value] of Object.entries(merged))assert.equal(saved[key],value);
+ const after=await getRecords();
+ assert.deepEqual(after.draft,original.draft);
+ assert.deepEqual(after.signed,original.signed);
+});
