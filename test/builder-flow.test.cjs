@@ -289,6 +289,42 @@ test('narrow checklist aligns date columns after a pan and preserves week naviga
  assert.deepEqual(await p.evaluate(()=>({medications,extra:$('caseExtra').value})),draft);
  assert.deepEqual(errors,[]);
 });
+test('narrow checklist aligns the touched table when a short week shares a page',async t=>{
+ const {p}=await page(t,320);
+ await openMedicationChecklist(p);
+ await p.evaluate(()=>{
+  medications=[5,14,21].map((duration,i)=>({name:'가상약 '+i,dose:'가상 1단위',frequency:'하루 '+(i+1)+'회',times:['08:00','08:00, 20:00','06:00, 14:00, 22:00'][i],duration:String(duration),meal:'식사와 무관'}));
+  renderMedicationRows();renderCurrentOutput();
+ });
+ await p.locator('[data-builder-panel=preview]').click();
+ await p.locator('#builderPreviewEnlarge').click();
+ const viewport=p.locator('#builderPreviewViewport');
+ const initial=await viewport.evaluate(el=>{
+  const week=el.querySelector('.med-check-week[data-start-day="22"][data-end-day="22"]');
+  const td=week.querySelector('tbody td[data-day]');
+  const frame=el.getBoundingClientRect();
+  el.scrollTop=Math.max(0,Math.ceil(td.getBoundingClientRect().bottom-frame.bottom+6));
+  const bounds=td.getBoundingClientRect();
+  const visible=bounds.top>=frame.top&&bounds.bottom<=frame.bottom;
+  const firstVisible=[...el.querySelectorAll('.med-check-week')].find(item=>item.getBoundingClientRect().bottom>frame.top);
+  td.dispatchEvent(new TouchEvent('touchstart',{bubbles:true}));
+  el.scrollLeft=175;
+  td.dispatchEvent(new TouchEvent('touchend',{bubbles:true}));
+  return {visible,firstWeek:firstVisible.dataset.startDay,top:el.scrollTop,frame:[frame.top,frame.bottom],bounds:[bounds.top,bounds.bottom],pages:[...el.querySelectorAll('.med-check-page')].map(page=>[...page.querySelectorAll('.med-check-week')].map(week=>week.dataset.startDay))};
+ });
+ assert.ok(initial.visible&&initial.firstWeek==='1',JSON.stringify(initial));
+ await p.waitForFunction(()=>document.getElementById('builderPreviewViewport').scrollLeft!==175);
+ const aligned=await viewport.evaluate(el=>{
+  const week=el.querySelector('.med-check-week[data-start-day="22"]');
+  const frame=el.getBoundingClientRect(),name=week.querySelector('thead th').getBoundingClientRect();
+  const slots=[...week.querySelectorAll('.med-check-time-label,.med-check-box')];
+  return slots.length>0&&slots.every(node=>{
+   const slot=node.getBoundingClientRect();
+   return slot.left>=name.right-1&&slot.right<=frame.right+1;
+  });
+ });
+ assert.equal(aligned,true);
+});
 test('recheck date stays visible and can override the calculated date',async t=>{const {p}=await page(t);await p.evaluate(()=>{document.getElementById('dischargeDate').value='2028-02-28';readCaseInfoFromForm();setWizardStep(4);});assert.equal(await p.locator('#recheckManual').isVisible(),true);await p.locator('#recheckMode').selectOption('3');assert.equal(await p.locator('#recheckManual').inputValue(),'2028-03-02');await p.locator('#recheckManual').fill('2027-01-15');assert.equal(await p.locator('#recheckMode').inputValue(),'custom');assert.equal(await p.evaluate(()=>recheckIsoDate()),'2027-01-15');await p.locator('#recheckManual').fill('');assert.equal(await p.locator('#recheckMode').inputValue(),'');assert.equal(await p.locator('#downloadCalendarBtn').isDisabled(),true);});
 test('draft status remains explicit and toggles existing tab-only storage',async t=>{const {p}=await page(t);assert.match(await p.locator('#builderDraftSummary').innerText(),/꺼짐/);await p.locator('#builderDraftSummary').click();await p.locator('#clinicDraftTools input').check();await p.waitForTimeout(100);assert.match(await p.locator('#builderDraftSummary').innerText(),/켜짐/);assert.match(await p.locator('.builder-storage-help').innerText(),/보관·게시 안내/);assert.equal(await p.locator('#clinicDraftTools input').count(),1);});
 test('mobile preview switches back without losing inputs',async t=>{const {p}=await page(t,390);await p.evaluate(()=>setWizardStep(2));await p.locator('#caseActivity').fill('검증 활동 지시');await p.locator('[data-builder-panel=preview]').click();assert.equal(await p.locator('.builder-controls').isVisible(),false);assert.equal(await p.locator('.preview-wrap').isVisible(),true);assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);await p.locator('[data-builder-panel=write]').click();assert.equal(await p.locator('#caseActivity').inputValue(),'검증 활동 지시');});

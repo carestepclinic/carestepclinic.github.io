@@ -6,7 +6,7 @@ const homeTypes=new Set(['pdf','summary','medcheck']);
 let root,search,manual,delivery='home',previewPage=0,queued=false;
 let previewTimer=0,previewPending=false,previewKey='',previewEnlarged=false,stepBefore=0;
 let previewFitPosition=null;
-let dateAlignmentTimer=0,dateScrollLeft=0,touchStartLeft=null;
+let dateAlignmentTimer=0,dateScrollLeft=0,touchStartLeft=null,touchedWeek=null;
 const panelPositions={};let writeFocus=null;
 function previewVisible(){return root?.classList.contains('active-view')&&!(matchMedia('(max-width:1050px)').matches&&root.dataset.panel==='write');}
 function queuePreview(){
@@ -120,7 +120,7 @@ function currentMedicationWeek(viewport,page){
 }
 function syncDateAlignment(viewport){
  clearTimeout(dateAlignmentTimer);dateAlignmentTimer=0;
- dateScrollLeft=viewport.scrollLeft;touchStartLeft=null;
+ dateScrollLeft=viewport.scrollLeft;touchStartLeft=null;touchedWeek=null;
 }
 function dateAlignmentEnabled(viewport){
  return previewVisible()&&viewport.classList.contains('builder-preview-enlarged')&&matchMedia('(max-width:380px)').matches;
@@ -130,11 +130,16 @@ function queueDateAlignment(viewport){
  if(touchStartLeft!==null||!dateAlignmentEnabled(viewport))return;
  dateAlignmentTimer=setTimeout(()=>{
   dateAlignmentTimer=0;
-  const week=currentMedicationWeek(viewport,previewPages()[previewPage]);
+  if(!dateAlignmentEnabled(viewport)){touchedWeek=null;return;}
+  const page=previewPages()[previewPage],frame=viewport.getBoundingClientRect();
+  const touchBounds=touchedWeek?.getBoundingClientRect();
+  const week=touchBounds&&page?.contains(touchedWeek)&&touchBounds.bottom>frame.top&&touchBounds.top<frame.bottom
+   ?touchedWeek:currentMedicationWeek(viewport,page);
+  touchedWeek=null;
   const columns=week?.querySelectorAll('thead th');
   if(!columns||columns.length<2)return;
   const nameWidth=columns[0].getBoundingClientRect().width;
-  const dateStart=viewport.getBoundingClientRect().left+viewport.clientLeft+nameWidth;
+  const dateStart=frame.left+viewport.clientLeft+nameWidth;
   const dateWidth=viewport.clientWidth-nameWidth;
   const limit=viewport.scrollWidth-viewport.clientWidth,left=viewport.scrollLeft;
   let nearest=left,distance=Infinity;
@@ -371,15 +376,18 @@ function mount(){
   dateScrollLeft=viewport.scrollLeft;
   queueDateAlignment(viewport);
  },{passive:true});
- viewport.addEventListener('touchstart',()=>{
+ viewport.addEventListener('touchstart',event=>{
+  if(!dateAlignmentEnabled(viewport))return;
   clearTimeout(dateAlignmentTimer);dateAlignmentTimer=0;
   touchStartLeft=viewport.scrollLeft;
+  touchedWeek=event.target.closest?.('.med-check-week')||null;
  },{passive:true});
  const releasePreviewTouch=event=>{
   if(event.touches.length)return;
   const moved=touchStartLeft!==null&&viewport.scrollLeft!==touchStartLeft;
   touchStartLeft=null;
   if(moved)queueDateAlignment(viewport);
+  else touchedWeek=null;
  };
  viewport.addEventListener('touchend',releasePreviewTouch,{passive:true});
  viewport.addEventListener('touchcancel',releasePreviewTouch,{passive:true});
