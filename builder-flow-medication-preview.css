@@ -58,7 +58,14 @@ body.builder-guide-active #clinicSyncStatus[data-state="error"],body.builder-gui
 #builder .builder-preview-pages{display:flex;gap:10px;align-items:center;justify-content:center;margin:0 0 8px;font-size:12px}
 #builder .builder-preview-pages .btn{padding:5px 10px;min-height:32px}
 #builder .builder-preview-viewport{min-width:0;max-width:100%}
-#builder .builder-preview-enlarged{overflow-x:auto;overscroll-behavior-x:contain}
+#builder #builderPreviewPagesBottom{display:none}
+@media screen{
+ #builder .builder-preview-enlarged{max-height:max(220px,calc(var(--care-visible-height,100dvh) - 272px));overflow:auto;overscroll-behavior-x:contain}
+ #builder .builder-preview-enlarged .med-check-page{overflow:visible}
+ #builder .builder-preview-enlarged .med-check-table thead th{position:sticky;top:0;z-index:3;box-shadow:0 1px 0 #dfe5ed}
+ #builder .builder-preview-enlarged .med-check-table .med-check-med{position:sticky;left:0;z-index:2;background:#fff;box-shadow:1px 0 0 #dfe5ed}
+ #builder .builder-preview-enlarged .med-check-table thead th:first-child{left:0;z-index:4;box-shadow:1px 1px 0 #dfe5ed}
+}
 #builder .builder-preview-zoom{display:none}
 #builder .builder-preview-zoom small{flex-basis:100%;color:var(--care-ui-muted,#435973);text-align:center}
 #builder .builder-preview-zoom .btn[aria-pressed="true"]{border-color:var(--cs-accent,#19766e);background:#e5f3ef;color:#114d47}
@@ -76,7 +83,8 @@ body.builder-guide-active #clinicSyncStatus[data-state="error"],body.builder-gui
  #builder .builder-panel-tabs{display:flex;gap:6px;margin-right:auto}
  #builder[data-panel="write"] .preview-wrap,#builder[data-panel="preview"] .builder-controls{display:none}
  #builder .preview-wrap{position:static;max-height:none;overflow:visible}
- #builder .builder-preview-zoom{display:flex;justify-content:center;gap:6px;flex-wrap:wrap;padding-bottom:8px}
+ #builder .builder-preview-zoom{display:flex;justify-content:center;gap:6px;flex-wrap:wrap;padding-bottom:8px;scroll-margin-top:12px}
+ #builder #builderPreviewPagesBottom{display:flex;margin:8px 0 0}
  #builder .builder-preview-zoom .btn{min-height:40px;padding:6px 12px;font-size:13px}
  #builder .builder-preview-page-option.btn{min-height:44px}
  #builder .builder-controls{padding:12px!important}

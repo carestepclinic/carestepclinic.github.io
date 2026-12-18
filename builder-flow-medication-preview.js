@@ -109,7 +109,11 @@ function fitPreview(){
   if(!(n===doc&&enlarged)&&width>0&&natural>width)n.style.zoom=String(Math.min(1,width/natural));
  }
 }
-function changePreviewPage(index){previewPage=index;paintPreview();}
+function changePreviewPage(index){
+ const previous=previewPage;
+ previewPage=index;paintPreview();
+ if(previewPage!==previous)$('builderPreviewViewport').scrollTop=0;
+}
 function fillPreviewPageChoices(pages){
  const list=$('builderPreviewPageChoices'),picker=$('builderPreviewPagePicker');
  const focused=document.activeElement?.dataset.previewPage;
@@ -138,19 +142,40 @@ function paintPreview(){
  const medication=medicationPreviewActive(),count=(previewPage+1)+' / '+pages.length+'쪽';
  const documentHidden=$('pdfDocument').classList.contains('hidden');
  $('builderPreviewViewport').hidden=documentHidden;
- $('builderPreviewPages').hidden=pages.length<2||documentHidden;
+ const showPager=pages.length>1&&!documentHidden;
+ $('builderPreviewPages').hidden=!showPager;
+ $('builderPreviewPagesBottom').hidden=!showPager||!medication;
  $('builderPreviewPage').hidden=medication;
  $('builderPreviewPageJump').hidden=!medication;
  $('builderPreviewZoom').hidden=!medication;
  text('builderPreviewPage',count);
- text('builderPreviewPageJump',count);
- $('builderPreviewPageJump').setAttribute('aria-label','쪽 이동 · '+count);
- $('builderPreviewPrev').disabled=previewPage<=0;$('builderPreviewNext').disabled=previewPage>=pages.length-1;
+ for(const suffix of ['','Bottom']){
+  const jump='builderPreviewPageJump'+suffix;
+  text(jump,count);
+  $(jump).setAttribute('aria-label','쪽 이동 · '+count);
+  $('builderPreviewPrev'+suffix).disabled=previewPage<=0;
+  $('builderPreviewNext'+suffix).disabled=previewPage>=pages.length-1;
+ }
  if($('builderPreviewPagePicker').open){
   if(medication&&pages.length>1)fillPreviewPageChoices(pages);
   else $('builderPreviewPagePicker').close();
  }
  requestAnimationFrame(fitPreview);
+}
+function makePreviewPager(suffix=''){
+ const bar=el('div',null,'builder-preview-pages');
+ bar.id='builderPreviewPages'+suffix;
+ bar.setAttribute('role','group');
+ bar.setAttribute('aria-label',suffix?'표 하단 쪽 이동':'표 상단 쪽 이동');
+ const prev=button('이전 쪽',()=>changePreviewPage(previewPage-1));
+ const next=button('다음 쪽',()=>changePreviewPage(previewPage+1));
+ const jump=button('',openPreviewPagePicker);
+ prev.id='builderPreviewPrev'+suffix;next.id='builderPreviewNext'+suffix;jump.id='builderPreviewPageJump'+suffix;
+ jump.setAttribute('aria-haspopup','dialog');jump.setAttribute('aria-controls','builderPreviewPagePicker');
+ bar.append(prev);
+ if(!suffix){const count=el('span');count.id='builderPreviewPage';bar.append(count);}
+ bar.append(jump,next);
+ return bar;
 }
 function stepPreview(){
  if(!root)return;
@@ -248,17 +273,16 @@ function mount(){
  const output=root.querySelector('[data-wizard-pane="5"]'),deliveryTabs=el('div',null,'builder-delivery-tabs');deliveryTabs.setAttribute('aria-label','전달 방법');for(const [mode,label] of [['home','HOME 게시'],['file','파일 저장·인쇄']]){const b=button(label,()=>selectDelivery(mode));b.dataset.builderDelivery=mode;deliveryTabs.append(b);}output.querySelector('.wizard-pane-title').after(deliveryTabs);
  const extras=details('추가 자료','builder-extra-outputs');extras.id='builderExtraOutputs';const extraGrid=el('div',null,'builder-extra-grid');extras.append(extraGrid);const chooser=$('outputChooser');for(const n of [...chooser.children])if(!['pdf','summary','meds','medcheck'].includes(n.dataset.output))extraGrid.append(n);chooser.append(extras);
  const note=el('p',null,'builder-help');note.id='builderDeliveryNote';$('selectedOutputSummary').after(note);
- const previewBar=el('div',null,'builder-preview-pages');previewBar.id='builderPreviewPages';
- const prev=button('이전 쪽',()=>changePreviewPage(previewPage-1)),next=button('다음 쪽',()=>changePreviewPage(previewPage+1));
- const count=el('span'),jump=button('',openPreviewPagePicker);
- prev.id='builderPreviewPrev';next.id='builderPreviewNext';count.id='builderPreviewPage';jump.id='builderPreviewPageJump';
- jump.setAttribute('aria-haspopup','dialog');jump.setAttribute('aria-controls','builderPreviewPagePicker');
- previewBar.append(prev,count,jump,next);
+ const previewBar=makePreviewPager();
+ const previewBarBottom=makePreviewPager('Bottom');
  const zoomBar=el('div',null,'builder-preview-zoom');zoomBar.id='builderPreviewZoom';
  zoomBar.setAttribute('role','group');zoomBar.setAttribute('aria-label','미리보기 크기');
  const fit=button('페이지 맞춤',()=>{previewEnlarged=false;fitPreview();});
- const enlarge=button('확대',()=>{previewEnlarged=true;fitPreview();});
- const panHint=el('small','좌우로 밀어 다른 날짜를 확인할 수 있습니다.');
+ const enlarge=button('확대',()=>{
+  previewEnlarged=true;fitPreview();
+  zoomBar.scrollIntoView({block:'start',behavior:'instant'});
+ });
+ const panHint=el('small','표를 상하좌우로 움직여 확인할 수 있습니다.');
  fit.id='builderPreviewFit';enlarge.id='builderPreviewEnlarge';panHint.id='builderPreviewPanHint';panHint.hidden=true;
  zoomBar.append(fit,enlarge,panHint);
  root.querySelector('.preview-toolbar').after(previewBar,zoomBar);
@@ -266,6 +290,7 @@ function mount(){
  const viewport=el('div',null,'builder-preview-viewport');viewport.id='builderPreviewViewport';
  viewport.setAttribute('role','region');viewport.setAttribute('aria-label','문서 미리보기');
  $('pdfDocument').before(viewport);viewport.append($('pdfDocument'));
+ viewport.after(previewBarBottom);
 
  const picker=el('dialog',null,'builder-preview-picker');picker.id='builderPreviewPagePicker';
  picker.setAttribute('aria-labelledby','builderPreviewPickerTitle');
