@@ -75,10 +75,26 @@ test('failed optional file is retryable without duplicate handlers',async t=>{
 test('identity removal during loading does not restore the prior workspace',async t=>{
  const {p}=await fixture(t);let release;const gate=new Promise(r=>release=r);await p.route('**/dental-record.js?*',async r=>{await gate;await r.continue();});await goTab(p,'dental');await p.locator('[data-notice]').filter({hasText:'화면을 불러오는 중'}).waitFor();await p.evaluate(()=>{saasMe=null;saasToken='';CarestepPractice.clear();});release();await p.waitForFunction(()=>!!window.DentalRecord);assert.equal(await p.locator('[data-dn=new]').count(),0);
 });
-test('calculator optional definitions load together and are reused',async t=>{
- const {p,requests}=await fixture(t);await goTab(p,'calc');await p.waitForFunction(()=>window.ClinicLazyModules&&!ClinicLazyModules.needs('calc'));await p.waitForFunction(()=>document.querySelector('[data-body]')?.textContent.includes('응급'));
- for(const file of ['practice-emergency.js','practice-nutrition.js','practice-calcium-transfusion.js'])assert.equal(requests.filter(x=>x==='/'+file).length,1);
- await goTab(p,'dental');await p.locator('[data-dn=new]').waitFor();await goTab(p,'calc');assert.equal(requests.filter(x=>x==='/practice-emergency.js').length,1);
+test('calculator opens the prescription workspace first and retains inputs across specialist tools',async t=>{
+ const {p,requests}=await fixture(t,390);await goTab(p,'calc');await p.locator('[data-rx-text]').waitFor();
+ const specialist=['practice-emergency.js','practice-anesthesia-cri.js','practice-cardiac.js'];
+ assert.ok(!specialist.some(file=>requests.includes('/'+file)));
+ await p.locator('[data-common-weight]').fill('4.5');
+ await p.locator('[data-rx-text]').fill('가상 약물 입력 유지');
+ const menu=p.locator('[data-calc-jump]');
+ for(const [i,kind] of ['emergency','anesthesia','cardiac'].entries()){
+  await menu.selectOption(kind);
+  await p.locator('[data-kind-panel="'+kind+'"]').waitFor();
+  assert.equal(requests.filter(x=>x==='/'+specialist[i]).length,1);
+  assert.ok(!specialist.slice(i+1).some(file=>requests.includes('/'+file)));
+  assert.equal(await p.locator('[data-common-weight]').inputValue(),'4.5');
+ }
+ await menu.selectOption('batch');
+ await p.locator('[data-rx-text]').waitFor();
+ assert.equal(await p.locator('[data-rx-text]').inputValue(),'가상 약물 입력 유지');
+ await menu.selectOption('emergency');
+ await p.locator('[data-kind-panel=emergency]').waitFor();
+ assert.equal(requests.filter(x=>x==='/practice-emergency.js').length,1);
 });
 
 test('chronic choices module loads in dependency order and survives navigation reuse',async t=>{const {p,requests}=await fixture(t);await goTab(p,'chronic');await p.locator('[data-act=new]').waitFor();assert.equal(await p.evaluate(()=>typeof ChronicChoices.setup),'function');assert.equal(requests.filter(x=>x==='/chronic-choices.js').length,1);assert.ok(requests.indexOf('/chronic-choices.js')<requests.indexOf('/chronic-record.js'));await goTab(p,'neuro');await p.locator('[data-nr=new]').waitFor();await goTab(p,'chronic');await p.locator('[data-act=new]').waitFor();assert.equal(requests.filter(x=>x==='/chronic-choices.js').length,1);});
@@ -149,4 +165,71 @@ test('today shows inpatients before rooms load and keeps keyboard focus as room 
  await p.evaluate(()=>releaseWardRooms({items:[{id:'ward-1',name:'가상 입원실 A'}]}));
  await patient.getByText('개 · 가상 입원실 A',{exact:true}).waitFor();
  assert.equal(await patient.evaluate(el=>el===document.activeElement),true);
+});
+
+test('today retains its checklist and ignores an older response that arrives after a newer one',async t=>{
+ const {p}=await fixture(t,390);
+ await p.evaluate(()=>{
+  const request=saasRequest;
+  window.checklistRequests=[];
+  window.fakeChecklist=name=>({runs:[{id:name,work_date:'2026-12-18',status:'open',body:{title:name}}]});
+  saasRequest=(path,options)=>path==='/saas/operations/'?new Promise((resolve,reject)=>checklistRequests.push({resolve,reject})):request(path,options);
+  go('dashboard');
+ });
+ await p.waitForFunction(()=>checklistRequests.length===1);
+ await p.evaluate(()=>checklistRequests[0].resolve(fakeChecklist('현재 가상 업무')));
+ const checklist=p.locator('#practiceTodayRoot');
+ await checklist.getByText('현재 가상 업무',{exact:true}).waitFor();
+ await p.evaluate(()=>{go('library');go('dashboard');go('library');go('dashboard');});
+ await p.waitForFunction(()=>checklistRequests.length===2);
+ assert.equal(await checklist.getByText('현재 가상 업무',{exact:true}).count(),1);
+ await p.locator('#refreshWorkFirst').evaluate(button=>button.click());
+ await p.waitForFunction(()=>checklistRequests.length===3);
+ await p.evaluate(()=>checklistRequests[2].resolve(fakeChecklist('최신 가상 업무')));
+ await checklist.getByText('최신 가상 업무',{exact:true}).waitFor();
+ await p.evaluate(async()=>{checklistRequests[1].resolve(fakeChecklist('늦게 도착한 가상 업무'));await new Promise(r=>setTimeout(r,50));});
+ assert.equal(await checklist.getByText('최신 가상 업무',{exact:true}).count(),1);
+ assert.equal(await checklist.getByText('늦게 도착한 가상 업무',{exact:true}).count(),0);
+ await p.locator('#refreshWorkFirst').evaluate(button=>button.click());
+ await p.waitForFunction(()=>checklistRequests.length===4);
+ await p.evaluate(()=>checklistRequests[3].reject(Object.assign(Error('가상 권한 거부'),{status:403})));
+ await checklist.getByText('업무 체크리스트를 불러오지 못했습니다.',{exact:false}).waitFor();
+ assert.equal(await checklist.getByText('최신 가상 업무',{exact:true}).count(),0);
+});
+
+for(const [tab,path] of [['consents','/saas/practice/support/consents?'],['visitdraft','/saas/clinic-pro/access']]){
+ test(tab+' allows navigation and ignores the old read after returning',async t=>{
+  const {p}=await fixture(t,390);
+  await p.evaluate(path=>{
+   const request=saasRequest;saasMe.clinic.plan='PRO';
+   window.screenReads=[];
+   saasRequest=(route,options)=>route.startsWith(path)?new Promise(resolve=>screenReads.push({resolve,signal:options?.signal})):request(route,options);
+   applySaasPermissions();
+  },path);
+  await goTab(p,tab);
+  await p.waitForFunction(()=>screenReads.length===1);
+  assert.equal(await p.evaluate(()=>go('patients')),true);
+  await p.waitForFunction(()=>carestepActiveView()==='patients');
+  assert.equal(await p.evaluate(()=>screenReads[0].signal?.aborted),true);
+  await goTab(p,tab);
+  await p.waitForFunction(()=>screenReads.length===2);
+  await p.evaluate(tab=>{
+   const current={items:[{id:'new',title:'가상 최신 동의서',patientName:'가상 환자',status:'draft',updatedAt:'2026-12-18T00:00:00Z'}],notes:true,next:null};
+   screenReads[1].resolve(current);
+   screenReads[0].resolve({notes:false,items:[{id:'old',title:'가상 이전 동의서'}],next:null});
+  },tab);
+  if(tab==='consents'){
+   await p.getByText('가상 최신 동의서',{exact:false}).waitFor();
+   assert.equal(await p.getByText('가상 이전 동의서',{exact:false}).count(),0);
+  }else await p.locator('[data-pro-action=search]').waitFor();
+ });
+}
+
+test('the demo file is skipped until the guest opens the demo',async t=>{
+ const {p,requests}=await fixture(t,390);
+ assert.ok(!requests.includes('/clinic-demo.js'));
+ await p.evaluate(()=>saasCancelRestoreAndLogin());
+ await p.locator('#enterDemo').click();
+ await p.locator('body.clinic-demo-active').waitFor();
+ assert.equal(requests.filter(x=>x==='/clinic-demo.js').length,1);
 });

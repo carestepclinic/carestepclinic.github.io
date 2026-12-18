@@ -57,7 +57,67 @@ window.CarestepTodayDocuments=window.ClinicTodayDocuments.mount(document.getElem
  editable:kind=>kind==='consents'?saasPermission('records.edit',true):(window.ClinicSettings?.access('healthcheck','edit').allowed??saasPermission('records.edit',true)),
  open:(kind,id)=>go('practice',{practiceTab:kind,practiceDocument:{kind,id}})
 });
-window.carestepPracticeToday=async function(){void window.CarestepTodayDocuments?.refresh();void window.CarestepTodayWard?.refresh();void window.CarestepTodayPurchases?.refresh();const el=document.getElementById('practiceTodayRoot');if(!el)return;const scope=[saasMe?.clinic?.id,saasMe?.user?.id,saasSessionMeta?.id,JSON.stringify(saasMe?.permissions||{}),saasMe?.role].join(':');const allowed=saasMode==='auth'&&!!saasMe&&saasPermission('operations.read',true);el.hidden=!allowed;if(!allowed){el.replaceChildren();return;}el.className='pt';el.innerHTML='<section class="pt-card"><h3>업무 체크리스트</h3><p role="status">오늘·지난 미완료 업무를 확인하는 중…</p></section>';try{const r=await saasRequest('/saas/operations/');if(scope!==[saasMe?.clinic?.id,saasMe?.user?.id,saasSessionMeta?.id,JSON.stringify(saasMe?.permissions||{}),saasMe?.role].join(':')||saasMode!=='auth')return;const open=r.runs.filter(x=>x.status!=='done'),held=open.filter(x=>x.status==='held').length;el.replaceChildren();const card=document.createElement('section');card.className='pt-card';const h=document.createElement('h3');h.textContent='업무 체크리스트';const summary=document.createElement('p');summary.textContent=open.length?'미완료 '+open.length+'건'+(held?' · 보류 '+held+'건':''):'남은 업무 없음';card.classList.toggle('cs-today-empty',!open.length);const heading=document.createElement('div');heading.className='pt-today-summary';heading.append(h,summary);card.append(heading);for(const x of open.slice(0,5)){const line=document.createElement('button');line.type='button';line.className='pt-today-run';line.dataset.todayRun=x.id;const copy=document.createElement('span'),title=document.createElement('b'),meta=document.createElement('small');title.textContent=x.body.title;meta.textContent=x.work_date+' · '+(x.assignee_name||'담당자 확인')+(x.body.dueTime?' · 마감 '+x.body.dueTime:'');copy.append(title,meta);const label=document.createElement('span');label.textContent=x.status==='held'?'보류 · 열기':'업무 열기';line.append(copy,label);line.onclick=()=>window.CarestepPractice.operations(x.id,x.work_date);card.append(line);}const button=document.createElement('button');button.textContent=open.length?'업무 열기':'체크리스트 열기';button.onclick=()=>window.CarestepPractice.operations();heading.append(button);el.append(card);}catch{if(saasMode==='auth'&&scope===[saasMe?.clinic?.id,saasMe?.user?.id,saasSessionMeta?.id,JSON.stringify(saasMe?.permissions||{}),saasMe?.role].join(':')){el.textContent='업무 체크리스트를 불러오지 못했습니다. ';const retry=document.createElement('button');retry.textContent='다시 확인';retry.onclick=window.carestepPracticeToday;el.append(retry);}}};
+const todayChecklistRoot=document.getElementById('practiceTodayRoot');
+let todayChecklistScope='',todayChecklistRead=null,todayChecklistBody=null;
+function checklistScope(){return saasMode==='auth'&&saasMe&&saasPermission('operations.read',true)?clinicRequestScope():'';}
+function clearTodayChecklist(){
+ todayChecklistRead?.abort();todayChecklistRead=null;todayChecklistScope='';todayChecklistBody=null;
+ if(todayChecklistRoot){todayChecklistRoot.replaceChildren();todayChecklistRoot.hidden=true;todayChecklistRoot.removeAttribute('aria-busy');}
+}
+window.clearTodayChecklist=clearTodayChecklist;
+window.addEventListener('r61-auth-ready',()=>{if(todayChecklistScope!==checklistScope())clearTodayChecklist();});
+function checklistStatus(text,retry=false){
+ let status=todayChecklistRoot.querySelector('[data-today-checklist-status]');
+ if(!status){status=document.createElement('p');status.setAttribute('role','status');status.dataset.todayChecklistStatus='';todayChecklistRoot.append(status);}
+ status.textContent=text;status.hidden=!text;
+ if(retry){const button=document.createElement('button');button.type='button';button.textContent='다시 확인';button.onclick=()=>loadTodayChecklist(true);status.append(' ',button);}
+}
+function drawTodayChecklist(runs,scope){
+ const open=runs.filter(run=>run.status!=='done'),held=open.filter(run=>run.status==='held').length;
+ const active=document.activeElement,focused=todayChecklistBody?.contains(active),activeId=active?.dataset.todayRun;
+ const card=document.createElement('section'),heading=document.createElement('div'),title=document.createElement('h3'),summary=document.createElement('p');
+ card.className='pt-card';card.classList.toggle('cs-today-empty',!open.length);heading.className='pt-today-summary';
+ title.textContent='업무 체크리스트';summary.textContent=open.length?'미완료 '+open.length+'건'+(held?' · 보류 '+held+'건':''):'남은 업무 없음';
+ const openChecklist=document.createElement('button');openChecklist.type='button';openChecklist.textContent=open.length?'업무 열기':'체크리스트 열기';
+ const openRun=(id,date)=>{if(checklistScope()===scope)window.CarestepPractice.operations(id,date);};
+ openChecklist.onclick=()=>openRun();heading.append(title,summary,openChecklist);card.append(heading);
+ for(const row of open.slice(0,5)){
+  const button=document.createElement('button'),copy=document.createElement('span'),label=document.createElement('b'),meta=document.createElement('small'),action=document.createElement('span');
+  button.type='button';button.className='pt-today-run';button.dataset.todayRun=row.id;label.textContent=row.body.title;
+  meta.textContent=row.work_date+' · '+(row.assignee_name||'담당자 확인')+(row.body.dueTime?' · 마감 '+row.body.dueTime:'');
+  action.textContent=row.status==='held'?'보류 · 열기':'업무 열기';copy.append(label,meta);button.append(copy,action);
+  button.onclick=()=>openRun(row.id,row.work_date);card.append(button);
+ }
+ if(todayChecklistBody)todayChecklistBody.replaceWith(card);else todayChecklistRoot.prepend(card);
+ todayChecklistBody=card;
+ if(focused)([...card.querySelectorAll('[data-today-run]')].find(button=>button.dataset.todayRun===activeId)||openChecklist).focus({preventScroll:true});
+}
+async function loadTodayChecklist(force=false){
+ const scope=checklistScope();if(!todayChecklistRoot||!scope){clearTodayChecklist();return;}
+ if(todayChecklistScope!==scope){clearTodayChecklist();todayChecklistScope=scope;}
+ if(todayChecklistRead&&!force)return;
+ todayChecklistRead?.abort();const read=new AbortController();todayChecklistRead=read;
+ const current=()=>todayChecklistRead===read&&checklistScope()===scope;
+ todayChecklistRoot.hidden=false;todayChecklistRoot.className='pt';todayChecklistRoot.setAttribute('aria-busy','true');
+ checklistStatus(todayChecklistBody?'최신 업무 확인 중 · 이전 조회 내용을 표시합니다.':'오늘·지난 미완료 업무를 확인하는 중…');
+ try{
+  const result=await saasRequest('/saas/operations/',{signal:read.signal});
+  if(!current())return;
+  if(!Array.isArray(result.runs))throw Error('업무 조회 결과 확인 필요');
+  drawTodayChecklist(result.runs,scope);checklistStatus('');
+ }catch(error){
+  if(!current())return;
+  if([401,403].includes(Number(error.status||error.statusCode))){todayChecklistBody?.remove();todayChecklistBody=null;}
+  checklistStatus(todayChecklistBody?'최신 업무를 확인하지 못했습니다. 이전 조회 내용을 표시합니다.':'업무 체크리스트를 불러오지 못했습니다.',true);
+ }finally{if(todayChecklistRead===read){todayChecklistRead=null;todayChecklistRoot.removeAttribute('aria-busy');if(checklistScope()!==scope)clearTodayChecklist();}}
+}
+window.carestepPracticeToday=function(){
+ void window.CarestepTodayDocuments?.refresh({ifStale:true});
+ void window.CarestepTodayWard?.refresh({ifStale:true});
+ void window.CarestepTodayPurchases?.refresh();
+ return loadTodayChecklist();
+};
+document.getElementById('refreshWorkFirst')?.addEventListener('click',()=>void loadTodayChecklist(true));
 if(document.getElementById('dashboard').classList.contains('active-view'))void window.carestepPracticeToday();
 
 window.ClinicConnections?.config({

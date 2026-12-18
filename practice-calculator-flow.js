@@ -45,7 +45,8 @@
   }
 
   // Input and result share a form so native form elements and submit guards keep working.
-  for(const f of all('form[data-calc]')){
+  function formatForms(){
+  for(const f of all('form[data-calc]:not(.pt-flow-form)')){
    if(f.dataset.calc==='batch')continue;
    const output=f.querySelector('output'),submit=[...f.querySelectorAll('button.pt-primary')].find(x=>x.type==='submit');
    if(!output||!submit)continue;
@@ -56,6 +57,8 @@
    const head=document.createElement('h4');head.textContent='계산 결과';result.append(head);const remaining=entry.querySelector('.pt-remaining');if(remaining)result.append(remaining);result.append(submit,output);
    const empty=document.createElement('p');empty.className='pt-flow-empty pt-help';empty.textContent='';empty.hidden=true;output.before(empty);if(actions)result.append(actions);
   }
+  }
+  formatForms();
   const k=q('[data-k-preparation] > details');if(k)k.open=false;
   // Consolidate general explanatory details without folding clinical warnings or unit labels.
   for(const f of all('.pt-flow-form')){
@@ -65,8 +68,12 @@
   }
 
   const general=all('details').filter(d=>!d.closest('form')&&/^(계산기 사용 안내|계산식·근거 확인)$/.test(d.querySelector('summary')?.textContent||''));if(general.length>1){const help=details('계산기 사용 안내·공통 계산식','pt-flow-references');b.append(help);for(const d of general){const section=document.createElement('section');const title=document.createElement('h4');title.textContent=d.querySelector('summary').textContent;section.append(title,...[...d.children].filter(x=>x.tagName!=='SUMMARY'));help.append(section);d.remove();}}
-  const emNav=q('nav[aria-label="응급약물 분류"]');let emSelect=null;
-  if(emNav){const label=document.createElement('label');label.className='pt-flow-em-filter';label.append('응급약물 분류');emSelect=document.createElement('select');emSelect.setAttribute('aria-label','응급약물 분류 선택');label.append(emSelect);emNav.before(label);for(const btn of emNav.querySelectorAll('button')){const opt=document.createElement('option');opt.value=btn.dataset.emFilter;opt.textContent=btn.textContent;emSelect.append(opt);}emSelect.onchange=()=>emNav.querySelector('[data-em-filter="'+emSelect.value+'"]')?.click();}
+  let emNav=null,emSelect=null;
+  function emergencyFilter(){
+   if(emSelect)return;
+   emNav=q('nav[aria-label="응급약물 분류"]');
+   if(emNav){const label=document.createElement('label');label.className='pt-flow-em-filter';label.append('응급약물 분류');emSelect=document.createElement('select');emSelect.setAttribute('aria-label','응급약물 분류 선택');label.append(emSelect);emNav.before(label);for(const btn of emNav.querySelectorAll('button')){const opt=document.createElement('option');opt.value=btn.dataset.emFilter;opt.textContent=btn.textContent;emSelect.append(opt);}emSelect.onchange=()=>emNav.querySelector('[data-em-filter="'+emSelect.value+'"]')?.click();}
+  }
 
   // Anesthesia is mounted lazily. Move each control once, retaining its event bindings.
   function anesthesia(){for(const card of all('.pt-an-card:not([data-flow-card])')){
@@ -85,7 +92,7 @@
   let frame=0,disposed=false;
   function refresh(){
    frame=0;if(disposed||!b.isConnected)return;
-   anesthesia();
+   formatForms();emergencyFilter();anesthesia();
    const active=all('[data-kind-panel]').find(x=>!x.hidden)?.dataset.kindPanel;
    const record=q('[data-record-weight-confirm]');
    missing=!species?.value?species:!(Number(weight?.value)>0)?weight:record&&!record.closest('label').hidden&&!record.checked?record:null;

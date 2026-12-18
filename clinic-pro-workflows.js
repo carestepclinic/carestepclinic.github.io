@@ -40,6 +40,7 @@
  function mount(root,a,tab){
   const identity=a.identity(),http=(route,opts)=>a.request(endpoint+route,opts);
   let active=false,disposed=false,busy=false,ticket=0,access=null,patient=null,query='',results=[],notice='',problem=false,recognizer=null;
+  let noteRead=null;
   let registeringPatient=false,registrationQuery='',registrationGuardians=[],resumeGuardian=null;
   let quotes=[],caseOptions=[],cursor=null,quote=null,estimateDraft=null,estimateIdempotency=null,quoteMode='list',rates=null,compareText='';
   let quoteListState='idle',quoteListRequest=0,quoteListReloaded=false,lastEstimateField=null;
@@ -149,12 +150,12 @@
    markNoteDirty(d);
    return true;
   }
-  const readNoteWorkspace=id=>http('notes/workspace?'+params({patientId:id}));
-  async function loadNoteWorkspace(id){
+  const readNoteWorkspace=(id,signal)=>http('notes/workspace?'+params({patientId:id}),signal?{signal}:undefined);
+  async function loadNoteWorkspace(id,signal){
    const d=noteState(id);
    try{
-    const r=await readNoteWorkspace(id);
-    if(!isCurrent()||patient?.id&&patient.id!==id)return;
+    const r=await readNoteWorkspace(id,signal);
+    if(signal?.aborted||!isCurrent()||patient?.id&&patient.id!==id)return;
     if(!patient)patient=r.patient;
     rememberNotePatient(id);
     d.loaded=true;
@@ -170,7 +171,7 @@
      if(intake)addIntake(d,intake);
     }
    }catch(e){
-    if(!isCurrent())return;
+    if(signal?.aborted||!isCurrent())return;
     if([401,403].includes(Number(e.status||e.statusCode)))throw e;
     if(Number(e.status||e.statusCode)===404){
      rememberNotePatient('');patient=null;status('저장했던 환자를 찾지 못했습니다. 환자를 다시 선택해주세요.',true);return;
@@ -209,7 +210,7 @@
    return d.pending;
   }
   function startNoteLoad(id){
-   return run(()=>loadNoteWorkspace(id),null,{pending:'진료노트를 불러오는 중입니다…'});
+   return run(signal=>loadNoteWorkspace(id,signal),null,{pending:'진료노트를 불러오는 중입니다…',noteRead:true});
   }
   function noteHistoryHTML(d){
    const items=d.history.items,recovered=d.recovered||[];
@@ -828,12 +829,14 @@
   async function run(action,after,options={}){
    if(!isCurrent()||busy)return;
    const runId=++ticket;
+   const read=options.noteRead?new AbortController():null;
+   if(read)noteRead=read;
    const fieldset=root.querySelector('[data-pro-work]');
    busy=true;if(fieldset)fieldset.disabled=true;
    status(options.pending||'처리 중입니다…');
    try{
-    const result=await action();
-    if(isCurrent()&&runId===ticket){await after?.(result);status(options.success||'');}
+    const result=await action(read?.signal);
+    if(isCurrent()&&runId===ticket){await after?.(result,read?.signal);if(isCurrent()&&runId===ticket)status(options.success||'');}
    }catch(e){
     if(isCurrent()&&runId===ticket){
      if([401,403].includes(Number(e.status||e.statusCode))){
@@ -843,23 +846,23 @@
      status(e.message||'처리하지 못했습니다. 같은 화면에서 다시 시도해주세요.',true);
     }
    }finally{
-    if(runId===ticket){busy=false;draw();}
+    if(runId===ticket){noteRead=null;busy=false;draw();}
    }
   }
   async function open(month,{returning=false}={}){
    active=true;
    if(tab==='paycompare'&&month){selectPayrollMonth(month);access=null;}
-   const loaded=await run(()=>http('access'),async result=>{
+   const loaded=await run(signal=>http('access',signal?{signal}:undefined),async(result,signal)=>{
     access=result;
     const context=a.patient?.();
     if(tab==='visitdraft'&&result.notes){
      const id=patient?.id||lastNotePatient()||context?.id;
      if(!patient&&id&&id===context?.id)patient=context;
-     if(id)await loadNoteWorkspace(id);
+     if(id)await loadNoteWorkspace(id,signal);
     }else if(!patient&&tab!=='paycompare'&&context?.id)patient=context;
     if(tab==='estimate'&&result.manageRates&&!rates)rates=await http('rates');
     if(tab==='paycompare'&&result.payroll&&payrollImport)await loadPayrollImport();
-   });
+   },{noteRead:tab==='visitdraft'});
    if(tab==='estimate'&&quoteListState==='idle')void loadQuoteListData();
    if(returning&&isCurrent())(root.querySelector('[data-pay-review-focus]')||root.querySelector('[data-pro-action="pay-list"],[data-pro-action="reload"]'))?.focus();
    return loaded;
@@ -1451,14 +1454,14 @@
     const forRegistration=registeringPatient&&canRegisterPatient();
     const term=(forRegistration?registrationQuery:query).trim();
     if(!term){status(forRegistration?'보호자 검색어를 입력해주세요.':'환자 검색어를 입력해주세요.',true);return;}
-    void run(()=>a.request('/patient-directory?'+params({q:term,active:forRegistration?'all':'active',pageSize:20,limit:20,page:1})),r=>{
+    void run(signal=>a.request('/patient-directory?'+params({q:term,active:forRegistration?'all':'active',pageSize:20,limit:20,page:1}),signal?{signal}:undefined),r=>{
      if(forRegistration){
       registrationGuardians=(r.guardians||[]).filter(guardian=>guardian?.id&&guardian.name);
       if(!registrationGuardians.length)queueMicrotask(()=>status('검색된 보호자가 없습니다. 다른 이름이나 번호로 찾거나 새 보호자를 등록하세요.'));
      }else{
       results=r.patients||[];if(!results.length)queueMicrotask(()=>status('검색 결과가 없습니다.'));
      }
-    });return;
+    },{noteRead:tab==='visitdraft'});return;
    }
    if(action==='register-patient'){
     if(!canRegisterPatient())return;
@@ -1594,12 +1597,12 @@
    if(action==='note-open-record'||action==='note-open-recovered'){
     const d=currentNote(),id=(action==='note-open-record'?d.history.items:d.recovered)?.[i]?.id;if(!id)return;
     cancelNoteDictation(true);
-    void run(()=>http('notes/records?'+params({patientId:d.id,id})),r=>{d.record=r.record;d.historyOpen=true;});
+    void run(signal=>http('notes/records?'+params({patientId:d.id,id}),{signal}),r=>{d.record=r.record;d.historyOpen=true;},{noteRead:true});
     return;
    }
    if(action==='note-more'){
     const d=currentNote(),after=d.history.next;if(!after)return;
-    void run(()=>http('notes/records?'+params({patientId:d.id,after})),r=>{d.history={items:[...d.history.items,...r.items],next:r.next};d.historyOpen=true;});
+    void run(signal=>http('notes/records?'+params({patientId:d.id,after}),{signal}),r=>{d.history={items:[...d.history.items,...r.items],next:r.next};d.historyOpen=true;},{noteRead:true});
     return;
    }
    if(action==='note-back-draft'){currentNote().record=null;draw();return;}
@@ -1638,7 +1641,7 @@
    }
    if(action==='sources'){
     if(showSources){showSources=false;draw();}
-    else void run(()=>http('notes/sources?'+params({patientId:patient.id})),r=>{sources=r.items;showSources=true;});
+    else void run(signal=>http('notes/sources?'+params({patientId:patient.id}),{signal}),r=>{sources=r.items;showSources=true;},{noteRead:true});
     return;
    }
    if(action==='use-source'){
@@ -1865,8 +1868,8 @@
     status('');draw();
    }
   };
-  return {open,leave(){if(busy)return false;if(tab==='visitdraft'&&patient)void persistNote(currentNote());active=false;ticket++;if(quoteListState==='loading'){quoteListRequest++;quoteListState='idle';}recognizer?.abort();recognizer=null;cancelNoteDictation(true);return true;},
-   dispose(){disposed=true;active=false;ticket++;recognizer?.abort();recognizer=null;cancelNoteDictation(true);document.removeEventListener('visibilitychange',noteVoiceHidden);g.removeEventListener('pagehide',noteVoicePageHide);resumeGuardian=null;for(const d of noteDrafts.values())g.clearTimeout(d.timer);noteDrafts.clear();updateUnloadGuard();payrollUploads.clear();restorePayrollComparison();pendingPayrollImport=previousPayrollImport=null;
+  return {open,leave(){if(busy&&!noteRead)return false;if(tab==='visitdraft'&&patient)void persistNote(currentNote());active=false;ticket++;if(noteRead){noteRead.abort();noteRead=null;busy=false;}if(quoteListState==='loading'){quoteListRequest++;quoteListState='idle';}recognizer?.abort();recognizer=null;cancelNoteDictation(true);return true;},
+   dispose(){disposed=true;active=false;ticket++;noteRead?.abort();noteRead=null;recognizer?.abort();recognizer=null;cancelNoteDictation(true);document.removeEventListener('visibilitychange',noteVoiceHidden);g.removeEventListener('pagehide',noteVoicePageHide);resumeGuardian=null;for(const d of noteDrafts.values())g.clearTimeout(d.timer);noteDrafts.clear();updateUnloadGuard();payrollUploads.clear();restorePayrollComparison();pendingPayrollImport=previousPayrollImport=null;
     root.removeEventListener('focusout',rememberEstimateField);lastEstimateField=null;root.replaceChildren();}};
  }
  g.ClinicProWorkflows={mount,...g.ClinicProAccess};
