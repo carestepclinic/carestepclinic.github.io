@@ -29,11 +29,13 @@ async function sheet(t,meds,width=1200,options={}){
 }
 async function checkFits(p){const checks=await p.locator('#printTest .pdf-page').evaluateAll(pages=>pages.map(page=>{const footer=page.querySelector('.pdf-footer').getBoundingClientRect();const tail=page.querySelector('.med-check-recheck');return {width:page.getBoundingClientRect().width,height:page.getBoundingClientRect().height,overlap:tail?tail.getBoundingClientRect().bottom>footer.top-3:false,wide:page.scrollWidth>page.clientWidth+1,clipped:page.scrollHeight>page.clientHeight+1};}));assert.ok(checks.every(v=>v.width===794&&v.height===1123&&!v.overlap&&!v.wide&&!v.clipped),JSON.stringify(checks));}
 for(const width of [390,1200])test('downloaded medication PDF freezes the preview line breaks and keeps the draft '+width,async t=>{
+ const longName='가상 검증용 긴 약품 이름으로 줄바꿈을 확인하는 약품 8';
+ const unbrokenName='나'.repeat(26);
  const longDose='가상 용량 1/2단위 · 이 문구의 줄바꿈 위치 검증 확인';
  const longWord='아'.repeat(26);
  const meds=[med({dose:'1포',frequency:'하루 3회',times:'00:00, 08:00, 16:00',meal:'식사와 무관'}),
-  med({name:'검증용 긴 약품 이름 '.repeat(4),dose:longDose,frequency:'하루 4회 · 시험 출력에서 각 입력 문장 보존 확인',duration:'7'}),
-  med({name:'공백 없는 설명 검증약',dose:longWord,duration:'7'})];
+  med({name:longName,dose:longDose,frequency:'하루 4회 · 시험 출력에서 각 입력 문장 보존 확인',duration:'7'}),
+  med({name:unbrokenName,dose:longWord,duration:'7'})];
  const {p,errors}=await sheet(t,meds,width,{date:'2026-12-18',now:'2026-12-18T03:35:00Z'});
  await p.evaluate(()=>document.fonts.ready);
  const result=await p.evaluate(async()=>{
@@ -56,10 +58,12 @@ for(const width of [390,1200])test('downloaded medication PDF freezes the previe
    }
    return [...lines.values()].map(line=>line.replace(/\s+/g,' ').trim());
   });
-  const descriptions=[1,2].map(index=>{
-   const field=reference.querySelector('tr[data-med-index="'+index+'"] .med-check-med > span');
+  const medicationField=(index,tag)=>{
+   const field=reference.querySelector('tr[data-med-index="'+index+'"] .med-check-med > '+tag);
    return {text:field.textContent,lines:expected[referenceFields.indexOf(field)]};
-  });
+  };
+  const names=[medicationField(1,'b'),medicationField(2,'b')];
+  const descriptions=[medicationField(1,'span'),medicationField(2,'span')];
   reference.remove();
   const rendered=[];
   CarestepOutputLibraries.ensure=async()=>{};
@@ -82,7 +86,7 @@ for(const width of [390,1200])test('downloaded medication PDF freezes the previe
   const before=$('pdfDocument').innerHTML;
   $('caseExtra').value='PDF를 저장해도 유지할 작성 내용';
   await exportPdfElement('synthetic.pdf',{save:false,silent:true});
-  return {expected,rendered,descriptions,draft:$('caseExtra').value,medications,sourceUnchanged:before===$('pdfDocument').innerHTML};
+  return {expected,rendered,names,descriptions,draft:$('caseExtra').value,medications,sourceUnchanged:before===$('pdfDocument').innerHTML};
  });
  assert.ok(result.expected.some(lines=>lines.length>2));
  const [spaced,unbroken]=result.descriptions;
@@ -91,6 +95,11 @@ for(const width of [390,1200])test('downloaded medication PDF freezes the previe
  const wordFragments=unbroken.lines.flatMap(line=>line.match(/아+/g)||[]);
  assert.ok(wordFragments.length>1);
  assert.equal(wordFragments.join(''),longWord);
+ const [spacedName,unbrokenNameOutput]=result.names;
+ assert.ok(spacedName.lines.length>1);
+ assert.equal(spacedName.lines.join(' '),longName);
+ assert.ok(unbrokenNameOutput.lines.length>1);
+ assert.equal(unbrokenNameOutput.lines.join(''),unbrokenName);
  assert.deepEqual(result.rendered.map(field=>field.lines),result.expected);
  assert.ok(result.rendered.every(field=>field.wrapping==='nowrap'));
  assert.equal(result.draft,'PDF를 저장해도 유지할 작성 내용');
@@ -153,7 +162,22 @@ for(const width of [390,1200])test('28 days and two BID medications fit one read
 test('90 days retain every dose and match page-count labels',async t=>{const {p}=await sheet(t,[med({duration:'90'})]);const pages=await p.locator('#printTest .pdf-page').count();assert.ok(pages<13);assert.equal(await p.locator('#printTest .med-check-box').count(),180);assert.equal(await p.evaluate(()=>medicationCheckMeta().pageCount),pages);assert.match(await p.evaluate(()=>medicationCheckFileLabel()),new RegExp('_'+pages+'P$'));assert.match(await p.locator('#printTest').innerText(),/90일차/);await checkFits(p);});
 test('eight QID medications keep all times and split before footer',async t=>{const {p}=await sheet(t,Array.from({length:8},(_,i)=>med({name:'검증약 '+i,frequency:'하루 4회',times:'06:00, 12:00, 18:00, 23:00'})));assert.equal(await p.locator('#printTest .med-check-box').count(),8*28*4);await checkFits(p);});
 test('different durations and EOD retain end days and rest days',async t=>{const {p}=await sheet(t,[med({duration:'3'}),med({name:'검증약 B',duration:'5'}),med({name:'검증약 C',duration:'28',frequency:'EOD · 2일에 1회',times:'08:00'})]);assert.equal(await p.locator('#printTest tr[data-med-index="0"] .med-check-box').count(),6);assert.equal(await p.locator('#printTest tr[data-med-index="1"] .med-check-box').count(),10);assert.equal(await p.locator('#printTest tr[data-med-index="2"] .med-check-box').count(),14);assert.equal(await p.locator('#printTest .med-check-eod-rest').count(),14);assert.equal(await p.locator('#printTest tr[data-med-index="0"]').count(),1);await checkFits(p);});
-test('long dose instructions and names remain complete without overflow',async t=>{const text='용량은 처방 라벨에서 확인합니다. ';const {p}=await sheet(t,Array.from({length:8},(_,i)=>med({name:'검증용 긴 이름을 가진 약품 '+i,dose:text.repeat(7),duration:'14',times:'06:00, 12:00, 18:00, 23:00',frequency:'하루 4회'})));assert.equal(await p.locator('#printTest .med-check-box').count(),8*14*4);assert.match(await p.locator('#printTest').innerText(),/이어서/);await checkFits(p);});
+test('split week titles are numbered per week and unsplit titles stay concise',async t=>{
+ const dose='용량은 처방 라벨에서 확인합니다. '.repeat(7);
+ const meds=Array.from({length:8},(_,i)=>med({
+  name:'검증용 긴 이름을 가진 약품 '+i,dose,
+  duration:i===0?'21':'14',times:'06:00, 12:00, 18:00, 23:00',frequency:'하루 4회'
+ }));
+ const {p}=await sheet(t,meds);
+ assert.equal(await p.locator('#printTest .med-check-box').count(),(8*14+7)*4);
+ for(const [start,end] of [[1,7],[8,14]]){
+  const titles=await p.locator('#printTest .med-check-week[data-start-day="'+start+'"] h2').allTextContents();
+  assert.ok(titles.length>1);
+  assert.deepEqual(titles,titles.map((_,i)=>start+'-'+end+'일차 · 표 '+(i+1)+'/'+titles.length));
+ }
+ assert.deepEqual(await p.locator('#printTest .med-check-week[data-start-day="15"] h2').allTextContents(),['15-21일차']);
+ await checkFits(p);
+});
 test('no time uses one daily checkbox and invalid durations stay blocked',async t=>{const {p}=await sheet(t,[med({duration:'5',times:''})]);assert.equal(await p.locator('#printTest .med-check-box').count(),5);assert.match(await p.locator('#printTest').innerText(),/시간 미설정/);await p.evaluate(()=>{medications[0].duration='';renderMedicationCheckSheet();});assert.equal(await p.evaluate(()=>medicationCheckMeta().valid),false);assert.equal(await p.locator('#pdfDocument .med-check-box').count(),0);});
 test('layout cache refreshes after doses, times and dates change and leaves inputs intact',async t=>{const ms=[med(),med({name:'검증약 B'})];const {p}=await sheet(t,ms);assert.equal(await p.evaluate(()=>JSON.stringify(medications)),JSON.stringify(ms));const result=await p.evaluate(()=>{const a=medicationCheckMeta();medications[0].duration='90';medications[0].times='08:17';const b=medicationCheckMeta();return {first:a.maxDays,next:b.maxDays,count:b.pageCount,key:medicationCheckLayoutCache.key};});assert.equal(result.first,28);assert.equal(result.next,90);assert.match(result.key,/08:17/);assert.equal(await p.locator('.med-check-probe').count(),0);});
 

@@ -469,7 +469,8 @@ h1{font-size:34px;margin:0 0 10px;letter-spacing:-1.2px}.login-copy{color:var(--
 .med-check-page .med-check-table th>span{display:block;font-size:9px;font-weight:500;margin-top:2px}
 .med-check-page .med-check-table td.med-check-med{padding-inline-end:20px}
 .med-check-page .med-check-med b{font-size:12px;line-height:1.35}
-.med-check-page .med-check-med span{font-size:10px;line-height:1.4;margin-top:3px;color:#536078;word-break:keep-all;overflow-wrap:anywhere}
+.med-check-page .med-check-med span{font-size:10px;line-height:1.4;margin-top:3px;color:#536078}
+.med-check-page .med-check-med b,.med-check-page .med-check-med span{word-break:keep-all;overflow-wrap:anywhere}
 .med-check-med > .med-check-fixed-lines{white-space:nowrap}
 .med-check-page .med-day-checks{gap:4px}
 .med-check-page .med-time-check{gap:4px;min-height:15px}
@@ -5929,7 +5930,8 @@ function medicationCheckWeekHtml(block){
     const missingTimeHtml=times.length?'':medicationCheckTextHtml('span','시간 미설정',breaks?.[2]);
     return `<tr data-med-index="${m.checkIndex}"><td class="med-check-med">${nameHtml}${scheduleHtml}${missingTimeHtml}</td>${cells}</tr>`;
   }).join('');
-  return `<section class="med-check-week" data-start-day="${block.startDay}" data-end-day="${block.endDay}"><h2>${block.startDay===block.endDay?block.startDay:block.startDay+'-'+block.endDay}일차${block.continued?' · 이어서':''}</h2><table class="med-check-table"><colgroup><col style="width:190px">${days.map(()=>'<col>').join('')}</colgroup><thead><tr><th scope="col">약 · 1회 용량 / 복용법</th>${heads}</tr></thead><tbody>${rows}</tbody></table></section>`;
+  const partLabel=block.partCount?' · 표 '+block.partNumber+'/'+block.partCount:'';
+  return `<section class="med-check-week" data-start-day="${block.startDay}" data-end-day="${block.endDay}"><h2>${block.startDay===block.endDay?block.startDay:block.startDay+'-'+block.endDay}일차${partLabel}</h2><table class="med-check-table"><colgroup><col style="width:190px">${days.map(()=>'<col>').join('')}</colgroup><thead><tr><th scope="col">약 · 1회 용량 / 복용법</th>${heads}</tr></thead><tbody>${rows}</tbody></table></section>`;
 }
 function medicationCheckPages(rows,maxDays){
   if(!maxDays)return [];
@@ -5959,12 +5961,26 @@ function medicationCheckPages(rows,maxDays){
       // Very long instructions or many daily times may need a continued week.
       const rowHeights=[...node.querySelectorAll('tbody tr')].map(row=>Math.ceil(row.getBoundingClientRect().height));
       const overhead=height-rowHeights.reduce((sum,h)=>sum+h,0)+4;
-      let part=[],partHeight=overhead,continued=false;
-      const appendPart=()=>{if(part.length){used+=(blocks.length?gap:0)+partHeight;blocks.push({...week,meds:part,continued});part=[];partHeight=overhead;continued=true;}};
+      const weekParts=[];
+      let part=[],partHeight=overhead;
+      const appendPart=()=>{
+        if(!part.length)return;
+        used+=(blocks.length?gap:0)+partHeight;
+        const block={...week,meds:part};
+        blocks.push(block);
+        weekParts.push(block);
+        part=[];
+        partHeight=overhead;
+      };
       week.meds.forEach((m,row)=>{
         if(used+(blocks.length?gap:0)+partHeight+rowHeights[row]>budget){appendPart();finish();}
         part.push(m);partHeight+=rowHeights[row];
-      });appendPart();
+      });
+      appendPart();
+      if(weekParts.length>1)weekParts.forEach((block,index)=>{
+        block.partNumber=index+1;
+        block.partCount=weekParts.length;
+      });
     });finish();
   }finally{probe.remove();}
   medicationCheckLayoutCache={key,pages};return pages;
