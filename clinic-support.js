@@ -795,7 +795,7 @@
 
  function waitForConsentChoice(){const wasBusy=busy;root.classList.add('su-awaiting-choice');root.classList.remove('su-busy');root.removeAttribute('aria-busy');return ()=>{root.classList.remove('su-awaiting-choice');if(wasBusy&&busy&&alive()){root.classList.add('su-busy');root.setAttribute('aria-busy','true');}};}
  function consentDecision(title,message,choices){return new Promise(resolve=>{const old=root.querySelector('[data-consent-dialog]');if(old){resolve('cancel');return;}const focus=document.activeElement,d=document.createElement('dialog');d.dataset.consentDialog='';d.className='su-consent-dialog';d.setAttribute('aria-label',title);d.innerHTML='<h3>'+esc(title)+'</h3><p>'+esc(message)+'</p><div class="su-actions">'+choices.map(([key,label,primary])=>'<button type="button" data-choice="'+key+'"'+(primary?' class="su-primary"':'')+'>'+esc(label)+'</button>').join('')+'</div>';root.append(d);const resumeBusy=waitForConsentChoice();let done=false;const finish=value=>{if(done)return;done=true;d.close();d.remove();resumeBusy();if(focus?.isConnected)focus.focus({preventScroll:true});resolve(value);};d.oncancel=e=>{e.preventDefault();finish('cancel');};d.onclose=()=>finish('cancel');d.onclick=e=>{e.stopPropagation();const b=e.target.closest('[data-choice]');if(b)finish(b.dataset.choice);};d.showModal();d.querySelector('[data-choice="cancel"]')?.focus();});}
- function offerConsentLeave(resume,{keepInputUntilOpen=false}={}){
+ function offerConsentLeave(resume){
   if(pendingConsentLeave)return;
   pendingConsentLeave=resume;
   const editable=!!root.querySelector('[data-consent-form]');
@@ -806,7 +806,7 @@
    if(choice==='save'){
     await run(()=>saveConsent(false));
     if(dirty||!alive())return;
-   }else if(!keepInputUntilOpen)dirty=false;
+   }else dirty=false;
    next();
   });
  }
@@ -1086,7 +1086,7 @@
   }catch(e){if(alive())consentStatus('저장 실패 · 입력은 유지됩니다.');throw e;}
   finally{unlock();}
  }
- function reviewConsent(){const signed=doc.status!=='draft',deleted=!!doc.deleted,inactive=deleted||doc.status==='void',pendingReview=!signed&&consentReviewKeys(doc.body).length>0;consentStage('review');pane().innerHTML='<div class="su-toolbar"><button data-act="back">목록으로</button>'+(!deleted&&!signed?'<button data-act="print">인쇄·PDF 저장</button>':'')+(deleted&&canEdit()?'<button data-act="restore-consent" class="su-primary">초안 복원</button>':'')+(canEdit()&&signed?'<button data-act="copy">복사해 새 동의서 작성</button>':'')+(canSign()&&doc.status!=='void'&&!deleted?'<details class="su-consent-more"><summary>더보기</summary><button data-act="void">철회·사용 중지</button></details>':'')+'</div>'+(inactive?'':consentProgress(signed?2:1))+'<div data-consent-issues class="su-consent-issues" hidden></div>'+(!signed&&!deleted?'<div class="su-consent-dock su-review-dock"><span>'+(pendingReview?'동의서 전문을 검토해주세요.':'내용을 검토한 뒤 서명해주세요.')+'</span>'+(canEdit()?'<button data-act="edit">내용 수정</button>'+(!pendingReview&&doc.annotationVersion===1&&g.ConsentInk?'<button data-act="annotate">'+(doc.body.annotations?'본문 필기 수정':'본문에 펜으로 표시')+'</button>':''):'')+(canSign()?'<button class="su-primary" data-act="jump-sign">'+(pendingReview?'검토 완료로':'서명란으로')+'</button>':'<span>서명 권한이 있는 수의사가 완료할 수 있습니다.</span>')+'</div>':'<p class="su-success" data-consent-record-status data-cs-state="'+(inactive?'neutral':'complete')+'">'+(deleted?'삭제한 초안입니다. 복원하면 다시 작성할 수 있습니다.':doc.status==='signed'?'서명 완료 · 원본이 보관되었습니다. 인쇄·PDF 저장으로 사본을 제공하세요.':'철회·사용 중지된 원본입니다.')+'</p>')+consentHTML(doc,true)+(pendingReview&&!deleted?'<section class="su-card su-final-review" data-final-review><h3>작성 내용 검토</h3><p>위 동의서 전문을 환자 상태와 대조해주세요. 수의사의 설명과 보호자 동의는 다음 단계에서 확인합니다.</p>'+(canEdit()?'<button type="button" class="su-primary" data-act="confirm-final-review">작성 내용 검토 완료</button>':'<p>작성 권한이 있는 직원이 내용을 검토한 뒤 진행할 수 있습니다.</p>')+'</section>':'')+(signed&&!deleted?'<div class="su-consent-dock su-complete-dock" data-cs-state="'+(inactive?'neutral':'complete')+'"><span>'+(inactive?'사용 중지 · 원본 보관':'서명 완료 · 원본 보관')+'</span><button data-act="back">목록으로</button><button data-act="print" class="su-primary">인쇄·PDF 저장</button></div>':'')+(!signed&&!deleted&&!pendingReview&&canSign()?'<section class="su-card su-sign-panel"><h3>설명·동의 및 서명</h3><div data-sign-document-issues></div><p data-sign-readiness role="status"></p><p>위 내용을 함께 검토한 뒤 본인이 아래 칸에 직접 서명해주세요. 서명과 보호자 정보는 병원이 확인합니다.</p>'+check('oralExplained','수의사가 위 내용을 구두로 설명했습니다.')+check('costExplained','예상 비용과 변경 가능성을 구두로 안내했습니다.')+check('ownerConsented',typeFields[doc.body.kind]?.accept||'소유자·관리자가 설명을 이해하고 해당 진료에 동의합니다.')+(doc.body.kind==='euthanasia'?check('authorityConfirmed','동물 소유자 또는 소유자로부터 적법하게 위임받은 사람임을 확인했습니다.')+check('irreversibleConsented','가능한 대안과 생명이 종료되어 되돌릴 수 없다는 설명을 듣고, 질문할 기회를 가진 뒤 최종 의사를 확인했습니다.'):'')+'<div class="su-grid">'+[['doctor','설명 수의사'],['guardian','소유자·관리자']].map(([k,l])=>'<div class="su-sign-field"><b>'+l+' · '+esc(k==='doctor'?doc.body.doctorName:doc.body.guardianName)+' 서명</b><p data-sign-state="'+k+'"></p><canvas data-sign="'+k+'" aria-label="'+l+' '+esc(k==='doctor'?doc.body.doctorName:doc.body.guardianName)+' 직접 서명 칸"></canvas><div class="su-actions"><button type="button" data-expand-sign="'+k+'">크게 서명</button><button type="button" data-clear-sign="'+k+'">서명 지우기</button></div></div>').join('')+'</div><p class="su-small">서명 후에는 원본을 수정할 수 없습니다. 보호자에게 인쇄본 또는 PDF 사본을 제공하세요.</p><p data-sign-save-status role="status" hidden></p><button class="su-primary" data-consent-sign-action data-act="sign">서명 완료·원본 보관</button></section>':'')+(doc.audit?.length?'<details class="su-card"><summary>작성·서명 이력</summary>'+doc.audit.map(x=>'<p>'+stamp(x.created_at)+' · '+esc(({'draft.create':'초안 작성','draft.update':'초안 수정','draft.delete':'초안 삭제','draft.restore':'초안 복원','consent.sign':'서명 완료','consent.void':'철회·사용 중지'})[x.action]||x.action)+'</p>').join('')+'</details>':'');const signatureSlot=doc.body.annotations?null:root.querySelector('[data-document-section="6"]'),signaturePanel=root.querySelector('.su-sign-panel'),finalReview=root.querySelector('[data-final-review]');if(signatureSlot&&signaturePanel){signaturePanel.querySelector('h3').hidden=true;signatureSlot.append(signaturePanel);}if(signatureSlot&&finalReview)signatureSlot.append(finalReview);for(const c of root.querySelectorAll('[data-sign]'))signatures[c.dataset.sign]=signature(c,syncConsentSigningInput,()=>{refreshConsentSigning();return !busy&&!consentMissing(doc.body).length;});if(!signed&&!deleted&&canSign()){for(const n of root.querySelectorAll('.su-sign-panel input[type=checkbox]')){const info=document.createElement('small');info.dataset.signCheckState=n.name;n.parentElement.append(info);}refreshConsentSigning();consentSignTimer=g.setInterval(()=>{if(alive())refreshConsentSigning();},1000);}if(!signed&&!deleted)showConsentIssues(consentMissing(doc.body,false));}
+ function reviewConsent(){const signed=doc.status!=='draft',deleted=!!doc.deleted,inactive=deleted||doc.status==='void',pendingReview=!signed&&consentReviewKeys(doc.body).length>0;consentStage('review');pane().innerHTML='<div class="su-toolbar"><button data-act="back">목록으로</button>'+(!deleted&&!signed?'<button data-act="print">인쇄·PDF 저장</button>':'')+(deleted&&canEdit()?'<button data-act="restore-consent" class="su-primary">초안 복원</button>':'')+(canEdit()&&signed?'<button data-act="copy">복사해 새 동의서 작성</button>':'')+(canSign()&&doc.status!=='void'&&!deleted?'<details class="su-consent-more"><summary>더보기</summary><button data-act="void">철회·사용 중지</button></details>':'')+'</div>'+(inactive?'':consentProgress(signed?2:1))+'<div data-consent-issues class="su-consent-issues" hidden></div>'+(!signed&&!deleted?'<div class="su-consent-dock su-review-dock"><span>'+(pendingReview?'동의서 전문을 검토해주세요.':'내용을 검토한 뒤 서명해주세요.')+'</span>'+(canEdit()?'<button data-act="edit">내용 수정</button>'+(!pendingReview&&doc.annotationVersion===1&&g.ConsentInk?'<button data-act="annotate">'+(doc.body.annotations?'본문 필기 수정':'본문에 펜으로 표시')+'</button>':''):'')+(canSign()?'<button class="su-primary" data-act="jump-sign">'+(pendingReview?'검토 완료로':'서명란으로')+'</button>':'<span>서명 권한이 있는 수의사가 완료할 수 있습니다.</span>')+'</div>':'<p class="su-success" data-consent-record-status data-cs-state="'+(inactive?'neutral':'complete')+'">'+(deleted?'삭제한 초안입니다. 복원하면 다시 작성할 수 있습니다.':doc.status==='signed'?'서명 완료 · 원본이 보관되었습니다. 인쇄·PDF 저장으로 사본을 제공하세요.':'철회·사용 중지된 원본입니다.')+'</p>')+consentHTML(doc,true)+(pendingReview&&!deleted?'<section class="su-card su-final-review" data-final-review><h3>작성 내용 검토</h3><p>위 동의서 전문을 환자 상태와 대조해주세요. 수의사의 설명과 보호자 동의는 다음 단계에서 확인합니다.</p>'+(canEdit()?'<button type="button" class="su-primary" data-act="confirm-final-review">작성 내용 검토 완료</button>':'<p>작성 권한이 있는 직원이 내용을 검토한 뒤 진행할 수 있습니다.</p>')+'</section>':'')+(signed&&!deleted?'<div class="su-consent-dock su-complete-dock" data-cs-state="'+(inactive?'neutral':'complete')+'"><span data-consent-completion role="status">'+(inactive?'사용 중지 · 원본 보관':'서명 완료 · 원본 보관')+'</span><button data-act="back">목록으로</button><button data-act="print" class="su-primary">인쇄·PDF 저장</button></div>':'')+(!signed&&!deleted&&!pendingReview&&canSign()?'<section class="su-card su-sign-panel"><h3>설명·동의 및 서명</h3><div data-sign-document-issues></div><p data-sign-readiness role="status"></p><p>위 내용을 함께 검토한 뒤 본인이 아래 칸에 직접 서명해주세요. 서명과 보호자 정보는 병원이 확인합니다.</p>'+check('oralExplained','수의사가 위 내용을 구두로 설명했습니다.')+check('costExplained','예상 비용과 변경 가능성을 구두로 안내했습니다.')+check('ownerConsented',typeFields[doc.body.kind]?.accept||'소유자·관리자가 설명을 이해하고 해당 진료에 동의합니다.')+(doc.body.kind==='euthanasia'?check('authorityConfirmed','동물 소유자 또는 소유자로부터 적법하게 위임받은 사람임을 확인했습니다.')+check('irreversibleConsented','가능한 대안과 생명이 종료되어 되돌릴 수 없다는 설명을 듣고, 질문할 기회를 가진 뒤 최종 의사를 확인했습니다.'):'')+'<div class="su-grid">'+[['doctor','설명 수의사'],['guardian','소유자·관리자']].map(([k,l])=>'<div class="su-sign-field"><b>'+l+' · '+esc(k==='doctor'?doc.body.doctorName:doc.body.guardianName)+' 서명</b><p data-sign-state="'+k+'"></p><canvas data-sign="'+k+'" aria-label="'+l+' '+esc(k==='doctor'?doc.body.doctorName:doc.body.guardianName)+' 직접 서명 칸"></canvas><div class="su-actions"><button type="button" data-expand-sign="'+k+'">크게 서명</button><button type="button" data-clear-sign="'+k+'">서명 지우기</button></div></div>').join('')+'</div><p class="su-small">서명 후에는 원본을 수정할 수 없습니다. 보호자에게 인쇄본 또는 PDF 사본을 제공하세요.</p><p data-sign-save-status role="status" hidden></p><button class="su-primary" data-consent-sign-action data-act="sign">서명 완료·원본 보관</button></section>':'')+(doc.audit?.length?'<details class="su-card"><summary>작성·서명 이력</summary>'+doc.audit.map(x=>'<p>'+stamp(x.created_at)+' · '+esc(({'draft.create':'초안 작성','draft.update':'초안 수정','draft.delete':'초안 삭제','draft.restore':'초안 복원','consent.sign':'서명 완료','consent.void':'철회·사용 중지'})[x.action]||x.action)+'</p>').join('')+'</details>':'');const signatureSlot=doc.body.annotations?null:root.querySelector('[data-document-section="6"]'),signaturePanel=root.querySelector('.su-sign-panel'),finalReview=root.querySelector('[data-final-review]');if(signatureSlot&&signaturePanel){signaturePanel.querySelector('h3').hidden=true;signatureSlot.append(signaturePanel);}if(signatureSlot&&finalReview)signatureSlot.append(finalReview);for(const c of root.querySelectorAll('[data-sign]'))signatures[c.dataset.sign]=signature(c,syncConsentSigningInput,()=>{refreshConsentSigning();return !busy&&!consentMissing(doc.body).length;});if(!signed&&!deleted&&canSign()){for(const n of root.querySelectorAll('.su-sign-panel input[type=checkbox]')){const info=document.createElement('small');info.dataset.signCheckState=n.name;n.parentElement.append(info);}refreshConsentSigning();consentSignTimer=g.setInterval(()=>{if(alive())refreshConsentSigning();},1000);}if(!signed&&!deleted)showConsentIssues(consentMissing(doc.body,false));}
  async function annotateConsent(){
   if(doc.status!=='draft'||doc.deleted||doc.annotationVersion!==1||!g.ConsentInk)return;
   const target=doc;const editor=await g.ConsentInk.open({doc:target,html:consentHTML(target),identity:consentPageIdentity(target),svg,onClose:()=>{inkEditor=null;if(alive())root.querySelector('[data-act=annotate]')?.focus({preventScroll:true});},save:async annotations=>{
@@ -1119,11 +1119,13 @@
   button.dataset.act=action;
   button.textContent=action==='check-consent-sign'?'서명 상태 다시 확인':action==='reload-consent-sign'?'최신 동의서 열기':'서명 완료·원본 보관';
  }
- function openSignedConsent(result,message='',state='complete'){
+ function openSignedConsent(result,savedHere){
   doc=result;dirty=false;
   reviewConsent();
-  if(message)error(message,state);
-  root.querySelector('[data-act=print]')?.focus({preventScroll:true});
+  const completion=root.querySelector('[data-consent-completion]');
+  completion.textContent=savedHere?'이번에 입력한 서명이 저장되어 원본을 열었습니다.':'이미 서명된 원본을 열었습니다. 이 화면에서 입력한 서명의 저장은 확인되지 않았습니다.';
+  completion.parentElement.dataset.csState=savedHere?'complete':'attention';
+  completion.parentElement.querySelector('[data-act=print]').focus({preventScroll:true});
  }
  // Use the same four-decimal coordinates as the stored signature.
  function consentSignatureKey(strokes){
@@ -1147,8 +1149,7 @@
    const saved=latest.body?.signatures;
    const matches=!attempt.rejected&&latest.revision===original.revision+1&&
     JSON.stringify(saved?.doctor)===attempt.doctor&&JSON.stringify(saved?.guardian)===attempt.guardian;
-   if(matches)openSignedConsent(latest,'이번에 입력한 서명이 저장되어 원본을 열었습니다.');
-   else openSignedConsent(latest,'이미 서명된 원본을 열었습니다. 이 화면에서 입력한 서명의 저장은 확인되지 않았습니다.','attention');
+   openSignedConsent(latest,matches);
    return;
   }
   if(latest.status==='draft'&&!latest.deleted&&latest.revision===original.revision&&latest.hash===original.hash){
@@ -1172,7 +1173,7 @@
   try{
    const {document:result}=await request('consents/'+original.id+'/sign','POST',b);
    if(!alive()||doc!==original)return;
-   if(result?.id===original.id&&result.status==='signed'&&!result.deleted)openSignedConsent(result,'이번에 입력한 서명이 저장되어 원본을 열었습니다.');
+   if(result?.id===original.id&&result.status==='signed'&&!result.deleted)openSignedConsent(result,true);
    else await checkConsentSignResult();
   }catch(e){
    if(!alive()||doc!==original)return;
@@ -1331,17 +1332,7 @@
   }
   if(act==='cancel-consent-replacement'){cancelConsentReplacement();return;}
   if(act==='check-consent-sign'&&canSign()){run(checkConsentSignResult);return;}
-  if(act==='reload-consent-sign'){
-   const original=doc;
-   const open=async()=>{
-    const opened=await readConsentDocument(original.id);
-    if(opened===undefined&&alive()&&doc===original){
-     showConsentSignResult('최신 동의서를 불러오지 못했습니다. 입력한 서명과 확인 항목은 유지됩니다.','reload-consent-sign');
-    }
-   };
-   if(dirty)offerConsentLeave(open,{keepInputUntilOpen:true});else void open();
-   return;
-  }
+  if(act==='reload-consent-sign'){void reloadConsentAfterSigningConflict();return;}
   if(act==='fill-consent-preset'){fillConsentPreset();return;}if(act==='add-consent-anesthesia'){const plan=anesthesiaPlan(readConsent());if(['general','sedation'].includes(plan))run(()=>changeAnesthesiaPlan(plan));else{error('먼저 진료 정보에서 마취·진정 계획을 선택해주세요.','attention');root.querySelector('[data-anesthesia-plan]')?.focus();}return;}if(act==='confirm-auto-diagnosis'){const n=root.querySelector('[name=diagnosis]');n.value=n.value.replace('[환자별 진단 확인 필요] ','');syncConsentDirty();return;}if(act==='auto-consent-fill'){run(autoFillConsent);return;}if(act==='refresh-consent-sources'){run(()=>autoFillConsent({force:true}));return;}if(act==='use-consent-source-kind'){run(useConsentKindPreview);return;}if(act==='use-consent-source-current'){run(()=>useConsentKindPreview(true));return;}if(act==='close-consent-source-preview'){closeConsentKindPreview();return;}if(button.dataset.consentAutoChoice!==undefined){run(()=>chooseConsentCandidate(Number(button.dataset.consentAutoChoice)));return;}if(act==='undo-consent-auto'){undoAutoConsent();return;}if(act==='load-consent-education'){run(loadConsentEducation);return;}if(button.dataset.educationId){previewEducation(button.dataset.educationId);return;}if(act==='apply-consent-education'){applyEducation();return;}
   if(button.dataset.consentIssue){const key=button.dataset.consentIssue;if(!root.querySelector('[name="'+key+'"],[data-sign="'+key+'"]')&&doc?.status==='draft'&&canEdit()){if(dirty&&!g.confirm('내용을 수정하면 입력한 서명이 지워집니다. 수정할까요?'))return;dirty=false;editConsent();}if(!button.dataset.consentTarget||!g.SurgeryConsentForm?.focusPending(root.querySelector('[data-consent-form]'),button.dataset.consentTarget))focusConsentField(key);return;}
   if(act==='jump-sign'&&root.querySelector('[data-final-review]')){root.querySelector('[data-final-review]').scrollIntoView({block:'center'});root.querySelector('[data-act=confirm-final-review]')?.focus({preventScroll:true});return;}if(act==='jump-sign'){const missing=consentMissing(doc.body);showConsentIssues(missing);if(!missing.length)focusConsentField('oralExplained');return;}
@@ -1388,17 +1379,34 @@
  const clock=mode==='bookings'?g.setInterval(()=>{if(!bookingVisible())return;const now=Date.now(),line=root.querySelector('.su-now-line');if(line){line.hidden=date!==day();line.style.top=((now-Date.parse(date+'T00:00:00+09:00'))/60000*1.6)+'px';}for(const node of root.querySelectorAll('.su-time-booking')){const b=bookings.find(x=>x.id===node.dataset.booking);if(!b)continue;const start=Date.parse(b.startAt),end=Date.parse(b.endAt),from=Date.parse(date+'T00:00:00+09:00'),phase=start<=now&&now<end?'예약 시간 중':start<from?'전날부터':end>from+86400000?'익일까지':'';let state=node.querySelector('.su-time-state');if(!state&&phase){state=document.createElement('span');state.className='su-time-state';node.querySelector('.su-time-label').append(state);}if(state)state.textContent=phase;node.setAttribute('aria-label',node.title+(phase?' · '+phase:''));}},30000):null;
  const unload=e=>{if(dirty||busy&&!pendingRead){e.preventDefault();e.returnValue='';}};g.addEventListener('beforeunload',unload);
  function showRecheckReturn(c){const back=document.createElement('button');back.type='button';back.dataset.recheckReturn='';back.textContent='재검 업무로 돌아가기 · 입력 유지';back.onclick=()=>{if(leave())g.ClinicConnections.recheck(c.recheckOrigin);};root.querySelector('[data-recheck-return]')?.remove();root.prepend(back);}
- async function readConsentDocument(id,{fromList=false}={}){
+ async function reloadConsentAfterSigningConflict(){
+  const original=doc;
+  showConsentSignResult('최신 동의서를 불러오는 중…','reload-consent-sign','neutral');
+  const opened=await readConsentDocument(original.id,{fromSigning:true});
+  if(!alive()||doc!==original)return;
+  const message=opened===undefined
+   ?'최신 동의서를 불러오지 못했습니다. 입력한 서명과 확인 항목은 유지됩니다.'
+   :'현재 서명과 확인 항목을 유지했습니다. 최신 동의서는 다시 열 수 있습니다.';
+  showConsentSignResult(message,'reload-consent-sign');
+ }
+ async function readConsentDocument(id,{fromList=false,fromSigning=false}={}){
   if(fromList)rememberConsentList(id);
   const ticket=++searchEpoch;g.clearTimeout(searchTimer);
   return run(async(current,signal)=>{
    const result=(await request('consents/'+encodeURIComponent(id),'GET',undefined,signal)).document;
    if(!current()||ticket!==searchEpoch)return false;
    if(!result||(!fromList&&(result.deleted||result.body?.deleted)))throw Error('삭제된 동의서입니다. 오늘 업무에서 목록을 새로고침해주세요.');
+   if(fromSigning&&result.id!==id)throw Error('같은 동의서의 최신본을 확인하지 못했습니다.');
    if(result.status==='draft'&&!result.deleted&&!result.body.annotations&&canEdit())await loadConsentPrefs({force:false});
    if(!current()||ticket!==searchEpoch)return false;
+   if(fromSigning&&dirty){
+    const choice=await consentDecision('최신 동의서로 이동할까요?','최신 동의서를 불러왔습니다. 이동하면 입력한 서명과 확인 항목이 지워집니다.',[['cancel','계속 검토'],['discard','최신 동의서 열기',true]]);
+    if(choice!=='discard'||!current()||ticket!==searchEpoch)return false;
+   }
    doc=result;dirty=false;if(!fromList)shell();
-   if(doc.status==='draft'&&!doc.deleted&&!doc.body.annotations&&canEdit())editConsent({fillDefaults:true});else reviewConsent();
+   if(fromSigning&&result.status==='signed')openSignedConsent(result,false);
+   else if(doc.status==='draft'&&!doc.deleted&&!doc.body.annotations&&canEdit())editConsent({fillDefaults:true});
+   else reviewConsent();
    return true;
   },{readOnly:true});
  }

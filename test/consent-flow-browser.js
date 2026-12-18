@@ -162,6 +162,7 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   F.fail(false);await click('[data-act=sign]');
   check(draft().status==='signed'&&all('[data-ink-signature] polyline').length===2,'서명 저장 또는 법정 서식 표시 실패');
   check(!$('[data-act=delete-consent]')&&!$('[data-act=edit]'),'서명 원본 수정·삭제 노출');
+  check($('[data-consent-completion]').textContent.includes('이번에 입력한 서명이 저장'),'하단에 이번 서명 결과가 보이지 않습니다.');
  });
 
  for(const lookupFails of [false,true])await run('서명 저장 응답 끊김은 원본 조회로 확인하고 중복 서명 요청 금지 '+lookupFails,async()=>{
@@ -180,7 +181,7 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
    check(reads()===initialReads+2&&signRequests()===1,'서명 상태 재시도에서 다시 저장함');
   }
   check($('[data-consent-record-status]').textContent.includes('서명 완료')&&all('[data-ink-signature] polyline').length===2,'저장된 서명 원본 표시 실패');
-  check($('[data-su-message]').textContent.includes('이번에 입력한 서명이 저장'),'이번 요청의 서명 저장 확인 누락');
+  check($('[data-consent-completion]').textContent.includes('이번에 입력한 서명이 저장'),'하단에 이번 요청의 서명 저장 확인 누락');
   check(JSON.stringify(draft('signed'))===archived,'다른 서명 원본 변경');
  });
  for(const uncertain of [false,true])await run('이미 보관된 서명 원본은 이번 서명 완료와 구분 '+uncertain,async()=>{
@@ -197,7 +198,7 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
    check($('[data-act=check-consent-sign]')&&all('.su-sign-panel input:checked').length===3,'원본 재조회 실패 시 서명 확인 항목 소실');
    F.consentReadFail(false);await click('[data-act=check-consent-sign]');
   }
-  check($('[data-su-message]').textContent.includes('이미 서명된 원본')&&!$('[data-sign]'),'다른 화면의 서명을 이번 저장으로 표시');
+  check($('[data-consent-completion]').textContent.includes('이미 서명된 원본')&&$('[data-consent-completion]').closest('.su-complete-dock').dataset.csState==='attention'&&!$('[data-sign]'),'다른 화면의 서명을 이번 저장으로 표시');
   check(all('[data-ink-signature] polyline').length===2&&JSON.stringify(draft())===signed,'이미 서명된 원본 표시 또는 보존 실패');
   check(F.calls.filter(c=>c.method==='POST'&&c.path.endsWith('/consents/draft/sign')).length===1,'다른 화면의 서명 원본에 저장 재시도');
   check(JSON.stringify(draft('signed'))===archived,'다른 동의서 원본 변경');
@@ -210,15 +211,25 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   draft().body.cost='다른 PC에서 새로 저장한 비용';draft().revision++;
   await click('[data-act=sign]');
   check($('[data-act=reload-consent-sign]')&&all('.su-sign-panel input:checked').length===3&&$('[data-sign-state=guardian]').textContent==='서명 입력 완료','최신 원본 변경 후 서명·확인 소실');
-  $('[data-act=reload-consent-sign]').click();await decide('cancel');
-  check($('[data-act=reload-consent-sign]')&&all('.su-sign-panel input:checked').length===3,'최신 원본 열기 취소 후 서명·확인 소실');
+  const reads=()=>F.calls.filter(c=>c.method==='GET'&&c.path.endsWith('/consents/draft')).length;
   F.consentReadFail(true);
-  $('[data-act=reload-consent-sign]').click();await decide('discard');await ready();
-  check($('[data-sign-save-status]').textContent.includes('불러오지 못했습니다')&&all('.su-sign-panel input:checked').length===3&&$('[data-sign-state=doctor]').textContent==='서명 입력 완료'&&$('[data-sign-state=guardian]').textContent==='서명 입력 완료','조회 실패로 서명 또는 확인 항목 소실');
+  for(let retry=0;retry<2;retry++){
+   const before=reads();
+   await click('[data-act=reload-consent-sign]');
+   check(reads()===before+1&&!$('[data-consent-dialog]'),'조회 실패 전에 이동 확인을 요청했습니다.');
+   check($('[data-sign-save-status]').textContent.includes('불러오지 못했습니다')&&all('.su-sign-panel input:checked').length===3&&$('[data-sign-state=doctor]').textContent==='서명 입력 완료'&&$('[data-sign-state=guardian]').textContent==='서명 입력 완료','조회 실패로 서명 또는 확인 항목 소실');
+  }
   $('[data-act=back]').click();await decide('cancel');
   check($('[data-act=reload-consent-sign]')&&all('.su-sign-panel input:checked').length===3,'조회 실패 후 다시 이동할 때 입력 보호 누락');
   F.consentReadFail(false);
+  const before=reads();
+  $('[data-act=reload-consent-sign]').click();
+  await wait(()=>$('[data-consent-dialog]'));
+  check(reads()===before+1&&all('.su-sign-panel input:checked').length===3,'조회가 끝나기 전에 이동 확인을 표시하였거나 기존 입력이 사라졌습니다.');
+  await decide('cancel');
+  check($('[data-act=reload-consent-sign]')&&all('.su-sign-panel input:checked').length===3,'최신 원본 열기 취소 후 서명·확인 소실');
   $('[data-act=reload-consent-sign]').click();await decide('discard');await ready();
+  check(reads()===before+2,'확인한 뒤 같은 문서를 다시 요청했습니다.');
   check($('[name=cost]').value==='다른 PC에서 새로 저장한 비용'&&!$('[data-sign]'),'최신 본문 검토 없이 서명 재사용');
   check(draft().status==='draft'&&JSON.stringify(draft('signed'))===archived,'서명 원본 변경');
  });
