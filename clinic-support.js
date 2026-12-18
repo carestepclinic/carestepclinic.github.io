@@ -552,17 +552,17 @@
   if(!template||isAnesthesiaPreset(template)||template.body.kind!==b.kind||!checkConsentTemplateSpecies(template,b))return;
   return proposeConsentTemplate(template,suggestedConsentTemplateFields(template),{origin:'병원 서식 · '+template.name,reviewUpdated,searchChoice,warnings:['동물종·진료 범위·개별 위험을 확인해주세요. 비용과 마취 계획은 현재 입력을 유지합니다.']},form,b);
  }
- async function applyAutoConsentSource(index,verified){const form=root.querySelector('[data-consent-form]'),notice=root.querySelector('[data-consent-auto-status]'),key=autoConsentContext(),chosen=autoCandidates[index]?.item;if(!chosen)return;const ranked=rankConsentSources([chosen],autoConsentQuery(),readConsent().species);if(!ranked.length){notice.textContent='검색 조건이 바뀌었습니다. 다시 찾아주세요.';return;}if(chosen.sourceKind==='prepared'&&!consentSourceCompatible(chosen,readConsent().kind)){notice.textContent='동의서 종류가 바뀌었습니다. 다시 찾아주세요.';return;}const chosenKind=readConsent().kind,related=[chosen],kinds=new Set([chosen.sourceKind]);for(const x of autoCandidates){if(related.length>=3)break;if(!kinds.has(x.item.sourceKind)&&relatedConsentSources(chosen,x.item)){related.push(x.item);kinds.add(x.item.sourceKind);}}
+ async function applyAutoConsentSource(index,verified){const form=root.querySelector('[data-consent-form]'),notice=root.querySelector('[data-consent-auto-status]'),key=autoConsentContext(),entry=autoCandidates[index],chosen=entry?.item;if(!chosen)return;const searchChoice=root.querySelector('[data-consent-auto-choice="'+index+'"]')?entry:null;const ranked=rankConsentSources([chosen],autoConsentQuery(),readConsent().species);if(!ranked.length){notice.textContent='검색 조건이 바뀌었습니다. 다시 찾아주세요.';return;}if(chosen.sourceKind==='prepared'&&!consentSourceCompatible(chosen,readConsent().kind)){notice.textContent='동의서 종류가 바뀌었습니다. 다시 찾아주세요.';return;}const chosenKind=readConsent().kind,related=[chosen],kinds=new Set([chosen.sourceKind]);for(const x of autoCandidates){if(related.length>=3)break;if(!kinds.has(x.item.sourceKind)&&relatedConsentSources(chosen,x.item)){related.push(x.item);kinds.add(x.item.sourceKind);}}
   notice.textContent='최신 공개 자료의 내용을 확인하는 중…';try{const results=await Promise.allSettled(related.map((s,i)=>i===0&&verified?Promise.resolve(verified):a.consentSourceDocument(s)));if(!alive()||!form.isConnected)return;if(key!==autoConsentContext()){notice.textContent='진료명·환자 정보가 바뀌었습니다. 다시 찾아주세요.';return;}if(results[0].status==='rejected')throw results[0].reason;const fields={},origins={},warnings=[...autoWarnings];for(let i=0;i<results.length;i++){const r=results[i];if(r.status==='rejected'){warnings.push(related[i].title+' 본문 조회 실패');continue;}const animal=consentSpecies(readConsent().species)||consentSpecies(autoConsentQuery()),sourceAnimal=consentSpecies(r.value.species)||consentSpecies(r.value.title),speciesMismatch=animal&&sourceAnimal&&animal!=='both'&&sourceAnimal!=='both'&&animal!==sourceAnimal,linked=i>0&&relatedConsentSources(chosen,{...related[i],...r.value});if(r.value.sourceKind==='prepared'&&!consentSourceCompatible(r.value,chosenKind)){warnings.push('진료 종류 변경 · 제외');continue;}if(speciesMismatch||!linked&&!rankConsentSources([r.value],autoConsentQuery(),readConsent().species).length){warnings.push(r.value.title+' 내용 변경 · 제외');continue;}for(const [k,v] of Object.entries(consentSourceFields(r.value,chosenKind)))if(!fields[k]){fields[k]=k==='method'&&r.value.sourceKind==='prepared'?consentPatientMethod(v,r.value):v;origins[k]={sourceId:r.value.id,variantId:r.value.variantId,title:r.value.title,revision:r.value.revision||0,reviewedBy:r.value.reviewedBy||'',reviewedAt:r.value.reviewedAt||''};}}
   const candidates=Object.entries(fields).map(([key,after])=>({key,after,source:origins[key]}));
   const procedure=consentSourceTitle(results[0].value);
   if(procedure&&procedure.length<=consentLimit('title'))candidates.unshift({key:'title',after:procedure,defaultTitleOnly:true});
   const current=readConsent(),changes=currentConsentChanges(candidates,form,current);
-  if(Object.keys(origins).some(k=>consentSameSource(current,origins[k],k))){showConsentRepeat(candidates,{warnings,origin:'승인 설명'});return;}
+  if(Object.keys(origins).some(k=>consentSameSource(current,origins[k],k))){showConsentRepeat(candidates,{warnings,origin:'승인 설명',searchChoice});return;}
   const tooLong=consentChangeLimits(candidates).map(c=>c.key);
   if(!changes.length){notice.textContent='적용할 새 설명이 없습니다. 기존 내용은 유지됩니다.'+(tooLong.length?' · '+tooLong.map(key=>consentFieldLabel(key)+' '+consentLimit(key).toLocaleString()+'자 초과').join(' · '):'');return;}
   if(blockConsentLength(changes))return;
-  proposeConsentReplacement(changes,{warnings,origin:'승인 설명'});
+  proposeConsentReplacement(changes,{warnings,origin:'승인 설명',searchChoice});
 
   }catch(e){if(alive()&&form.isConnected)notice.textContent='자료를 적용하지 못했습니다. 입력은 유지됩니다. '+e.message;}}
  const consentValue=n=>n.type==='checkbox'?n.checked:n.value;
@@ -907,10 +907,13 @@
   const changed=()=>JSON.stringify(edited())!==JSON.stringify(normalized(baseline));
   const access=()=>{dialog.querySelector('[data-operation-access]').textContent=!sharedPrefs?'최신 설정을 불러오지 못했습니다. 입력은 유지되며 다시 조회한 뒤 저장할 수 있습니다.':!sharedPrefs.operationsEnabled?'운영 설정 기능을 사용할 수 없습니다.':!sharedPrefs.canManage?'보기 전용 · 병원 설정 권한이 있는 담당자가 수정합니다.':'';for(const n of dialog.querySelectorAll('[data-operation]'))n.readOnly=saving||comparing||!editable();save.disabled=saving||comparing||!editable()||sharedPrefs.revision!==baseline.revision||!changed();retry.disabled=saving;};
   const fresh=()=>{dialog.querySelector('[data-operation-fresh]').textContent=sharedPrefs?'최신 설정 조회 완료 · 버전 '+baseline.revision+' · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}):'';};
+  const latestStatus='이미 최신 설정입니다.';
+  const confirmedStatus='최신 병원 설정에 작성한 내용이 반영되어 있습니다.';
+  const unsavedStatus='저장하지 않은 변경사항이 있습니다.';
   const rebase=(values,message)=>{
    for(const [key,value] of Object.entries(values))dialog.querySelector('[data-operation="'+key+'"]').value=value;
    baseline=latest;baselineLoaded=true;latest=null;comparing=false;panel.hidden=true;panel.replaceChildren();retry.hidden=true;
-   fresh();access();status.textContent=changed()?message:'이미 최신 설정입니다.';
+   fresh();access();status.textContent=changed()?message:latestStatus;
   };
   const confirmStored=operations=>{
    if(!sharedPrefs)return false;
@@ -919,7 +922,7 @@
    if(!requested.length||requested.some(([key])=>current[key]!==operations[key]))return false;
    latest=consentPrefs();
    rebase(current,'');
-   status.textContent='최신 병원 설정에 작성한 내용이 반영되어 있습니다.';
+   status.textContent=confirmedStatus;
    return true;
   };
   const recovery=message=>{status.textContent=message+' 입력은 유지됩니다. 최신 설정과 비교한 뒤 다시 저장해주세요.';retry.hidden=false;access();};
@@ -932,7 +935,13 @@
    }
   };
   const close=()=>{if(saving)return;if(changed()&&!g.confirm('저장하지 않은 병원 운영 설정을 닫을까요?'))return;exit();};
-  dialog.addEventListener('input',e=>{if(e.target.matches('[data-operation]')){access();if(status.textContent==='이미 최신 설정입니다.'&&changed())status.textContent='';}});
+  dialog.addEventListener('input',e=>{
+   if(!e.target.matches('[data-operation]'))return;
+   access();
+   const prior=status.textContent,unsaved=changed();
+   if(unsaved&&(prior===latestStatus||prior===confirmedStatus))status.textContent=unsavedStatus;
+   if(!unsaved&&prior===unsavedStatus)status.textContent=latestStatus;
+  });
   dialog.querySelector('[data-operation-close]').onclick=close;dialog.oncancel=e=>{e.preventDefault();close();};
   retry.onclick=async()=>{if(saving||comparing)return;saving=true;access();status.textContent='최신 설정을 불러오는 중…';await loadConsentPrefs();saving=false;if(!alive()||!dialog.isConnected)return;if(!sharedPrefs){recovery('최신 설정 조회에 실패했습니다.');return;}latest=consentPrefs();
    const current=normalized(latest);

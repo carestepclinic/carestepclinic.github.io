@@ -422,10 +422,72 @@ test('an interrupted operations response is confirmed in the same dialog after r
  assert.equal(await frame.locator('[data-operation-choice]').count(),0);
  assert.equal(await field.inputValue(),'응답이 끊겨도 보존되는 병원 연락 안내');
  assert.equal(await save.isDisabled(),true);
+ const status=frame.locator('[data-operation-status]');
+ await field.fill('  응답이 끊겨도 보존되는 병원 연락 안내  ');
+ assert.match(await status.innerText(),/작성한 내용이 반영되어 있습니다/);
+ assert.equal(await save.isDisabled(),true);
+ await field.fill('반영 확인 뒤 추가로 입력한 운영 안내');
+ assert.equal(await status.innerText(),'저장하지 않은 변경사항이 있습니다.');
+ assert.equal(await save.isEnabled(),true);
  assert.equal(await fixture(()=>document.querySelector('#fixture-frame').contentWindow.ConsentFixture.prefs().operations.emergencyContact),'응답이 끊겨도 보존되는 병원 연락 안내');
+ await field.fill('응답이 끊겨도 보존되는 병원 연락 안내');
+ assert.equal(await status.innerText(),'이미 최신 설정입니다.');
+ assert.equal(await save.isDisabled(),true);
  const after=await getRecords();
  assert.equal(after.writes.length,initial.writes.length+1);
  assert.deepEqual(after.draft,initial.draft);
  assert.deepEqual(after.signed,initial.signed);
  await frame.locator('[data-operation-close]').click();
+});
+
+for(const width of [390,1200])test('cancelling initial and repeated approved comparisons returns to the same search result '+width,async t=>{
+ const {frame,search,results,write,read,getRecords}=await setup(t,width,true);
+ const panel=frame.locator('[data-consent-replacement]'),query='합성 질환';
+ const card=results.getByRole('button',{name:/합성 교정술.*승인 설명.*이 설명 불러오기/});
+ const openGroups=()=>results.locator('details[open] summary').allTextContents();
+ const openSearch=async()=>{
+  await search(query);
+  await results.locator('summary').filter({hasText:'같은 종류 더 보기'}).click();
+  await results.locator('summary').filter({hasText:'다른 종류·관련 설명'}).click();
+ };
+ const cancelAndVerify=async()=>{
+  const open=await openGroups();
+  const count=await results.locator('[data-consent-auto-choice]').count();
+  assert.equal(open.length,2);
+  await panel.getByRole('button',{name:'취소',exact:true}).click();
+  assert.equal(await frame.locator('[data-consent-auto-query]').inputValue(),query);
+  assert.deepEqual(await openGroups(),open);
+  assert.equal(await results.locator('[data-consent-auto-choice]').count(),count);
+  assert.ok(await card.evaluate(el=>{
+   const r=el.getBoundingClientRect();
+   return el===document.activeElement&&r.bottom>0&&r.top<innerHeight;
+  }));
+  assert.equal(await panel.locator('[data-replace-field]').count(),0);
+ };
+ const original=await getRecords();
+ await write('method','가상 환자별 수술 설명');
+ await write('cost','보존할 비용 메모');
+ await openSearch();
+ await card.click();
+ await panel.locator('[data-replace-field=method]').waitFor();
+ await cancelAndVerify();
+ assert.equal(await read('method'),'가상 환자별 수술 설명');
+ assert.equal(await read('cost'),'보존할 비용 메모');
+
+ await card.click();
+ await panel.locator('[data-replace-field=method]').waitFor();
+ const otherKeys=await panel.locator('[data-replace-field]:checked:not([data-replace-field=method])').evaluateAll(rows=>rows.map(row=>row.dataset.replaceField));
+ for(const key of otherKeys)await panel.locator('[data-replace-field="'+key+'"]').uncheck();
+ await panel.getByRole('button',{name:'선택 항목 적용'}).click();
+ await frame.locator('[data-act=undo-consent-auto]').waitFor({state:'visible'});
+ await write('method','승인 설명 비교를 다시 연 뒤 유지할 수기 설명');
+ await openSearch();
+ await card.click();
+ await panel.getByRole('button',{name:'전체 재적용'}).click();
+ const method=panel.locator('[data-replace-field=method]');
+ assert.equal(await method.isChecked(),false);
+ await cancelAndVerify();
+ assert.equal(await read('method'),'승인 설명 비교를 다시 연 뒤 유지할 수기 설명');
+ assert.equal(await read('cost'),'보존할 비용 메모');
+ assert.deepEqual(await getRecords(),original);
 });
