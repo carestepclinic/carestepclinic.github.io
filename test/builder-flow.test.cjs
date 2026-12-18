@@ -164,7 +164,7 @@ for(const width of [390,1440])test('navigation remains reachable and step transi
 test('desktop additional outputs form two columns',async t=>{const {p}=await page(t);await p.evaluate(()=>setWizardStep(5));await p.locator('[data-builder-delivery=file]').click();await p.locator('#builderExtraOutputs summary').click();const cards=p.locator('.builder-extra-grid>.output-option');const a=await cards.nth(0).boundingBox(),b=await cards.nth(1).boundingBox();assert.ok(Math.abs(a.y-b.y)<2&&b.x>a.x);});
 
 test('medication starts empty, add opens one editor and collapse preserves dose and schedule',async t=>{
- const {p,errors}=await page(t);await p.evaluate(()=>setWizardStep(3));
+ const {p,errors}=await page(t);await p.evaluate(()=>{renderMedicationRows();setWizardStep(3);});
  assert.equal(await p.locator('.med-row').count(),0);assert.match(await p.locator('.builder-med-empty').innerText(),/복약 없음/);
  await p.locator('#addMedication').click();await p.locator('[data-med-field=name]').fill('검증 약 A');await p.locator('[data-med-field=dose]').fill('0.5mL');await p.locator('[data-row-med-preset=bid]').click();await p.locator('[data-med-field=duration]').fill('7');
  await p.locator('#addMedication').click();assert.equal(await p.locator('.med-row').count(),2);assert.equal(await p.locator('.med-card-grid:visible').count(),1);
