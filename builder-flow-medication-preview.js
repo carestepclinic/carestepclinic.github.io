@@ -5,6 +5,7 @@ const $=id=>document.getElementById(id);
 const homeTypes=new Set(['pdf','summary','medcheck']);
 let root,search,manual,delivery='home',previewPage=0,queued=false;
 let previewTimer=0,previewPending=false,previewKey='',previewEnlarged=false,stepBefore=0;
+let previewFitPosition=null;
 const panelPositions={};let writeFocus=null;
 function previewVisible(){return root?.classList.contains('active-view')&&!(matchMedia('(max-width:1050px)').matches&&root.dataset.panel==='write');}
 function queuePreview(){
@@ -109,23 +110,36 @@ function fitPreview(){
   if(!(n===doc&&enlarged)&&width>0&&natural>width)n.style.zoom=String(Math.min(1,width/natural));
  }
 }
+function medicationWeeks(page){return [...(page?.querySelectorAll('.med-check-week')||[])];}
+function readPreviewPosition(viewport,page){
+ const top=viewport.getBoundingClientRect().top,weeks=medicationWeeks(page);
+ const week=weeks.find(section=>section.getBoundingClientRect().bottom>top)||weeks.at(-1);
+ if(!week)return null;
+ return {page:previewPage,startDay:week.dataset.startDay,endDay:week.dataset.endDay,left:viewport.scrollLeft,top:viewport.scrollTop};
+}
+function findPreviewWeek(weeks,position){
+ return position&&weeks.find(week=>week.dataset.startDay===position.startDay&&week.dataset.endDay===position.endDay);
+}
+function restorePreviewPosition(viewport,page,position){
+ const weeks=medicationWeeks(page),week=findPreviewWeek(weeks,position);
+ let top=0;
+ if(week){
+  if(position.page===previewPage)top=position.top;
+  else if(week!==weeks[0])top=viewport.scrollTop+week.getBoundingClientRect().top-viewport.getBoundingClientRect().top;
+ }
+ viewport.scrollTo({left:week?position.left:0,top,behavior:'instant'});
+}
 function changePreviewPage(index){
- const viewport=$('builderPreviewViewport'),pages=previewPages();
- const previous=previewPage;
- const enlarged=viewport.classList.contains('builder-preview-enlarged')&&!!pages[previous];
- const left=enlarged?viewport.scrollLeft:0;
- const viewportTop=enlarged?viewport.getBoundingClientRect().top:0;
- const weeks=enlarged?[...pages[previous].querySelectorAll('.med-check-week')]:[];
- const currentWeek=weeks.find(week=>week.getBoundingClientRect().bottom>viewportTop)||weeks.at(-1);
+ const viewport=$('builderPreviewViewport'),pages=previewPages(),previous=previewPage;
+ const enlarged=viewport.classList.contains('builder-preview-enlarged');
+ const position=enlarged?readPreviewPosition(viewport,pages[previous]):previewFitPosition;
  previewPage=index;paintPreview();
  if(previewPage===previous)return;
- viewport.scrollTop=0;
- if(!enlarged)return;
- const destination=[...pages[previewPage].querySelectorAll('.med-check-week')];
- const continuation=currentWeek&&destination.find(week=>week.dataset.startDay===currentWeek.dataset.startDay&&week.dataset.endDay===currentWeek.dataset.endDay);
- viewport.scrollLeft=continuation?left:0;
- if(continuation&&continuation!==destination[0]){
-  viewport.scrollTop=continuation.getBoundingClientRect().top-viewport.getBoundingClientRect().top;
+ const destination=pages[previewPage];
+ if(enlarged)restorePreviewPosition(viewport,destination,position);
+ else{
+  viewport.scrollTop=0;
+  if(previewFitPosition&&!findPreviewWeek(medicationWeeks(destination),previewFitPosition))previewFitPosition=null;
  }
 }
 function fillPreviewPageChoices(pages){
@@ -291,9 +305,18 @@ function mount(){
  const previewBarBottom=makePreviewPager('Bottom');
  const zoomBar=el('div',null,'builder-preview-zoom');zoomBar.id='builderPreviewZoom';
  zoomBar.setAttribute('role','group');zoomBar.setAttribute('aria-label','미리보기 크기');
- const fit=button('페이지 맞춤',()=>{previewEnlarged=false;fitPreview();});
+ const fit=button('페이지 맞춤',()=>{
+  const viewport=$('builderPreviewViewport');
+  if(viewport.classList.contains('builder-preview-enlarged'))previewFitPosition=readPreviewPosition(viewport,previewPages()[previewPage]);
+  previewEnlarged=false;fitPreview();
+ });
  const enlarge=button('확대',()=>{
+  const restore=!previewEnlarged;
   previewEnlarged=true;fitPreview();
+  if(restore){
+   restorePreviewPosition($('builderPreviewViewport'),previewPages()[previewPage],previewFitPosition);
+   previewFitPosition=null;
+  }
   zoomBar.scrollIntoView({block:'start',behavior:'instant'});
  });
  const panHint=el('small','표를 상하좌우로 움직여 확인할 수 있습니다.');
@@ -331,7 +354,7 @@ function mount(){
  hook('beginBuilderEdit',target=>{if(target==='education')showSearch();if(target==='patient'){manual.open=true;$('patientName').focus({preventScroll:true});}});
  global.addEventListener('carestep:output-rendered',()=>{
   const key=previewIdentity();
-  if(key!==previewKey){previewPage=0;previewEnlarged=false;if(picker.open)picker.close();}
+  if(key!==previewKey){previewPage=0;previewEnlarged=false;previewFitPosition=null;if(picker.open)picker.close();}
   previewKey=key;paintPreview();requestSync();
  });
  new MutationObserver(requestSync).observe(root,{attributes:true,attributeFilter:['class']});

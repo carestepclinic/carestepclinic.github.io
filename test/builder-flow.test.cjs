@@ -181,6 +181,49 @@ test('mobile checklist enlargement scrolls within the preview and keeps the chos
  assert.deepEqual(errors,[]);
 });
 
+test('mobile checklist reopens at the saved position only while navigating the same week in page fit',async t=>{
+ const {p,errors}=await page(t,390);
+ await openMedicationChecklist(p);
+ await p.locator('[data-builder-panel=preview]').click();
+ const zoom=p.locator('#builderPreviewEnlarge'),fit=p.locator('#builderPreviewFit');
+ const viewport=p.locator('#builderPreviewViewport'),jump=p.locator('#builderPreviewPageJump');
+ const position=()=>viewport.evaluate(el=>({left:el.scrollLeft,top:el.scrollTop}));
+ const selectPage=async(index)=>{
+  await jump.click();
+  await p.locator('#builderPreviewPageChoices button').nth(index).click();
+ };
+ await zoom.click();
+ await viewport.evaluate(el=>{el.scrollLeft=el.scrollWidth;el.scrollTop=205;});
+ const saved=await position();
+ assert.ok(saved.left>300&&saved.top>100);
+ await fit.click();
+ await zoom.click();
+ assert.deepEqual(await position(),saved);
+ await fit.click();
+ await selectPage(1);
+ await zoom.click();
+ assert.match(await jump.innerText(),/^2 \/ /);
+ assert.deepEqual(await position(),{left:saved.left,top:0});
+ await viewport.evaluate(el=>{el.scrollTop=200;});
+ await fit.click();
+ const differentWeek=await p.locator('#pdfDocument .med-check-page').evaluateAll(pages=>
+  pages.findIndex(page=>!page.querySelector('.med-check-week[data-start-day="1"]')));
+ assert.ok(differentWeek>1);
+ await selectPage(differentWeek);
+ await zoom.click();
+ assert.deepEqual(await position(),{left:0,top:0});
+ await selectPage(0);
+ await viewport.evaluate(el=>{el.scrollLeft=el.scrollWidth;el.scrollTop=205;});
+ await fit.click();
+ await selectPage(differentWeek);
+ await selectPage(0);
+ await zoom.click();
+ assert.deepEqual(await position(),{left:0,top:0});
+ await p.locator('[data-builder-panel=write]').click();
+ assert.equal(await p.locator('#caseExtra').inputValue(),'유지할 작성 중 안내');
+ assert.deepEqual(errors,[]);
+});
+
 test('recheck date stays visible and can override the calculated date',async t=>{const {p}=await page(t);await p.evaluate(()=>{document.getElementById('dischargeDate').value='2028-02-28';readCaseInfoFromForm();setWizardStep(4);});assert.equal(await p.locator('#recheckManual').isVisible(),true);await p.locator('#recheckMode').selectOption('3');assert.equal(await p.locator('#recheckManual').inputValue(),'2028-03-02');await p.locator('#recheckManual').fill('2027-01-15');assert.equal(await p.locator('#recheckMode').inputValue(),'custom');assert.equal(await p.evaluate(()=>recheckIsoDate()),'2027-01-15');await p.locator('#recheckManual').fill('');assert.equal(await p.locator('#recheckMode').inputValue(),'');assert.equal(await p.locator('#downloadCalendarBtn').isDisabled(),true);});
 test('draft status remains explicit and toggles existing tab-only storage',async t=>{const {p}=await page(t);assert.match(await p.locator('#builderDraftSummary').innerText(),/꺼짐/);await p.locator('#builderDraftSummary').click();await p.locator('#clinicDraftTools input').check();await p.waitForTimeout(100);assert.match(await p.locator('#builderDraftSummary').innerText(),/켜짐/);assert.match(await p.locator('.builder-storage-help').innerText(),/보관·게시 안내/);assert.equal(await p.locator('#clinicDraftTools input').count(),1);});
 test('mobile preview switches back without losing inputs',async t=>{const {p}=await page(t,390);await p.evaluate(()=>setWizardStep(2));await p.locator('#caseActivity').fill('검증 활동 지시');await p.locator('[data-builder-panel=preview]').click();assert.equal(await p.locator('.builder-controls').isVisible(),false);assert.equal(await p.locator('.preview-wrap').isVisible(),true);assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);await p.locator('[data-builder-panel=write]').click();assert.equal(await p.locator('#caseActivity').inputValue(),'검증 활동 지시');});
