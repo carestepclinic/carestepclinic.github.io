@@ -939,8 +939,8 @@
    if(!e.target.matches('[data-operation]'))return;
    access();
    const prior=status.textContent,unsaved=changed();
-   if(unsaved&&(prior===latestStatus||prior===confirmedStatus))status.textContent=unsavedStatus;
-   if(!unsaved&&prior===unsavedStatus)status.textContent=latestStatus;
+   if(unsaved&&(!prior||prior===latestStatus||prior===confirmedStatus))status.textContent=unsavedStatus;
+   if(!unsaved&&prior===unsavedStatus)status.textContent='';
   });
   dialog.querySelector('[data-operation-close]').onclick=close;dialog.oncancel=e=>{e.preventDefault();close();};
   retry.onclick=async()=>{if(saving||comparing)return;saving=true;access();status.textContent='최신 설정을 불러오는 중…';await loadConsentPrefs();saving=false;if(!alive()||!dialog.isConnected)return;if(!sharedPrefs){recovery('최신 설정 조회에 실패했습니다.');return;}latest=consentPrefs();

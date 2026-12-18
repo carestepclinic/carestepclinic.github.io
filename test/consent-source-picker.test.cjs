@@ -408,11 +408,12 @@ for(const width of [390,1200])test('a template changed during comparison is refr
  assert.deepEqual(await getRecords(),original);
 });
 
-test('an interrupted operations response is confirmed in the same dialog after reading the stored values',async t=>{
- const {frame,fixture,getRecords}=await setup(t,390,true);
+for(const width of [390,1200])test('operations show unsaved changes after confirmation and reopening, then clear on revert '+width,async t=>{
+ const {frame,fixture,getRecords}=await setup(t,width,true);
  const initial=await getRecords();
- const writes=frame.locator('[data-consent-form] .su-toolbar [data-act=consent-operations]');
- await writes.click();
+ const open=frame.locator('[data-consent-form] .su-toolbar [data-act=consent-operations]');
+ const close=frame.locator('[data-operation-close]');
+ await open.click();
  const field=frame.locator('[data-operation=emergencyContact]'),save=frame.locator('[data-operation-save]');
  await field.fill('응답이 끊겨도 보존되는 병원 연락 안내');
  await fixture(()=>document.querySelector('#fixture-frame').contentWindow.ConsentFixture.disconnectPrefsSave());
@@ -431,13 +432,33 @@ test('an interrupted operations response is confirmed in the same dialog after r
  assert.equal(await save.isEnabled(),true);
  assert.equal(await fixture(()=>document.querySelector('#fixture-frame').contentWindow.ConsentFixture.prefs().operations.emergencyContact),'응답이 끊겨도 보존되는 병원 연락 안내');
  await field.fill('응답이 끊겨도 보존되는 병원 연락 안내');
- assert.equal(await status.innerText(),'이미 최신 설정입니다.');
+ assert.equal(await status.innerText(),'');
+ assert.equal(await save.isDisabled(),true);
+ await close.click();
+
+ await open.click();
+ assert.equal(await status.innerText(),'');
+ const saved=await field.inputValue();
+ const inpatient=frame.locator('[data-operation=inpatientUpdates]');
+ const savedInpatient=await inpatient.inputValue();
+ await field.fill('  '+saved+'  ');
+ assert.equal(await status.innerText(),'');
+ assert.equal(await save.isDisabled(),true);
+ await field.fill('설정창을 다시 열고 수정한 연락 안내');
+ assert.equal(await status.innerText(),'저장하지 않은 변경사항이 있습니다.');
+ assert.equal(await save.isEnabled(),true);
+ await inpatient.fill('설정창을 다시 열고 수정한 입원 안내');
+ await field.fill(saved);
+ assert.equal(await status.innerText(),'저장하지 않은 변경사항이 있습니다.');
+ assert.equal(await save.isEnabled(),true);
+ await inpatient.fill(savedInpatient);
+ assert.equal(await status.innerText(),'');
  assert.equal(await save.isDisabled(),true);
  const after=await getRecords();
  assert.equal(after.writes.length,initial.writes.length+1);
  assert.deepEqual(after.draft,initial.draft);
  assert.deepEqual(after.signed,initial.signed);
- await frame.locator('[data-operation-close]').click();
+ await close.click();
 });
 
 for(const width of [390,1200])test('cancelling initial and repeated approved comparisons returns to the same search result '+width,async t=>{
