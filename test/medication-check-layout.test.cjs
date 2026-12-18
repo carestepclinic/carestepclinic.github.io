@@ -6,6 +6,57 @@ after(async()=>{await browser?.close();await new Promise(r=>server.close(r));});
 const med=(patch={})=>({name:'검증약 A',dose:'1/2정',frequency:'하루 2회',times:'08:00, 20:00',duration:'28',meal:'식후',...patch});
 async function sheet(t,meds,width=1200,options={}){const p=await browser.newPage({viewport:{width,height:1200}});p.setDefaultTimeout(8000);t.after(()=>p.close());const errors=[];p.on('pageerror',e=>errors.push(e.message));await p.route('**/*',r=>r.request().url().startsWith(origin)?r.continue():r.abort());await p.clock.install({time:new Date(options.now||'2026-11-07T07:00:00Z')});await p.goto(origin);await p.evaluate(({ms,date})=>{hospital.name='검증 병원';hospital.phone='02-000-0000';document.getElementById('patientName').value='검증 환자';document.getElementById('guardianName').value='검증 보호자';document.getElementById('dischargeDate').value=date;document.getElementById('recheckMode').value='';medications=ms;renderMedicationCheckSheet();const copy=document.getElementById('pdfDocument').cloneNode(true);copy.id='printTest';copy.style.zoom='';copy.className='pdf-document print-only';copy.style.display='block';document.body.append(copy);document.getElementById('appView').style.display='none';document.getElementById('loginView').style.display='none';},{ms:meds,date:options.date||'2026-11-05'});await p.emulateMedia({media:'print'});return {p,errors};}
 async function checkFits(p){const checks=await p.locator('#printTest .pdf-page').evaluateAll(pages=>pages.map(page=>{const footer=page.querySelector('.pdf-footer').getBoundingClientRect();const tail=page.querySelector('.med-check-recheck');return {width:page.getBoundingClientRect().width,height:page.getBoundingClientRect().height,overlap:tail?tail.getBoundingClientRect().bottom>footer.top-3:false,wide:page.scrollWidth>page.clientWidth+1,clipped:page.scrollHeight>page.clientHeight+1};}));assert.ok(checks.every(v=>v.width===794&&v.height===1123&&!v.overlap&&!v.wide&&!v.clipped),JSON.stringify(checks));}
+for(const [width,duration] of [[1200,'28'],[390,'90']])test('medication checklist print window keeps preview geometry and A4 pages '+width,async t=>{
+ const meds=[med({dose:'1포',frequency:'하루 3회',times:'00:00, 08:00, 16:00',duration,meal:'식사와 무관'})];
+ const {p,errors}=await sheet(t,meds,width,{date:'2026-12-18',now:'2026-12-18T03:35:00Z'});
+ const layout=(page,root)=>page.locator(root+' .med-check-page').evaluateAll(pages=>pages.map(sheet=>{
+  const pageBox=sheet.getBoundingClientRect();
+  const section=sheet.querySelector('.med-check-week');
+  const table=section.querySelector('table');
+  const medicine=table.querySelector('.med-check-med');
+  const checkbox=section.querySelector('.med-check-box');
+  const bounds=element=>[element.offsetWidth,element.offsetHeight];
+  return {
+   width:sheet.offsetWidth,height:sheet.offsetHeight,
+   brand:getComputedStyle(sheet.querySelector('.pdf-brandline')).backgroundColor,
+   font:getComputedStyle(medicine).fontFamily,tableBounds:bounds(table),medicineBounds:bounds(medicine),
+   border:getComputedStyle(table.querySelector('th')).borderBottomWidth,
+   doses:sheet.querySelectorAll('.med-check-box').length,
+   checkbox:bounds(checkbox),layout:getComputedStyle(checkbox.parentElement).display,
+   inside:sheet.querySelector('.med-check-recheck').getBoundingClientRect().bottom<=sheet.querySelector('.pdf-footer').getBoundingClientRect().top&&sheet.scrollWidth<=pageBox.width+1
+  };
+ }));
+ await p.emulateMedia({media:'screen'});
+ await p.evaluate(()=>document.fonts.ready);
+ const expected=await layout(p,'#printTest');
+ const popupEvent=p.waitForEvent('popup');
+ await p.evaluate(()=>{
+  currentOutput='medcheck';
+  const open=window.open.bind(window);
+  window.open=(...args)=>{
+   const popup=open(...args);
+   popup.print=()=>{popup.document.body.dataset.printReady='true';};
+   return popup;
+  };
+  void printCurrent();
+  medications[0].name='인쇄 시작 후 수정한 가상 약품';
+  renderMedicationCheckSheet();
+ });
+ const popup=await popupEvent;
+ t.after(()=>popup.close());
+ await popup.emulateMedia({media:'print'});
+ await popup.locator('body[data-print-ready]').waitFor({state:'attached'});
+ await popup.evaluate(()=>document.fonts.ready);
+ const actual=await layout(popup,'.pdf-document');
+ assert.equal(expected.reduce((count,page)=>count+page.doses,0),Number(duration)*3);
+ assert.ok(expected.every(page=>page.inside&&page.medicineBounds[0]>=185&&page.checkbox[0]===14&&page.checkbox[1]===14));
+ assert.deepEqual(actual,expected);
+ assert.match(await p.locator('#pdfDocument .med-check-med').first().textContent(),/인쇄 시작 후 수정한 가상 약품/);
+ assert.match(await popup.locator('.med-check-med').first().textContent(),/검증약 A/);
+ const pdf=await popup.pdf({format:'A4',preferCSSPageSize:true,printBackground:true});
+ assert.equal((pdf.toString('latin1').match(/\/Type \/Page\b/g)||[]).length,expected.length);
+ assert.deepEqual(errors,[]);
+});
 for(const width of [390,1200])test('28 days and two BID medications fit one readable A4 page '+width,async t=>{const {p,errors}=await sheet(t,[med(),med({name:'검증약 B'})],width);assert.equal(await p.locator('#printTest .pdf-page').count(),1);assert.equal(await p.locator('#printTest .med-check-week').count(),4);assert.equal(await p.locator('#printTest .med-check-box').count(),112);assert.equal(await p.evaluate(()=>medicationCheckMeta().pageCount),1);await checkFits(p);assert.deepEqual(errors,[]);if(width===1200){mkdirSync(resolve(root,'../medcheck-review'),{recursive:true});await p.locator('#printTest .pdf-page').screenshot({path:resolve(root,'../medcheck-review/28-days-two-medicines.png')});}});
 test('90 days retain every dose and match page-count labels',async t=>{const {p}=await sheet(t,[med({duration:'90'})]);const pages=await p.locator('#printTest .pdf-page').count();assert.ok(pages<13);assert.equal(await p.locator('#printTest .med-check-box').count(),180);assert.equal(await p.evaluate(()=>medicationCheckMeta().pageCount),pages);assert.match(await p.evaluate(()=>medicationCheckFileLabel()),new RegExp('_'+pages+'P$'));assert.match(await p.locator('#printTest').innerText(),/90일차/);await checkFits(p);});
 test('eight QID medications keep all times and split before footer',async t=>{const {p}=await sheet(t,Array.from({length:8},(_,i)=>med({name:'검증약 '+i,frequency:'하루 4회',times:'06:00, 12:00, 18:00, 23:00'})));assert.equal(await p.locator('#printTest .med-check-box').count(),8*28*4);await checkFits(p);});

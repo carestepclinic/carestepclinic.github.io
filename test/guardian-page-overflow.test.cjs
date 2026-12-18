@@ -12,4 +12,24 @@ test('single very long paragraph is split without losing text',async t=>{const p
 test('long individual discharge instructions and medication tables retain content',async t=>{const p=await setup(t);await p.evaluate(()=>{document.querySelector('#patientName').value='검증 환자';hospital.name='검증 병원';medications=Array.from({length:4},(_,i)=>({name:'검증약 '+i,dose:'처방 라벨의 용량을 확인합니다. '.repeat(8),times:'08:00, 20:00',duration:'28',frequency:'하루 2회'}));renderMedicationSheet();});await printCopy(p);await fits(p);for(let i=0;i<4;i++)assert.match(await p.locator('#printTest').innerText(),new RegExp('검증약 '+i));});
 test('representative care example produces readable pages and a matching print PDF',async t=>{const p=await setup(t);await p.evaluate(()=>{currentTemplateId=templates[0].id;renderAdvancedPdf();});await printCopy(p);await fits(p);const dir=resolve(root,'../guardian-print-review');mkdirSync(dir,{recursive:true});await p.locator('#printTest .pdf-page').nth(2).screenshot({path:resolve(dir,'guardian-care-page.png')});await p.pdf({path:resolve(dir,'guardian-care.pdf'),format:'A4',preferCSSPageSize:true,printBackground:true});});
 test('summary, daily card and staff sheet fit after pagination',async t=>{const p=await setup(t);for(const name of ['renderDischargeSummary','renderCheckCard','renderStaffSheet']){await p.evaluate(name=>window[name](1),name);await printCopy(p);await fits(p);assert.ok(await p.locator('#printTest .pdf-page').count()>0);}});
-test('print window uses the same complete pages and footer clearance',async t=>{const p=await setup(t);await p.evaluate(()=>{currentOutput='pdf';renderCurrentOutput();window.open=()=>({document:{write:html=>window.testPrintHtml=html,close(){}},focus(){},print(){}});});await p.evaluate(()=>printCurrent());const html=await p.evaluate(()=>testPrintHtml);const q=await browser.newPage();t.after(()=>q.close());await q.setContent(html);await q.emulateMedia({media:'print'});await q.evaluate(()=>{document.querySelector('.pdf-document').id='printTest';});await fits(q);assert.equal(await q.locator('.pdf-page').count(),await p.locator('#pdfDocument .pdf-page').count());});
+test('print window uses the same complete pages and footer clearance',async t=>{
+ const p=await setup(t);
+ const opened=p.waitForEvent('popup');
+ await p.evaluate(()=>{
+  currentOutput='pdf';renderCurrentOutput();
+  const open=window.open.bind(window);
+  window.open=(...args)=>{
+   const popup=open(...args);
+   popup.print=()=>{popup.document.body.dataset.printReady='true';};
+   return popup;
+  };
+  void printCurrent();
+ });
+ const print=await opened;
+ t.after(()=>print.close());
+ await print.emulateMedia({media:'print'});
+ await print.locator('body[data-print-ready]').waitFor({state:'attached'});
+ await print.evaluate(()=>{document.querySelector('.pdf-document').id='printTest';});
+ await fits(print);
+ assert.equal(await print.locator('.pdf-page').count(),await p.locator('#pdfDocument .pdf-page').count());
+});

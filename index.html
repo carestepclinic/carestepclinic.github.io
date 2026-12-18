@@ -45,7 +45,7 @@ window.CarestepStabilization=(()=>{
   <title>CARESTEP CLINIC | 동물병원 진료·운영 플랫폼</title>
   <meta name="carestep-build" content="v10.7-A-data-integrity-stabilization" />
   <meta name="description" content="진료 기록, 처방·처치 계산, 입원·마취 관리, 보호자 안내와 직원 교육을 연결하는 동물병원 진료·운영 플랫폼입니다." />
-  <style>
+  <style data-document-print-style>
 #saasMemberList [data-from-personnel]{outline:2px solid #176e67;outline-offset:2px}
 :root {
   --bg: #f5f7fb;
@@ -454,7 +454,7 @@ h1{font-size:34px;margin:0 0 10px;letter-spacing:-1.2px}.login-copy{color:var(--
 @media(max-width:650px){.screen-help-bar{align-items:flex-start}.onboarding-starter{grid-template-columns:1fr}.onboarding-five-min{grid-template-columns:1fr}.onboarding-admin-check-head{align-items:flex-start;flex-direction:column}.onboarding-tour{right:12px;bottom:12px}.onboarding-tour-actions{align-items:stretch;flex-direction:column}.onboarding-tour-actions>div .btn{flex:1}}
 
 /* Compact A4 medication checklist: pack whole weekly blocks by measured height. */
-.med-check-page{padding:28px 36px 46px;color:#263247}
+.med-check-page{--brand:var(--cs-accent,#19766e);padding:28px 36px 46px;color:#263247;font-family:"Carestep Pretendard","Noto Sans KR","Malgun Gothic",sans-serif;line-height:1.55}
 .med-check-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;border-bottom:1px solid #b6c8e2;padding-bottom:8px}
 .med-check-heading h1{font-size:23px;line-height:1.25;margin:0}
 .med-check-heading>span{font-size:11px;line-height:1.4;white-space:nowrap}
@@ -1107,7 +1107,7 @@ body:has(#builder.active-view) #r61-patient-context{position:relative;top:auto}
 </style>
 <link rel="stylesheet" href="carestep-workflow.css?v=flow-20261017">
   <link rel="stylesheet" href="home-access-clinic.css?v=readable-20261017">
-<link rel="stylesheet" href="carestep-ui.css?v=deployment-check-20261019a">
+<link rel="stylesheet" href="carestep-ui.css?v=deployment-check-20261019a" data-document-print-style>
 <link rel="stylesheet" href="clinic-organization.css?v=20261122-today-compact">
 <style>
 .billing-contract-comparison{margin:16px 0;border:1px solid var(--line);border-radius:12px;padding:14px;background:#f8faff;line-height:1.65;font-size:14px}.billing-contract-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.billing-contract-columns span,.billing-contract-columns strong,.billing-contract-columns small{display:block}.billing-contract-columns strong{font-size:19px;margin:5px 0;color:#143d83}.billing-contract-comparison p{font-size:13px}.billing-contract-comparison summary{cursor:pointer;padding:8px 0;font-weight:700}.billing-catalog-row{padding:10px 0;border-top:1px solid var(--line)}.billing-catalog-row b,.billing-catalog-row span,.billing-catalog-row small{display:block}#billingReadStatus[data-state="error"]{color:#9a372d;background:#fff3f0;padding:12px;border-radius:10px}@media(max-width:600px){.billing-contract-columns{grid-template-columns:minmax(0,1fr)}.billing-contract-columns>div+div{border-top:1px solid var(--line);padding-top:12px}}
@@ -11255,43 +11255,32 @@ body{display:block!important}
 async function printCurrent(){
   if(currentOutput==='kakao'||currentOutput==='sms'){window.print();return;}
   if(currentOutput==='mobile'||currentOutput==='mobile4'){printMobilePreview();return;}
-  const w=window.open('','','width=900,height=1000'); if(!w){toast('팝업을 허용해주세요.');return;}
-  if(document.fonts?.ready)await document.fonts.ready;
-  paginateGuardianDocument($('pdfDocument'),true);
-  const css=document.querySelector('style')?.innerHTML||'';
-  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>CARESTEP</title><style>${css}body{background:#fff}.pdf-document{box-shadow:none;margin:0 auto}
-/* v5.4 MEDICATION SCHEDULE */
-.case-panel textarea.input{resize:vertical;min-height:58px;line-height:1.45}
-.discharge-panel{margin-top:12px;padding:14px;border:1px solid #dfe6f0;border-radius:14px;background:#fff}
-.discharge-panel-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;margin-bottom:10px}
-.discharge-panel-head strong{font-size:13px}.memory-badge{display:inline-flex;align-items:center;padding:5px 8px;border-radius:999px;background:#fff4e8;color:#9a5800;font-size:10px;font-weight:900;white-space:nowrap}
-.discharge-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}.discharge-grid .span-2{grid-column:1/-1}.discharge-panel .field-label{margin-top:0;font-size:11px}.discharge-panel .input{padding:9px 10px;font-size:12px}
-.recheck-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.recheck-result{margin-top:8px;padding:9px 10px;border:1px solid #dae4f5;background:#f4f8ff;border-radius:10px;font-size:11px;color:#47566e}.recheck-result b{color:#1f5eff}
-.custom-plan-box{margin:14px 0 4px;padding:13px 14px;border:1px solid #dfe7f2;background:#fbfcfe;border-radius:13px}.custom-plan-box>strong{display:block;font-size:12px;margin-bottom:8px}.custom-plan-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px}.custom-plan-item{padding:8px 9px;border-radius:9px;background:#fff;border:1px solid #e6eaf1}.custom-plan-item b{display:block;font-size:9px;color:#718097;margin-bottom:3px}.custom-plan-item span{font-size:10.5px;line-height:1.45;color:#263247;font-weight:750}.custom-plan-item.wide{grid-column:1/-1}
-.mobile-day-control{margin:10px 0;padding:10px;border:1px solid #dfe7f3;background:#f8fbff;border-radius:12px}.mobile-day-control .field-label{margin:0 0 6px}.phone-preview-shell{width:540px;margin:0 auto;box-shadow:var(--shadow);border-radius:32px;overflow:hidden;background:#fff}.phone-card{width:540px;height:960px;position:relative;overflow:hidden;background:linear-gradient(180deg,#f2f6ff 0%,#fff 34%,#f8faff 100%);padding:38px 38px 32px;color:#172033}.phone-card:before{content:'';position:absolute;left:0;top:0;width:100%;height:9px;background:#1f5eff}.phone-brand{display:flex;justify-content:space-between;align-items:center}.phone-brand-name{font-size:12px;font-weight:950;letter-spacing:.08em;color:#1f5eff}.phone-logo{width:92px;height:54px;border-radius:10px;border:1px solid #dfe5ef;background:#fff;display:grid;place-items:center;overflow:hidden}.phone-logo img{width:100%;height:100%;object-fit:contain}.phone-day{font-size:64px;font-weight:950;letter-spacing:-3px;color:#1f5eff;line-height:1;margin-top:24px}.phone-date{font-size:14px;font-weight:800;color:#6c7890;margin-top:7px}.phone-card h1{font-size:28px;line-height:1.25;margin:12px 0 5px;letter-spacing:-.8px}.phone-sub{font-size:12px;color:#657187;line-height:1.55}.phone-focus{margin-top:18px;padding:14px 15px;background:#172033;color:#fff;border-radius:15px}.phone-focus b{display:block;font-size:10px;color:#a9c5ff;margin-bottom:4px}.phone-focus span{font-size:12px;font-weight:800;line-height:1.45}.phone-checks{display:grid;gap:8px;margin-top:16px}.phone-check{display:grid;grid-template-columns:22px 1fr;gap:9px;align-items:start;background:#fff;border:1px solid #e4e9f1;border-radius:12px;padding:10px 11px}.phone-check .box{width:19px;height:19px;border:2px solid #8b98aa;border-radius:5px}.phone-check span{font-size:11px;line-height:1.42;font-weight:720}.phone-red{margin-top:15px;padding:12px 13px;background:#fff0f0;border-left:4px solid #d92d20;border-radius:12px}.phone-red b{font-size:11px}.phone-red div{font-size:10px;line-height:1.5;color:#5e6878;margin-top:5px}.phone-recheck{margin-top:11px;padding:10px 12px;border-radius:11px;background:#edf4ff;font-size:10.5px;color:#33435c}.phone-recheck b{color:#1f5eff}.phone-footer{position:absolute;left:38px;right:38px;bottom:29px;padding-top:11px;border-top:1px solid #dde3ed;display:flex;justify-content:space-between;align-items:end;gap:12px}.phone-footer strong{font-size:12px}.phone-footer span{display:block;font-size:9px;color:#7b8698;text-align:right;line-height:1.45}
-.staff-page .staff-script{margin-top:18px;padding:18px;background:linear-gradient(135deg,#172033,#263a5d);color:#fff;border-radius:15px}.staff-script .tag{font-size:10px;font-weight:900;color:#a9c5ff;letter-spacing:.08em}.staff-script p{font-size:13px;line-height:1.72;color:#fff;margin:8px 0 0}.staff-check-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}.staff-check{display:grid;grid-template-columns:20px 1fr;gap:8px;border:1px solid #e2e7ef;border-radius:11px;padding:10px 11px;background:#fff}.staff-check .box{width:18px;height:18px;border:1.6px solid #7f8b9e;border-radius:4px}.staff-check strong{font-size:11px;display:block;margin-bottom:2px}.staff-check span{font-size:9.5px;color:#6d788a;line-height:1.4}.staff-plan{margin-top:14px}.staff-plan table{width:100%;border-collapse:collapse}.staff-plan td{border:1px solid #e1e6ed;padding:7px 8px;font-size:10px;vertical-align:top}.staff-plan td:first-child{width:95px;background:#f7f9fc;font-weight:850;color:#556278}.staff-sign{margin-top:16px;display:grid;grid-template-columns:1fr 1fr;gap:12px}.staff-sign div{border-bottom:1px solid #bfc8d5;padding:13px 2px 5px;font-size:10px;color:#7b8698}
-.output-option[data-output="mobile"],.output-option[data-output="staff"]{border-color:#cedcf7}.output-option[data-output="mobile"].active,.output-option[data-output="staff"].active{border-color:#1f5eff;background:#eef4ff}
-@media(max-width:760px){.discharge-grid,.recheck-row{grid-template-columns:1fr}.phone-preview-shell{width:100%;overflow:auto}.phone-card{transform-origin:top left}}
-
-/* v5.7 CLINIC WORKFLOW */
-.flow-tools{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px}.flow-timer{display:inline-flex;align-items:center;gap:6px;padding:6px 9px;border-radius:999px;background:#eef4ff;color:#1f5eff;font-size:9.5px;font-weight:900}.flow-timer b{font-variant-numeric:tabular-nums}.new-case-btn{border:1px solid #dbe3ef;background:#fff;color:#4b5a72;border-radius:9px;padding:7px 9px;font-size:9.5px;font-weight:900;cursor:pointer}.new-case-btn:hover{border-color:#1f5eff;color:#1f5eff}.preset-toolbar{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}.preset-toolbar .btn{padding:7px 9px;font-size:9px}.preset-status{font-size:9px;color:#758198;margin-top:6px}.recent-panel{margin-top:16px}.recent-list{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}.recent-chip{border:1px solid #dfe5ef;background:#fff;border-radius:999px;padding:7px 10px;font-size:10px;font-weight:850;color:#526078;cursor:pointer}.recent-chip:hover{border-color:#1f5eff;color:#1f5eff;background:#f5f8ff}.workflow-stat{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:10px}.workflow-stat>div{border:1px solid #e1e7f0;background:#fff;border-radius:10px;padding:9px 10px}.workflow-stat b{display:block;font-size:13px;color:#263247}.workflow-stat span{font-size:8.5px;color:#7b8799}.package-preset-bar{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.package-preset-bar .btn{padding:7px 9px;font-size:9px}.completion-panel{display:none;margin-top:10px;padding:12px;border-radius:12px;background:#eef9f3;border:1px solid #cbe8d8}.completion-panel.show{display:block}.completion-panel strong{font-size:12px;color:#147a53}.completion-panel p{font-size:9.5px;color:#5c6a7e;margin:5px 0 9px;line-height:1.5}.qr-settings{margin-top:18px;padding-top:16px;border-top:1px solid #e6eaf1}.qr-settings h4{margin:0 0 5px}.qr-preview{margin-top:9px;display:flex;gap:10px;align-items:center;padding:10px;border:1px solid #e1e7f0;border-radius:11px;background:#fafcff}.qr-preview-box{width:74px;height:74px;border:1px solid #dfe5ef;background:#fff;border-radius:8px;display:grid;place-items:center;overflow:hidden}.qr-preview-box canvas,.qr-preview-box img{max-width:68px!important;max-height:68px!important}.qr-preview span{font-size:9.5px;color:#67758b;line-height:1.45;word-break:break-all}.qr-contact{display:flex;align-items:center;gap:9px}.qr-contact img{width:54px;height:54px;background:#fff;border-radius:6px;padding:3px}.qr-contact small{display:block;font-size:8px;color:#b9c3d2;margin-top:3px}.settings-subgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.toggle-row{display:flex;gap:8px;align-items:flex-start;font-size:10px;color:#5e6b80;line-height:1.45}.toggle-row input{margin-top:2px}
-@media(max-width:700px){.workflow-stat,.settings-subgrid{grid-template-columns:1fr}.flow-tools{align-items:flex-start}}
-
-
-.billing-subscription-panel{margin-top:14px}.billing-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.billing-provider{font-size:9px;font-weight:850;padding:5px 8px;border-radius:999px;background:#eef2f7;color:#64748b}.billing-provider.on{background:#eaf7f1;color:#176b4a}.billing-provider.warn{background:#fff5db;color:#8b6512}.billing-grid{display:grid;grid-template-columns:1.05fr .95fr;gap:12px;margin-top:11px}.billing-box{border:1px solid #e1e7f0;border-radius:12px;background:#fbfcfe;padding:12px}.billing-box h4{margin:0 0 4px;font-size:12px}.billing-box p{margin:0 0 10px;font-size:9px;color:#728097;line-height:1.5}.billing-plan-row{display:grid;grid-template-columns:1fr 1fr auto;gap:7px;align-items:end}.billing-status-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:9px 0}.billing-mini{padding:8px;border:1px solid #e3e8ef;border-radius:9px;background:#fff}.billing-mini span{display:block;font-size:8px;color:#8290a3}.billing-mini b{display:block;font-size:10px;margin-top:3px;color:#2d3a4f}.billing-card{display:flex;justify-content:space-between;gap:10px;align-items:center;border:1px solid #e2e8f0;background:#fff;border-radius:10px;padding:10px;margin-top:7px}.billing-card b{display:block;font-size:10px}.billing-card span{display:block;font-size:8.5px;color:#758399;margin-top:2px}.billing-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}.billing-note{font-size:8.5px;color:#718096;line-height:1.5;margin-top:8px}.invoice-list{display:grid;gap:6px;margin-top:9px}.invoice-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:9px;border:1px solid #e3e8ef;border-radius:10px;background:#fff}.invoice-row b{font-size:9.5px}.invoice-row span{font-size:8px;color:#7a8799}.invoice-status{font-size:8px;font-weight:850;border-radius:999px;padding:4px 7px;background:#eef2f7;color:#64748b}.invoice-status.paid{background:#eaf7f1;color:#176b4a}.invoice-status.failed{background:#fff0ef;color:#a53c34}.billing-danger{border-color:#efcbc7!important;color:#a33a32!important}.billing-blocked{padding:10px;border:1px solid #f0c9c5;border-radius:10px;background:#fff6f5;color:#8f3932;font-size:9px;line-height:1.5;margin-top:8px}
-@media(max-width:850px){.billing-grid{grid-template-columns:1fr}.billing-plan-row{grid-template-columns:1fr}.billing-status-grid{grid-template-columns:1fr 1fr}.invoice-row{grid-template-columns:1fr auto}}
-
-/* v9.0.2 Hotfix 12 · Follow-up step navigation at top */
-#followup .followup-guide-nav{position:sticky;top:8px;z-index:45;margin:10px 0 14px;padding:10px 12px;border:1px solid #dce5f3;border-radius:13px;background:rgba(255,255,255,.96);backdrop-filter:blur(10px);box-shadow:0 6px 18px rgba(31,54,92,.08);display:flex;justify-content:space-between;gap:10px;align-items:center}
-#followup .followup-guide-nav-left,#followup .followup-guide-nav-right{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-#followup .followup-guide-nav .btn{min-width:104px;min-height:40px;font-size:12px;padding:9px 13px}
-#followup .followup-guide-nav .guide-primary-next{min-width:170px;font-size:13px;box-shadow:0 7px 18px rgba(31,94,255,.16)}
-#followup .followup-guide-status{font-size:11px;font-weight:800;color:#66758a;line-height:1.4}
-#followup .followup-guide-content{margin-top:0}
-#followup .followup-guide-body{scroll-margin-top:78px}
-@media(max-width:760px){#followup .followup-guide-nav{top:4px;padding:9px;align-items:stretch}#followup .followup-guide-nav-left{flex:1 1 100%;justify-content:space-between}#followup .followup-guide-nav-right{flex:1 1 100%}#followup .followup-guide-nav-right .btn{flex:1;min-width:0}#followup .followup-guide-nav .guide-primary-next{min-width:0}}
-</style></head><body><div class="pdf-document">${$('pdfDocument').innerHTML}</div><!-- CARESTEP v9.0.2 · PILOT READY HOTFIX 16 · fixed Worker endpoint + Hotfix 15 security hardening -->
-</body></html>`); w.document.close(); setTimeout(()=>{w.focus();w.print();},600);
+  const popup=window.open('','','width=900,height=1000');
+  if(!popup){toast('팝업을 허용해주세요.');return;}
+  const guard=outputPatientGuard(),snapshot=snapshotOutputDocument();
+  try{
+    if(document.fonts?.ready)await document.fonts.ready;
+    guard();
+    if(popup.closed)return;
+    paginateGuardianDocument(snapshot,true);
+    const styles=[...document.querySelectorAll('[data-document-print-style]')].map(node=>node.outerHTML).join('');
+    const doc=popup.document;
+    doc.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>CARESTEP</title>
+      <base href="${escapeHtml(document.baseURI)}">${styles}<style>
+      html,body{margin:0;background:#fff}
+      .pdf-document{margin:0 auto;box-shadow:none;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+      </style></head><body><main class="pdf-document">${snapshot.innerHTML}</main></body></html>`);
+    doc.close();
+    if(doc.readyState!=='complete')await new Promise(resolve=>popup.addEventListener('load',resolve,{once:true}));
+    if(doc.fonts?.ready)await doc.fonts.ready;
+    guard();
+    if(popup.closed)return;
+    popup.focus();
+    popup.print();
+  }catch(e){
+    if(!popup.closed)popup.close();
+    toast(e.code==='OUTPUT_PATIENT_CHANGED'?e.message:'인쇄창을 준비하지 못했습니다. 다시 시도해주세요.');
+  }
 }
 
 // v9.0.2 Hotfix 29 · user chooses PDF or PNG at download time.
