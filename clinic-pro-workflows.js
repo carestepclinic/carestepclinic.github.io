@@ -156,6 +156,8 @@
    try{
     const r=await readNoteWorkspace(id,signal);
     if(signal?.aborted||!isCurrent()||patient?.id&&patient.id!==id)return;
+    // A read started before an autosave may finish after that save succeeds.
+    if(Number(r.draft?.revision||0)<d.revision)return;
     if(!patient)patient=r.patient;
     rememberNotePatient(id);
     d.loaded=true;

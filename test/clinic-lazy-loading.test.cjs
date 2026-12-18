@@ -256,6 +256,122 @@ for(const [tab,path] of [['consents','/saas/practice/support/consents?'],['visit
  });
 }
 
+for(const [tab,endpoint] of [['bookings','/saas/practice/support/bookings?'],['ledger','/saas/practice/support/ledger?']]){
+ test(tab+' cancels a slow list read on navigation without applying its late response',async t=>{
+  const {p}=await fixture(t,390);
+  await p.evaluate(({tab,endpoint})=>{
+   const fallback=saasRequest;
+   window.listReads=[];
+   let resourceRead=0;
+   saasRequest=(path,options)=>{
+    if(path.startsWith(endpoint))return new Promise(resolve=>listReads.push({resolve,signal:options?.signal}));
+    if(tab==='bookings'&&path==='/saas/practice/support/resources'){
+     const current=++resourceRead===2;
+     return Promise.resolve({items:[{id:'room',kind:'surgery',name:current?'가상 최신 시설':'가상 이전 시설',active:true}]});
+    }
+    return fallback(path,options);
+   };
+  },{tab,endpoint});
+  await goTab(p,tab);
+  await p.waitForFunction(()=>listReads.length===1);
+  assert.equal(await p.evaluate(()=>go('dashboard')),true);
+  assert.equal(await p.evaluate(()=>listReads[0].signal.aborted),true);
+  await goTab(p,tab);
+  await p.waitForFunction(()=>listReads.length===2);
+  await p.evaluate(tab=>{
+   const row=patientName=>({id:patientName,status:'active',body:{record:{patientName,date:'2026-12-18',procedure:'가상 수술'}}});
+   window.releasePreviousList=()=>listReads[0].resolve({items:tab==='ledger'?[row('가상 이전 수술 기록')]:[],next:null,counts:{}});
+   listReads[1].resolve({items:tab==='ledger'?[row('가상 최신 수술 기록')]:[],next:null,counts:{}});
+  },tab);
+  await p.getByText(tab==='ledger'?'가상 최신 수술 기록':'가상 최신 시설',{exact:true}).first().waitFor({state:'attached'});
+  await p.evaluate(async()=>{releasePreviousList();await new Promise(resolve=>setTimeout(resolve,0));});
+  assert.equal(await p.getByText(tab==='ledger'?'가상 이전 수술 기록':'가상 이전 시설',{exact:true}).count(),0);
+ });
+}
+
+test('CARESTEP NOTE keeps an autosave that finishes before an older return read',async t=>{
+ const {p}=await fixture(t,390);
+ await p.evaluate(()=>{
+  const fallback=saasRequest;
+  const patient={id:'note-test',name:'가상 노트 환자',species:'cat'};
+  window.crmMaterialContext=()=>({patientId:patient.id,patient,guardian:{name:'가상 보호자'}});
+  saasMe.clinic.plan='PRO';
+  let draft={notes:{freeText:'저장돼 있던 가상 내용'},revision:1}, reads=0;
+  const workspace=()=>({patient,draft:structuredClone(draft),intakes:[],history:{items:[],next:null}});
+  saasRequest=async(path,options={})=>{
+   if(path==='/saas/clinic-pro/access')return {notes:true};
+   if(path==='/saas/clinic-pro/notes/workspace'&&options.method==='PUT'){
+    const {notes}=JSON.parse(options.body);
+    await new Promise(resolve=>{window.finishNoteSave=resolve;});
+    draft={notes,revision:2,updatedAt:'2026-12-18T00:00:00Z'};
+    return {revision:draft.revision,updatedAt:draft.updatedAt};
+   }
+   if(path.startsWith('/saas/clinic-pro/notes/workspace?')){
+    const response=workspace();
+    if(++reads===2)await new Promise(resolve=>{window.finishOldNoteRead=resolve;});
+    return response;
+   }
+   return fallback(path,options);
+  };
+  applySaasPermissions();
+ });
+ await goTab(p,'visitdraft');
+ const note=p.locator('[data-pro=note-freeText]');
+ await note.fill('메뉴 이동 전에 수정한 가상 내용');
+ assert.equal(await p.evaluate(()=>go('dashboard')),true);
+ await p.waitForFunction(()=>!!window.finishNoteSave);
+ await goTab(p,'visitdraft');
+ await p.waitForFunction(()=>!!window.finishOldNoteRead);
+ await p.evaluate(()=>finishNoteSave());
+ await p.getByText('임시저장 완료',{exact:false}).first().waitFor();
+ await p.evaluate(()=>finishOldNoteRead());
+ await p.waitForFunction(()=>!document.querySelector('[data-pro-work]')?.disabled);
+ assert.equal(await note.inputValue(),'메뉴 이동 전에 수정한 가상 내용');
+});
+
+test('follow-up ignores the former patient’s status and safety reads and keeps the open mode',async t=>{
+ const {p}=await fixture(t,390);
+ await p.evaluate(()=>{
+  saasMe.clinic.plan='PRO';applySaasPermissions();
+  const fallback=saasRequest;
+  window.testCase='old-case';
+  window.crmCurrentPatient=()=>({patientId:testCase});
+  followupCaseNonce=testCase;
+  window.followupTestReads=[];
+  saasRequest=(path,options)=>{
+   if(/^\/saas\/followup\/cases\/(old|new)-case(?:\/safety)?$/.test(path)){
+    return new Promise(resolve=>followupTestReads.push({path,resolve}));
+   }
+   return fallback(path,options);
+  };
+  go('followup');
+ });
+ const summary=p.locator('#followupServerState');
+ await p.waitForFunction(()=>followupTestReads.length===1);
+ await p.evaluate(()=>followupTestReads[0].resolve({case:{caseKey:'old-case',patientId:'old-case',internalTasks:[{}]}}));
+ await p.waitForFunction(()=>followupTestReads.some(read=>read.path.endsWith('old-case/safety')));
+ await p.evaluate(()=>{
+  void loadServerFollowupState();
+  setFollowupGuideMode('operation');
+  go('dashboard');
+  window.testCase='new-case';followupCaseNonce=testCase;
+  go('followup');
+ });
+ await p.waitForFunction(()=>followupTestReads.some(read=>read.path.endsWith('/new-case')));
+ assert.doesNotMatch(await summary.textContent(),/병원 업무 1건/);
+ assert.equal(await p.evaluate(()=>followupGuideMode),'operation');
+ await p.evaluate(()=>followupTestReads.find(read=>read.path.endsWith('/new-case')).resolve({case:{caseKey:'new-case',patientId:'new-case',internalTasks:[{},{}]}}));
+ await p.waitForFunction(()=>followupTestReads.some(read=>read.path.endsWith('new-case/safety')));
+ await p.evaluate(async()=>{
+  followupTestReads.find(read=>read.path.endsWith('new-case/safety')).resolve({assignment:{assigneeUserId:'new'}});
+  for(const read of followupTestReads.filter(value=>value.path.endsWith('/old-case')))read.resolve({case:{caseKey:'old-case',patientId:'old-case',internalTasks:[{}]}});
+  followupTestReads.find(read=>read.path.endsWith('old-case/safety')).resolve({assignment:{assigneeUserId:'old'}});
+  await new Promise(resolve=>setTimeout(resolve,0));
+ });
+ assert.match(await summary.textContent(),/병원 업무 2건/);
+ assert.equal(await p.evaluate(()=>followupSafetyState.assignment.assigneeUserId),'new');
+});
+
 test('the demo file is skipped until the guest opens the demo',async t=>{
  const {p,requests}=await fixture(t,390);
  assert.ok(!requests.includes('/clinic-demo.js'));

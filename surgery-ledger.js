@@ -155,11 +155,22 @@ function mount(root,a){
  const request=async(path,options)=>{if(!alive())throw Error('병원 또는 계정이 변경되었습니다.');const r=await a.request(path,options);if(!alive())throw Error('병원 또는 계정이 변경되었습니다.');return r;};
  const post=(path,b)=>request(path,{method:'POST',body:JSON.stringify(b)});
  const message=(s,error=false)=>root.querySelectorAll('[data-ledger-message],[data-ledger-feedback]').forEach(n=>{n.textContent=s;n.classList.toggle('sl-error',error);});
- async function run(fn){
-  if(busy||!alive())return;busy=true;root.setAttribute('aria-busy','true');
+ let pendingRead=null;
+ async function run(fn,{readOnly=false}={}){
+  if(busy||!alive())return;
+  const read=readOnly?new AbortController():null;
+  if(read)pendingRead=read;
+  const current=()=>alive()&&(!read||pendingRead===read&&!read.signal.aborted);
+  busy=true;root.setAttribute('aria-busy','true');
   root.querySelectorAll('button,input,textarea,select').forEach(b=>{b.dataset.wasDisabled=b.disabled?'1':'0';b.disabled=true;});
-  try{await fn();}catch(e){if(alive())message(e.message,true);}
-  finally{busy=false;if(alive()){root.removeAttribute('aria-busy');root.querySelectorAll('[data-was-disabled]').forEach(b=>{b.disabled=b.dataset.wasDisabled==='1';delete b.dataset.wasDisabled;});syncSettingsDirty();}}
+  const finish=()=>{busy=false;if(alive()){root.removeAttribute('aria-busy');root.querySelectorAll('[data-was-disabled]').forEach(b=>{b.disabled=b.dataset.wasDisabled==='1';delete b.dataset.wasDisabled;});syncSettingsDirty();}};
+  if(read)read.finish=finish;
+  try{await fn(read?.signal);}catch(e){if(current())message(e.message,true);}
+  finally{if(!read||pendingRead===read){pendingRead=null;finish();}}
+ }
+ function cancelRead(){
+  const read=pendingRead;if(!read)return;
+  pendingRead=null;read.abort();read.finish();message('');
  }
  const btn=(action,label,cls='')=>'<button type="button" data-ledger="'+action+'" class="'+cls+'">'+label+'</button>';
  const currentRecord=()=>doc?.body.record||doc?.body.variants?.[0]?.record||{};
@@ -178,14 +189,22 @@ function mount(root,a){
   listPosition={scrolls,x:g.scrollX,y:g.scrollY};
  }
  function restoreListPosition(){if(!listPosition)return;for(const {el,top,left} of listPosition.scrolls)if(el.isConnected){el.scrollTop=top;el.scrollLeft=left;}g.scrollTo(listPosition.x,listPosition.y);}
- const listRequest=(cursor,filter=currentFilter(),control={})=>filteredPage(before=>request(base+'?'+new URLSearchParams({status:filter.status,q:filter.q,from:filter.from,to:filter.to,before,...Object.fromEntries(classificationFields.map(([key])=>[key,filter[key]||'']))})),cursor,filter,control);
- async function load(more=false,filter=currentFilter(),revealId=''){
+ const listRequest=(cursor,filter=currentFilter(),control={})=>{
+  const signal=control.signal;
+  return filteredPage(async before=>{
+   signal?.throwIfAborted();
+   const page=await request(base+'?'+new URLSearchParams({status:filter.status,q:filter.q,from:filter.from,to:filter.to,before,...Object.fromEntries(classificationFields.map(([key])=>[key,filter[key]||'']))}),signal?{signal,freshRead:true}:undefined);
+   signal?.throwIfAborted();
+   return page;
+  },cursor,filter,control);
+ };
+ async function load(more=false,filter=currentFilter(),revealId='',signal){
   let r;stopSearch=false;const searching=!!filter.q||classificationFields.some(([key])=>filterText(filter[key]));
   const statusNode=root.querySelector('[data-ledger-message]'),stop=document.createElement('button');
-  if(searching&&statusNode){stop.type='button';stop.textContent='검색 중지';stop.onclick=()=>{stopSearch=true;stop.disabled=true;stop.textContent='현재 조회 후 중지';};statusNode.after(stop);}
-  try{r=await listRequest(more?next:'',filter,{stopped:()=>stopSearch,progress:n=>{if(searching)message(n+'건 확인 중…');}});}catch(e){throw Error('목록을 불러오지 못했습니다. 이전 결과는 기존 조건의 결과입니다. 다시 검색해주세요. '+e.message);}finally{stop.remove();}
+  if(searching&&statusNode){stop.type='button';stop.textContent='검색 중지';stop.onclick=()=>{stopSearch=true;stop.disabled=true;stop.textContent='현재 조회 후 중지';};statusNode.after(stop);signal?.addEventListener('abort',()=>stop.remove(),{once:true});}
+  try{r=await listRequest(more?next:'',filter,{signal,stopped:()=>stopSearch,progress:n=>{if(searching)message(n+'건 확인 중…');}});}catch(e){throw Error('목록을 불러오지 못했습니다. 이전 결과는 기존 조건의 결과입니다. 다시 검색해주세요. '+e.message);}finally{stop.remove();}
   if(revealId&&!r.items.some(item=>item.id===revealId)){
-   const fresh=(await request(base+'/'+revealId)).document;if(fresh?.status==='active')r.items.unshift(fresh);
+   const fresh=(await request(base+'/'+revealId,signal?{signal,freshRead:true}:undefined)).document;signal?.throwIfAborted();if(fresh?.status==='active')r.items.unshift(fresh);
   }
   const sameScope=['status','q','from','to'].every(key=>filter[key]===currentFilter()[key]);
   suggestionRecords=[...new Map((sameScope?suggestionRecords:[]).concat(r.scanned).map(item=>[item.id,item])).values()];
@@ -220,7 +239,7 @@ function mount(root,a){
    (!items.length?'<p class="sl-empty">'+(next?'이 구간에는 검색 결과가 없습니다. 다음 기록을 조회해주세요.':q||from||to||applied.length?'조건에 맞는 기록이 없습니다. 검색어·기간·분류 필터를 변경해주세요.':status==='review'?'비교할 기록이 없습니다.':'등록된 기록이 없습니다.')+'</p>':'')+(next?btn('more','다음 기록 더 보기'):'')+
    '<p class="sl-help">체중·나이·약물은 수술 당시 기록입니다.</p>');
   root.querySelector('[data-filter]').oninput=()=>message('조건을 변경했습니다. 검색을 누르면 목록에 적용됩니다.');
-  root.querySelector('[data-filter]').onsubmit=e=>{e.preventDefault();if(busy)return;const filter=filterInputs();if(!filter)return;listPosition=null;void run(()=>load(false,filter));};
+  root.querySelector('[data-filter]').onsubmit=e=>{e.preventDefault();if(busy)return;const filter=filterInputs();if(!filter)return;listPosition=null;void run(signal=>load(false,filter,'',signal),{readOnly:true});};
  }
  const prefKey=k=>({surgeon:'surgeons',assistant1:'assistants',assistant2:'assistants',anesthetist:'anesthetists',procedure:'procedures',anesthetics:'anesthetics',drug:'drugs'})[k];
  function input(k,r){
@@ -527,7 +546,7 @@ function mount(root,a){
  async function action(key,b){
   if(key==='retry-staff'){void loadStaffChoices();return;}
   if(key==='retry-record-prefs'){void loadRecordPreferences();return;}
-  if(key==='refresh'&&root.querySelector('[data-filter]')){const filter=filterInputs();if(!filter)return;await run(async()=>{await load(false,filter);listPosition=null;});return;}
+  if(key==='refresh'&&root.querySelector('[data-filter]')){const filter=filterInputs();if(!filter)return;await run(async signal=>{await load(false,filter,'',signal);listPosition=null;},{readOnly:true});return;}
   if(['export','print'].includes(key)){
    if(status!=='active')return;const filter=filterInputs();if(!filter)return;
    await run(async()=>{if(Object.keys(filter).some(key=>filter[key]!==currentFilter()[key])){await load(false,filter);listPosition=null;}await output(key==='print');});return;
@@ -536,13 +555,14 @@ function mount(root,a){
   if(['save','save-list','save-new'].includes(key)&&!root.querySelector('[data-record]').reportValidity())return;
   if(key==='back'){if(!confirmLeave())return;dirty=false;preview=null;await run(returnList);return;}
   if(['new','open','import','settings'].includes(key))captureList();
-  await run(async()=>{switch(key){
+  const readOnly=['refresh','more','status','reset','period','open'].includes(key);
+  await run(async signal=>{switch(key){
    case 'new':await newRecord();break;
-   case 'refresh':case 'more':await load(key==='more');break;
-   case 'status':listPosition=null;await load(false,{...currentFilter(),status:b.dataset.value});break;
-   case 'reset':listPosition=null;await load(false,{status,q:'',from:'',to:''});break;
-   case 'period':{const range=periodRange(b.dataset.value),form=root.querySelector('[data-filter]');listPosition=null;await load(false,{status,q:form.q.value.trim(),...Object.fromEntries(classificationFields.map(([key])=>[key,form.elements[key].value.trim()])),...range});break;}
-   case 'open':doc=(await request(base+'/'+items[+b.dataset.index].id)).document;if(doc.status==='review')compare();else{edit();void loadRecordPreferences();}break;
+   case 'refresh':case 'more':await load(key==='more',currentFilter(),'',signal);break;
+   case 'status':listPosition=null;await load(false,{...currentFilter(),status:b.dataset.value},'',signal);break;
+   case 'reset':listPosition=null;await load(false,{status,q:'',from:'',to:''},'',signal);break;
+   case 'period':{const range=periodRange(b.dataset.value),form=root.querySelector('[data-filter]');listPosition=null;await load(false,{status,q:form.q.value.trim(),...Object.fromEntries(classificationFields.map(([key])=>[key,form.elements[key].value.trim()])),...range},'',signal);break;}
+   case 'open':{const value=(await request(base+'/'+items[+b.dataset.index].id,{signal,freshRead:true})).document;signal.throwIfAborted();doc=value;if(doc.status==='review')compare();else{edit();void loadRecordPreferences();}break;}
    case 'save':case 'save-list':case 'save-new':await save(key==='save-list'?'list':key==='save-new'?'new':'edit');break;
    case 'delete':case 'restore':if(!editable()||(key==='delete'&&!g.confirm('이 수술 기록을 휴지통으로 이동할까요?')))break;await post(base+'/'+doc.id+'/'+key,{revision:doc.revision});if(pendingSaved===doc.id)pendingSaved=null;dirty=false;listDirty=true;await returnList();message(key==='delete'?'휴지통으로 이동했습니다. 휴지통에서 복원할 수 있습니다.':'복원했습니다.');break;
    case 'normalize-case':if(editable()&&status==='review')await normalizeCaseReviews();break;
@@ -602,7 +622,7 @@ function mount(root,a){
     }
     const selection=sourceSelection();if(!selection?.changed){updateSourceApply();break;}doc.body.record=selection.next;dirty=true;edit();message('선택한 내용을 반영했습니다. 확인 후 저장해주세요.');break;
    }
-  }});
+  }},{readOnly});
  }
  const unload=e=>{if(dirty||busy){e.preventDefault();e.returnValue='';}};g.addEventListener('beforeunload',unload);
  return {
@@ -624,9 +644,9 @@ function mount(root,a){
     return opened;
    }
 if(dirty&&!g.confirm('작성 중인 수술대장 입력을 버리고 연결 기록을 열까요?'))return false;if(id){const r=await request(base+'/'+encodeURIComponent(id));doc=r.document;if(doc.body.record?.patientId!==c.patient.id)throw Error('같은 환자의 수술대장을 선택해주세요.');dirty=false;}else{doc={status:'active',revision:0,connectionContext:c,body:{record:g.ClinicConnections.ledgerDraft(c)}};dirty=true;}edit();void loadRecordPreferences();message(id?'연결 기록을 열었습니다.':'원본 내용을 확인하고 저장해주세요.');return true;},
-  async open(){if(!alive()||dirty||busy)return;if(root.childNodes.length&&(listLoaded||page!=='list')){if(page==='list')g.requestAnimationFrame(()=>{if(alive()&&root.isConnected&&root.getClientRects().length&&page==='list')restoreListPosition();});return;}if(!root.childNodes.length)shell('<p>수술대장을 불러오는 중입니다.</p>'+btn('refresh','다시 조회'));await run(()=>load());},
-  leave(){if(busy)return false;captureList();return true;},
-  dispose(){disposed=true;sequence++;g.removeEventListener('beforeunload',unload);preview=null;sourceDraft=null;listPosition=null;pendingSaved=null;importResult=null;items=[];suggestionRecords=[];doc=null;root.replaceChildren();}
+  async open(){if(!alive()||dirty||busy)return;if(root.childNodes.length&&(listLoaded||page!=='list')){if(page==='list')g.requestAnimationFrame(()=>{if(alive()&&root.isConnected&&root.getClientRects().length&&page==='list')restoreListPosition();});return;}if(!root.childNodes.length)shell('<p>수술대장을 불러오는 중입니다.</p>'+btn('refresh','다시 조회'));await run(signal=>load(false,currentFilter(),'',signal),{readOnly:true});},
+  leave(){if(busy&&!pendingRead)return false;cancelRead();captureList();return true;},
+  dispose(){cancelRead();disposed=true;sequence++;g.removeEventListener('beforeunload',unload);preview=null;sourceDraft=null;listPosition=null;pendingSaved=null;importResult=null;items=[];suggestionRecords=[];doc=null;root.replaceChildren();}
  };
 }
 g.SurgeryLedger={matchesClassification,filteredPage,classificationChoices,choiceLabel,ageAtDate,patientSource,actualAnesthesia,mount,fields,excelDate,groupRows,workbookRows,workbookBytes,csvCell,normalizeRecord,caseResolution,sourcePlan,applySource,periodRange,selectedPeriod,verifyPatientIdentity,printHTML,bookingLabel,speciesKey,breedMatches};

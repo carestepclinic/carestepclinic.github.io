@@ -3710,6 +3710,7 @@ const followupCalendarAutoAttempted=new Set();
 let followupCalendarReconcileTimer=null;
 let serverFollowupState=null;
 let serverFollowupStateStatus='idle';
+const followupCaseReads={scope:'',status:0,safety:0};
 let serverFollowupStateTimer=null;
 let unifiedFollowupChangeTimer=null;
 let unifiedFollowupChangeRunning=false;
@@ -4050,7 +4051,7 @@ const multiStaffLocks=new Map();
 let multiStaffHeartbeatTimer=null,followupSafetyState=null;
 function multiStaffKey(type,id){return `${String(type)}:${String(id)}`;}
 function renderMultiStaffLocks(){
-  const follow=multiStaffLocks.get(multiStaffKey('followup_case',followupCaseNonce)),protocol=saasMe?.clinic?.id?multiStaffLocks.get(multiStaffKey('clinical_protocol',saasMe.clinic.id)):null;
+  const follow=serverFollowupState?multiStaffLocks.get(multiStaffKey('followup_case',followupCaseNonce)):null,protocol=saasMe?.clinic?.id?multiStaffLocks.get(multiStaffKey('clinical_protocol',saasMe.clinic.id)):null;
   const setBadge=(id,state,empty)=>{const el=$(id);if(!el)return;el.classList.toggle('blocked',!!state?.blocked);el.textContent=state?.blocked?`${state.ownerName||'다른 직원'} 편집 중`:state?.ownedByMe?'내가 편집 중':empty;};
   setBadge('followupEditLock',follow,serverFollowupState?'편집 가능':'환자 연결 대기');setBadge('clinicalProtocolEditLock',protocol,'편집 가능');
   const followBlocked=!!follow?.blocked||!saasPermission('followup.manage',['owner','admin','vet'].includes(saasMe?.role||'')),protocolBlocked=!!protocol?.blocked||!saasPermission('settings.manage',['owner','admin','vet'].includes(saasMe?.role||''));
@@ -4062,7 +4063,26 @@ async function acquireMultiStaffLock(resourceType,resourceId,silent=true){if(saa
 async function releaseMultiStaffLock(resourceType,resourceId){const key=multiStaffKey(resourceType,resourceId),lock=multiStaffLocks.get(key);multiStaffLocks.delete(key);renderMultiStaffLocks();if(!lock?.ownedByMe||!lock.editToken)return;try{await saasRequest('/saas/edit-locks/release',{method:'POST',body:JSON.stringify({resourceType,resourceId,editToken:lock.editToken})});}catch{}}
 function safetyActionLabel(action){return ({'assignment.updated':'담당자 변경','lock.acquired':'편집 시작','lock.released':'편집 종료'})[action]||String(action||'변경');}
 function renderFollowupSafety(){const state=followupSafetyState||{},members=state.members||[],assignment=state.assignment||{},canAssign=saasPermission('followup.manage',['owner','admin','vet'].includes(saasMe?.role||''));const fill=(id,placeholder,value,filter=()=>true)=>{const el=$(id);if(!el)return;el.innerHTML=`<option value="">${placeholder}</option>`+members.filter(filter).map(x=>`<option value="${escapeHtml(x.userId)}">${escapeHtml(x.displayName)} · ${escapeHtml(saasRoleLabel(x.role))}</option>`).join('');el.value=value||'';};fill('followupAssignee','실무 담당자 미지정',assignment.assigneeUserId);fill('followupVet','담당 수의사 미지정',assignment.vetUserId,x=>['owner','admin','vet'].includes(x.role));const audit=$('followupSafetyAudit');if(audit){const rows=state.audits||[];audit.innerHTML=rows.length?rows.map(x=>`<div class="safety-audit-row"><b>${escapeHtml(safetyActionLabel(x.action))}</b> · ${escapeHtml(x.actorName||'병원 직원')} · ${escapeHtml(new Date(x.createdAt).toLocaleString('ko-KR'))}</div>`).join(''):'<div class="safety-audit-row">변경 이력이 없습니다.</div>';}if($('saveFollowupAssignment'))$('saveFollowupAssignment').disabled=!canAssign;renderMultiStaffLocks();}
-async function loadFollowupSafety(silent=true){if(!serverFollowupState||saasMode!=='auth')return null;try{followupSafetyState=await saasRequest(`/saas/followup/cases/${encodeURIComponent(followupCaseNonce)}/safety`);renderFollowupSafety();await acquireMultiStaffLock('followup_case',followupCaseNonce,silent);return followupSafetyState;}catch(e){followupSafetyState=null;renderFollowupSafety();if(!silent&&e.status!==404)toast(e.message||'담당자 정보를 불러오지 못했습니다.');return null;}}
+async function loadFollowupSafety(silent=true){
+  const scope=followupCaseReadScope();
+  if(!scope||!serverFollowupState)return null;
+  const caseKey=followupCaseNonce, request=++followupCaseReads.safety;
+  const current=()=>scope===followupCaseReadScope()&&request===followupCaseReads.safety&&!!serverFollowupState;
+  try{
+    const state=await saasRequest('/saas/followup/cases/'+encodeURIComponent(caseKey)+'/safety');
+    if(!current())return null;
+    followupSafetyState=state;
+    renderFollowupSafety();
+    await acquireMultiStaffLock('followup_case',caseKey,silent);
+    return current()?followupSafetyState:null;
+  }catch(e){
+    if(!current())return null;
+    followupSafetyState=null;
+    renderFollowupSafety();
+    if(!silent&&e.status!==404)toast(e.message||'담당자 정보를 불러오지 못했습니다.');
+    return null;
+  }
+}
 async function saveFollowupAssignment(){if(!followupSafetyState)return;try{await acquireMultiStaffLock('followup_case',followupCaseNonce,false);const lock=multiStaffLocks.get(multiStaffKey('followup_case',followupCaseNonce));if(lock?.blocked)return;await saasRequest(`/saas/followup/cases/${encodeURIComponent(followupCaseNonce)}/safety`,{method:'PUT',body:JSON.stringify({assigneeUserId:$('followupAssignee')?.value||'',vetUserId:$('followupVet')?.value||'',expectedRevision:followupSafetyState.revision})});await Promise.allSettled([loadServerFollowupState(true),loadFollowupSafety(true)]);toast('후속관리 담당자를 저장했습니다.');}catch(e){if(e.status===409)await loadFollowupSafety(true);toast(e.message||'담당자를 저장하지 못했습니다.');}}
 function saasSelectAuth(mode){
   document.querySelectorAll('[data-saas-auth]').forEach(b=>{const selected=b.dataset.saasAuth===mode;b.classList.toggle('active',selected);b.setAttribute('aria-pressed',String(selected));});
@@ -4242,6 +4262,7 @@ function applySaasPermissions(){
   $('saasInviteControls')?.classList.toggle('saas-hidden',!canManage);
   const visibleManage=[...document.querySelectorAll('#navManageGroup .nav-item')].some(n=>!n.classList.contains('saas-hidden'));document.querySelector('.nav-manage')?.classList.toggle('role-ui-hidden',!visibleManage);document.querySelector('.nav-divider')?.classList.toggle('role-ui-hidden',!visibleManage);
   renderRoleWorkspace();applyAccountRoleVisibility();
+  if(carestepActiveView()==='followup')syncFollowupCaseReadScope();
   renderSubscriptionAccess();
   applyOperatorUi();window.ClinicNavigation?.permissions();
 }
@@ -6238,7 +6259,18 @@ function go(view,options={}){
   }
   const practiceOpening=view==='practice'?window.CarestepPractice?.open(options):null;
   if(view==='builder'){renderMedicationRows();updateMedicationPreview();renderBuilder();}
-  if(view==='followup'){followupGuideMode='setup';window.crmSyncFollowupPhone?.();initFollowupGuidedLayout();ensureFollowupExecutionPlacement();renderFollowupCenter();renderFollowupWorkboard();renderFollowupAnalytics();renderFollowupCrm();if(saasMode==='auth'&&saasMe)setTimeout(()=>{loadPatientJourneys(false,true);loadMessagingSettings(false,true);loadServerFollowupState(true);observeFollowupReads();},0);setTimeout(()=>{if(followupGuideMode==='operation'){window.ClinicFollowupTasks?.mount();window.ClinicFollowupTasks?.load();}},0);}
+  if(view==='followup'){
+    const session=JSON.stringify([followupScope(),saasSessionMeta?.id]);
+    if(followupGuideSession!==session){followupGuideSession=session;followupGuideMode='setup';}
+    window.crmSyncFollowupPhone?.();initFollowupGuidedLayout();syncFollowupCaseReadScope();
+    ensureFollowupExecutionPlacement();renderFollowupCenter();renderFollowupWorkboard();renderFollowupAnalytics();renderFollowupCrm();
+    const identity=followupIdentity();
+    setTimeout(()=>{
+      if(carestepActiveView()!=='followup'||identity!==followupIdentity())return;
+      if(saasMode==='auth'&&saasMe){loadPatientJourneys(false,true);loadMessagingSettings(false,true);loadServerFollowupState(true);observeFollowupReads();}
+      if(followupGuideMode==='operation'){window.ClinicFollowupTasks?.mount();window.ClinicFollowupTasks?.load();}
+    },0);
+  }
   if(view==='settings'){ if(window.ClinicSettings?.enter)window.ClinicSettings.enter();else{hydrateSettings();hydrateWorkflowSettings();} }
   if(view==='voice'){ voiceHydrateForm(); voiceRenderType(); if(voiceAdminKey()) voiceLoadAdmin(); }
   if(view==='contentStudio'){studioHydrateCentralKey();renderStudioCloudStatus();}
@@ -9724,7 +9756,57 @@ function serverFollowupCorePayload(extra={}){readCaseInfoFromForm();const linked
 
 function renderServerFollowupState(){const el=$('followupServerState');if(!el)return;if(serverFollowupStateStatus==='saving'){el.textContent='후속관리 저장 중…';return;}if(serverFollowupStateStatus==='error'){el.textContent='후속관리 처리 상태 확인 필요';return;}const x=serverFollowupState;el.textContent=x?`병원 업무 ${x.internalTasks?.length||0}건 · HOME ${x.home?.total||0}건 · 문자 ${x.messages?.total||0}건`:'환자를 선택하면 후속관리 상태를 확인할 수 있습니다.';}
 async function saveServerFollowupState(extra={},silent=true,setupScope=null){if(setupScope){if(!followupSetupScopeCurrent(setupScope))throw Error('PATIENT_OR_CLINIC_CHANGED');const d=await saasRequest('/saas/followup/cases/'+encodeURIComponent(setupScope.nonce),{method:'PUT',redirect:'error',body:setupScope.payload});if(!followupSetupScopeCurrent(setupScope))throw Error('PATIENT_OR_CLINIC_CHANGED');const saved=followupSetupSavedCase(d,setupScope);if(!saved)throw Error('SETUP_CASE_RESPONSE_UNCONFIRMED');return saved;}const payload=serverFollowupCorePayload(extra);if(!payload.patientId||!payload.startDate||saasMode!=='auth'||!saasToken){renderServerFollowupState();return null;}serverFollowupStateStatus='saving';renderServerFollowupState();try{if(serverFollowupState)await acquireMultiStaffLock('followup_case',followupCaseNonce,silent);const d=await saasRequest(`/saas/followup/cases/${encodeURIComponent(followupCaseNonce)}`,{method:'PUT',body:JSON.stringify(payload)});serverFollowupState=d.case||null;if(serverFollowupState?.calendar?.provider){const cal=serverFollowupState.calendar,days=Object.keys(cal.events||{}).map(Number).filter(Boolean);writeFollowupCalendarSyncState({provider:cal.provider,calendarId:cal.calendarId||'',calendarName:cal.calendarName||'',days});if(cal.provider==='outlook'){const om=outlookFollowupEventMap();sessionStorage.setItem(om.key,JSON.stringify(cal.events||{}));}}serverFollowupStateStatus=serverFollowupState?.operation?.status==='partial'?'error':'saved';renderServerFollowupState();await loadFollowupSafety(true);return serverFollowupState;}catch(e){serverFollowupStateStatus='error';renderServerFollowupState();if(!silent)toast(e.message||'서버 통합 상태를 저장하지 못했습니다.');return null;}}
-async function loadServerFollowupState(silent=true){const linked=window.crmCurrentPatient?.()||{};if(!linked.patientId||saasMode!=='auth'||!saasToken){serverFollowupState=null;followupSafetyState=null;renderServerFollowupState();renderFollowupSafety();return null;}try{const d=await saasRequest(`/saas/followup/cases/${encodeURIComponent(followupCaseNonce)}`,{method:'GET'});serverFollowupState=d.case||null;if(serverFollowupState?.calendar?.provider){const cal=serverFollowupState.calendar,days=Object.keys(cal.events||{}).map(Number).filter(Boolean);writeFollowupCalendarSyncState({provider:cal.provider,calendarId:cal.calendarId||'',calendarName:cal.calendarName||'',days});if(cal.provider==='outlook'){const om=outlookFollowupEventMap();sessionStorage.setItem(om.key,JSON.stringify(cal.events||{}));}}serverFollowupStateStatus=serverFollowupState?.operation?.status==='partial'?'error':'saved';renderServerFollowupState();await loadFollowupSafety(true);return serverFollowupState;}catch(e){if(/찾지 못했습니다/.test(String(e?.message||''))){serverFollowupState=null;followupSafetyState=null;serverFollowupStateStatus='idle';renderServerFollowupState();renderFollowupSafety();return null;}serverFollowupStateStatus='error';renderServerFollowupState();if(!silent)toast(e.message||'서버 통합 상태를 불러오지 못했습니다.');return null;}}
+function followupCaseReadScope(){
+  const patient=window.crmCurrentPatient?.();
+  return saasMode==='auth'&&saasToken&&patient?.patientId&&saasCanView('followup')?JSON.stringify([clinicReadScope(),followupIdentity()]):'';
+}
+function syncFollowupCaseReadScope(){
+  const scope=followupCaseReadScope();
+  if(!scope||scope!==followupCaseReads.scope){
+    followupCaseReads.scope=scope;
+    followupCaseReads.status++;
+    followupCaseReads.safety++;
+    serverFollowupState=null;
+    followupSafetyState=null;
+    serverFollowupStateStatus='idle';
+    renderServerFollowupState();
+    renderFollowupSafety();
+  }
+  return scope;
+}
+async function loadServerFollowupState(silent=true){
+  const scope=syncFollowupCaseReadScope();
+  if(!scope)return null;
+  const {patientId,guardianId}=window.crmCurrentPatient(), caseKey=followupCaseNonce;
+  const request=++followupCaseReads.status, previous=serverFollowupState;
+  const current=()=>scope===followupCaseReadScope()&&request===followupCaseReads.status&&serverFollowupState===previous;
+  try{
+    const data=await saasRequest('/saas/followup/cases/'+encodeURIComponent(caseKey));
+    if(!current())return null;
+    const saved=data.case;
+    serverFollowupState=saved&&(!saved.caseKey||saved.caseKey===caseKey)&&(!saved.patientId||saved.patientId===patientId)&&(!saved.guardianId||saved.guardianId===guardianId)?saved:null;
+    if(serverFollowupState?.calendar?.provider){
+      const cal=serverFollowupState.calendar,days=Object.keys(cal.events||{}).map(Number).filter(Boolean);
+      writeFollowupCalendarSyncState({provider:cal.provider,calendarId:cal.calendarId||'',calendarName:cal.calendarName||'',days});
+      if(cal.provider==='outlook'){const om=outlookFollowupEventMap();sessionStorage.setItem(om.key,JSON.stringify(cal.events||{}));}
+    }
+    serverFollowupStateStatus=serverFollowupState?.operation?.status==='partial'?'error':serverFollowupState?'saved':'idle';
+    if(!serverFollowupState){followupSafetyState=null;renderFollowupSafety();}
+    renderServerFollowupState();
+  }catch(e){
+    if(!current())return null;
+    const missing=Number(e.status)===404||/찾지 못했습니다/.test(String(e?.message||''));
+    if(missing||[401,403].includes(Number(e.status))){
+      serverFollowupState=null;followupSafetyState=null;renderFollowupSafety();
+    }
+    serverFollowupStateStatus=missing?'idle':'error';
+    renderServerFollowupState();
+    if(!silent&&!missing)toast(e.message||'서버 통합 상태를 불러오지 못했습니다.');
+    return null;
+  }
+  if(serverFollowupState)await loadFollowupSafety(true);
+  return scope===followupCaseReadScope()&&request===followupCaseReads.status?serverFollowupState:null;
+}
 function queueServerFollowupState(extra={}){return false;}
 /* ================= v10.4-G · DELIVERY RECOVERY CENTER ================= */
 function unifiedHomeStagesPayload(){return followupSelectedStages().map(day=>{const d=followupStageData(day);return {day,title:d.title||`D+${day} 후속관리`,message:followupStageMessage(day,'kakao'),card:{journey:currentJourneyLabel(),focus:d.focus||'',checks:(d.items||[]).slice(0,6),redFlags:(d.redFlags||[]).slice(0,4),recheck:(caseInfo.recheckMode||caseInfo.recheckNote)?recheckDetails():'',hospitalPhone:hospital.phone||''}};});}
@@ -10146,7 +10228,7 @@ let followupNavigationRevision=0,followupJourneyRequest=0,followupHandoffBusy=fa
 function followupIdentity(){return JSON.stringify([followupScope(),saasSessionMeta?.id,followupCaseNonce,window.crmCurrentPatient?.()?.patientId,window.crmCurrentPatient?.()?.guardianId]);}
 function followupUserNavigate(n,force=false){if(followupGuideNavigationBusy||Date.now()<followupGuideTransitionUntil||readFollowupGuideState().completionAttempted)return false;followupNavigationRevision++;followupGuideTransitionUntil=Date.now()+250;setFollowupGuideStep(n,force);return true;}
 let followupGuideStep=1;
-let followupGuideMode='setup'; // Hotfix 11: 후속관리 진입 기본은 항상 새 후속관리 설정. 진행 중 후속관리는 사용자가 직접 선택할 때만 전환.
+let followupGuideMode='setup', followupGuideSession='';
 
 let followupGuideNavigationBusy=false,followupGuideTransitionUntil=0;
 function followupGuideMessageValidation(){
@@ -11568,7 +11650,7 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 <script src="clinical-assist.js?v=20261103-clinical-assist"></script>
 
 
-<script id="clinic-module-manifest" type="application/json">{"personnel":["clinic-payroll-estimate.js?v=20261210-deductions","clinic-staff-essentials.js?v=20261214-certificate-validation","clinic-personnel-payroll.js?v=20261215-pay-statement","clinic-personnel.js?v=20261218-mobile"],"attendance":["clinic-staff-essentials.js?v=20261214-certificate-validation","clinic-attendance.js?v=20261214-all-staff-inbox"],"dental":["dental-record.js?v=20261205-dental-reference","dental-workflow.js?v=20261203-continuity"],"neuro":["neuro-record.js?v=20261203-continuity"],"ophthalmic":["ophthalmic-record.js?v=20261203-continuity"],"chronic":["ophthalmic-record.js?v=20261203-continuity","chronic-choices.js?v=20261112-record-choices-2","chronic-record.js?v=20261203-record-noop"],"calc":["prescription-review-core.js?v=20261127-calculator-reads","practice-prescription-safety.js?v=20261127-calculator-reads","practice-acid-base.js?v=20261026tb1","practice-calcium-transfusion.js?v=20261031-calc-cleanup-2","practice-potassium-mix.js?v=20261031-calc-cleanup-2","practice-cri-presets.js?v=20261031-calc-clarity-1","practice-nutrition-foods.js?v=20261031-prunus","practice-nutrition.js?v=20261031-food1","practice-calculator-workspace.js?v=20261218-menu-changes","practice-calcium-guided.js?v=20261026ca1","practice-fluid-plan.js?v=20261031-calc-cleanup-2"],"healthcheck":["healthcheck-record.js?v=20261203-continuity"],"consents":["consent-pagination.js?v=20261121-consent-navigation","surgery-consent-form.js?v=20261128-consent-ink","consent-ink.js?v=20261128-consent-ink","clinic-support.js?v=20261218-menu-changes"],"bookings":["consent-pagination.js?v=20261121-consent-navigation","surgery-consent-form.js?v=20261128-consent-ink","consent-ink.js?v=20261128-consent-ink","clinic-support.js?v=20261218-menu-changes"],"ledger":["surgery-ledger.js?v=20261215-patient-registration"],"purchases":["clinic-purchases.js?v=20261203-receive-current"],"clinical":["prescription-review-core.js?v=20261127-calculator-reads","anesthesia-efficiency.js?v=20261115-anesthesia-ward-usability","anesthesia-dashboard.js?v=20261120-team-controls","anesthesia-record.js?v=20261119-weight-button","clinical-compact.js?v=20261031-care-consistency-1","clinical-efficiency.js?v=20261201-ward-recurring","ward-fluid-care.js?v=20261031-prunus","clinical-workspace.js?v=20261215-patient-registration","practice-prescription-safety.js?v=20261127-calculator-reads"],"visitdraft":["clinic-note-dictation.js?v=3","clinic-pro-workflows.js?v=20261218-menu-changes"],"paycompare":["clinic-pro-payroll.js?v=20261217-payroll-name-reconfirm","clinic-pro-workflows.js?v=20261218-menu-changes"],"demo":["clinic-demo.js?v=20261121-consent-title"],"calc-emergency":["practice-emergency.js?v=20261031-calc-cleanup-2"],"calc-anesthesia":["practice-anesthesia-cri.js?v=20261128-calculator-flow"],"calc-cardiac":["practice-cardiac.js?v=20261128-calculator-flow"]}</script>
+<script id="clinic-module-manifest" type="application/json">{"personnel":["clinic-payroll-estimate.js?v=20261210-deductions","clinic-staff-essentials.js?v=20261214-certificate-validation","clinic-personnel-payroll.js?v=20261215-pay-statement","clinic-personnel.js?v=20261218-mobile"],"attendance":["clinic-staff-essentials.js?v=20261214-certificate-validation","clinic-attendance.js?v=20261214-all-staff-inbox"],"dental":["dental-record.js?v=20261205-dental-reference","dental-workflow.js?v=20261203-continuity"],"neuro":["neuro-record.js?v=20261203-continuity"],"ophthalmic":["ophthalmic-record.js?v=20261203-continuity"],"chronic":["ophthalmic-record.js?v=20261203-continuity","chronic-choices.js?v=20261112-record-choices-2","chronic-record.js?v=20261203-record-noop"],"calc":["prescription-review-core.js?v=20261127-calculator-reads","practice-prescription-safety.js?v=20261127-calculator-reads","practice-acid-base.js?v=20261026tb1","practice-calcium-transfusion.js?v=20261031-calc-cleanup-2","practice-potassium-mix.js?v=20261031-calc-cleanup-2","practice-cri-presets.js?v=20261031-calc-clarity-1","practice-nutrition-foods.js?v=20261031-prunus","practice-nutrition.js?v=20261031-food1","practice-calculator-workspace.js?v=20261218-menu-changes","practice-calcium-guided.js?v=20261026ca1","practice-fluid-plan.js?v=20261031-calc-cleanup-2"],"healthcheck":["healthcheck-record.js?v=20261203-continuity"],"consents":["consent-pagination.js?v=20261121-consent-navigation","surgery-consent-form.js?v=20261128-consent-ink","consent-ink.js?v=20261128-consent-ink","clinic-support.js?v=20261218-mobile-continuity"],"bookings":["consent-pagination.js?v=20261121-consent-navigation","surgery-consent-form.js?v=20261128-consent-ink","consent-ink.js?v=20261128-consent-ink","clinic-support.js?v=20261218-mobile-continuity"],"ledger":["surgery-ledger.js?v=20261218-mobile-continuity"],"purchases":["clinic-purchases.js?v=20261203-receive-current"],"clinical":["prescription-review-core.js?v=20261127-calculator-reads","anesthesia-efficiency.js?v=20261115-anesthesia-ward-usability","anesthesia-dashboard.js?v=20261120-team-controls","anesthesia-record.js?v=20261119-weight-button","clinical-compact.js?v=20261031-care-consistency-1","clinical-efficiency.js?v=20261201-ward-recurring","ward-fluid-care.js?v=20261031-prunus","clinical-workspace.js?v=20261215-patient-registration","practice-prescription-safety.js?v=20261127-calculator-reads"],"visitdraft":["clinic-note-dictation.js?v=3","clinic-pro-workflows.js?v=20261218-mobile-continuity"],"paycompare":["clinic-pro-payroll.js?v=20261217-payroll-name-reconfirm","clinic-pro-workflows.js?v=20261218-mobile-continuity"],"demo":["clinic-demo.js?v=20261121-consent-title"],"calc-emergency":["practice-emergency.js?v=20261031-calc-cleanup-2"],"calc-anesthesia":["practice-anesthesia-cri.js?v=20261128-calculator-flow"],"calc-cardiac":["practice-cardiac.js?v=20261128-calculator-flow"]}</script>
 <script src="clinic-lazy-modules.js?v=20261121-loading"></script>
 <script src="clinic-inpatients.js?v=20261212-ward-discharge-assignment"></script>
 <script src="clinic-workflow-state.js?v=20261128-workflow-colors"></script>
