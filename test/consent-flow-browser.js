@@ -1,18 +1,22 @@
 /* Synthetic documents only. This fixture never accesses a real API or signs a real consent. */
 function consentFixture(){
- let view,docs=[],reader=false,fail=false,pageFail=false,delay=0,scope='clinic-a:user-a',educationFail=false,educationLong=false,autoMode='normal',prefsFail=false;const calls=[],prefsByClinic=new Map();
+ let view,docs=[],reader=false,fail=false,pageFail=false,delay=0,scope='clinic-a:user-a',educationFail=false,educationLong=false,autoMode='normal',prefsFail=false,preferencesDelay=0;const calls=[],prefsByClinic=new Map();
  const future=()=>new Date(Date.now()+86400000*2+32400000).toISOString().slice(0,16);
  const complete=()=>({kind:'surgery',title:'합성 수술',generalAnesthesia:true,patientName:'합성 환자',patientId:'',species:'개',sex:'수컷',chartNumber:'SYN001',guardianName:'합성 보호자',guardianPhone:'01000000000',guardianAddress:'합성 주소',relationship:'소유자',doctorName:'합성 수의사',licenseNumber:'TEST123',hospitalName:'합성 병원',hospitalPhone:'0310000000',hospitalAddress:'합성 병원주소',diagnosis:'합성 진단',necessity:'합성 필요성',method:'합성 방법',risks:'합성 위험',precautions:'합성 주의',cost:'합성 비용',plannedAt:future()});
  const make=(id,body={},status='draft')=>({id,status,revision:1,hash:'hash-'+id,updatedAt:'2026-11-18T00:00:00Z',body:{...complete(),...body}});
  const summary=d=>({id:d.id,deleted:!!d.deleted,kind:d.body.kind,status:d.status,revision:d.revision,updatedAt:d.updatedAt,patientName:d.body.patientName,guardianName:d.body.guardianName,title:d.body.title});
- const autoProtocol=()=>({id:'auto-protocol',variantId:'1',sourceKind:'prepared',sourceContentId:'auto-guide',title:'합성 질환 수술 설명',procedure:autoMode==='same-name'?'합성 질환 수술':'합성 교정술',kind:'surgery',disease:'합성 질환',species:'dog',status:'published',revision:2,reviewedBy:'합성 검토자',fields:{diagnosis:{text:'합성 질환'},necessity:{text:'합성 적용 조건'},method:{text:autoMode==='over-limit'?'가'.repeat(6100):autoMode==='long'?'가'.repeat(2500):'자동 방법'},risks:{text:autoMode==='anesthesia'?'전신마취 위험을 설명합니다.':'자동 위험'},precautions:{text:'자동 재검'}},patientChecks:autoMode==='operations'?['실제 환자별 재진일','병원 운영 · 응급·야간 연락']:autoMode==='long'?Array.from({length:12},(_,i)=>i+'나'.repeat(298)):['환자별 진료 범위 확인']});
+ const autoProtocol=()=>({id:'auto-protocol',variantId:'1',sourceKind:'prepared',sourceContentId:'auto-guide',title:'합성 질환 수술 설명',procedure:autoMode==='same-name'?'합성 질환 수술':'합성 교정술',kind:autoMode==='operations'?'admission':'surgery',disease:'합성 질환',species:'dog',status:'published',revision:2,reviewedBy:'합성 검토자',fields:{diagnosis:{text:'합성 질환'},necessity:{text:'합성 적용 조건'},method:{text:autoMode==='over-limit'?'가'.repeat(6100):autoMode==='long'?'가'.repeat(2500):'자동 방법'},risks:{text:autoMode==='anesthesia'?'전신마취 위험을 설명합니다.':'자동 위험'},precautions:{text:'자동 재검'}},patientChecks:autoMode==='operations'?['실제 환자별 재진일','병원 운영 · 응급·야간 연락']:autoMode==='long'?Array.from({length:12},(_,i)=>i+'나'.repeat(298)):['환자별 진료 범위 확인']});
  const pickerSources=()=>{
   const base=autoProtocol(),row=(id,kind,species,procedure)=>({...base,id,variantId:id,sourceContentId:id,kind,species,procedure,title:procedure+' 승인 원문'});
   return [base,row('cat','surgery','cat','합성 고양이 교정술'),row('unknown','surgery','','합성 미지정 교정술'),row('common','surgery','both','합성 공통 교정술'),row('detail','surgery','dog','합성 상태 확인'),row('tail','surgery','dog','합성 절개술'),row('discharge','discharge','dog','합성 퇴원 안내'),row('admission','admission','dog','합성 입원 계획')];
  };
  const adapter={consentSources:async()=>{await new Promise(r=>setTimeout(r,delay||5));if(autoMode==='fail')throw Error('합성 자료 실패');return {items:autoMode.startsWith('source-picker')?pickerSources():autoMode==='none'?[]:autoMode==='ambiguous'?[autoProtocol(),{...autoProtocol(),id:'another',sourceContentId:'different',variantId:'2',disease:'합성 질환',title:'합성 질환 다른 수술 설명'}]:[autoProtocol()],warnings:[]};},consentSourceDocument:async source=>{await new Promise(r=>setTimeout(r,delay||5));if(autoMode==='detail-fail')throw Error('공개 중단');if(autoMode.startsWith('source-picker')&&source.kind==='admission')return {...source,revision:autoMode.endsWith('updated')?3:2,fields:{method:{text:(autoMode.endsWith('updated')?'최신 ':'')+'가상 입원 원문'}},patientChecks:[]};return autoMode.startsWith('source-picker')?source:{...source,...autoProtocol()};},consentEducation:async()=>{await new Promise(r=>setTimeout(r,5));if(educationFail)throw Error('합성 교육자료 조회 실패');return {items:[{id:'source',title:'합성 수술 안내',species:'강아지',category:'수술',description:'일반 자료 개요',sections:[...(educationLong?[['치료 목적',['긴'.repeat(2001)]]]:[]),['수술 방법',['합성 수술 과정']],['퇴원 후 관리',['합성 가정 관리']]],redFlags:['합성 연락 증상']}]};},identity:()=>scope+(reader?':reader':''),preferencesIdentity:()=>scope,ready:()=>true,can:()=>!reader,hospital:()=>({name:'합성 병원',phone:'0310000000',address:'합성 병원주소'}),request:async(path,o={})=>{
-  const b=o.body?JSON.parse(o.body):null;calls.push({path,method:o.method||'GET',body:b});await new Promise(r=>setTimeout(r,delay||5));
-  if(path.endsWith('/consents/preferences')){if(prefsFail&&o.method!=='POST')throw Error('합성 설정 조회 실패');const key=scope.split(':')[0],old=prefsByClinic.get(key)||{revision:0,doctors:[],templates:[],canManage:!reader};if(o.method==='POST'){if(fail)throw Error('합성 저장 실패');if(b.revision!==old.revision)throw Error('서식 버전 충돌');const next={...structuredClone(b),revision:b.revision+1,canManage:!reader,templateSpeciesEnabled:true,operationsEnabled:true};prefsByClinic.set(key,next);return next;}return structuredClone({...old,canManage:!reader,templateSpeciesEnabled:true,operationsEnabled:true});}
+  const b=o.body?JSON.parse(o.body):null;
+  calls.push({path,method:o.method||'GET',body:b});
+  const slowPrefs=preferencesDelay&&path.endsWith('/consents/preferences')&&(o.method||'GET')==='GET';
+  const capturedPrefs=slowPrefs?structuredClone(prefsByClinic.get(scope.split(':')[0])||{revision:0,doctors:[],templates:[]}):null;
+  await new Promise(resolve=>setTimeout(resolve,slowPrefs?preferencesDelay:delay||5));
+  if(path.endsWith('/consents/preferences')){if(prefsFail&&o.method!=='POST')throw Error('합성 설정 조회 실패');const key=scope.split(':')[0],old=prefsByClinic.get(key)||{revision:0,doctors:[],templates:[],canManage:!reader};if(o.method==='POST'){if(fail)throw Error('합성 저장 실패');if(b.revision!==old.revision)throw Error('서식 버전 충돌');const next={...structuredClone(b),revision:b.revision+1,canManage:!reader,templateSpeciesEnabled:true,operationsEnabled:true};prefsByClinic.set(key,next);return next;}return structuredClone({...capturedPrefs||old,canManage:!reader,templateSpeciesEnabled:true,operationsEnabled:true});}
   if(path.startsWith('/patient-directory?'))return {patients:[{id:'synthetic',name:'검색 환자',species:'cat',sex:'female',chartNumber:'SYN002',guardianName:'검색 보호자',guardianPhone:'01000000001'}]};
   if(path.includes('/consents?')){const q=new URLSearchParams(path.split('?')[1]),offset=Number(q.get('before')||0);if(pageFail)throw Error('합성 조회 실패');const selected=docs.filter(d=>(q.get('status')==='deleted'?d.deleted:!d.deleted&&(!q.get('status')||d.status===q.get('status')))&&(!q.get('q')||[d.body.patientName,d.body.guardianName,d.body.title,d.body.chartNumber].join(' ').includes(q.get('q')))&&(!q.get('kind')||d.body.kind===q.get('kind'))&&(!q.get('from')||d.updatedAt.slice(0,10)>=q.get('from'))&&(!q.get('to')||d.updatedAt.slice(0,10)<=q.get('to'))),items=selected.slice(offset,offset+2);return {items:items.map(summary),next:offset+2<selected.length?String(offset+2):''};}
   const bits=path.split('/consents')[1].split('/').filter(Boolean),id=bits[0],action=bits[1];
@@ -23,7 +27,7 @@ function consentFixture(){
   const old=docs.find(d=>d.id===id),d=make(id||'new-'+docs.length,b.body);d.revision=old?old.revision+1:1;if(old)docs[docs.indexOf(old)]=d;else docs.unshift(d);return {document:structuredClone(d)};
  }};
  window.confirm=()=>true;
- async function reset(options={}){view?.dispose();reader=!!options.reader;scope=options.scope||'clinic-a:user-a';fail=false;prefsFail=false;pageFail=false;educationFail=false;educationLong=false;autoMode='normal';delay=0;calls.length=0;docs=[make('draft'),make('signed',{},'signed'),make('older',{kind:'admission',title:'입원 자료',patientName:'오래된 검색 환자'}),make('last',{kind:'discharge',title:'퇴원 자료'})];view=ClinicSupport.mount(document.querySelector('#fixture'),adapter,'consents');await view.open();}
+ async function reset(options={}){view?.dispose();reader=!!options.reader;scope=options.scope||'clinic-a:user-a';fail=false;prefsFail=false;preferencesDelay=options.preferencesDelay||0;pageFail=false;educationFail=false;educationLong=false;autoMode='normal';delay=0;calls.length=0;docs=[make('draft'),{...make('signed',{signatures:{doctor:[[[.1,.2],[.3,.4]]],guardian:[[[.4,.3],[.2,.1]]]}},'signed'),signedAt:'2026-11-18T03:00:00Z'},make('older',{kind:'admission',title:'입원 자료',patientName:'오래된 검색 환자'}),make('last',{kind:'discharge',title:'퇴원 자료'})];view=ClinicSupport.mount(document.querySelector('#fixture'),adapter,'consents');await view.open();}
  window.ConsentFixture={reset,calls,replacePrefs:value=>prefsByClinic.set(scope.split(':')[0],structuredClone(value)),prefsFail:v=>prefsFail=v,externalPrefs:operations=>{const key=scope.split(':')[0],old=prefsByClinic.get(key)||{revision:0,doctors:[],templates:[]};prefsByClinic.set(key,{...old,revision:old.revision+1,operations});},leave:resume=>view.leave(resume),prefs:()=>structuredClone(prefsByClinic.get(scope.split(':')[0])),clearPrefs:()=>prefsByClinic.clear(),complete,future,educationFail:v=>educationFail=v,educationLong:v=>educationLong=v,autoMode:v=>autoMode=v,fail:v=>fail=v,pageFail:v=>pageFail=v,delay:v=>delay=v,get docs(){return docs;}};void reset();
 }
 const frame=document.querySelector('#fixture-frame'),results=document.querySelector('#results');
@@ -40,14 +44,66 @@ document.querySelector('#width').onchange=e=>frame.style.width=e.target.value+'p
 document.querySelector('#reset').onclick=()=>frame.contentWindow.ConsentFixture.reset();
 document.querySelector('#run').onclick=async()=>{await ready();results.replaceChildren();const F=frame.contentWindow.ConsentFixture;F.clearPrefs();frame.contentWindow.localStorage.clear();
  async function run(name,fn){try{await fn();results.insertAdjacentHTML('beforeend','<li class="pass">PASS · '+name+'</li>');}catch(e){results.insertAdjacentHTML('beforeend','<li class="fail">FAIL · '+name+' · '+e.message+'</li>');}}
+
+ const kind=async value=>{change('[name=kind]',value);await ready();check($('[name=kind]').value===value,'종류 전환 실패: '+value);};
+ const draft=(id='draft')=>F.docs.find(doc=>doc.id===id);
+ const clinical=(key,part='base')=>$('[data-surgery-key="'+key+'"][data-surgery-part="'+part+'"]')?'[data-surgery-key="'+key+'"][data-surgery-part="'+part+'"]':'[name="'+key+'"]';
+ const replacePlaceholders=value=>{
+  for(const node of all('textarea[data-combined-explanation]')){
+   if(!node.getClientRects().length||!node.value.includes('[입력:'))continue;
+   const selector=node.dataset.surgeryKey?clinical(node.dataset.surgeryKey,node.dataset.surgeryPart):'[name="'+node.name+'"]';
+   input(selector,node.value.replace(/\[입력\s*:[^\]]*\]/g,value));
+  }
+ };
+ const applyOnly=async labels=>{
+  const rows=all('[data-replace-field]');
+  check(rows.some(row=>labels.test(row.closest('label').textContent)),'선택할 변경 항목 없음');
+  for(const row of rows)if(row.checked!==labels.test(row.closest('label').textContent))row.click();
+  await click('[data-act=apply-consent-replacement]');
+ };
+ const saveAndReopen=async id=>{
+  await click('[data-act=save-consent-draft]');const saved=id||F.docs[0].id;
+  await click('[data-act=back]');await click('[data-consent="'+saved+'"]');
+  return saved;
+ };
+ const saveTemplate=async name=>{input('[data-consent-template-name]',name);await click('[data-act=save-consent-template]');};
+ const chooseTemplate=name=>{
+  const found=Array.from($('[data-consent-template]').options).find(option=>option.textContent.startsWith(name+' ·'));
+  check(found,'서식 없음: '+name);change('[data-consent-template]',found.value);
+ };
+ const sourceTemplate=async name=>{input('[data-consent-auto-query]',name);await click('[data-act=auto-consent-fill]');await click('[data-consent-auto-choice]');};
+ const operationReuse=label=>all('[data-reuse-info=method]').find(button=>button.closest('label')?.textContent.includes(label));
  const decide=async key=>{await wait(()=>$('[data-choice="'+key+'"]'));await click('[data-choice="'+key+'"]');};
+ const educationPreview=async()=>{await click('[data-act=load-consent-education]');await click('[data-education-id=source]');};
  const source=async()=>{input('[data-consent-auto-query]','합성 질환');input('[name=species]','개');await click('[data-act=auto-consent-fill]');if($('[data-consent-auto-choice]'))await click('[data-consent-auto-choice]');};
  for(const width of [390,1200])await run('병원 운영 설정 저장·다른 PC 재조회·읽기 권한 '+width,async()=>{frame.style.width=width+'px';await F.reset();await click('[data-act=consent-operations]');input('[data-operation=emergencyContact]','합성 병원 연락 안내');input('[data-operation=inpatientUpdates]','합성 입원 안내');await click('[data-operation-save]');await wait(()=>!$('[data-consent-operations-dialog]'));check(F.prefs().operations.emergencyContact==='합성 병원 연락 안내','운영 설정 누락');await F.reset({scope:'clinic-a:user-b'});await click('[data-act=consent-operations]');check($('[data-operation=emergencyContact]').value==='합성 병원 연락 안내','PC 간 설정 누락');check(d().documentElement.scrollWidth<=frame.clientWidth+1,'가로 넘침');await click('[data-operation-close]');await F.reset({reader:true});await click('[data-act=consent-operations]');check($('[data-operation-save]').disabled&&$('[data-operation=emergencyContact]').readOnly,'읽기 권한 오류');await click('[data-operation-close]');await F.reset({scope:'clinic-b:user-a'});await click('[data-act=consent-operations]');check(!$('[data-operation=emergencyContact]').value,'다른 병원 노출');await click('[data-operation-close]');});
  await run('병원 설정 저장 실패 입력 유지·재시도·작성 중 환자 정보 보존',async()=>{await F.reset();await click('[data-consent=draft]');input('[name=patientName]','유지할 합성 환자');await click('[data-act=consent-operations]');input('[data-operation=serviceScope]','합성 시행 범위');F.fail(true);await click('[data-operation-save]');await wait(()=>$('[data-operation-status]').textContent.includes('실패'));check($('[data-operation=serviceScope]').value==='합성 시행 범위','실패 입력 소실');F.fail(false);await click('[data-operation-save]');await wait(()=>!$('[data-consent-operations-dialog]'));check($('[name=patientName]').value==='유지할 합성 환자','작성 환자 소실');});
- await run('병원 운영은 선택 적용·환자별 계획은 빈 입력 유지·개별 수정 보존',async()=>{await F.reset();F.autoMode('operations');await click('[data-act=new]');await source();check($('[name=method]').value.includes('병원 설정을 확인'),'운영 질문 누락');const row=all('[data-draft-reuse]').find(n=>n.querySelector('button')?.textContent.includes('병원 설정 가져오기'));check(row,'설정 가져오기 없음');await click('[data-draft-reuse="'+row.dataset.draftReuse+'"] button');check($('[name=method]').value.includes('합성 병원 연락 안내'),'설정 적용 실패');check($('[name=method]').value.includes('실제 환자별 재진일: [입력:'),'환자 계획 자동 확정');check($('[data-consent-readiness]').textContent.includes('입력'),'필수 입력 미안내');});
+ await run('병원 운영은 선택 적용·환자별 계획은 빈 입력 유지·개별 수정 보존',async()=>{
+  await F.reset();F.autoMode('operations');await click('[data-act=new]');await kind('admission');await source();
+  const method=$('[name=method]'),reuse=operationReuse('응급·야간 연락');
+  check(method.value.includes('병원 설정을 확인')&&reuse,'운영 질문 또는 가져오기 누락');
+  const buttonSelector='[data-reuse-info=method][data-index="'+reuse.dataset.index+'"]';
+  await click(buttonSelector);
+  check(method.value.includes('합성 병원 연락 안내'),'설정 적용 실패');
+  check(method.value.includes('실제 환자별 재진일: [입력:')&&$('[data-pending-input=method]'),'환자 계획 자동 확정 또는 누락 안내 없음');
+  input('[data-draft-input=method][data-index="'+reuse.dataset.index+'"]','이번 환자에게 안내한 연락처');
+  check(method.value.includes('이번 환자에게 안내한 연락처')&&!$(buttonSelector),'개별 안내가 공통값으로 돌아감');
+ });
 
- for(const width of [390,1200])await run('운영 미등록 안내·해당 설정 바로가기·작성 보존 '+width,async()=>{frame.style.width=width+'px';F.clearPrefs();await F.reset();F.autoMode('operations');await click('[data-act=new]');await source();input('[name=patientName]','유지 환자');const before=$('[name=method]').value;check(all('.su-operation-hint').some(n=>n.textContent.includes('미등록')),'미등록 안내 없음');await click('[data-operation-target=emergencyContact]');check(d().activeElement.dataset.operation==='emergencyContact','해당 설정 포커스 누락');input('[data-operation=emergencyContact]','새 공통 연락 안내');await click('[data-operation-save]');await wait(()=>!$('[data-consent-operations-dialog]'));check($('[name=patientName]').value==='유지 환자'&&$('[name=method]').value===before,'현재 입력 자동 변경');check(!all('.su-operation-hint').some(n=>n.textContent.includes('미등록')),'저장 후 미등록 안내 남음');check(all('[data-reuse-info]').length,'가져오기 누락');check(d().documentElement.scrollWidth<=frame.clientWidth+1,'가로 넘침');});
- await run('설정창을 열 때 다른 PC 최신 버전 조회',async()=>{await F.reset();F.externalPrefs({emergencyContact:'다른 PC 최신 안내'});const before=F.calls.filter(c=>c.path.endsWith('/consents/preferences')&&c.method==='GET').length;await click('[data-act=consent-operations]');check($('[data-operation=emergencyContact]').value==='다른 PC 최신 안내','캐시 설정 표시');check(F.calls.filter(c=>c.path.endsWith('/consents/preferences')&&c.method==='GET').length===before+1,'최신 조회 누락');check($('[data-operation-fresh]').textContent.includes('버전 '+F.prefs().revision),'조회 버전 누락');await click('[data-operation-close]');F.externalPrefs({emergencyContact:'다음 최신 안내'});await click('[data-act=consent-operations]');check($('[data-operation=emergencyContact]').value==='다음 최신 안내','다시 열기 최신 조회 누락');await click('[data-operation-close]');});
+ for(const width of [390,1200])await run('운영 미등록 안내·해당 설정 바로가기·작성 보존 '+width,async()=>{
+  frame.style.width=width+'px';F.clearPrefs();await F.reset();F.autoMode('operations');await click('[data-act=new]');await kind('admission');await source();
+  input('[name=patientName]','유지 환자');
+  const before=$('[name=method]').value;
+  const link='[data-operation-target=emergencyContact]';
+  check($(link)?.closest('.su-operation-hint')?.textContent.includes('미등록'),'미등록 안내 없음');
+  await click(link);
+  check(d().activeElement.dataset.operation==='emergencyContact','해당 설정 포커스 누락');
+  input('[data-operation=emergencyContact]','새 공통 연락 안내');await click('[data-operation-save]');await wait(()=>!$('[data-consent-operations-dialog]'));
+  check($('[name=patientName]').value==='유지 환자'&&$('[name=method]').value===before,'현재 입력 자동 변경');
+  check(!$(link)?.closest('.su-operation-hint')?.textContent.includes('미등록')&&operationReuse('응급·야간 연락'),'설정 저장 후 표시 또는 선택 적용 누락');
+  check(d().documentElement.scrollWidth<=frame.clientWidth+1,'가로 넘침');
+ });
+ await run('설정창을 열 때 다른 PC 최신 버전 조회',async()=>{await F.reset({preferencesDelay:130});F.externalPrefs({emergencyContact:'다른 PC 최신 안내'});const before=F.calls.filter(c=>c.path.endsWith('/consents/preferences')&&c.method==='GET').length;await click('[data-act=consent-operations]');check($('[data-operation=emergencyContact]').value==='다른 PC 최신 안내','캐시 설정 표시');check(F.calls.filter(c=>c.path.endsWith('/consents/preferences')&&c.method==='GET').length===before+1,'최신 조회 누락');check($('[data-operation-fresh]').textContent.includes('버전 '+F.prefs().revision),'조회 버전 누락');await click('[data-operation-close]');F.externalPrefs({emergencyContact:'다음 최신 안내'});await click('[data-act=consent-operations]');check($('[data-operation=emergencyContact]').value==='다음 최신 안내','다시 열기 최신 조회 누락');await click('[data-operation-close]');});
  await run('최신 조회 실패는 저장 차단·재시도·작성 입력 유지',async()=>{await F.reset();await click('[data-consent=draft]');input('[name=patientName]','조회 실패에도 유지');F.prefsFail(true);await click('[data-act=consent-operations]');check($('[data-operation-save]').disabled&&$('[data-operation=emergencyContact]').readOnly,'오래된 설정 저장 가능');check($('[data-operation-retry]'),'재시도 없음');F.prefsFail(false);await click('[data-operation-retry]');check(!$('[data-operation-save]').disabled&&$('[data-operation-fresh]'),'재시도 실패');await click('[data-operation-close]');check($('[name=patientName]').value==='조회 실패에도 유지','환자 입력 소실');});
  await run('설정 열린 뒤 다른 PC 변경은 덮어쓰기 차단·입력 보존',async()=>{await F.reset();await click('[data-act=consent-operations]');input('[data-operation=emergencyContact]','내 작성 중 안내');F.externalPrefs({emergencyContact:'동시 변경 안내'});await click('[data-operation-save]');await wait(()=>$('[data-operation-status]').textContent.includes('충돌'));check($('[data-operation-save]').disabled,'충돌 후 저장 가능');check($('[data-operation=emergencyContact]').value==='내 작성 중 안내','충돌 입력 소실');check(F.prefs().operations.emergencyContact==='동시 변경 안내','최신 설정 덮어씀');await click('[data-operation-close]');});
  await run('읽기 전용 사용자는 최신 설정 조회만 가능',async()=>{await F.reset({reader:true});F.externalPrefs({emergencyContact:'읽기 전용 최신 안내'});await click('[data-act=consent-operations]');check($('[data-operation=emergencyContact]').value==='읽기 전용 최신 안내','최신 값 누락');check($('[data-operation-save]').disabled&&$('[data-operation=emergencyContact]').readOnly,'권한 확대');await click('[data-operation-close]');});
@@ -58,76 +114,366 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
  frame.style.width='1200px';F.clearPrefs();
 
 
- await run('등록 환자 누락 정보는 펼쳐 표시하고 작성 중 즉시 안내',async()=>{await F.reset();await click('[data-act=new]');input('[data-patient-query]','검색');await click('[data-act=patient-search]');await click('[data-patient]');check($('[data-consent-patient]').open,'빈 주소가 숨음');check($('[data-consent-readiness]').textContent.includes('주소'),'작성 중 누락 안내 없음');await click('[data-consent-form] [type=submit]');check($('[data-consent-form]')&&!$('.su-document'),'누락된 채 검토 이동');check(d().activeElement.name==='guardianAddress','첫 누락 필드 이동');});
+ await run('등록 환자 누락 정보는 펼쳐 표시하고 작성 중 즉시 안내',async()=>{
+  await F.reset();await click('[data-act=new]');await fill();input('[data-patient-query]','검색');
+  await click('[data-act=patient-search]');await click('[data-patient]');
+  if($('[data-consent-dialog]'))await decide('keep');
+  check($('[data-consent-patient]').open&&$('[name=guardianAddress]').getClientRects().length,'빈 주소가 숨음');
+  check($('[name=guardianAddress]').dataset.pendingInput==='guardianAddress','주소 누락 안내 없음');
+  await click('[data-consent-form] [type=submit]');
+  check($('[data-consent-form]')&&!$('.su-document')&&d().activeElement.name==='guardianAddress','누락 검토 이동 또는 첫 누락 필드 이동 실패');
+ });
  await run('미완성 초안 저장·변경 추적·실패 후 입력 보존',async()=>{await F.reset();await click('[data-act=new]');input('[name=patientName]','보존 입력');F.fail(true);await click('[data-act=save-consent-draft]');check($('[name=patientName]').value==='보존 입력'&&$('[data-consent-save-status]').textContent.includes('저장 실패'),'실패 복구');F.fail(false);await click('[data-act=save-consent-draft]');check(F.docs[0].body.patientName==='보존 입력','초안 미저장');input('[data-patient-query]','검색만');check(!$('[data-consent-save-status]').textContent.includes('않은'),'검색이 변경 처리됨');});
  await run('수의사·서식 병원 공유와 사용자별 최근 선택·병원 분리',async()=>{await F.reset();await click('[data-consent=draft]');await click('[data-act=save-consent-doctor]');input('[data-consent-template-name]','공유 서식');await click('[data-act=save-consent-template]');const prefs=F.prefs();check(prefs.doctors.length===1&&prefs.templates.length===1,'병원 저장 누락');check(!('patientName'in prefs.templates[0].body)&&!('explanationSources'in prefs.templates[0].body),'서식 환자정보 포함');await F.reset({scope:'clinic-a:user-b'});await click('[data-act=new]');check($('[data-consent-template]').options.length===2&&$('[data-consent-doctor]').options.length===2,'다른 계정에서 미공유');check(!$('[name=doctorName]').value,'사용자 최근 선택 혼합');await F.reset({scope:'clinic-b:user-a'});await click('[data-act=new]');check($('[data-consent-template]').options.length===1,'병원 간 공유');await F.reset({scope:'clinic-a:user-a'});});
  await run('검색 입력 한 번으로 오래된 문서 조회·종류와 기간 조합',async()=>{await F.reset();input('[data-filter=search]','오래된');await wait(()=>$('[data-consent=older]'));check(all('[data-consent]').length===1,'검색 누락');change('[data-consent-kind]','admission');await wait(()=>$('[data-consent-scope]').textContent.includes('전체 조회 완료'));change('[data-consent-from]','2026-11-19');await wait(()=>!all('[data-consent]').length);await click('[data-act=reset-consent-search]');check($('[data-filter=search]').value==='','초기화 누락');});
  await run('검색 실패 후 재검색·오래된 검색 응답이 편집 화면을 덮지 않음',async()=>{await F.reset();F.pageFail(true);input('[data-filter=search]','오래된');await wait(()=>$('[data-consent-scope]').textContent.includes('조회 실패'));F.pageFail(false);await click('[data-consent-search] [type=submit]');await wait(()=>$('[data-consent=older]'));F.delay(300);input('[data-filter=search]','합성');await click('[data-act=new]');await new Promise(r=>setTimeout(r,700));check($('[data-consent-form]'),'검색이 편집 화면 덮음');F.delay(0);});
- await run('승인 설명·서식·교육자료는 설명 불러오기에 모음',async()=>{await F.reset();await click('[data-act=new]');check($('.su-explanation-loader').contains($('[data-consent-template]'))&&$('.su-explanation-loader').contains($('[data-consent-education]')),'불러오기 분리');await source();check($('[name=method]').value.startsWith('자동 방법\n'),'설명 본문 변형');check(!$('[name=method]').value.includes('참고 설명'),'본문 출처 반복');check($('[data-explanation-source=method]').textContent.includes('합성 질환 수술 설명'),'출처 정보 없음');});
- await run('기존 내용은 비교 후 선택 교체·비용 및 미선택 항목 유지',async()=>{await F.reset();await click('[data-consent=draft]');await source();check($('[data-consent-replacement]').textContent.includes('현재 내용'),'비교 없음');check($('[name=method]').value==='합성 방법','기존 입력 덮음');const index=F.complete?all('[data-replace-field]').findIndex(n=>n.closest('section').textContent.includes('진료 방법·내용')):2;all('[data-replace-field]')[index].checked=true;await click('[data-act=apply-consent-replacement]');check($('[name=method]').value.startsWith('자동 방법\n')&&$('[name=risks]').value==='합성 위험'&&$('[name=cost]').value==='합성 비용','선택 교체 범위');});
+ await run('승인 설명과 교육자료는 검색 영역, 병원 서식은 바로 선택할 수 있음',async()=>{
+  await F.reset();await click('[data-act=new]');
+  const loader=$('.su-explanation-loader'),template=$('[data-consent-template]');
+  check(loader.contains($('[data-consent-auto-query]'))&&loader.contains($('[data-consent-education]'))&&template.getClientRects().length,'검색 영역 또는 바로 선택할 병원 서식 누락');
+  await source();
+  check($('[name=method]').value.startsWith('자동 방법\n')&&!$('[name=method]').value.includes('참고 설명'),'본문 변형·출처 중복');
+  check($('[data-explanation-source=method]').textContent.includes('합성 질환 수술 설명'),'출처 정보 없음');
+ });
+ await run('기존 내용은 비교 후 선택 교체·비용 및 미선택 항목 유지',async()=>{
+  await F.reset();await click('[data-consent=draft]');await source();
+  check($('[data-consent-replacement]').textContent.includes('현재 내용')&&$('[name=method]').value==='합성 방법','비교 전 기존 입력 변경');
+  await applyOnly(/진료 방법·내용/);
+  check($('[name=method]').value.startsWith('자동 방법\n')&&$('[name=risks]').value==='합성 위험'&&$('[name=cost]').value==='합성 비용','선택 교체 범위');
+ });
  await run('비교 중 직접 수정한 내용은 덮어쓰지 않음',async()=>{await F.reset();await click('[data-consent=draft]');await source();for(const n of all('[data-replace-field]'))n.checked=true;input('[name=method]','새로 직접 수정');await click('[data-act=apply-consent-replacement]');check($('[name=method]').value==='새로 직접 수정'&&$('[data-su-message]').textContent.includes('직접 수정'),'새 입력 덮음');});
- await run('종류 변경 후 항목 재확인 유지·초안 저장 후 재개',async()=>{await F.reset();await click('[data-act=new]');await source();change('[name=kind]','admission');await decide('keep');check(all('[data-review-field]').length===5,'변경 후 확인 없음');await click('[data-act=save-consent-draft]');await click('[data-act=back]');await click('[data-consent^="new-"]');check(all('[data-review-field]').length===5,'재확인 상태 저장 안 됨');await fill();await click('[data-act=confirm-clinical-review]');check($('.su-document')&&$('[data-final-review]')&&!$('[data-sign]'),'전문 확인 전 서명 허용');await click('[data-act=confirm-final-review]');check($('[data-sign]'),'확인 반영 안 됨');});
+ await run('다른 종류로 바꾼 뒤 새 문구의 미입력 안내는 저장·재개에도 유지',async()=>{
+  await F.reset();await click('[data-act=new]');await source();await kind('admission');
+  check($('[name=method]').value.includes('[입력:')&&$('[data-pending-input=method]'),'새 종류 필수 입력 누락');
+  await saveAndReopen();
+  check($('[name=kind]').value==='admission'&&$('[data-pending-input=method]'),'재조회 후 새 양식 필수 입력 누락');
+  await click('[type=submit]');check(!$('[data-sign]'),'미작성 양식 서명 허용');
+ });
  await run('자동 입력 취소는 이후 수기 수정 보존',async()=>{await F.reset();await click('[data-act=new]');await source();input('[name=method]','직접 수정');await click('[data-act=undo-consent-auto]');check($('[name=method]').value==='직접 수정'&&$('[name=risks]').value.includes('[입력: 환자·수술별 위험]'),'되돌리기 범위');});
- await run('서명 화면에는 실제 서명란만·완료 원본은 서명 표시',async()=>{await F.reset();await click('[data-consent=draft]');await click('[data-consent-form] [type=submit]');check(!all('.su-signatures').length&&all('[data-sign]').length===2,'빈 서명란 중복');await click('[data-act=sign]');check($('[data-sign-readiness]').textContent.includes('5개')&&$('[data-sign-state=doctor]').textContent.includes('서명'),'누락 서명 안내');for(const k of ['oralExplained','costExplained','ownerConsented'])$('[name='+k+']').click();draw('doctor');draw('guardian');F.fail(true);await click('[data-act=sign]');check(all('[data-sign]').length===2,'실패 서명 소실');F.fail(false);await click('[data-act=sign]');check(F.docs.find(x=>x.id==='draft').status==='signed'&&all('.su-signatures polyline').length===2,'서명 저장');check(!$('[data-act=delete-consent]'),'서명 원본 삭제 노출');});
+ await run('서명 화면에는 실제 서명란만·완료 원본은 서명 표시',async()=>{
+  await F.reset();await click('[data-consent=draft]');await click('[data-consent-form] [type=submit]');
+  check(!all('[data-ink-signature] svg').length&&all('[data-sign]').length===2,'빈 서명란 중복');
+  await click('[data-act=sign]');
+  check($('[data-sign-readiness]').textContent.includes('5개')&&$('[data-sign-state=doctor]').textContent.includes('서명'),'누락 서명 안내');
+  for(const key of ['oralExplained','costExplained','ownerConsented'])$('[name='+key+']').click();
+  draw('doctor');draw('guardian');F.fail(true);await click('[data-act=sign]');
+  check(all('[data-sign]').length===2&&all('.su-sign-panel input:checked').length===3&&draft().status==='draft','실패 후 서명 또는 동의 소실');
+  F.fail(false);await click('[data-act=sign]');
+  check(draft().status==='signed'&&all('[data-ink-signature] polyline').length===2,'서명 저장 또는 법정 서식 표시 실패');
+  check(!$('[data-act=delete-consent]')&&!$('[data-act=edit]'),'서명 원본 수정·삭제 노출');
+ });
  await run('초안 삭제 취소·휴지통 이동·복원·일반 목록 제외',async()=>{await F.reset();await click('[data-consent=draft]');$('[data-act=delete-consent]').click();await decide('cancel');check(F.docs.find(x=>x.id==='draft').deleted!==true,'취소 무시');$('[data-act=delete-consent]').click();await decide('delete');check(!$('[data-consent=draft]'),'삭제 후 일반 목록 노출');change('[data-filter=status]','deleted');await wait(()=>$('[data-consent=draft]'));await click('[data-consent=draft]');check(!$('[data-consent-form]')&&$('[data-act=restore-consent]'),'휴지통 수정 허용');await click('[data-act=restore-consent]');check($('[data-consent-form]')&&!F.docs.find(x=>x.id==='draft').deleted,'복원 실패');});
  await run('목록 이동 시 계속 작성·저장하고 이동·변경 취소',async()=>{await F.reset();await click('[data-consent=draft]');input('[name=cost]','변경 비용');$('[data-act=back]').click();await decide('cancel');check($('[name=cost]').value==='변경 비용','계속 작성 손실');$('[data-act=back]').click();await decide('save');await wait(()=>$('[data-consent=draft]'));check(F.docs.find(x=>x.id==='draft').body.cost==='변경 비용'&&$('[data-consent-list]'),'저장 이동 실패');await click('[data-consent=draft]');input('[name=cost]','취소 비용');$('[data-act=back]').click();await decide('discard');await wait(()=>$('[data-consent-list]'));check(F.docs.find(x=>x.id==='draft').body.cost==='변경 비용','취소 내용 저장');});
  await run('다른 메뉴 이동도 저장 후 재개·저장 실패 시 화면 유지',async()=>{await F.reset();await click('[data-consent=draft]');input('[name=cost]','외부 이동 비용');let moved=false;check(F.leave(()=>moved=true)===false,'미저장 이동 허용');F.fail(true);await decide('save');await wait(()=>$('[data-consent-save-status]').textContent.includes('저장 실패'));await ready();check(!moved&&$('[name=cost]').value==='외부 이동 비용','실패 후 이동');F.fail(false);F.leave(()=>moved=true);await decide('save');await wait(()=>moved);check(moved,'저장 후 이동 재개 없음');});
- await run('원본 인쇄는 출처를 별도 표시·수술 설명 본문에 중복 없음',async()=>{await F.reset();await click('[data-consent=draft]');await source();for(const n of all('[data-replace-field]'))n.checked=true;await click('[data-act=apply-consent-replacement]');await click('[data-act=confirm-auto-diagnosis]');for(const n of all('[data-draft-input=method]'))input('[data-draft-input=method][data-index="'+n.dataset.index+'"]','합성 환자별 확인 내용');await click('[data-consent-form] [type=submit]');check($('.su-source-footer')&&all('.su-clause').every(n=>!n.textContent.includes('참고 설명:')),'출처 분리 실패');});
- await run('교육자료 수동 불러오기·안락사 자동 매핑 제한 유지',async()=>{await F.reset();await click('[data-consent=draft]');input('[name=precautions]','');await click('[data-act=load-consent-education]');await click('[data-education-id=source]');await click('[data-act=apply-consent-education]');check($('[name=precautions]').value.includes('합성 가정 관리'),'교육 자료 적용');change('[name=kind]','euthanasia');await decide('keep');await click('[data-act=load-consent-education]');await click('[data-education-id=source]');check(all('[data-education-target]').every(n=>!n.value),'안락사 임의 자동 매핑');});
+ await run('검토 전문에 출처를 별도 표시하고 인쇄 본문에는 섞이지 않음',async()=>{
+  await F.reset();await click('[data-consent=draft]');await source();
+  await applyOnly(/진료 방법·내용/);replacePlaceholders('합성 환자별 확인 내용');
+  await click('[data-consent-form] [type=submit]');
+  check($('.su-source-footer')?.textContent.includes('합성 질환 수술 설명'),'검토 전문 출처 누락');
+  const printed=new frame.contentWindow.DOMParser().parseFromString(frame.contentWindow.ClinicSupport.consentHTML(draft()),'text/html');
+  check(printed.body.textContent.includes('합성 환자별 확인 내용')&&[...printed.querySelectorAll('.su-clause')].every(n=>!n.textContent.includes('참고 설명:')),'인쇄 입력 누락 또는 출처 중복');
+ });
+ await run('교육자료 수동 불러오기·안락사 자동 매핑 제한 유지',async()=>{
+  await F.reset();await click('[data-consent=draft]');input('[name=precautions]','');
+  await educationPreview();await click('[data-act=apply-consent-education]');
+  check($('[name=precautions]').value.includes('합성 가정 관리'),'교육 자료 적용');
+  await kind('euthanasia');await educationPreview();
+  check(all('[data-education-target]').length>0&&all('[data-education-target]').every(n=>!n.value),'안락사 임의 자동 매핑');
+ });
  await run('교육자료 길이 초과는 적용 전 차단·항목별 제한과 저장 검증 일치',async()=>{await F.reset();await click('[data-consent=draft]');input('[name=necessity]','');input('[name=precautions]','');F.educationLong(true);await click('[data-act=load-consent-education]');await click('[data-education-id=source]');await click('[data-act=apply-consent-education]');check($('[data-education-notice]').textContent.includes('2,000')&&!$('[name=necessity]').value&&!$('[name=precautions]').value,'길이 초과 부분 적용');input('[name=necessity]','긴'.repeat(2001));const before=F.calls.length;await click('[data-act=save-consent-draft]');check(F.calls.length===before&&$('[data-su-message]').textContent.includes('2,000'),'초과 내용을 서버로 저장');check($('[name=necessity]').maxLength===2000&&$('[name=method]').maxLength===6000,'항목 제한 불일치');});
- await run('병원 서식은 바로 선택·현재 비용 보존·선택한 설명만 교체',async()=>{await F.reset();await click('[data-consent=draft]');input('[name=method]','서식 방법');input('[name=cost]','서식 비용');input('[data-consent-template-name]','선택 적용 서식');await click('[data-act=save-consent-template]');input('[name=method]','환자별 방법');input('[name=cost]','환자별 비용');const select=$('[data-consent-template]');check(!select.closest('details'),'서식이 접힌 메뉴에 숨음');const option=[...select.options].find(x=>x.textContent.startsWith('선택 적용 서식 ·'));change('[data-consent-template]',option.value);check(all('[data-replace-field]').every(n=>!n.checked),'기존 내용 기본 선택');const method=all('[data-replace-field]').find(n=>n.closest('section').textContent.includes('진료 방법·내용'));method.checked=true;await click('[data-act=apply-consent-replacement]');check($('[name=method]').value==='서식 방법'&&$('[name=cost]').value==='환자별 비용','비용 덮어쓰기');await click('[data-act=undo-consent-auto]');check($('[name=method]').value==='환자별 방법','서식 취소 실패');change('[name=kind]','admission');await decide('keep');check(![...$('[data-consent-template]').options].some(x=>x.textContent.startsWith('선택 적용 서식 ·')),'다른 종류 서식 혼합');});
+ await run('병원 서식은 바로 선택·현재 비용 보존·선택한 설명만 교체',async()=>{
+  await F.reset();await click('[data-consent=draft]');
+  input('[name=method]','서식 방법');input('[name=cost]','서식 비용');
+  await saveTemplate('선택 적용 서식');
+  input('[name=method]','환자별 방법');input('[name=cost]','환자별 비용');
+  check($('[data-consent-template]').getClientRects().length,'바로 선택할 서식 누락');
+  chooseTemplate('선택 적용 서식');
+  check(all('[data-replace-field]').length&&!all('[data-replace-field]:checked').length,'작성한 값이 기본 선택됨');
+  await applyOnly(/진료 방법·내용/);
+  check($('[name=method]').value==='서식 방법'&&$('[name=cost]').value==='환자별 비용','비용 덮어쓰기');
+  await click('[data-act=undo-consent-auto]');check($('[name=method]').value==='환자별 방법','서식 취소 실패');
+  await kind('admission');
+  check(!Array.from($('[data-consent-template]').options).some(x=>x.textContent.startsWith('선택 적용 서식 ·')),'다른 종류 서식 혼합');
+ });
  await run('삭제 완료 안내 유지·즉시 되돌리기 실패 재시도·복원 안내 유지',async()=>{await F.reset();await click('[data-consent=draft]');$('[data-act=delete-consent]').click();await decide('delete');check(!$('[data-consent-feedback]').hidden&&$('[data-consent-feedback]').textContent.includes('휴지통'),'완료 안내 사라짐');F.fail(true);await click('[data-act=undo-consent-delete]');check(F.docs.find(x=>x.id==='draft').deleted&&$('[data-act=undo-consent-delete]'),'실패 복구 소실');F.fail(false);await click('[data-act=undo-consent-delete]');check($('[data-consent-form]')&&!F.docs.find(x=>x.id==='draft').deleted&&$('[data-su-message]').textContent.includes('복원'),'되돌리기 실패');});
  await run('서명란 이름·확인 상태 즉시 표시·누락 항목에 직접 이동',async()=>{await F.reset();await click('[data-consent=draft]');await click('[data-consent-form] [type=submit]');check($('[data-sign=doctor]').getAttribute('aria-label').includes('합성 수의사')&&$('[data-sign=guardian]').getAttribute('aria-label').includes('합성 보호자'),'서명자 이름 없음');await click('[data-act=sign]');check(d().activeElement.name==='oralExplained','누락 항목 이동 실패');$('[name=oralExplained]').click();check($('[data-sign-check-state=oralExplained]').textContent==='확인 완료','확인 상태 지연');draw('doctor');check($('[data-sign-state=doctor]').textContent==='서명 입력 완료','서명 상태 지연');await click('[data-clear-sign=doctor]');check($('[data-sign-state=doctor]').textContent==='직접 서명해주세요.','지우기 상태 지연');});
- await run('검토 중 예정 시각 경과를 서명 전에 안내·과거 시각 서명 입력 차단',async()=>{await F.reset();await click('[data-consent=draft]');await click('[data-consent-form] [type=submit]');const original=frame.contentWindow.Date.now;try{frame.contentWindow.Date.now=()=>original()+3*86400000;await wait(()=>$('[data-sign-document-issues]').textContent.includes('진료 예정 일시'));draw('doctor');check($('[data-sign-state=doctor]').textContent==='직접 서명해주세요.','만료 후 서명 입력 허용');await click('[data-sign-document-issues] [data-consent-issue=plannedAt]');check($('[data-consent-form]')&&d().activeElement.name==='plannedAt','시각 수정 바로 이동 실패');}finally{frame.contentWindow.Date.now=original;}});
- await run('긴 설명은 자동 높이·전체 펼치기·내용 보존',async()=>{await F.reset();await click('[data-consent=draft]');const text=Array.from({length:40},(_,i)=>'설명 '+i).join('\n');input('[name=method]',text);await wait(()=>$('[name=method]').clientHeight>=200);const n=$('[name=method]'),button=$('[data-expand-consent=method]');check(!button.hidden&&n.clientHeight>=200,'높이 자동 조정 없음');await click('[data-expand-consent=method]');check(n.clientHeight>240&&n.value===text,'전체 펼치기 손상');await click('[data-expand-consent=method]');check(n.clientHeight<=240&&n.value===text,'접기 손상');});
+ await run('검토 중 예정 시각 경과 안내와 서명 입력·저장 차단',async()=>{
+  await F.reset();await click('[data-consent=draft]');await click('[type=submit]');
+  const clock=frame.contentWindow.Date,now=clock.now;
+  try{
+   clock.now=()=>now()+3*86400000;
+   const issue='[data-sign-document-issues] [data-consent-issue=plannedAt]';
+   await wait(()=>$(issue)?.textContent.includes('시각이 지났습니다'));
+   draw('doctor');check($('[data-sign-state=doctor]').textContent==='직접 서명해주세요.','만료 후 서명 입력 허용');
+   await click('[data-act=sign]');check(!F.calls.some(call=>call.path.endsWith('/sign')),'만료 문서를 서명 요청');
+   await click(issue);check($('[data-consent-form]')&&d().activeElement.name==='plannedAt','시각 수정 바로 이동 실패');
+  }finally{clock.now=now;}
+ });
+ await run('긴 설명은 현재 편집란에서 전체를 작성하고 저장 후 그대로 복원',async()=>{
+  await F.reset();await click('[data-consent=draft]');
+  const text=Array.from({length:40},(_,i)=>'설명 '+i).join('\n'),selector=clinical('method');
+  input(selector,text);
+  check($(selector).getClientRects().length&&$(selector).value===text,'긴 설명 입력란 또는 값 누락');
+  check($('[name=method]').value===text,'원본 반영 실패');await saveAndReopen('draft');
+  check($(selector).value===text&&draft().body.method===text,'긴 전문 저장·재개 손실');
+ });
  const selectOther=async()=>{input('[data-patient-query]','검색');await click('[data-act=patient-search]');$('[data-patient]').click();};
- await run('환자 변경 취소·설명 유지 후 항목별 재확인·저장 후 재개',async()=>{await F.reset();await click('[data-consent=draft]');await selectOther();await decide('cancel');check($('[name=patientName]').value==='합성 환자'&&!all('[data-review-field]').length,'변경 취소 손상');$('[data-patient]').click();await decide('keep');check($('[name=patientName]').value==='검색 환자'&&$('[name=method]').value==='합성 방법'&&$('[name=cost]').value==='합성 비용','환자 변경 내용 손상');check(all('[data-review-field]').length===6,'수기 설명·비용 확인 누락');input('[name=guardianAddress]','새 합성 주소');await click('[data-consent-form] [type=submit]');check($('.su-document')&&$('[data-final-review]')&&!$('[data-sign]'),'미확인 서명 허용');await click('[data-act=back]');await click('[data-consent=draft]');check(all('[data-review-field]').length===6,'저장 후 재확인 소실');await click('[data-act=confirm-clinical-review]');await click('[data-act=confirm-final-review]');check($('[data-sign]')&&!F.docs.find(x=>x.id==='draft').body.patientReviewFields.length,'확인 후 검토 이동 실패');});
+ await run('환자 변경 취소·설명 유지 후 재확인 상태와 저장·재개',async()=>{
+  await F.reset();await click('[data-consent=draft]');await selectOther();await decide('cancel');
+  check($('[name=patientName]').value==='합성 환자'&&$('[name=method]').value==='합성 방법','변경 취소 손상');
+  $('[data-patient]').click();await decide('keep');
+  check($('[name=patientName]').value==='검색 환자'&&$('[name=method]').value==='합성 방법'&&$('[name=cost]').value==='합성 비용','환자 변경 시 설명·비용 손상');
+  await saveAndReopen('draft');
+  check($('[name=patientName]').value==='검색 환자'&&draft().body.patientReviewFields.length===6,'항목별 재확인 저장 누락');
+  await click('[type=submit]');
+  check(!$('[data-sign]')&&$('[data-pending-input=guardianAddress]'),'새 환자 필수 정보 누락 허용');
+  input('[name=guardianAddress]','새 합성 주소');await click('[type=submit]');
+  check($('[data-sign]')&&draft().status==='draft'&&!draft().body.patientReviewFields.length&&!all('.su-sign-panel input:checked').length,'검토 후 서명 준비 또는 동의 상태 오류');
+ });
  await run('새 환자 선택 시 설명 비우기·동일 환자 재선택 시 주소 보존',async()=>{await F.reset();await click('[data-consent=draft]');await selectOther();await decide('clear');check(['diagnosis','necessity','method','risks','precautions','cost'].every(k=>!$('[name='+k+']').value)&&!all('[data-review-field]').length,'비우기 범위 오류');check(!$('[name=guardianAddress]').value&&!$('[name=patientNotes]').value,'이전 환자 정보 유지');input('[name=guardianAddress]','유지할 주소');input('[name=patientNotes]','유지할 특이사항');await click('[data-act=patient-change]');await selectOther();await ready();check(!$('[data-consent-dialog]')&&$('[name=guardianAddress]').value==='유지할 주소'&&$('[name=patientNotes]').value==='유지할 특이사항','같은 환자 재선택 손실');await click('[data-act=save-consent-draft]');check(!F.docs.find(x=>x.id==='draft').body.patientReviewFields.length,'비운 내용 재확인 잔존');});
- await run('환자명 직접 변경도 수기 설명·비용 재확인 표시',async()=>{await F.reset();await click('[data-consent=draft]');input('[name=patientName]','다른 합성 환자');check(all('[data-review-field]').length===6,'직접 변경 확인 누락');await click('[data-act=save-consent-draft]');check(F.docs.find(x=>x.id==='draft').body.patientReviewFields.length===6,'직접 변경 상태 미저장');});
+ await run('환자명 직접 변경도 수기 설명·비용 재확인과 저장',async()=>{
+  await F.reset();await click('[data-consent=draft]');input('[name=patientName]','다른 합성 환자');
+  check($('[name=method]').value==='합성 방법'&&$('[name=cost]').value==='합성 비용','직접 변경 재확인 누락');
+  await saveAndReopen('draft');check(draft().body.patientReviewFields.length===6&&draft().body.patientReviewFields.includes('cost'),'직접 변경 상태 미저장');
+ });
  await run('더 보기 범위·스크롤·포커스 복원·열었던 문서만 갱신',async()=>{await F.reset();await click('[data-act=more]');check(all('[data-consent]').length===4,'추가 조회 실패');const height=frame.style.height;try{frame.style.height='230px';frame.contentWindow.scrollTo(0,350);await new Promise(r=>frame.contentWindow.requestAnimationFrame(r));const top=$('[data-consent=older]').getBoundingClientRect().top,y=frame.contentWindow.scrollY;check(y>0,'스크롤 검증 위치 없음');await click('[data-consent=older]');const listCalls=F.calls.filter(c=>c.path.includes('/consents?')).length;await click('[data-act=back]');check(all('[data-consent]').length===4&&F.calls.filter(c=>c.path.includes('/consents?')).length===listCalls,'범위 초기화·전체 재조회');check(F.calls.at(-1).path.endsWith('/consents/older'),'열었던 문서 갱신 누락');check(Math.abs($('[data-consent=older]').getBoundingClientRect().top-top)<4&&d().activeElement.dataset.consent==='older','위치·포커스 복원 실패');}finally{frame.style.height=height;}});
  await run('목록 복귀 시 수정 내용 반영·검색 조건 벗어난 문서 제외',async()=>{await F.reset();input('[data-filter=search]','오래된');await wait(()=>$('[data-consent=older]'));await click('[data-consent=older]');input('[name=title]','수정한 입원');await click('[data-act=save-consent-draft]');await click('[data-act=back]');check($('[data-filter=search]').value==='오래된'&&$('[data-consent=older]').textContent.includes('수정한 입원'),'필터·수정 내용 소실');await click('[data-consent=older]');input('[name=patientName]','변경 환자');await click('[data-act=save-consent-draft]');await click('[data-act=back]');check(!all('[data-consent]').length&&$('[data-filter=search]').value==='오래된','필터 벗어난 문서 노출');});
  await run('추가 조회 문서 삭제 후 다른 행 유지·되돌리기 후 복귀',async()=>{await F.reset();await click('[data-act=more]');await click('[data-consent=older]');$('[data-act=delete-consent]').click();await decide('delete');check(all('[data-consent]').length===3&&!$('[data-consent=older]'),'삭제 후 조회 범위 소실');await click('[data-act=undo-consent-delete]');await click('[data-act=back]');check(all('[data-consent]').length===4&&$('[data-consent=older]'),'복원 목록 누락');});
- await run('완료 화면 인쇄 고정·환자 진료명 서명일을 인쇄 제목에 사용',async()=>{await F.reset();await click('[data-consent=signed]');check(all('[data-act=print]').length===1&&frame.contentWindow.getComputedStyle($('.su-complete-dock')).position==='sticky','완료 인쇄 중복·고정 없음');const box=$('.su-complete-dock').getBoundingClientRect();check(box.top<frame.clientHeight&&box.bottom>0,'인쇄 동작 화면 밖');let printed=0;const observer=new frame.contentWindow.MutationObserver(()=>{const n=$('.su-print-frame');if(n)n.contentWindow.print=()=>printed++;});observer.observe(d().body,{childList:true});try{await click('[data-act=print]');await wait(()=>printed>0);check($('.su-print-frame').contentDocument.title==='합성 환자_합성 수술_2026-11-18','인쇄 파일 제목 불일치');}finally{observer.disconnect();$('.su-print-frame')?.remove();}});
- const educationPreview=async()=>{await click('[data-act=load-consent-education]');await click('[data-education-id=source]');};
+ await run('완료 화면 인쇄 고정·환자 진료명 서명일·명시적 출력 유지',async()=>{
+  await F.reset();await click('[data-consent=signed]');
+  check(all('[data-act=print]').length===1&&frame.contentWindow.getComputedStyle($('.su-complete-dock')).position==='sticky','완료 인쇄 중복·고정 없음');
+  $('[data-act=print]').focus();await click('[data-act=print]');
+  await wait(()=>$('[data-preview-print]')&&!$('[data-preview-print]').disabled);
+  const paper=$('.su-print-preview iframe'),before=JSON.stringify(F.docs);let printed=0;
+  check(paper.contentDocument.title==='합성 환자_합성 수술_2026-11-18','인쇄 파일 제목 불일치');
+  check(paper.contentDocument.querySelector('[data-ink-signature=doctor] polyline')&&paper.contentDocument.querySelector('[data-ink-signature=guardian] polyline'),'인쇄 서명 누락');
+  paper.contentWindow.print=()=>printed++;await click('[data-preview-print]');check(printed===1,'명시적 인쇄 실패');
+  await click('[data-preview-close]');check(d().activeElement===$('[data-act=print]')&&JSON.stringify(F.docs)===before,'인쇄 후 초점 또는 서명 원본 손상');
+ });
+
  await run('교육자료 선택 중 환자 변경 취소는 유지·유지/비우기 변경은 선택 초기화',async()=>{for(const choice of ['keep','clear']){await F.reset();await click('[data-consent=draft]');await educationPreview();await selectOther();await decide('cancel');check($('[data-education-mode]')&&$('[name=species]').value==='개','환자 변경 취소 시 자료 소실');$('[data-patient]').click();await decide(choice);check(!$('[data-act=apply-consent-education]')&&!$('[data-education-preview]').textContent,'이전 환자 자료 적용 가능');check($('[data-education-notice]').textContent.includes('자료 선택을 취소'),'변경 안내 없음');await click('[data-education-id=source]');check(!$('[data-act=apply-consent-education]')&&$('[data-education-notice]').textContent.includes('현재 환자: 고양이'),'다른 종 자료 허용');check($('[name=method]').value===(choice==='clear'?'':'합성 방법'),'기존 설명 처리 손상');}});
  await run('교육자료 선택 후 환자명·종·차트번호·진료명 직접 변경도 초기화',async()=>{for(const [key,value] of [['patientName','새 환자'],['species','고양이'],['chartNumber','새 차트'],['title','새 진료']]){await F.reset();await click('[data-consent=draft]');await educationPreview();input('[name='+key+']',value);check(!$('[data-act=apply-consent-education]')&&$('[data-education-notice]').textContent.includes('다시 선택'),'변경 후 선택 잔존 '+key);}});
  await run('교육자료 적용 직전에도 현재 정보 재검사·대상 일치 자료는 적용',async()=>{await F.reset();await click('[data-consent=draft]');await educationPreview();$('[name=species]').value='고양이';await click('[data-act=apply-consent-education]');check($('[name=method]').value==='합성 방법'&&!$('[data-act=apply-consent-education]'),'적용 시점 확인 누락');input('[name=species]','개');input('[name=precautions]','');await click('[data-education-id=source]');await click('[data-act=apply-consent-education]');check($('[name=precautions]').value.includes('합성 가정 관리'),'일치 자료 적용 불가');});
- await run('종류 변경 취소는 수기 입력·자료 선택·저장 상태 유지',async()=>{await F.reset();await click('[data-consent=draft]');await educationPreview();const status=$('[data-consent-save-status]').textContent;change('[name=kind]','admission');await decide('cancel');check($('[name=kind]').value==='surgery'&&$('[name=method]').value==='합성 방법','변경 취소 입력 손상');check(!all('[data-review-field]').length&&$('[data-consent-save-status]').textContent===status&&$('[data-education-mode]'),'취소 후 상태 변경');});
- await run('수기 설명 종류 변경 재확인 6항목·저장 재개·확인 전 서명 이동 차단',async()=>{await F.reset();await click('[data-consent=draft]');change('[name=kind]','admission');await decide('keep');check(all('[data-review-field]').length===6&&$('[name=method]').value==='합성 방법','수기 설명 재확인 누락');await click('[data-act=save-consent-draft]');await click('[data-act=back]');await click('[data-consent=draft]');check($('[name=kind]').value==='admission'&&all('[data-review-field]').length===6,'재확인 저장 누락');await click('[data-consent-form] [type=submit]');check($('.su-document')&&$('[data-final-review]')&&!$('[data-sign]'),'재확인 없이 서명 이동');await click('[data-act=confirm-final-review]');check($('[data-sign]')&&!F.docs.find(x=>x.id==='draft').body.patientReviewFields.length,'확인 후 진행 실패');});
- await run('종류 변경 비우기는 기존 내용 정리 후 새 기본 문구·환자 정보 보존',async()=>{await F.reset();await click('[data-consent=draft]');await source();for(const n of all('[data-replace-field]'))n.checked=true;await click('[data-act=apply-consent-replacement]');change('[name=kind]','euthanasia');await decide('clear');check(['diagnosis','cost'].every(k=>!$('[name='+k+']').value),'환자별 진단·비용 잔존');check(['necessity','method','risks','precautions'].every(k=>$('[name='+k+']').value.includes('[입력:')),'새 종류 기본 문구 누락');check(all('[data-explanation-source]').length===4&&all('[data-review-field]').length===4,'새 기본 문구 확인 누락');check($('[name=patientName]').value==='합성 환자'&&$('[name=guardianAddress]').value==='합성 주소','환자 정보 손상');await click('[data-act=save-consent-draft]');const b=F.docs.find(x=>x.id==='draft').body;check(b.kind==='euthanasia'&&!b.generalAnesthesia&&!b.emergency&&b.patientReviewFields.length===4,'새 종류 저장 불일치');});
+ await run('종류 선택 뒤 저장 전 목록 복귀를 취소하면 새 초안 유지, 원래 저장본 보존',async()=>{
+  await F.reset();await click('[data-consent=draft]');await educationPreview();
+  const original=JSON.stringify(draft());await kind('admission');
+  check(!$('[data-education-mode]')&&$('[name=kind]').value==='admission','이전 양식의 자료 선택 잔존');
+  $('[data-act=back]').click();await decide('cancel');
+  check($('[name=kind]').value==='admission'&&JSON.stringify(draft())===original,'계속 작성 시 화면 또는 원래 저장본 손상');
+  $('[data-act=back]').click();await decide('discard');await wait(()=>$('[data-consent=draft]'));await click('[data-consent=draft]');
+  check($('[name=kind]').value==='surgery'&&$('[name=method]').value==='합성 방법','저장 전 전환이 원래 초안을 변경');
+ });
+ await run('다른 종류 전환 후 새 양식을 검토하고 기존 초안·서명 보존',async()=>{
+  await F.reset();await click('[data-consent=draft]');
+  const original=JSON.stringify(draft()),signed=JSON.stringify(draft('signed'));
+  await kind('admission');
+  check(!$('[name=diagnosis]').value&&!$('[name=cost]').value&&$('[name=patientName]').value==='합성 환자','이전 진료 설명 또는 환자 정보 처리 오류');
+  check(JSON.stringify(draft())===original&&JSON.stringify(draft('signed'))===signed,'종류 선택이 저장본을 변경');
+  await click('[type=submit]');
+  check($('[data-pending-input=diagnosis]')&&$('[data-pending-input=cost]')&&!$('[data-sign]'),'새 양식의 필수 입력 전 서명 허용');
+ });
+ await run('종류 전환은 새 기본 문구를 쓰고 환자 정보와 기존 서명을 보존',async()=>{
+  await F.reset();await click('[data-consent=draft]');await source();await applyOnly(/./);
+  const signed=JSON.stringify(draft('signed'));await kind('euthanasia');
+  check(['diagnosis','cost'].every(k=>!$('[name='+k+']').value),'이전 종류의 진단·비용 잔존');
+  check(['necessity','method','risks','precautions'].every(k=>$('[name='+k+']').value.includes('[입력:')&&$('[data-pending-input='+k+']')),'새 종류 기본 문구 또는 누락 표시 없음');
+  check($('[name=patientName]').value==='합성 환자'&&$('[name=guardianAddress]').value==='합성 주소','환자 정보 손상');
+  await click('[data-act=save-consent-draft]');
+  check(draft().body.kind==='euthanasia'&&!draft().body.generalAnesthesia&&!draft().body.emergency&&draft().body.patientReviewFields.length===4,'새 종류 저장 불일치');
+  check(JSON.stringify(draft('signed'))===signed,'서명 원본 변경');
+ });
  await run('내용 없는 새 동의서는 종류를 즉시 변경하고 기본 제목 갱신',async()=>{await F.reset();await click('[data-act=new]');change('[name=kind]','discharge');await ready();check(!$('[data-consent-dialog]')&&$('[name=kind]').value==='discharge'&&$('[name=title]').value==='퇴원 동의서','빈 문서 불필요 확인');});
  await run('서식 적용 취소는 선택·안내 정리·같은 서식 재선택·기존 입력 보존',async()=>{await F.reset();await click('[data-consent=draft]');await click('[data-loader-tab=template]');const option=[...$('[data-consent-template]').options].find(x=>x.textContent.startsWith('선택 적용 서식 ·'));check(option,'검증 서식 없음');change('[data-consent-template]',option.value);await click('[data-act=cancel-consent-replacement]');check($('[data-consent-template]').value===''&&!$('[data-consent-replacement]').textContent,'취소 상태 잔존');check($('[data-consent-auto-status]').textContent.includes('적용 취소')&&!$('[data-consent-auto-status]').textContent.includes('선택해주세요'),'취소 안내 불일치');check($('[name=method]').value==='합성 방법'&&$('[name=cost]').value==='합성 비용'&&d().activeElement.matches('[data-consent-template]'),'취소 입력·포커스 손상');change('[data-consent-template]',option.value);check(all('[data-replace-field]').length>0,'같은 서식 재선택 불가');await click('[data-act=cancel-consent-replacement]');await source();await click('[data-act=cancel-consent-replacement]');check(!$('[data-consent-replacement]').textContent&&$('[data-consent-auto-status]').textContent.includes('적용 취소'),'승인 설명 취소 상태 잔존');});
  await run('진료지원 메뉴 순서와 기존 경로 유지',async()=>{const html=await(await fetch('../index.html')).text(),page=new DOMParser().parseFromString(html,'text/html'),keys=[...page.querySelectorAll('[data-nav-group=clinical] [data-tab]')].map(n=>n.dataset.tab);check(keys.join(',')==='calc,ward,bookings,ledger,consents,protocols','메뉴 순서 '+keys.join(','));});
 
- await run('기본 프리셋 자동 입력·종류 전환·진단 비용 동의 미선택',async()=>{await F.reset();await click('[data-act=new]');for(const kind of ['surgery','transfusion','admission','discharge','euthanasia','other']){if($('[name=kind]').value!==kind){change('[name=kind]',kind);await ready();}check(!$('[data-consent-dialog]'),'수정하지 않은 기본 문구 변경 확인');check(['necessity','method','risks','precautions'].every(k=>$('[name='+k+']').value.includes('[입력:')),'기본 문구 누락 '+kind);check(!$('[name=diagnosis]').value&&!$('[name=cost]').value,'진단·비용 임의 입력');check(!all('input[type=checkbox]:checked').length,'마취·동의 자동 체크');check(all('[data-review-field]').length===4,'환자별 확인 누락');}await click('[data-act=save-consent-draft]');const b=F.docs[0].body;check(b.patientReviewFields.length===4&&Object.keys(b.explanationSources).length===4,'기본 문구 버전·확인 미저장');});
- await run('기본 문구 미작성·미확인은 검토 서명 차단·완성 후 진행',async()=>{await F.reset();await click('[data-act=new]');for(const [k,v] of Object.entries(F.complete()))if(!['necessity','method','risks','precautions','generalAnesthesia'].includes(k)&&$('[name='+k+']'))input('[name='+k+']',v);await click('[data-act=confirm-clinical-review]');check($('[data-consent-form]')&&$('[data-review-field=method]')&&!$('.su-document'),'미작성 확인 허용');await click('[data-consent-form] [type=submit]');check(!$('[data-sign]')&&F.docs[0].body.patientReviewFields.length===4,'미작성 서명 허용');for(const key of ['necessity','method','risks','precautions'])input('[name='+key+']',F.complete()[key]);await click('[data-consent-form] [type=submit]');check($('.su-document')&&$('[data-final-review]')&&!$('[data-sign]'),'확인 없이 서명 이동');await click('[data-act=confirm-final-review]');check($('[data-sign]')&&!F.docs[0].body.patientReviewFields.length,'완성 후 검토 실패');check(!all('.su-sign-panel input:checked').length&&all('.su-clause').every(x=>!x.textContent.includes('[입력:')),'동의 자동 체크·미완성 출력');});
- await run('기본 문구 재적용은 빈 항목만·저장 재개·수동 내용 보존',async()=>{await F.reset();await click('[data-consent=draft]');input('[name=method]','');await click('[data-act=fill-consent-preset]');check($('[name=method]').value.includes('[입력: 수술명]')&&$('[name=risks]').value==='합성 위험'&&$('[name=cost]').value==='합성 비용','기존 내용 덮음');await click('[data-act=save-consent-draft]');await click('[data-act=back]');await click('[data-consent=draft]');check($('[name=method]').value.includes('[입력: 수술명]')&&all('[data-review-field]').length===1,'프리셋 재개 손상');});
- await run('마취 문구 추가·중복 방지·기존 내용 출처 및 되돌리기',async()=>{await F.reset();await click('[data-consent=draft]');await source();for(const n of all('[data-replace-field]'))n.checked=true;await click('[data-act=apply-consent-replacement]');const before=$('[name=method]').value,beforeReview=all('[data-review-field]').map(n=>n.dataset.reviewField).sort().join();await click('[data-act=add-consent-anesthesia]');const added=$('[name=method]').value;check(added.startsWith(before)&&added.includes('마취·진정 설명'),'기존 설명 손상');check($('[data-explanation-source=method]').textContent.includes('합성 질환 수술 설명')&&$('[data-explanation-source=method]').textContent.includes('마취·진정'),'출처 소실');check(all('[data-review-field]').length===3,'마취 설명 확인 누락');await click('[data-act=add-consent-anesthesia]');check($('[name=method]').value===added,'중복 삽입');await click('[data-act=undo-consent-auto]');check($('[name=method]').value===before&&all('[data-review-field]').map(n=>n.dataset.reviewField).sort().join()===beforeReview,'마취 되돌리기 손상');});
- await run('마취 추가 길이 초과는 전체 유지·입원 안락사 자동 추가 없음',async()=>{await F.reset();await click('[data-consent=draft]');input('[name=precautions]','긴'.repeat(5990));const method=$('[name=method]').value;await click('[data-act=add-consent-anesthesia]');check($('[name=method]').value===method&&$('[name=precautions]').value.length===5990&&$('[data-su-message]').textContent.includes('초과'),'마취 부분 적용');change('[name=kind]','admission');await decide('clear');check(!$('[data-act=add-consent-anesthesia]'),'입원에 마취 추가 노출');});
- await run('기본 문구를 수정한 뒤 질환 설명 적용 시 수정 항목 보호',async()=>{await F.reset();await click('[data-act=new]');input('[name=method]','환자별 수술 범위');await source();const rows=all('[data-replace-field]');check(rows.length===6,'진료명·설명 비교 누락');const method=rows.find(n=>n.closest('section').textContent.includes('진료 방법·내용'));check(!method.checked&&rows.filter(n=>n!==method).every(n=>n.checked),'기본 선택 범위 오류');await click('[data-act=apply-consent-replacement]');check($('[name=method]').value==='환자별 수술 범위'&&$('[name=risks]').value==='자동 위험','선택 교체 손상');});
- await run('환자별 입력칸은 설명에 반영되고 미완성 초안 저장 후에도 복원',async()=>{await F.reset();await click('[data-act=new]');const q='[data-draft-input=method][data-index="1"]';input(q,'합성 수술명');input('[data-draft-input=necessity][data-index="1"]','첫 줄\n둘째 줄');check($('[name=method]').value.includes('수술명: 합성 수술명'),'문장 미반영');check($('[name=necessity]').value.includes('첫 줄\n둘째 줄'),'여러 줄 손실');check(!$('[data-draft-full=method]').open,'초기 전문 미접힘');await click('[data-act=save-consent-draft]');const id=F.docs[0].id;await click('[data-act=back]');await click('[data-consent="'+id+'"]');check($(q).value==='합성 수술명'&&$('[data-draft-input=necessity][data-index="1"]').value==='첫 줄\n둘째 줄','저장 재개 손실');check(all('[data-review-field]').length===4,'미완성 확인 상태 소실');});
+ await run('기본 프리셋 자동 입력·종류 전환·진단 비용 동의 미선택',async()=>{
+  await F.reset();await click('[data-act=new]');
+  for(const type of ['surgery','transfusion','admission','discharge','euthanasia','other']){
+   if($('[name=kind]').value!==type)await kind(type);
+   check(!$('[data-consent-dialog]'),'수정하지 않은 기본 문구 변경 확인');
+   check(['necessity','method','risks','precautions'].every(key=>$('[name='+key+']').value.includes('[입력:')&&$('[data-pending-input='+key+']')),'기본 문구 또는 필수 입력 안내 누락 '+type);
+   check(!$('[name=diagnosis]').value&&!$('[name=cost]').value&&!all('input[type=checkbox]:checked').length,'진단·비용·마취·동의 자동 입력');
+  }
+  await click('[data-act=save-consent-draft]');const body=F.docs[0].body;
+  check(body.patientReviewFields.length===4&&Object.keys(body.explanationSources).length===4,'기본 문구 출처 또는 검토 상태 미저장');
+ });
+ await run('기본 문구 미작성 상태는 서명 차단·완성 후 서명 준비',async()=>{
+  await F.reset();await click('[data-act=new]');
+  for(const [key,value] of Object.entries(F.complete()))if(!['necessity','method','risks','precautions','generalAnesthesia'].includes(key)&&$('[name='+key+']'))input('[name='+key+']',value);
+  await click('[type=submit]');
+  check($('[data-consent-form]')&&$('[data-pending-input=method]')&&!$('[data-sign]'),'미작성 서명 허용');
+  check(F.docs[0].body.patientReviewFields.length===4,'미작성 상태 미저장');
+  const completion=F.complete();for(const key of ['necessity','method','risks','precautions'])input(clinical(key),completion[key]);
+  await click('[type=submit]');
+  check($('.su-document')&&$('[data-sign]')&&F.docs[0].status==='draft'&&!F.docs[0].body.patientReviewFields.length,'완성 후 검토·서명 준비 실패');
+  check(!all('.su-sign-panel input:checked').length&&all('.su-clause').every(n=>!n.textContent.includes('[입력:')),'동의 자동 체크·미완성 출력');
+ });
+ await run('기본 문구 재적용은 빈 항목만·저장 재개·수동 내용 보존',async()=>{
+  await F.reset();await click('[data-consent=draft]');input(clinical('method'),'');
+  await click('[data-act=fill-consent-preset]');
+  const method=$('[name=method]').value;
+  check(method.includes('이번 수술의 내용')&&method.includes('[입력:')&&$('[name=risks]').value==='합성 위험'&&$('[name=cost]').value==='합성 비용','기본 문구 또는 수기 설명 덮음');
+  await saveAndReopen('draft');
+  check($('[name=method]').value===method&&draft().body.patientReviewFields.includes('method')&&$('[data-pending-input=method]'),'프리셋 재개 손상');
+ });
+ await run('마취 문구 추가·중복 방지·기존 내용 출처 및 되돌리기',async()=>{
+  await F.reset();await click('[data-consent=draft]');await source();await applyOnly(/./);
+  await click('[data-act=save-consent-draft]');const before=$('[name=method]').value,prior=[...draft().body.patientReviewFields].sort().join();
+  await click('[data-act=add-consent-anesthesia]');const added=$('[name=method]').value;
+  check(added.startsWith(before)&&added.includes('마취·진정 설명'),'기존 설명 손상');
+  check($('[data-explanation-source=method]').textContent.includes('합성 질환 수술 설명')&&$('[data-explanation-source=method]').textContent.includes('마취·진정'),'출처 소실');
+  await click('[data-act=save-consent-draft]');check(['method','risks','precautions'].every(key=>draft().body.patientReviewFields.includes(key)),'마취 설명 검토 항목 누락');
+  const add=$('[data-act=add-consent-anesthesia]');
+  check(!add,'이미 적용된 마취 설명 추가 버튼 잔존');
+  await click('[data-act=undo-consent-auto]');
+  await click('[data-act=save-consent-draft]');check($('[name=method]').value===before&&[...draft().body.patientReviewFields].sort().join()===prior,'마취 되돌리기 손상');
+ });
+ await run('마취 추가 길이 초과는 전체 유지·입원에 마취 자동 추가 없음',async()=>{
+  await F.reset();await click('[data-consent=draft]');input(clinical('precautions'),'긴'.repeat(5990));
+  const method=$('[name=method]').value;await click('[data-act=add-consent-anesthesia]');
+  check($('[name=method]').value===method&&$('[name=precautions]').value.length===5990&&$('[data-su-message]').textContent.includes('초과'),'마취 부분 적용');
+  await kind('admission');check(!$('[data-act=add-consent-anesthesia]')&&!$('[name=generalAnesthesia]')?.checked,'입원에 마취 추가 노출');
+ });
+ await run('수정한 기본 문구는 질환 설명과 비교하고 선택을 해제하면 유지',async()=>{
+  await F.reset();await click('[data-act=new]');input(clinical('method'),'환자별 수술 범위');await source();
+  check(all('[data-replace-field]').length===6&&$('[name=method]').value==='환자별 수술 범위','진료명·설명 비교 누락 또는 미리 덮어씀');
+  await applyOnly(/^(?!.*진료 방법·내용).+$/);
+  check($('[name=method]').value==='환자별 수술 범위'&&$('[name=risks]').value==='자동 위험','선택 교체 손상');
+ });
+ await run('통합 문장에 쓴 환자별 설명·여러 줄·미완성 표시 저장 후 복원',async()=>{
+  await F.reset();await click('[data-act=new]');
+  const method=clinical('method'),necessity=clinical('necessity');
+  const base=$(method).value.replace(/\[입력\s*:[^\]]*\]/,'합성 수술명');
+  input(method,base);input(necessity,'첫 줄\n둘째 줄');
+  check($('[name=method]').value.includes('합성 수술명')&&$('[name=necessity]').value==='첫 줄\n둘째 줄','문장 또는 여러 줄 손실');
+  await saveAndReopen();
+  check($(method).value===base&&$(necessity).value==='첫 줄\n둘째 줄'&&$('[data-pending-input=risks]'),'저장 재개 또는 남은 필수 입력 표시 손실');
+ });
  await run('조건부 문구는 선택 시에만 입력·출력하고 저장 후 선택 복원',async()=>{await F.reset();await click('[data-act=new]');change('[name=kind]','discharge');await ready();const toggle='[data-draft-option=necessity]',q='[data-draft-input=necessity][data-index="3"]';check(!$(toggle).checked&&!$('[name=necessity]').value.includes('치료를 마치기 전'),'불필요 항목 기본 포함');await click(toggle);input(q,'합성 조기 퇴원 협의');check($('[name=necessity]').value.includes('합성 조기 퇴원 협의'),'선택 미반영');await click('[data-act=save-consent-draft]');const id=F.docs[0].id;await click('[data-act=back]');await click('[data-consent="'+id+'"]');check($(toggle).checked&&$(q).value==='합성 조기 퇴원 협의','조건부 값 복원 실패');await click(toggle);check(!$('[name=necessity]').value.includes('조기 퇴원 협의')&&$(q).closest('label').hidden,'제외 문구 출력');});
- await run('교육자료 기본 적용은 수정하지 않은 프리셋을 교체하고 비용 보존',async()=>{await F.reset();await click('[data-act=new]');input('[name=cost]','보존할 비용');await click('[data-loader-tab=education]');await wait(()=>$('[data-education-id=source]'));await click('[data-education-id=source]');await click('[data-act=apply-consent-education]');check($('[name=method]').value==='수술 방법\n합성 수술 과정'&&$('[name=precautions]').value.includes('합성 가정 관리'),'채워진 기본 문구 교체 실패');check($('[name=cost]').value==='보존할 비용'&&!$('[data-act=apply-consent-replacement]'),'불필요 비교 또는 비용 변경');check($('[data-explanation-source=method]').textContent.includes('합성 수술 안내'),'자료 출처 미표시');await click('[data-act=undo-consent-auto]');check($('[data-draft-input=method]')&&$('[name=method]').value.includes('[입력:'),'교육자료 적용 취소 실패');});
- await run('교육자료 기본 적용은 수정한 입력칸을 보존하고 나머지 기본 문구만 교체',async()=>{await F.reset();await click('[data-act=new]');input('[data-draft-input=method][data-index="1"]','보존할 환자별 수술');const before=$('[name=method]').value;await educationPreview();await click('[data-act=apply-consent-education]');check($('[name=method]').value===before&&$('[name=precautions]').value.includes('합성 가정 관리'),'수기 변경 덮음');});
- await run('수기 설명만 있으면 교육자료 비교에서 직접 선택한 항목만 교체',async()=>{await F.reset();await click('[data-consent=draft]');await educationPreview();await click('[data-act=apply-consent-education]');const choices=all('[data-replace-field]');check(choices.length===2&&choices.every(n=>!n.checked),'수기 항목 기본 선택');choices[0].checked=true;await click('[data-act=apply-consent-replacement]');check($('[name=method]').value.includes('합성 수술 과정')&&$('[name=precautions]').value==='합성 주의'&&$('[name=cost]').value==='합성 비용','선택 외 교체');});
- await run('마취 계획 선택은 설명·전신마취 여부를 함께 반영하고 저장 후 복원',async()=>{await F.reset();await click('[data-act=new]');const base=$('[name=method]').value;change('[data-anesthesia-plan]','general');await ready();check($('[name=generalAnesthesia]').checked&&$('[name=method]').value.includes('선택한 마취 계획: 전신마취'),'전신마취 연결 실패');check(all('[data-draft-input][data-part=anesthesia]').length===6,'마취 별도 입력칸 누락');input('[data-draft-input=method][data-part=anesthesia][data-index="1"]','합성 마취 방법');change('[data-anesthesia-plan]','sedation');await ready();check(!$('[name=generalAnesthesia]').checked&&$('[name=method]').value.includes('선택한 마취 계획: 진정')&&$('[name=method]').value.includes('합성 마취 방법'),'진정 변경 시 설명 손실');await click('[data-act=save-consent-draft]');const id=F.docs[0].id;await click('[data-act=back]');await click('[data-consent="'+id+'"]');check($('[data-anesthesia-plan]').value==='sedation'&&$('[data-draft-input=method][data-part=anesthesia][data-index="1"]').value==='합성 마취 방법','마취 계획 복원 실패');change('[data-anesthesia-plan]','none');await decide('cancel');check($('[data-anesthesia-plan]').value==='sedation','취소 후 선택 변경');change('[data-anesthesia-plan]','none');await decide('remove');check($('[name=method]').value===base&&$('[data-anesthesia-plan]').value==='none','마취 제외 시 기존 설명 손실');});
- await run('마취 계획과 설명이 불일치하면 안내하고 검토 이동 차단',async()=>{await F.reset();await click('[data-consent=draft]');change('[data-anesthesia-plan]','sedation');await ready();$('[name=generalAnesthesia]').checked=true;$('[name=generalAnesthesia]').dispatchEvent(new frame.contentWindow.Event('change',{bubbles:true}));check($('[data-anesthesia-plan]').value==='review'&&$('[data-anesthesia-notice]').textContent.includes('계획'),'불일치 안내 누락');await click('[data-consent-form] [type=submit]');check(!$('[data-sign]')&&$('[data-consent-readiness]').textContent.includes('일치'),'불일치 검토 허용');});
- await run('설명 전문 직접 수정은 입력칸을 강제로 복원하지 않고 유지',async()=>{await F.reset();await click('[data-act=new]');input('[name=method]','직접 재작성한 환자별 설명');check(!all('[data-draft-input=method]').length&&$('[data-draft-full=method]').open,'직접 수정 뒤 이전 입력칸 잔존');await click('[data-act=save-consent-draft]');const id=F.docs[0].id;await click('[data-act=back]');await click('[data-consent="'+id+'"]');check($('[name=method]').value==='직접 재작성한 환자별 설명'&&!all('[data-draft-input=method]').length,'직접 수정 저장 손실');});
- await run('한 번의 환자별 확인 후 재수정하면 해당 설명만 재확인',async()=>{await F.reset();await click('[data-act=new]');for(const n of all('[data-draft-input]'))if(!n.closest('label').hidden)input('[data-draft-input="'+n.dataset.draftInput+'"][data-part="'+n.dataset.part+'"][data-index="'+n.dataset.index+'"]','합성 환자별 설명');for(const [k,v] of Object.entries(F.complete()))if(!['necessity','method','risks','precautions','generalAnesthesia'].includes(k)&&$('[name='+k+']'))input('[name='+k+']',v);await click('[data-act=confirm-clinical-review]');await click('[data-act=confirm-final-review]');await click('[data-act=edit]');check(!all('[data-review-field]').length,'전체 확인 미반영');input('[data-draft-input=method][data-index="1"]','수정한 수술명');check(all('[data-review-field]').length===1&&$('[data-review-field=method]'),'수정 후 재확인 누락');});
- for(const width of [390,1200])await run('환자별 입력 화면 '+width+' · 줄바꿈과 선택 항목 폭',async()=>{frame.style.width=width+'px';await F.reset();await click('[data-act=new]');change('[data-anesthesia-plan]','general');await ready();check(all('[data-draft-input]').length>12,'입력칸 없음');check(d().documentElement.scrollWidth<=frame.clientWidth+1,'새 입력칸 가로 넘침');});
+ await run('교육자료 기본 적용은 수정하지 않은 프리셋을 교체하고 비용 보존',async()=>{
+  await F.reset();await click('[data-act=new]');const before=$('[name=method]').value;input('[name=cost]','보존할 비용');
+  await educationPreview();await click('[data-act=apply-consent-education]');
+  check($('[name=method]').value==='수술 방법\n합성 수술 과정'&&$('[name=precautions]').value.includes('합성 가정 관리'),'채워진 기본 문구 교체 실패');
+  check($('[name=cost]').value==='보존할 비용'&&!$('[data-act=apply-consent-replacement]'),'불필요 비교 또는 비용 변경');
+  check($('[data-explanation-source=method]').textContent.includes('합성 수술 안내'),'자료 출처 미표시');
+  await click('[data-act=undo-consent-auto]');check($(clinical('method')).value===before&&$('[name=method]').value.includes('[입력:'),'교육자료 적용 취소 실패');
+ });
+ await run('교육자료 기본 적용은 수정한 문장을 보존하고 나머지 기본 문구만 교체',async()=>{
+  await F.reset();await click('[data-act=new]');
+  input(clinical('method'),$(clinical('method')).value.replace(/\[입력\s*:[^\]]*\]/,'보존할 환자별 수술'));
+  const before=$('[name=method]').value;
+  await educationPreview();await click('[data-act=apply-consent-education]');
+  check($('[name=method]').value===before&&$('[name=precautions]').value.includes('합성 가정 관리'),'수기 변경 덮음');
+ });
+ await run('수기 설명만 있으면 교육자료 비교에서 직접 선택한 항목만 교체',async()=>{
+  await F.reset();await click('[data-consent=draft]');await educationPreview();await click('[data-act=apply-consent-education]');
+  check(all('[data-replace-field]').length===2&&!all('[data-replace-field]:checked').length,'수기 항목 기본 선택');
+  await applyOnly(/진료 방법·내용/);
+  check($('[name=method]').value.includes('합성 수술 과정')&&$('[name=precautions]').value==='합성 주의'&&$('[name=cost]').value==='합성 비용','선택 외 교체');
+ });
+ await run('마취 계획·통합 설명·전신마취 여부를 함께 반영하고 저장 후 복원',async()=>{
+  await F.reset();await click('[data-act=new]');const base=$('[name=method]').value;
+  change('[data-anesthesia-plan]','general');await ready();
+  check($('[name=generalAnesthesia]').checked&&$('[name=method]').value.includes('선택한 마취 계획: 전신마취'),'전신마취 연결 실패');
+  const anesthesia=clinical('method','anesthesia');
+  check($(anesthesia).matches('[data-combined-explanation]')&&$(anesthesia).getClientRects().length,'현재 마취 설명 편집란 없음');
+  input(anesthesia,'합성 마취 방법');change('[data-anesthesia-plan]','sedation');
+  await wait(()=>$('[data-anesthesia-comparison-apply]'));await click('[data-anesthesia-comparison-apply]');
+  check(!$('[name=generalAnesthesia]').checked&&$('[name=method]').value.includes('선택한 마취 계획: 진정')&&$(anesthesia).value==='합성 마취 방법','진정 변경 시 설명 손실');
+  await saveAndReopen();
+  check($('[data-anesthesia-plan]').value==='sedation'&&$(anesthesia).value==='합성 마취 방법','마취 계획 복원 실패');
+  change('[data-anesthesia-plan]','none');await decide('cancel');check($('[data-anesthesia-plan]').value==='sedation','취소 후 선택 변경');
+  change('[data-anesthesia-plan]','none');await decide('remove');
+  check($('[name=method]').value===base&&$('[data-anesthesia-plan]').value==='none','마취 제외 시 기존 설명 손실');
+ });
+ await run('저장된 마취 계획과 설명이 불일치하면 안내하고 서명 차단',async()=>{
+  await F.reset();draft().body.method='합성 진료 설명\n선택한 마취 계획: 진정';
+  await click('[data-consent=draft]');
+  check($('[data-anesthesia-plan]').value==='review'&&$('[data-anesthesia-notice]').textContent.includes('실제 계획'),'불일치 안내 누락');
+  await click('[type=submit]');
+  check(!$('[data-sign]')&&$('[data-pending-input=generalAnesthesia]'),'불일치 서명 허용');
+ });
+ await run('설명 전문 직접 수정은 이전 입력칸을 강제로 복원하지 않고 유지',async()=>{
+  await F.reset();await click('[data-act=new]');const selector=clinical('method');
+  input(selector,'직접 재작성한 환자별 설명');
+  check($(selector).getClientRects().length&&!all('[data-short-key=method]').length,'직접 수정 뒤 이전 입력칸 잔존');
+  await saveAndReopen();
+  check($(selector).value==='직접 재작성한 환자별 설명'&&$('[name=method]').value==='직접 재작성한 환자별 설명','직접 수정 저장 손실');
+ });
+ await run('한 번의 환자별 확인 후 재수정하면 해당 설명만 재확인',async()=>{
+  await F.reset();await click('[data-act=new]');
+  for(const [key,value] of Object.entries(F.complete()))if(!['necessity','method','risks','precautions','generalAnesthesia'].includes(key)&&$('[name='+key+']'))input('[name='+key+']',value);
+  replacePlaceholders('합성 환자별 설명');await click('[type=submit]');
+  check($('[data-sign]')&&!F.docs[0].body.patientReviewFields.length,'완성 후 확인 누락');
+  await click('[data-act=edit]');
+  input(clinical('method'),$(clinical('method')).value+'\n추가 확인한 내용');
+  check($(clinical('method')).value.includes('추가 확인한 내용'),'직접 수정한 내용이 반영되지 않음');
+  await click('[data-act=save-consent-draft]');check(F.docs[0].body.patientReviewFields.join()==='method','해당 항목 재확인 상태 미저장');
+ });
+ for(const width of [390,1200])await run('환자별 입력 화면 '+width+' · 통합 설명과 입력 폭',async()=>{
+  frame.style.width=width+'px';await F.reset();await click('[data-act=new]');change('[data-anesthesia-plan]','general');await ready();
+  const fields=all('[data-combined-explanation]').filter(node=>node.getClientRects().length);
+  check(fields.length>=7&&fields.filter(node=>node.dataset.surgeryKey==='method').length===2,'수술 본문과 마취 계획 통합 입력란 누락');
+  check(fields.every(node=>node.clientWidth>0&&getComputedStyle(node).whiteSpace!=='nowrap')&&d().documentElement.scrollWidth<=frame.clientWidth+1,'입력란 줄바꿈 또는 폭 손상');
+ });
  await run('과거 서명 문서는 기본 문구 변경 없이 표시',async()=>{await F.reset();const before=JSON.stringify(F.docs.find(x=>x.id==='signed'));await click('[data-consent=signed]');check(!$('.su-consent-presets')&&!$('.su-document').textContent.includes('[입력:'),'서명 원본에 기본 문구 삽입');check(JSON.stringify(F.docs.find(x=>x.id==='signed'))===before,'서명 원본 변경');});
  await run('읽기 전용 사용자에게 저장·삭제·복원 노출 안 함',async()=>{await F.reset({reader:true});check(!$('[data-act=new]'),'쓰기 노출');await click('[data-consent=draft]');check(!$('[data-consent-form]')&&!$('[data-act=delete-consent]')&&!$('[data-act=sign]'),'읽기 권한 위반');});
- for(const width of [390,1200])await run('화면 폭 '+width+' · 가로 넘침·저장 고정',async()=>{frame.style.width=width+'px';await F.reset();await click('[data-act=new]');await source();change('[name=kind]','admission');await decide('keep');await new Promise(r=>setTimeout(r,30));check(d().documentElement.scrollWidth<=frame.clientWidth+1,'가로 넘침');check(frame.contentWindow.getComputedStyle($('.su-consent-dock')).position==='sticky','하단 저장 고정 없음');});
- await run('기본 설명 미리보기와 적용 상태·빈 항목 채우기가 실제 상태와 일치',async()=>{await F.reset();await click('[data-act=new]');check(all('[data-draft-preview]:not([hidden])').length===4,'기본 설명 숨음');check($('[data-draft-preview=method]').textContent.includes('예정된 수술과 범위'),'전문 미표시');check($('[data-preset-status]').textContent.includes('이미 적용')&&$('[data-act=fill-consent-preset]').hidden,'적용 상태 오류');input('[name=risks]','');check(!$('[data-act=fill-consent-preset]').hidden&&$('[data-preset-status]').textContent.includes('1개'),'빈 항목 인식 실패');await click('[data-act=fill-consent-preset]');check($('[name=risks]').value.includes('통증, 출혈')&&!$('[data-draft-preview=risks]').hidden&&$('[data-act=fill-consent-preset]').hidden,'재삽입 표시 실패');input('[data-draft-input=method][data-index="1"]','보이는 수술명');check($('[data-draft-preview=method]').textContent.includes('수술명: 보이는 수술명'),'입력 전문 실시간 미반영');});
- await run('최종 전문을 본 뒤 검토 완료 저장·실패 시 미확인 유지·재시도',async()=>{await F.reset();await click('[data-consent=draft]');change('[name=kind]','admission');await decide('keep');await click('[data-consent-form] [type=submit]');check($('.su-document').textContent.includes('합성 방법')&&$('[data-final-review]')&&!$('[data-sign]'),'전문 이전 확인·서명 노출');check(!!($('.su-document').compareDocumentPosition($('[data-final-review]'))&4),'전문 뒤 확인 버튼 아님');const before=JSON.stringify(F.docs.find(x=>x.id==='draft').body);F.fail(true);await click('[data-act=confirm-final-review]');check(JSON.stringify(F.docs.find(x=>x.id==='draft').body)===before&&$('[data-final-review]')&&!$('[data-sign]'),'저장 실패 시 검토 상태 손상');F.fail(false);await click('[data-act=confirm-final-review]');check(!$('[data-final-review]')&&$('[data-sign]')&&!F.docs.find(x=>x.id==='draft').body.patientReviewFields.length,'검토 저장 실패');check(!all('.su-sign-panel input:checked').length,'설명 동의 자동 확인');});
- await run('수술명·병원 연락처 재사용은 미작성 임상 정보를 남기고 수기 수정 보존',async()=>{await F.reset();await click('[data-act=new]');input('[name=title]','합성 슬개골 수술');await click('[data-reuse-info=method]');check($('[data-draft-input=method][data-index="1"]').value==='합성 슬개골 수술','수술명 재사용 실패');input('[name=title]','변경한 제목');check($('[data-draft-input=method][data-index="1"]').value==='합성 슬개골 수술'&&!$('[data-reuse-info=method]'),'기존 수술명 덮어쓰기');await click('[data-reuse-info=precautions]');const text=$('[name=precautions]').value;check(text.includes('0310000000')&&text.includes('[입력: 다음 진료·검사 일정]'),'연락처 재사용·일정 확인 누락');check(!$('[data-reuse-info=precautions]'),'동일 연락처 중복 삽입');});
+ for(const width of [390,1200])await run('화면 폭 '+width+' · 가로 넘침과 마지막 단계에서 저장',async()=>{
+  frame.style.width=width+'px';await F.reset();await click('[data-act=new]');await source();await kind('admission');
+  const dock=$('[data-surgery-section="6"] .su-consent-dock');
+  check(dock?.querySelector('[data-act=save-consent-draft]')&&dock.querySelector('[type=submit]'),'마지막 입력 단계에 저장·검토 동작 누락');
+  check(d().documentElement.scrollWidth<=frame.clientWidth+1,'가로 넘침');
+  await click('[data-act=save-consent-draft]');check(F.docs[0].body.kind==='admission','현재 종류로 저장되지 않음');
+ });
+ await run('편집란에서 기본 설명을 바로 보고 빈 항목만 다시 채우기',async()=>{
+  await F.reset();await click('[data-act=new]');const method=clinical('method'),risk=clinical('risks');
+  check($(method).getClientRects().length&&$(method).value.includes('[입력:'),'기본 설명 표시 누락');
+  check($('[data-act=fill-consent-preset]').hidden,'이미 채워진 상태의 적용 버튼 노출');
+  input(risk,'');check(!$('[data-act=fill-consent-preset]').hidden&&$('[data-preset-status]').textContent.includes('1개'),'빈 항목 인식 실패');
+  await click('[data-act=fill-consent-preset]');
+  check($(risk).value.includes('통증, 출혈')&&$('[data-act=fill-consent-preset]').hidden,'재삽입 후 표시 불일치');
+  input(method,$(method).value.replace(/\[입력\s*:[^\]]*\]/,'보이는 수술명'));
+  check($('[name=method]').value.includes('보이는 수술명'),'편집 내용 원문 반영 실패');
+ });
+ await run('검토 화면 전 저장 실패 시 원본·미확정 입력 유지와 재시도',async()=>{
+  await F.reset();await click('[data-consent=draft]');input(clinical('method'),'합성 검토 수정');
+  const before=JSON.stringify(draft());F.fail(true);await click('[type=submit]');
+  check(JSON.stringify(draft())===before&&!$('.su-document')&&!$('[data-sign]')&&$(clinical('method')).value==='합성 검토 수정','실패 시 기존 내용 또는 상태 손상');
+  F.fail(false);await click('[type=submit]');
+  check($('.su-document').textContent.includes('합성 검토 수정')&&$('[data-sign]')&&draft().status==='draft','재시도 후 전문·서명 준비 실패');
+  check(!all('.su-sign-panel input:checked').length&&!F.calls.some(call=>call.path.endsWith('/sign')),'설명 동의 또는 서명 자동 저장');
+ });
+ await run('수술명·병원 연락처 재사용은 미작성 임상 정보를 남기고 수기 수정 보존',async()=>{
+  await F.reset();await click('[data-act=new]');input('[name=title]','합성 슬개골 수술');
+  const method=clinical('method'),reuse=method+' ~ [data-combined-tools] button';
+  const useTitle=()=>all(reuse).find(button=>!button.hidden&&button.textContent.includes('수술명'));
+  check(useTitle(),'수술명 가져오기 없음');const writes=F.calls.filter(call=>call.method==='POST').length;
+  useTitle().click();await ready();
+  check($('[data-consent-form]')&&F.calls.filter(call=>call.method==='POST').length===writes,'수술명 가져오기가 초안 저장·검토를 시작함');
+  check($(method).value.includes('합성 슬개골 수술')&&$(method).value.includes('[입력:') ,'수술명 또는 미작성 범위 손상');
+  input('[name=title]','변경한 제목');
+  check($(method).value.includes('합성 슬개골 수술')&&!useTitle(),'기존 수술명 덮어쓰기');
+  await kind('admission');
+  const phone=all('[data-reuse-info=precautions]').find(button=>button.textContent.includes('병원 연락처'));
+  check(phone,'입원 안내 연락처 가져오기 없음');phone.click();
+  const text=$('[name=precautions]').value;
+  check(text.includes('0310000000')&&text.includes('[입력:'),'연락처 재사용 또는 미작성 안내 손상');
+ });
  await run('입원 보호자 정보 재사용·직접 입력 연락처 보존',async()=>{await F.reset();await click('[data-act=new]');change('[name=kind]','admission');await ready();input('[name=guardianName]','합성 보호자');input('[name=guardianPhone]','01000000000');const q='[data-reuse-info=precautions][data-index="3"]';await click(q);check($('[name=precautions]').value.includes('합성 보호자 · 01000000000'),'보호자 정보 미반영');input('[data-draft-input=precautions][data-index="3"]','다른 연락 담당자');input('[name=guardianPhone]','01000000001');check($('[name=precautions]').value.includes('다른 연락 담당자')&&!$(q),'직접 수정 덮어쓰기');});
  await run('퇴원약 없음은 복약 문구 제외·저장 재개·있음은 복약 안내 복원',async()=>{await F.reset();await click('[data-act=new]');change('[name=kind]','discharge');await ready();change('[data-discharge-medication]','none');await ready();check($('[name=method]').value.includes('사용 기간: 없음')&&!$('[name=method]').value.includes('약은 안내받은'),'약 없음에도 복약 안내');check(!$('[data-draft-preview=method]').textContent.includes('약은 안내받은'),'미리보기 조건 불일치');await click('[data-act=save-consent-draft]');const id=F.docs[0].id;await click('[data-act=back]');await click('[data-consent="'+id+'"]');check($('[data-discharge-medication]').value==='none','약 없음 저장 실패');change('[data-discharge-medication]','yes');await ready();input('[data-draft-input=method][data-index="1"]','합성 약물·용법·기간');check($('[name=method]').value.includes('약은 안내받은'),'약 있음 안내 미복원');change('[data-discharge-medication]','none');await decide('cancel');check($('[name=method]').value.includes('합성 약물·용법·기간'),'약 변경 취소 손상');change('[data-discharge-medication]','none');await decide('none');check(!$('[name=method]').value.includes('합성 약물')&&!$('[name=method]').value.includes('약은 안내받은'),'약 없음 변경 실패');});
 
  await run('질환명과 정확한 수술명 검색 모두 선택 뒤 적용',async()=>{await F.reset();await click('[data-act=new]');input('[name=species]','개');input('[data-consent-auto-query]','합성 질환');const before=$('[name=method]').value;await click('[data-act=auto-consent-fill]');check($('[data-consent-auto-choice]')&&$('[name=method]').value===before,'질환으로 처치 결정');await click('[data-consent-auto-choice]');check($('[name=method]').value.startsWith('자동 방법')&&$('[name=title]').value==='합성 질환 수술 설명','선택·진료명 미적용');await F.reset();await click('[data-act=new]');input('[name=species]','개');input('[name=title]','합성 교정술');await click('[data-act=auto-consent-fill]');check($('[data-consent-auto-choice]')&&$('[data-consent-auto-choice] b').textContent==='합성 교정술','수술명 검색 실패');await click('[data-consent-auto-choice]');check($('[name=method]').value.startsWith('자동 방법'),'선택한 수술 설명 미적용');});
  await run('후보 선택 전 검색·동물종 변경은 이전 추천을 무효화',async()=>{await F.reset();await click('[data-act=new]');input('[name=species]','개');input('[data-consent-auto-query]','합성 질환');await click('[data-act=auto-consent-fill]');input('[name=species]','고양이');check(!$('[data-consent-auto-choice]'),'이전 동물종 후보 유지');await click('[data-act=auto-consent-fill]');check(!$('[data-consent-auto-choice]')&&$('[data-consent-auto-status]').textContent.includes('일치하는 설명이 없습니다'),'대상 불일치 적용');input('[name=species]','개');await click('[data-act=auto-consent-fill]');input('[data-consent-auto-query]','다른 질환');check(!$('[data-consent-auto-choice]'),'이전 검색 후보 유지');});
  await run('다른 종류는 미리보기 후 확인할 때만 새 양식·환자 유지',async()=>{await F.reset();await click('[data-act=new]');change('[name=kind]','admission');await ready();input('[name=patientName]','합성 대상');input('[name=species]','개');input('[data-consent-auto-query]','합성 교정술');await click('[data-act=auto-consent-fill]');check($('[data-consent-auto-choice]').textContent.includes('미리보기'),'다른 처치 누락');await click('[data-consent-auto-choice]');check($('[name=kind]').value==='admission'&&!$('[data-consent-dialog]'),'미리보기에서 종류 변경');$('[data-act=use-consent-source-kind]').click();await decide('open');check($('[name=kind]').value==='surgery'&&$('[name=method]').value.startsWith('자동 방법')&&$('[name=patientName]').value==='합성 대상','종류 전환·적용 실패');});
- await run('자동 설명의 환자별 입력은 미완성 저장·재개·인쇄에 유지',async()=>{await F.reset();await click('[data-act=new]');await source();const rows=all('[data-draft-input=method]');check(rows.length===2,'환자별 확인칸 누락');const selector='[data-draft-input=method][data-index="'+rows[0].dataset.index+'"]';input(selector,'합성 좌측 · 합의한 범위');await click('[data-act=save-consent-draft]');const id=F.docs[0].id;await click('[data-act=back]');await click('[data-consent="'+id+'"]');check($(selector).value==='합성 좌측 · 합의한 범위'&&$('[name=method]').value.includes('[입력:'),'저장 후 입력 또는 미완성 항목 소실');const html=frame.contentWindow.ClinicSupport.consentHTML(F.docs[0]);check(html.includes('합성 좌측 · 합의한 범위'),'인쇄 값 소실');});
+ await run('자동 설명의 환자별 입력은 미완성 저장·재개·인쇄에 유지',async()=>{
+  await F.reset();await click('[data-act=new]');await source();
+  const selector=clinical('method'),before=$(selector).value;
+  check(before.includes('수술 부위·좌우:')&&before.includes('실제 수술 범위:'),'환자별 두 입력 안내 누락');
+  const edited=before.replace(/\[입력\s*:[^\]]*\]/,'합성 좌측 · 합의한 범위');input(selector,edited);
+  const id=await saveAndReopen();
+  check($(selector).value===edited&&$('[data-pending-input=method]'),'저장 후 입력 또는 미완성 안내 소실');
+  check(frame.contentWindow.ClinicSupport.consentHTML(draft(id)).includes('합성 좌측 · 합의한 범위'),'인쇄 값 소실');
+ });
  await run('병원 추천 서식은 비용·마취를 복사하지 않고 설명만 비교 후 적용',async()=>{await F.reset();await click('[data-consent=draft]');input('[data-consent-template-name]','합성 병원 전용 술식');await click('[data-act=save-consent-template]');await F.reset();await click('[data-act=new]');input('[name=cost]','이번 환자 비용');input('[data-consent-auto-query]','합성 병원 전용 술식');F.autoMode('none');await click('[data-act=auto-consent-fill]');check($('[data-consent-auto-choice]').textContent.includes('병원 서식'),'병원 서식 미추천');await click('[data-consent-auto-choice]');check($('[name=method]').value==='합성 방법'&&$('[name=cost]').value==='이번 환자 비용','서식 설명 또는 비용 손상');check(!$('[name=generalAnesthesia]')?.checked,'마취 자동 변경');check($('[name=diagnosis]').value.includes('환자별 진단 확인 필요'),'진단 자동 확정');});
  await run('승인 자료 조회 실패도 병원 서식 추천과 재시도 안내 제공',async()=>{await F.reset();await click('[data-act=new]');input('[data-consent-auto-query]','합성 병원 전용 술식');F.autoMode('fail');await click('[data-act=auto-consent-fill]');check($('[data-consent-auto-choice]')&&$('[data-consent-auto-status]').textContent.includes('조회 실패'),'조회 실패로 병원 서식 사용 불가');});
  for(const width of [390,1200])await run('질환 추천·환자별 입력 화면 '+width,async()=>{frame.style.width=width+'px';await F.reset();await click('[data-act=new]');input('[name=species]','개');input('[data-consent-auto-query]','합성 질환');await click('[data-act=auto-consent-fill]');check(d().documentElement.scrollWidth<=frame.clientWidth+1,'추천 가로 넘침');await click('[data-consent-auto-choice]');check(d().documentElement.scrollWidth<=frame.clientWidth+1,'입력칸 가로 넘침');check($('.su-consent-assistant').compareDocumentPosition($('[data-consent-doctors]'))&4,'환자 뒤 배치 아님');});
@@ -135,18 +481,80 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
  await run('질환명과 수술 접미사가 같은 경우에도 처치를 먼저 선택',async()=>{await F.reset();await click('[data-act=new]');F.autoMode('same-name');input('[name=species]','개');input('[data-consent-auto-query]','합성 질환');const before=$('[name=method]').value;await click('[data-act=auto-consent-fill]');check(all('[data-consent-auto-choice]').length===1&&$('[name=method]').value===before,'질환명으로 수술 자동 적용');await click('[data-consent-auto-choice]');check($('[name=method]').value.startsWith('자동 방법'),'명시 선택 미적용');});
  await run('긴 승인 설명은 진단·제목까지 모두 적용하지 않고 기존 입력·되돌리기 유지',async()=>{await F.reset();await click('[data-act=new]');input('[name=species]','개');input('[data-consent-auto-query]','합성 교정술');const before=JSON.stringify(all('[name]').map(n=>[n.name,n.value,n.checked]));F.autoMode('over-limit');await click('[data-act=auto-consent-fill]');await click('[data-consent-auto-choice]');check(JSON.stringify(all('[name]').map(n=>[n.name,n.value,n.checked]))===before,'길이 초과 부분 적용');check($('[data-consent-auto-status]').textContent.includes('초과')&&$('[data-consent-auto-status]').textContent.includes('적용하지 않았습니다'),'길이 안내 없음');check(!$('[data-consent-replacement]').textContent&&$('[data-act=undo-consent-auto]').hidden,'실패를 적용으로 표시');F.autoMode('normal');await click('[data-act=auto-consent-fill]');await click('[data-consent-auto-choice]');check($('[name=method]').value.startsWith('자동 방법'),'길이 보완 후 재시도 실패');});
  await run('종류가 다른 긴 설명도 현재 동의서 종류와 본문 유지',async()=>{await F.reset();await click('[data-act=new]');change('[name=kind]','admission');await ready();input('[name=species]','개');input('[data-consent-auto-query]','합성 교정술');const before=$('[name=method]').value;F.autoMode('over-limit');await click('[data-act=auto-consent-fill]');await click('[data-consent-auto-choice]');check($('[name=kind]').value==='admission'&&$('[name=method]').value===before,'실패 전 종류 변경');check($('[data-consent-auto-status]').textContent.includes('초과'),'종류 변경 전 길이 안내');});
- await run('범위 중복 정리·좌우 선택은 직접 입력한 부위 보존·저장 재개',async()=>{await F.reset();await click('[data-act=new]');await source();check(all('[data-draft-input=method]').length===2&&!$('[name=method]').value.includes('환자별 진료 범위 확인'),'범위 중복');const side=$('[data-draft-side=method]'),selector='[data-draft-input=method][data-index="'+side.dataset.index+'"]';input(selector,'합성 부위');change('[data-draft-side=method]','좌측');check($(selector).value==='좌측 · 합성 부위','부위 소실');change('[data-draft-side=method]','우측');check($(selector).value==='우측 · 합성 부위','좌우 중복');await click('[data-act=save-consent-draft]');const id=F.docs[0].id;await click('[data-act=back]');await click('[data-consent="'+id+'"]');check($('[data-draft-side=method]').value==='우측'&&$(selector).value==='우측 · 합성 부위','좌우 재개 실패');check(frame.contentWindow.ClinicSupport.consentHTML(F.docs[0]).includes('우측 · 합성 부위'),'인쇄 내용 누락');});
- await run('병원 서식 저장은 환자별 답변을 비우고 추천 적용 시 제목·입력칸 복원',async()=>{await F.reset();await click('[data-act=new]');await source();for(const n of all('[data-draft-input=method]'))input('[data-draft-input=method][data-index="'+n.dataset.index+'"]','이전 환자만의 답변');const original=$('[name=method]').value;input('[data-consent-template-name]','입력칸 재사용 검증 서식');await click('[data-act=save-consent-template]');const saved=F.prefs().templates.find(t=>t.name==='입력칸 재사용 검증 서식');check(saved.body.method.includes('[입력:')&&!saved.body.method.includes('이전 환자만')&&$('[name=method]').value===original,'환자 답변 저장 또는 원본 수정');await F.reset();await click('[data-act=new]');input('[name=cost]','이번 비용');input('[data-consent-auto-query]','입력칸 재사용 검증 서식');await click('[data-act=auto-consent-fill]');await click('[data-consent-auto-choice]');check($('[name=title]').value==='합성 질환 수술 설명'&&all('[data-draft-input=method]').length===2,'제목 또는 입력칸 복원 실패');check(all('[data-draft-input=method]').every(n=>!n.value)&&$('[name=cost]').value==='이번 비용','이전 답변 또는 비용 유입');await click('[data-act=save-consent-draft]');const id=F.docs[0].id;await click('[data-act=back]');await click('[data-consent="'+id+'"]');check(all('[data-draft-input=method]').length===2,'서식 초안 재개 시 입력칸 소실');});
- await run('추천 병원 서식은 수기 제목을 유지·서식 탭에서도 입력칸 유지',async()=>{await F.reset();await click('[data-act=new]');input('[name=title]','직접 입력한 제목');input('[data-consent-auto-query]','입력칸 재사용 검증 서식');await click('[data-act=auto-consent-fill]');await click('[data-consent-auto-choice]');check($('[name=title]').value==='직접 입력한 제목','수기 제목 덮어쓰기');await F.reset();await click('[data-act=new]');await click('[data-loader-tab=template]');const option=[...$('[data-consent-template]').options].find(o=>o.textContent.startsWith('입력칸 재사용 검증 서식 ·'));change('[data-consent-template]',option.value);await ready();check(all('[data-draft-input=method]').length===2&&all('[data-draft-input=method]').every(n=>!n.value),'서식 탭 입력칸 소실');});
+ await run('범위 중복 정리·통합 문장 좌우 수정·저장 재개',async()=>{
+  await F.reset();await click('[data-act=new]');await source();
+  const selector=clinical('method'),value=$(selector).value;
+  check((value.match(/수술 부위·좌우:/g)||[]).length===1&&(value.match(/실제 수술 범위:/g)||[]).length===1&&!value.includes('환자별 진료 범위 확인'),'범위 항목 중복');
+  const left=value.replace(/\[입력\s*:[^\]]*\]/,'좌측 · 합성 부위'),right=left.replace('좌측 · 합성 부위','우측 · 합성 부위');
+  input(selector,left);input(selector,right);
+  check($('[name=method]').value===right&&!right.includes('좌측 · 합성 부위'),'좌우 변경에서 부위 손상');
+  const id=await saveAndReopen();
+  check($(selector).value===right&&frame.contentWindow.ClinicSupport.consentHTML(draft(id)).includes('우측 · 합성 부위'),'좌우 저장·인쇄 실패');
+ });
+ await run('병원 서식은 환자별 답변을 비우고 추천 적용 시 제목·입력 안내 복원',async()=>{
+  await F.reset();await click('[data-act=new]');await source();
+  const selector=clinical('method');
+  const original=$(selector).value.replace(/\[입력\s*:[^\]]*\]/g,'이전 환자만의 답변');
+  input(selector,original);await saveTemplate('입력칸 재사용 검증 서식');
+  const saved=F.prefs().templates.find(template=>template.name==='입력칸 재사용 검증 서식');
+  check(saved.body.method.includes('[입력:')&&!saved.body.method.includes('이전 환자만')&&$('[name=method]').value===original,'환자 답변 재사용 또는 원본 수정');
+  await F.reset();await click('[data-act=new]');input('[name=cost]','이번 비용');await sourceTemplate('입력칸 재사용 검증 서식');
+  check($('[name=title]').value==='합성 질환 수술 설명'&&$(selector).value===saved.body.method,'서식 제목 또는 원래 입력 안내 복원 실패');
+  check($('[name=cost]').value==='이번 비용'&&!$(selector).value.includes('이전 환자만'),'이전 답변 또는 비용 유입');
+  await saveAndReopen();check($(selector).value===saved.body.method&&$('[data-pending-input=method]'),'서식 초안 재개 시 입력 안내 소실');
+ });
+ await run('추천 병원 서식은 수기 제목을 유지하고 서식 선택에서도 입력 안내 유지',async()=>{
+  await F.reset();await click('[data-act=new]');input('[name=title]','직접 입력한 제목');
+  await sourceTemplate('입력칸 재사용 검증 서식');check($('[name=title]').value==='직접 입력한 제목','수기 제목 덮어쓰기');
+  await F.reset();await click('[data-act=new]');await click('[data-loader-tab=template]');chooseTemplate('입력칸 재사용 검증 서식');await ready();
+  const text=$(clinical('method')).value;
+  check(text.includes('수술 부위·좌우: [입력:')&&text.includes('실제 수술 범위: [입력:')&&!text.includes('이전 환자만'),'서식 선택에서 입력 안내 또는 환자 답변 분리 실패');
+ });
  await run('수혈 기본 제목보다 입력 진단으로 검색·명시 처치 선택 전 내용 유지',async()=>{F.clearPrefs();await F.reset();await click('[data-act=new]');change('[name=kind]','transfusion');await ready();input('[name=species]','개');input('[name=diagnosis]','합성 질환');const before=$('[name=method]').value;await click('[data-act=auto-consent-fill]');check(all('[data-consent-auto-choice]').length===1&&$('[name=method]').value===before,'기본 제목이 진단 검색을 가림');});
- await run('동일 설명 재선택은 이미 적용됨·누락 설명만 채우고 작성 답변 유지',async()=>{await F.reset();await click('[data-act=new]');await source();const row=all('[data-draft-input=method]')[0],sel='[data-draft-input=method][data-index="'+row.dataset.index+'"]';input(sel,'이번 환자에게 맞춘 설명');input('[name=necessity]','');const method=$('[name=method]').value;await source();check($('[data-consent-auto-status]').textContent.includes('이미 적용됨')&&!$('[data-replace-field]')&&$('[name=method]').value===method,'동일 설명이 초기화를 제안');await click('[data-act=consent-fill-missing]');check($('[name=necessity]').value==='합성 적용 조건'&&$('[name=method]').value===method,'누락 채우기가 작성 답변 변경');await click('[data-act=save-consent-draft]');const id=F.docs[0].id;await click('[data-act=back]');await click('[data-consent="'+id+'"]');await source();check($('[data-act=consent-fill-missing]')&&$(sel).value==='이번 환자에게 맞춘 설명','저장 재개 후 적용 출처 소실');await click('[data-act=consent-fill-missing]');check($('[data-consent-auto-status]').textContent.includes('누락된 설명 항목이 없습니다')&&$(sel).value==='이번 환자에게 맞춘 설명','미입력 환자 질문을 설명 누락으로 처리');});
- await run('전체 재적용은 수정 항목 기본 해제·명시 선택 후 적용·되돌리기',async()=>{await F.reset();await click('[data-act=new]');await source();input('[name=method]','수의사가 수정한 환자별 설명');await source();await click('[data-act=consent-reapply-all]');const checkbox=all('[data-replace-field]').find(n=>n.closest('section').textContent.includes('수의사가 수정한 환자별 설명'));check(checkbox&&!checkbox.checked&&$('[name=method]').value==='수의사가 수정한 환자별 설명','전체 재적용이 확인 없이 덮음');checkbox.checked=true;await click('[data-act=apply-consent-replacement]');check($('[name=method]').value.startsWith('자동 방법'),'명시 재적용 실패');await click('[data-act=undo-consent-auto]');check($('[name=method]').value==='수의사가 수정한 환자별 설명','재적용 되돌리기 손실');});
+ await run('동일 설명 재선택은 누락 설명만 채우고 환자별 답변 유지',async()=>{
+  await F.reset();await click('[data-act=new]');await source();
+  const selector=clinical('method'),before=$(selector).value.replace(/\[입력\s*:[^\]]*\]/,'이번 환자에게 맞춘 설명');
+  input(selector,before);input('[name=necessity]','');await source();
+  check($('[data-consent-auto-status]').textContent.includes('이미 적용됨')&&!$('[data-replace-field]')&&$(selector).value===before,'동일 설명이 초기화를 제안');
+  await click('[data-act=consent-fill-missing]');
+  check($('[name=necessity]').value==='합성 적용 조건'&&$(selector).value===before,'누락 채우기가 작성 답변 변경');
+  await saveAndReopen();await source();
+  check($('[data-act=consent-fill-missing]')&&$(selector).value===before,'저장 재개 후 적용 출처 소실');
+  await click('[data-act=consent-fill-missing]');
+  check($('[data-consent-auto-status]').textContent.includes('누락된 설명 항목이 없습니다')&&$(selector).value===before,'미입력 환자 질문을 설명 누락으로 처리');
+ });
+ await run('전체 재적용은 수정 항목을 직접 선택한 후 적용·되돌리기',async()=>{
+  await F.reset();await click('[data-act=new]');await source();input(clinical('method'),'수의사가 수정한 환자별 설명');
+  await source();await click('[data-act=consent-reapply-all]');
+  const box=all('[data-replace-field]').find(node=>node.closest('section').textContent.includes('수의사가 수정한 환자별 설명'));
+  check(box&&!box.checked&&$('[name=method]').value==='수의사가 수정한 환자별 설명','전체 재적용이 변경한 항목을 미리 선택하거나 덮음');
+  await applyOnly(/진료 방법·내용/);
+  check($('[name=method]').value.startsWith('자동 방법'),'명시 재적용 실패');
+  await click('[data-act=undo-consent-auto]');check($('[name=method]').value==='수의사가 수정한 환자별 설명','재적용 되돌리기 손실');
+ });
  await run('이미 적용됨 표시 중 재수정은 오래된 재적용 차단',async()=>{await F.reset();await click('[data-act=new]');await source();await source();input('[name=cost]','새로 정한 비용');const before=$('[name=method]').value;await click('[data-act=consent-reapply-all]');check($('[data-su-message]').textContent.includes('입력이 변경')&&$('[name=method]').value===before,'오래된 비교 적용');});
  for(const width of [390,1200])await run('병원 서식 동물종 저장·추천 순서·관리·반응형 '+width,async()=>{F.clearPrefs();frame.style.width=width+'px';await F.reset();await click('[data-consent=draft]');await click('[data-loader-tab=template]');$('[data-consent-tools]').open=true;for(const species of ['unknown','cat','both','dog']){input('[data-consent-template-name]','분류 확인 '+species);change('[data-consent-template-species]',species);await click('[data-act=save-consent-template]');}check(F.prefs().templates.map(t=>t.species).join(',')==='unknown,cat,both,dog','동물종 저장 손실');await F.reset();await click('[data-act=new]');input('[name=species]','개');await click('[data-loader-tab=template]');check([...$('[data-consent-template]').options].slice(1).map(o=>o.textContent.split(' · ')[0]).join(',')==='분류 확인 dog,분류 확인 both,분류 확인 unknown','동물종 정렬·분류 실패');$('[data-consent-tools]').open=true;check(d().documentElement.scrollWidth<=frame.clientWidth+1,'서식 관리 가로 넘침');change('[data-template-species-edit="0"]','dog');await click('[data-rename-consent-template="0"]');check(F.prefs().templates[0].species==='dog','기존 서식 분류 수정 실패');input('[name=species]','고양이');check(![...$('[data-consent-template]').options].some(o=>o.textContent.includes('분류 확인 dog')),'환자 동물종 변경 후 목록 잔존');await click('[data-loader-tab=disease]');input('[data-consent-auto-query]','분류 확인');await click('[data-act=auto-consent-fill]');check(all('[data-consent-auto-choice]').length===2&&all('[data-consent-auto-choice]')[0].textContent.includes('고양이'),'추천 동물종 필터 실패');});
 
  for(const width of [390,1200])await run('검색·탭 변경은 이전 비교와 재적용 해제·입력 보존 '+width,async()=>{frame.style.width=width+'px';F.clearPrefs();await F.reset();await click('[data-consent=draft]');const before=$('[name=method]').value;input('[data-consent-auto-query]','합성 질환');await click('[data-act=auto-consent-fill]');await click('[data-consent-auto-choice]');check(all('[data-replace-field]').length>0,'초기 비교 없음');input('[data-consent-auto-query]','전혀 다른 검사');check(!$('[data-act=apply-consent-replacement]'),'검색 수정 후 이전 적용 버튼 잔존');await click('[data-act=auto-consent-fill]');check($('[data-consent-auto-status]').textContent.includes('일치하는 설명이 없습니다')&&!$('[data-replace-field]')&&$('[name=method]').value===before,'검색 실패 후 이전 비교 잔존');input('[data-consent-auto-query]','합성 질환');await click('[data-act=auto-consent-fill]');await click('[data-consent-auto-choice]');await click('[data-loader-tab=template]');check(!$('[data-replace-field]')&&$('[name=method]').value===before,'탭 변경 후 이전 비교 잔존');check(d().documentElement.scrollWidth<=frame.clientWidth+1,'가로 넘침');});
  await run('기존 이름 서식은 동물종 자동 표시·덮어쓰기 보존·명시적 변경 가능',async()=>{F.clearPrefs();await F.reset();await click('[data-consent=draft]');input('[data-consent-template-name]','분류 보존 서식');change('[data-consent-template-species]','dog');await click('[data-act=save-consent-template]');input('[name=method]','수정한 공통 설명');input('[data-consent-template-name]','분류 보존 서식');check($('[data-consent-template-species]').value==='dog','기존 동물종 미표시');await click('[data-act=save-consent-template]');check(F.prefs().templates[0].species==='dog'&&F.prefs().templates[0].body.method==='수정한 공통 설명','덮어쓰기 분류 손실');input('[data-consent-template-name]','분류 보존 서식');change('[data-consent-template-species]','unknown');await click('[data-act=save-consent-template]');check(F.prefs().templates[0].species==='unknown','명시적 미지정 변경 차단');});
- for(const direct of [false,true])await run('같은 병원 서식 재적용·누락 채우기·재조회·다른 서식 편집 영향 없음 '+direct,async()=>{F.clearPrefs();await F.reset();await click('[data-act=new]');await source();input('[data-consent-template-name]','반복 시험 서식');change('[data-consent-template-species]','dog');await click('[data-act=save-consent-template]');await F.reset();await click('[data-act=new]');input('[name=species]','개');const choose=async()=>{if(direct){await click('[data-loader-tab=template]');change('[data-consent-template]','0');await ready();}else{input('[data-consent-auto-query]','반복 시험 서식');await click('[data-act=auto-consent-fill]');await click('[data-consent-auto-choice]');}};await choose();const row=all('[data-draft-input=method]')[0],sel='[data-draft-input=method][data-index="'+row.dataset.index+'"]';input(sel,'이번 환자 확인 내용');input('[name=necessity]','');const before=$('[name=method]').value;await choose();check($('[data-act=consent-fill-missing]')&&!$('[data-replace-field]'),'반복 안내 없음');await click('[data-act=consent-fill-missing]');check($('[name=method]').value===before&&$('[name=necessity]').value==='합성 적용 조건','입력 손실 또는 누락 미복원');input('[data-consent-template-name]','별개 서식');await click('[data-act=save-consent-template]');await click('[data-act=save-consent-draft]');const id=F.docs[0].id;await click('[data-act=back]');await click('[data-consent="'+id+'"]');await choose();check($('[data-act=consent-fill-missing]')&&$(sel).value==='이번 환자 확인 내용','재조회 또는 무관한 서식 변경 후 출처 손실');await click('[data-act=consent-reapply-all]');const box=all('[data-replace-field]').find(n=>n.closest('section').textContent.includes('이번 환자 확인 내용'));check(box&&!box.checked,'전체 재적용이 자동 덮어쓰기');box.checked=true;await click('[data-act=apply-consent-replacement]');await click('[data-act=undo-consent-auto]');check($('[name=method]').value===before,'재적용 되돌리기 실패');});
+ for(const direct of [false,true])await run('같은 병원 서식 재적용·누락 채우기·재조회·다른 서식 편집 영향 없음 '+direct,async()=>{
+  F.clearPrefs();await F.reset();await click('[data-act=new]');await source();
+  change('[data-consent-template-species]','dog');await saveTemplate('반복 시험 서식');
+  await F.reset();await click('[data-act=new]');input('[name=species]','개');
+  const choose=async()=>{if(direct){await click('[data-loader-tab=template]');chooseTemplate('반복 시험 서식');await ready();}else await sourceTemplate('반복 시험 서식');};
+  await choose();const selector=clinical('method'),before=$(selector).value.replace(/\[입력\s*:[^\]]*\]/,'이번 환자 확인 내용');
+  input(selector,before);input('[name=necessity]','');await choose();
+  check($('[data-act=consent-fill-missing]')&&!$('[data-replace-field]'),'반복 안내 없음');
+  await click('[data-act=consent-fill-missing]');
+  check($(selector).value===before&&$('[name=necessity]').value==='합성 적용 조건','입력 손실 또는 누락 미복원');
+  await saveTemplate('별개 서식');await saveAndReopen();await choose();
+  check($('[data-act=consent-fill-missing]')&&$(selector).value===before,'재조회 또는 무관한 서식 변경 후 출처 손실');
+  await click('[data-act=consent-reapply-all]');
+  const box=all('[data-replace-field]').find(node=>node.closest('section').textContent.includes('이번 환자 확인 내용'));
+  check(box&&!box.checked,'전체 재적용이 수정 내용을 기본 선택');
+  await applyOnly(/진료 방법·내용/);await click('[data-act=undo-consent-auto]');
+  check($(selector).value===before,'재적용 되돌리기 실패');
+ });
  await run('병원 서식 내용 변경·동명이 아닌 다른 서식은 같은 설명으로 취급하지 않음',async()=>{F.clearPrefs();await F.reset();await click('[data-act=new]');await source();input('[data-consent-template-name]','버전 구분 서식');await click('[data-act=save-consent-template]');await F.reset();await click('[data-act=new]');input('[data-consent-auto-query]','버전 구분 서식');await click('[data-act=auto-consent-fill]');await click('[data-consent-auto-choice]');input('[name=method]','새 공통 설명');input('[data-consent-template-name]','버전 구분 서식');await click('[data-act=save-consent-template]');input('[name=method]','현재 환자 설명');await click('[data-act=auto-consent-fill]');await click('[data-consent-auto-choice]');check(!$('[data-act=consent-fill-missing]')&&$('[data-replace-field]'),'변경된 버전을 이미 적용됨으로 취급');input('[data-consent-template-name]','완전히 다른 서식');await click('[data-act=save-consent-template]');input('[name=method]','보존할 설명');input('[data-consent-auto-query]','완전히 다른 서식');await click('[data-act=auto-consent-fill]');await click('[data-consent-auto-choice]');check(!$('[data-act=consent-fill-missing]')&&$('[data-replace-field]'),'다른 이름을 같은 서식으로 취급');});
  await run('조회 중 탭 잠금·검색 변경 시 늦은 응답 폐기',async()=>{await F.reset();await click('[data-act=new]');input('[data-consent-auto-query]','합성 질환');F.delay(120);$('[data-act=auto-consent-fill]').click();await new Promise(r=>setTimeout(r,20));$('[data-loader-tab=template]').click();check($('[data-loader-tab=disease]').getAttribute('aria-pressed')==='true','조회 중 전환 잠금 없음');input('[data-consent-auto-query]','다른 질환');input('[data-consent-auto-query]','합성 질환');await ready();check(!$('[data-consent-auto-choice]')&&!$('[data-act=apply-consent-replacement]'),'이전 검색 응답 반영');F.delay(0);});
 
@@ -158,12 +566,46 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
  await run('이벤트 없이 교육자료 검색값이 달라져도 적용 직전 차단',async()=>{await F.reset();await click('[data-consent=draft]');await educationPreview();$('[data-education-query]').value='다른 검색';await click('[data-act=apply-consent-education]');check(!$('[data-act=apply-consent-education]')&&!$('[data-replace-field]')&&$('[name=method]').value==='합성 방법','오래된 검색 선택 적용');});
  await run('교육자료 중복은 줄 끝 공백 차이를 허용하되 변경된 문장은 보존',async()=>{await F.reset();await click('[data-consent=draft]');input('[name=method]','수기 설명\n수술 방법  \n합성 수술 과정  ');await educationPreview();change('[data-education-mode]','append');const before=$('[name=method]').value;await click('[data-act=apply-consent-education]');check($('[name=method]').value===before,'공백 차이로 중복 추가');input('[name=method]','수기 설명\n수술 방법\n환자별로 변경한 수술 과정');await click('[data-act=apply-consent-education]');check($('[name=method]').value.startsWith('수기 설명\n수술 방법\n환자별로 변경한 수술 과정')&&$('[name=method]').value.includes('합성 수술 과정'),'수기 수정 삭제 또는 다른 설명을 중복으로 처리');});
 
- for(const width of [390,1200])await run('작성 상단 운영 설정·접고 펴는 미리보기·필수 표시 한 번 '+width,async()=>{frame.style.width=width+'px';await F.reset();await click('[data-act=new]');const top=$('[data-consent-form] .su-toolbar [data-act=consent-operations]');check(top&&top.getClientRects().length,'상단 설정 없음');const before=$('[name=method]').value,calls=F.calls.length;await click('[data-consent-form] .su-toolbar [data-act=consent-operations]');check($('[data-consent-operations-dialog]'),'설정 열기');await click('[data-operation-close]');check($('[name=method]').value===before&&!F.calls.slice(calls).some(c=>c.method==='POST'),'설정 조회가 내용 저장');for(const n of all('.su-consent-field'))check(n.querySelectorAll('.su-required').length===1,'필수 표시 중복');const preview=$('[data-draft-preview=method]');check(preview.tagName==='DETAILS'&&!preview.open,'기본 미리보기 펼쳐짐');await click('[data-draft-preview=method] summary');check(preview.open&&preview.querySelector('p').getClientRects().length,'전문 열기 불가');input('[data-draft-input=method][data-index="1"]','검증 수술명');check(preview.open&&preview.textContent.includes('검증 수술명'),'입력 후 펼침 상태·내용 손실');await click('[data-draft-preview=method] summary');check(!preview.open&&$('[name=method]').value.includes('검증 수술명'),'접기 시 내용 손실');check(d().documentElement.scrollWidth<=frame.clientWidth+1,'가로 넘침');});
+ for(const width of [390,1200])await run('작성 상단 운영 설정·통합 설명·필수 표시 한 번 '+width,async()=>{
+  frame.style.width=width+'px';await F.reset();await click('[data-act=new]');
+  const top=$('[data-consent-form] .su-toolbar [data-act=consent-operations]'),selector=clinical('method');
+  check(top?.getClientRects().length&&$(selector).getClientRects().length,'상단 설정 또는 통합 설명란 없음');
+  const before=$('[name=method]').value,calls=F.calls.length;
+  await click('[data-consent-form] .su-toolbar [data-act=consent-operations]');check($('[data-consent-operations-dialog]'),'설정 열기');
+  await click('[data-operation-close]');
+  check($('[name=method]').value===before&&!F.calls.slice(calls).some(call=>call.method==='POST'),'설정 조회가 내용 저장');
+  for(const node of all('.su-consent-field'))check(node.querySelectorAll('.su-required').length===1,'필수 표시 중복');
+  const edited=before.replace(/\[입력\s*:[^\]]*\]/,'검증 수술명');
+  input(selector,edited);
+  check($(selector).value===edited&&$('[name=method]').value===edited,'입력 전문 반영 실패');
+  check(d().documentElement.scrollWidth<=frame.clientWidth+1,'가로 넘침');
+ });
  await run('승인 설명 선택 시 짧은 제목·현재 제목 보존·재조회 유지',async()=>{F.clearPrefs();await F.reset();await click('[data-act=new]');await source();check($('[name=title]').value==='합성 질환 수술 설명','긴 처치 설명이 제목');check($('[name=method]').value.startsWith('자동 방법'),'승인 본문 변경');await click('[data-act=save-consent-draft]');const id=F.docs.find(x=>x.id.startsWith('new-')).id;await click('[data-act=back]');await click('[data-consent="'+id+'"]');check($('[name=title]').value==='합성 질환 수술 설명','저장 제목 소실');input('[name=title]','기존 직접 작성 제목');await source();check($('[name=title]').value==='기존 직접 작성 제목','직접 입력 제목 덮음');});
  await run('작성 화면 열기·미리보기·설정 조회는 기존 문서와 서명 이력 미변경',async()=>{await F.reset();const before=JSON.stringify(F.docs);await click('[data-consent=draft]');for(const n of all('.su-consent-field'))check(n.querySelectorAll('.su-required').length===1,'자유 문장 필수 중복');await click('[data-consent-form] .su-toolbar [data-act=consent-operations]');await click('[data-operation-close]');await click('[data-act=back]');await click('[data-consent=signed]');check(JSON.stringify(F.docs)===before,'원본·서명 상태 변경');check($('.su-document').textContent.includes('합성 방법'),'기존 본문 누락');});
 
- for(const width of [390,1200])await run('승인 설명의 마취 확인·질환명 표시·계획 보존 '+width,async()=>{frame.style.width=width+'px';F.clearPrefs();await F.reset();F.autoMode('anesthesia');await click('[data-act=new]');input('[data-consent-auto-query]','합성 질환');input('[name=species]','개');await click('[data-act=auto-consent-fill]');check($('[data-consent-auto-choice] b').textContent==='합성 교정술','처치명 미표시');check($('[data-consent-auto-choice]').textContent.includes('수술 동의서')&&$('[data-consent-auto-choice]').textContent.includes('승인 설명'),'목적 미표시');await click('[data-consent-auto-choice]');check($('[data-anesthesia-plan]').value==='review'&&!$('[name=generalAnesthesia]').checked,'마취 자동 결정');check($('[data-anesthesia-notice]').textContent.includes('실제 계획')&&$('[data-consent-readiness]').textContent.includes('마취'),'확인 안내 없음');await click('[data-act=save-consent-draft]');const id=F.docs[0].id;await click('[data-act=back]');await click('[data-consent="'+id+'"]');check($('[data-anesthesia-plan]').value==='review','재조회 확인 누락');change('[data-anesthesia-plan]','general');await ready();check($('[name=generalAnesthesia]').checked&&$('[name=risks]').value.includes('전신마취 위험을 설명합니다.'),'원문 손상');check(d().documentElement.scrollWidth<=frame.clientWidth+1,'가로 넘침');});
- await run('마취 없음은 명시적 확인·취소·저장 후 유지, 서명 원본 미수정',async()=>{await F.reset();F.autoMode('anesthesia');const signedBefore=JSON.stringify(F.docs.find(x=>x.status==='signed'));await click('[data-act=new]');await source();change('[data-anesthesia-plan]','none');await decide('cancel');check($('[data-anesthesia-plan]').value==='review','취소 후 변경');change('[data-anesthesia-plan]','none');await decide('none');check($('[data-anesthesia-plan]').value==='none'&&!$('[name=generalAnesthesia]').checked,'명시적 선택 누락');check($('[name=risks]').value.includes('전신마취 위험'),'본문 삭제');check(all('[data-draft-input=method]').length>0,'환자별 입력칸 소실');input('[data-draft-input=method]','합성 확인 범위');check($('[data-anesthesia-plan]').value==='none'&&$('[name=method]').value.includes('합성 확인 범위'),'환자별 입력 후 계획 소실');await click('[data-act=save-consent-draft]');const id=F.docs[0].id;await click('[data-act=back]');await click('[data-consent="'+id+'"]');check($('[data-anesthesia-plan]').value==='none','선택 소실');check(JSON.stringify(F.docs.find(x=>x.status==='signed'))===signedBefore,'서명 원본 변경');});
+ for(const width of [390,1200])await run('승인 설명의 마취 확인·처치명 표시·계획 보존 '+width,async()=>{
+  frame.style.width=width+'px';F.clearPrefs();await F.reset();F.autoMode('anesthesia');await click('[data-act=new]');await source();
+  check($('[data-anesthesia-plan]').value==='review'&&!$('[name=generalAnesthesia]').checked,'마취 자동 결정');
+  check($('[data-anesthesia-notice]').textContent.includes('실제 계획')&&$('[data-pending-input=generalAnesthesia]'),'마취 선택 확인 안내 없음');
+  await saveAndReopen();check($('[data-anesthesia-plan]').value==='review','재조회 확인 누락');
+  change('[data-anesthesia-plan]','general');await ready();
+  check($('[name=generalAnesthesia]').checked&&$('[name=risks]').value.includes('전신마취 위험을 설명합니다.'),'원문 손상');
+  check(d().documentElement.scrollWidth<=frame.clientWidth+1,'가로 넘침');
+ });
+ await run('마취 없음은 명시적 확인·취소·저장 후 유지, 서명 원본 미수정',async()=>{
+  await F.reset();F.autoMode('anesthesia');const signedBefore=JSON.stringify(draft('signed'));
+  await click('[data-act=new]');await source();change('[data-anesthesia-plan]','none');await decide('cancel');
+  check($('[data-anesthesia-plan]').value==='review','취소 후 변경');
+  change('[data-anesthesia-plan]','none');await decide('none');
+  check($('[data-anesthesia-plan]').value==='none'&&!$('[name=generalAnesthesia]').checked,'명시적 선택 누락');
+  check($('[name=risks]').value.includes('전신마취 위험'),'본문 삭제');
+  const selector=clinical('method'),before=$(selector).value;
+  check(before.includes('수술 부위·좌우: [입력:'),'환자별 입력 안내 소실');
+  input(selector,before.replace(/\[입력\s*:[^\]]*\]/,'합성 확인 범위'));
+  check($('[data-anesthesia-plan]').value==='none'&&$('[name=method]').value.includes('합성 확인 범위'),'환자별 입력 후 계획 소실');
+  await saveAndReopen();check($('[data-anesthesia-plan]').value==='none'&&$(selector).value.includes('합성 확인 범위'),'재개 시 계획 또는 답변 소실');
+  check(JSON.stringify(draft('signed'))===signedBefore,'서명 원본 변경');
+ });
  await run('승인 목록 새로고침 실패 안내·재시도와 현재 작성 내용 유지',async()=>{await F.reset();await click('[data-act=new]');input('[name=patientName]','보존 합성 환자');input('[data-consent-auto-query]','합성 질환');F.autoMode('fail');await click('[data-act=refresh-consent-sources]');check($('[data-consent-auto-status]').textContent.includes('실패'),'실패 미안내');F.autoMode('normal');await click('[data-act=refresh-consent-sources]');check($('[data-consent-auto-choice]')&&$('[name=patientName]').value==='보존 합성 환자','재시도 또는 입력 보존 실패');});
  frame.style.width='1200px';await F.reset();await click('[data-act=new]');document.querySelector('#state').textContent='검증 완료';
 };
