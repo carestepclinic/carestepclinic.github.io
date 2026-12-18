@@ -18,11 +18,17 @@ function consentFixture(){
   await new Promise(resolve=>setTimeout(resolve,slowPrefs?preferencesDelay:delay||5));
   if(path.endsWith('/consents/preferences')){if(prefsFail&&o.method!=='POST')throw Error('합성 설정 조회 실패');const key=scope.split(':')[0],old=prefsByClinic.get(key)||{revision:0,doctors:[],templates:[],canManage:!reader};if(o.method==='POST'){if(fail)throw Error('합성 저장 실패');if(b.revision!==old.revision)throw Error('서식 버전 충돌');const next={...structuredClone(b),revision:b.revision+1,canManage:!reader,templateSpeciesEnabled:true,operationsEnabled:true};prefsByClinic.set(key,next);if(prefsSaveDisconnect){prefsSaveDisconnect=false;throw Error('합성 저장 응답 끊김');}return next;}return structuredClone({...capturedPrefs||old,canManage:!reader,templateSpeciesEnabled:true,operationsEnabled:true});}
   if(path.startsWith('/patient-directory?'))return {patients:[{id:'synthetic',name:'검색 환자',species:'cat',sex:'female',chartNumber:'SYN002',guardianName:'검색 보호자',guardianPhone:'01000000001'}]};
-  if(path.includes('/consents?')){const q=new URLSearchParams(path.split('?')[1]),offset=Number(q.get('before')||0);if(pageFail)throw Error('합성 조회 실패');const selected=docs.filter(d=>(q.get('status')==='deleted'?d.deleted:!d.deleted&&(!q.get('status')||d.status===q.get('status')))&&(!q.get('q')||[d.body.patientName,d.body.guardianName,d.body.title,d.body.chartNumber].join(' ').includes(q.get('q')))&&(!q.get('kind')||d.body.kind===q.get('kind'))&&(!q.get('from')||d.updatedAt.slice(0,10)>=q.get('from'))&&(!q.get('to')||d.updatedAt.slice(0,10)<=q.get('to'))),items=selected.slice(offset,offset+2);return {items:items.map(summary),next:offset+2<selected.length?String(offset+2):''};}
+  if(path.includes('/consents?')){const q=new URLSearchParams(path.split('?')[1]),offset=Number(q.get('before')||0);if(pageFail)throw Object.assign(Error('합성 조회 실패'),{status:typeof pageFail==='number'?pageFail:503});const selected=docs.filter(d=>(q.get('status')==='deleted'?d.deleted:!d.deleted&&(!q.get('status')||d.status===q.get('status')))&&(!q.get('q')||[d.body.patientName,d.body.guardianName,d.body.title,d.body.chartNumber].join(' ').includes(q.get('q')))&&(!q.get('kind')||d.body.kind===q.get('kind'))&&(!q.get('from')||d.updatedAt.slice(0,10)>=q.get('from'))&&(!q.get('to')||d.updatedAt.slice(0,10)<=q.get('to'))),items=selected.slice(offset,offset+2);return {items:items.map(summary),next:offset+2<selected.length?String(offset+2):''};}
   const bits=path.split('/consents')[1].split('/').filter(Boolean),id=bits[0],action=bits[1];
   if((o.method||'GET')==='GET'){if(consentReadFail)throw Error('합성 동의서 조회 실패');const d=docs.find(d=>d.id===id);if(!d)throw Error('없음');return {document:structuredClone(d)};}
   if(fail)throw Error('합성 저장 실패');
   if(action==='delete'||action==='restore'){const d=docs.find(x=>x.id===id);if(d.status!=='draft'||d.revision!==b.revision)throw Error('삭제 불가');d.deleted=action==='delete';d.revision++;return {document:structuredClone(d)};}
+  if(action==='void'){
+   const d=docs.find(record=>record.id===id);
+   if(reader||d.status!=='signed'||d.deleted||d.revision!==b.revision||!b.reason?.trim())throw Error('서명 원본과 사유를 확인해주세요.');
+   Object.assign(d,{status:'void',revision:d.revision+1,voidReason:b.reason,voidAt:'2026-11-18T04:00:00Z'});
+   return {document:structuredClone(d)};
+  }
   if(action==='sign'){const d=docs.find(d=>d.id===id);if(d.body.patientReviewFields?.length)throw Error('환자 변경 후 재확인 필요');if(d.status!=='draft'||b.revision!==d.revision||d.hash!==b.hash)throw Object.assign(Error('버전 충돌'),{status:409});const store=lines=>lines.map(line=>line.map(point=>point.map(value=>Math.round(value*10000)/10000)));d.body.signatures={doctor:store(b.doctorSignature),guardian:store(b.guardianSignature)};d.status='signed';d.signedAt=new Date().toISOString();d.revision++;if(signSaveDisconnect){signSaveDisconnect=false;throw Error('합성 서명 저장 응답 끊김');}return {document:structuredClone(d)};}
   const old=docs.find(d=>d.id===id),d=make(id||'new-'+docs.length,b.body);d.revision=old?old.revision+1:1;if(old)docs[docs.indexOf(old)]=d;else docs.unshift(d);return {document:structuredClone(d)};
  }};
@@ -126,7 +132,7 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
  await run('미완성 초안 저장·변경 추적·실패 후 입력 보존',async()=>{await F.reset();await click('[data-act=new]');input('[name=patientName]','보존 입력');F.fail(true);await click('[data-act=save-consent-draft]');check($('[name=patientName]').value==='보존 입력'&&$('[data-consent-save-status]').textContent.includes('저장 실패'),'실패 복구');F.fail(false);await click('[data-act=save-consent-draft]');check(F.docs[0].body.patientName==='보존 입력','초안 미저장');input('[data-patient-query]','검색만');check(!$('[data-consent-save-status]').textContent.includes('않은'),'검색이 변경 처리됨');});
  await run('수의사·서식 병원 공유와 사용자별 최근 선택·병원 분리',async()=>{await F.reset();await click('[data-consent=draft]');await click('[data-act=save-consent-doctor]');input('[data-consent-template-name]','공유 서식');await click('[data-act=save-consent-template]');const prefs=F.prefs();check(prefs.doctors.length===1&&prefs.templates.length===1,'병원 저장 누락');check(!('patientName'in prefs.templates[0].body)&&!('explanationSources'in prefs.templates[0].body),'서식 환자정보 포함');await F.reset({scope:'clinic-a:user-b'});await click('[data-act=new]');check($('[data-consent-template]').options.length===2&&$('[data-consent-doctor]').options.length===2,'다른 계정에서 미공유');check(!$('[name=doctorName]').value,'사용자 최근 선택 혼합');await F.reset({scope:'clinic-b:user-a'});await click('[data-act=new]');check($('[data-consent-template]').options.length===1,'병원 간 공유');await F.reset({scope:'clinic-a:user-a'});});
  await run('검색 입력 한 번으로 오래된 문서 조회·종류와 기간 조합',async()=>{await F.reset();input('[data-filter=search]','오래된');await wait(()=>$('[data-consent=older]'));check(all('[data-consent]').length===1,'검색 누락');change('[data-consent-kind]','admission');await wait(()=>$('[data-consent-scope]').textContent.includes('전체 조회 완료'));change('[data-consent-from]','2026-11-19');await wait(()=>!all('[data-consent]').length);await click('[data-act=reset-consent-search]');check($('[data-filter=search]').value==='','초기화 누락');});
- await run('검색 실패 후 재검색·오래된 검색 응답이 편집 화면을 덮지 않음',async()=>{await F.reset();F.pageFail(true);input('[data-filter=search]','오래된');await wait(()=>$('[data-consent-scope]').textContent.includes('조회 실패'));F.pageFail(false);await click('[data-consent-search] [type=submit]');await wait(()=>$('[data-consent=older]'));F.delay(300);input('[data-filter=search]','합성');await click('[data-act=new]');await new Promise(r=>setTimeout(r,700));check($('[data-consent-form]'),'검색이 편집 화면 덮음');F.delay(0);});
+ await run('검색 실패 후 재검색·오래된 검색 응답이 편집 화면을 덮지 않음',async()=>{await F.reset();F.pageFail(true);input('[data-filter=search]','오래된');await wait(()=>!$('[data-act=retry-consent-list]').hidden);F.pageFail(false);await click('[data-act=retry-consent-list]');await wait(()=>$('[data-consent=older]'));F.delay(300);input('[data-filter=search]','합성');await click('[data-act=new]');await new Promise(r=>setTimeout(r,700));check($('[data-consent-form]'),'검색이 편집 화면 덮음');F.delay(0);});
  await run('승인 설명과 교육자료는 검색 영역, 병원 서식은 바로 선택할 수 있음',async()=>{
   await F.reset();await click('[data-act=new]');
   const loader=$('.su-explanation-loader'),template=$('[data-consent-template]');
@@ -202,7 +208,7 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   const open='[data-act=open-signed-consent]';
   const preserves=()=>all('.su-sign-panel input:checked').length===3&&['doctor','guardian'].every(key=>$('[data-sign-state='+key+']').textContent==='서명 입력 완료');
   check($(open)&&preserves()&&!$('[data-consent-dialog]')&&!$('[data-act=sign]'),'다른 화면의 서명을 자동으로 열거나 입력이 사라졌습니다.');
-  check(draftActionsBlocked(),'서명 완료된 문서의 이전 초안 수정·인쇄가 계속 가능합니다.');
+  check(draftActionsBlocked()&&$('[data-act=void]').disabled,'서명 완료된 문서의 이전 초안 수정·인쇄 또는 철회가 계속 가능합니다.');
   F.consentReadFail(true);await click(open);
   check(!$('[data-consent-dialog]')&&preserves()&&$('[data-sign-save-status]').textContent.includes('서명 원본을 불러오지 못했습니다'),'서명 원본 조회 실패 시 입력 보존 또는 재시도 안내 누락');
   F.consentReadFail(false);
@@ -213,6 +219,7 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   check($('[data-consent-completion]').textContent.includes('이미 서명된 원본')&&$('[data-consent-completion]').closest('.su-complete-dock').dataset.csState==='attention'&&!$('[data-sign]'),'다른 화면의 서명을 이번 저장으로 표시');
   check(all('[data-ink-signature] polyline').length===2&&JSON.stringify(draft())===signed,'이미 서명된 원본 표시 또는 보존 실패');
   check($('.su-complete-dock [data-act=print]')?.disabled===false,'서명 원본 인쇄 버튼이 비활성화됐습니다.');
+  check($('[data-act=void]')?.disabled===false,'권한이 있는 직원이 최신 서명 원본을 열어도 철회할 수 없습니다.');
   check(F.calls.filter(c=>c.method==='POST'&&c.path.endsWith('/consents/draft/sign')).length===1,'다른 화면의 서명 원본에 저장 재시도');
   check(JSON.stringify(draft('signed'))===archived,'다른 동의서 원본 변경');
  });
@@ -267,8 +274,54 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   await wait(()=>$('[data-consent-list]'));
   if(!duringOpen)check($('[data-consent-scope]').textContent.includes('열었던 문서를 갱신하지 못했습니다'),'목록 복귀 중 조회 실패 상황을 검증하지 못했습니다.');
   check(!$('[data-consent=draft]'),'확인된 삭제 상태가 진행 중 목록에 반영되지 않았습니다.');
+  if(!duringOpen){
+   const listed=()=>all('[data-consent]').map(row=>row.dataset.consent).join(',');
+   const previous=listed();
+   const retry=$('[data-act=retry-consent-list]');
+   F.pageFail(true);
+   await click('.su-heading [data-act=refresh]');
+   check(previous&&listed()===previous&&!retry.hidden&&$('[data-consent-scope]').textContent.includes('마지막 조회'),'실패한 새로고침에서 삭제가 반영된 마지막 목록이 사라졌습니다.');
+   await click('[data-act=retry-consent-list]');
+   check(listed()===previous&&!retry.hidden,'목록 재시도 실패 후 다른 기록 또는 재시도 버튼이 사라졌습니다.');
+   F.pageFail(false);
+   await click('[data-act=retry-consent-list]');
+   check(retry.hidden&&$('[data-consent=signed]')&&!$('[data-consent=draft]'),'새로고침 복구 후 삭제된 초안 또는 실패 안내가 남아 있습니다.');
+  }
   check(draft().deleted&&draft().status==='draft'&&JSON.stringify(draft('signed'))===archived,'삭제 상태 또는 이미 서명된 원본 변경');
   check(F.calls.filter(c=>c.method==='POST').length===1,'목록 복귀 중 추가 저장 요청 발생');
+ });
+ await run('목록 조회 실패 시 검색 조건과 조회 권한이 맞는 결과만 유지',async()=>{
+  await F.reset();
+  F.pageFail(true);
+  input('[data-filter=search]','다른 조건');
+  $('[data-consent-search]').requestSubmit();
+  await wait(()=>$('[data-consent-scope]').textContent.includes('목록을 조회하지 못했습니다'));
+  check(!all('[data-consent]').length&&!$('[data-act=retry-consent-list]').hidden,'다른 검색 조건에 이전 목록이 표시됩니다.');
+  input('[data-filter=search]','');F.pageFail(false);
+  $('[data-consent-search]').requestSubmit();
+  await wait(()=>$('[data-consent=signed]'));
+  F.pageFail(403);await click('.su-heading [data-act=refresh]');
+  check(!all('[data-consent]').length&&$('[data-consent-scope]').textContent.includes('목록 조회 권한'),'권한 거부 후 이전 목록이 화면에 남았습니다.');
+ });
+ await run('최신 서명 원본에서 권한과 사유를 확인한 뒤에만 철회',async()=>{
+  await F.reset({reader:true});await click('[data-consent=signed]');
+  check(!$('[data-act=void]'),'읽기 전용 직원에게 철회 권한이 표시됩니다.');
+  await F.reset();await click('[data-consent=signed]');
+  const before=structuredClone(draft('signed')),win=d().defaultView,prompt=win.prompt;
+  const voidCalls=()=>F.calls.filter(c=>c.method==='POST'&&c.path.endsWith('/consents/signed/void'));
+  check($('[data-act=void]')?.disabled===false,'서명 원본을 열어도 철회 버튼이 비활성입니다.');
+  try{
+   win.prompt=()=>null;
+   await click('[data-act=void]');
+   check(!voidCalls().length&&draft('signed').revision===before.revision,'철회 사유 입력을 취소했는데 저장됐습니다.');
+   win.prompt=()=>'  ';
+   await click('[data-act=void]');
+   check(!voidCalls().length,'공백으로 철회할 수 있습니다.');
+   win.prompt=()=>'합성 철회 사유';
+   await click('[data-act=void]');
+   check(voidCalls().length===1&&voidCalls()[0].body.reason==='합성 철회 사유'&&voidCalls()[0].body.revision===before.revision,'철회에 최신 원본과 사유가 포함되지 않았습니다.');
+   check(draft('signed').status==='void'&&JSON.stringify(draft('signed').body)===JSON.stringify(before.body)&&!$('[data-act=void]'),'철회 후 원본 내용·서명이 바뀌거나 철회가 다시 가능해졌습니다.');
+  }finally{win.prompt=prompt;}
  });
  await run('최신 초안을 여는 중 다른 화면에서 서명되면 원본 열기를 선택할 때까지 입력 유지',async()=>{
   await F.reset();await click('[data-consent=draft]');await click('[data-consent-form] [type=submit]');
