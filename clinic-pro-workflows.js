@@ -19,13 +19,6 @@
  const intakeAnswerHeading=answer=>'[사전문진 추가 답변 · '+dateLabel(answer.submittedAt)+']\n';
  const intakeAnswerBlock=answer=>intakeAnswerHeading(answer)+answer.text;
  const speciesLabels=new Map([['dog','개'],['cat','고양이'],['other','기타']]);
- const proPlans=new Set(['PRO','ENTERPRISE']);
- function allowed(tab,{authenticated,plan,can}){
-  if(!authenticated||!proPlans.has(plan))return false;
-  if(tab==='paycompare')return can('personnel.manage');
-  const read=can('patients.read')&&can('records.read');
-  return tab==='estimate'?read:tab==='visitdraft'&&read&&can('records.edit')&&can('clinical.approve');
- }
  async function estimateId(patientId){
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(patientId))),byte=>byte.toString(16).padStart(2,'0')).join('');
   return 'rx_pro_estimate_'+hash+'_'+crypto.randomUUID();
@@ -1876,11 +1869,5 @@
    dispose(){disposed=true;active=false;ticket++;recognizer?.abort();recognizer=null;cancelNoteDictation(true);document.removeEventListener('visibilitychange',noteVoiceHidden);g.removeEventListener('pagehide',noteVoicePageHide);resumeGuardian=null;for(const d of noteDrafts.values())g.clearTimeout(d.timer);noteDrafts.clear();updateUnloadGuard();payrollUploads.clear();restorePayrollComparison();pendingPayrollImport=previousPayrollImport=null;
     root.removeEventListener('focusout',rememberEstimateField);lastEstimateField=null;root.replaceChildren();}};
  }
- function available(tab){
-  const me=typeof saasMe==='undefined'?null:saasMe;
-  if((tab==='visitdraft'||tab==='paycompare')&&g.saasProWorkflow?.(tab==='visitdraft'?'clinicalVisitSummary':'staffPersonnel')===false)return false;
-  return allowed(tab,{authenticated:typeof saasMode!=='undefined'&&saasMode==='auth',plan:me?.entitlements?.plan?.planCode||me?.clinic?.plan,
-   can:key=>typeof clinicPermissionKeys==='function'&&clinicPermissionKeys(me?.permissions,me?.role).includes(key)});
- }
- g.ClinicProWorkflows={mount,allowed,available};
+ g.ClinicProWorkflows={mount,...g.ClinicProAccess};
 })(window);

@@ -96,7 +96,7 @@ test('catalogue preloading does not block patient entry and first search reuses 
 test('attendance opens through actual clinic navigation for staff without clinical rights',async t=>{
  const {p,requests}=await fixture(t,390);
  await p.evaluate(()=>{
-  saasMe={role:'staff',permissions:{mode:'custom',keys:[]},clinic:{id:'local'},user:{id:'staff'}};
+  saasMe={role:'staff',permissions:{mode:'custom',keys:[]},clinic:{id:'local',plan:'PRO'},user:{id:'staff'}};
   saasRequest=async path=>({ok:true,month:new URL(path,location.origin).searchParams.get('month'),serverNow:new Date().toISOString(),items:[],plans:[],requests:[],stats:[],members:[{id:'staff',name:'시험 직원',status:'active'}],userId:'staff',manager:false,open:null});
   applySaasPermissions();
  });
@@ -109,4 +109,44 @@ test('attendance opens through actual clinic navigation for staff without clinic
  assert.equal(await p.evaluate(()=>ClinicNavigation.practiceAllowed('attendance')),true);
  await p.evaluate(()=>{saasMode='demo';saasMe=null;ClinicNavigation.permissions();});
  assert.equal(await p.evaluate(()=>ClinicNavigation.practiceAllowed('attendance')),false);
+});
+
+test('opening CARESTEP NOTE loads its code once and leaves the payroll parser unloaded',async t=>{
+ const {p,requests}=await fixture(t,390);
+ assert.ok(!requests.some(name=>name==='/clinic-pro-workflows.js'||name==='/clinic-pro-payroll.js'));
+ await p.evaluate(()=>{
+  saasMe.clinic.plan='PRO';
+  const request=saasRequest;
+  saasRequest=(path,options)=>path==='/saas/clinic-pro/access'?Promise.resolve({visitdraft:true,payroll:true}):request(path,options);
+  applySaasPermissions();
+ });
+ await p.evaluate(()=>go('practice',{practiceTab:'visitdraft'}));
+ await p.waitForFunction(()=>window.ClinicProWorkflows?.mount&&document.querySelector('#practiceRoot .cpro'));
+ assert.equal(requests.filter(name=>name==='/clinic-pro-workflows.js').length,1);
+ assert.equal(requests.filter(name=>name==='/clinic-note-dictation.js').length,1);
+ assert.ok(!requests.includes('/clinic-pro-payroll.js'));
+});
+
+test('today shows inpatients before rooms load and keeps keyboard focus as room names arrive',async t=>{
+ const {p}=await fixture(t,390);
+ await p.evaluate(()=>{
+  const request=saasRequest;
+  const rooms=new Promise(resolve=>{window.releaseWardRooms=resolve;});
+  saasRequest=(path,options)=>{
+   if(path==='/saas/practice/clinical/rooms')return rooms;
+   if(path==='/saas/practice/clinical/cases')return Promise.resolve({items:[
+    {id:'ward-example',kind:'admission',status:'active',room_id:'ward-1',body:{species:'dog'},patient:{name:'가상 입원 환자'}},
+    {id:'unassigned-example',kind:'admission',status:'active',room_id:null,body:{species:'cat'},patient:{name:'가상 미배정 환자'}}
+   ]});
+   return request(path,options);
+  };
+  go('dashboard');
+ });
+ const patient=p.getByRole('button',{name:/가상 입원 환자/});
+ await patient.waitFor();
+ assert.match(await p.locator('#wardTodayRoot [role=status]').innerText(),/입원 중 2마리.*방 미지정 1마리/);
+ await patient.focus();
+ await p.evaluate(()=>releaseWardRooms({items:[{id:'ward-1',name:'가상 입원실 A'}]}));
+ await patient.getByText('개 · 가상 입원실 A',{exact:true}).waitFor();
+ assert.equal(await patient.evaluate(el=>el===document.activeElement),true);
 });

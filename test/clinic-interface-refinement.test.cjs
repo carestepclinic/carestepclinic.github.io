@@ -23,7 +23,7 @@ test('retired estimate is excluded from Clinic menus and saved routes',()=>{
   w.saasCanView=()=>true;
   w.saasPermission=()=>true;
   w.clinicPermissionKeys=()=>['patients.read','records.read','records.edit','clinical.approve','personnel.manage'];
-  for(const file of ['clinic-pro-workflows.js','practice-tools.js','clinic-navigation.js'])w.eval(fs.readFileSync(file,'utf8'));
+  for(const file of ['clinic-capabilities.js','practice-tools.js','clinic-navigation.js'])w.eval(fs.readFileSync(file,'utf8'));
   const nav=w.ClinicNavigation;
   w.CarestepPractice=w.PracticeTools.mount(w.document.querySelector('#practiceRoot'),{
    ready:()=>true,identity:()=> 'fixture-scope',can:()=>true,request:(route)=>requests.push(route)

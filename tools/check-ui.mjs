@@ -13,7 +13,7 @@ export const uiFiles = new Set([
   'signup-events.js', 'hq-signup.js',
   'hq-operations.js', 'hq-operations.css',
  'hq-partners.js','hq-partners.css','hq-incident-list.js',
-  'prescription-review-core.js','carestep-brand.css','carestep-logo.png','demo.html','carestep-tour.js','carestep-tour.css',
+ 'prescription-review-core.js','carestep-brand.css','carestep-logo.png','clinic-logo-492.png','demo.html','carestep-tour.js','carestep-tour.css',
  'clinic-today-documents.js','clinic-today-documents.css',
  'clinic-demo.js','clinic-demo.css',
  'clinic-care-handoff.js','clinic-continuity.js','clinic-care-links.js','clinic-connections.js','clinic-connections.css','record-handoff.js',

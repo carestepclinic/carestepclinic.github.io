@@ -5164,15 +5164,25 @@ for(const width of [390,1440])test('payroll opens a selected work basis period a
  assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
 });
 
-for(const width of [390,1440])test('payroll ledger comparison opens inside personnel with the current month and preserves drafts '+width,async t=>{
- const {p}=await fixture(t,width,'owner',true);
- await p.addScriptTag({url:url+'/clinic-pro-payroll.js'});
- await p.addScriptTag({url:url+'/clinic-pro-workflows.js'});
+async function enableLazyPayrollLedger(p){
+ const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+ const {paycompare}=JSON.parse(html.match(/<script id="clinic-module-manifest"[^>]*>([^<]+)<\/script>/)[1]);
+ await p.addScriptTag({url:url+'/clinic-capabilities.js'});
+ await p.evaluate(paycompare=>{
+  const manifest=document.createElement('script');manifest.type='application/json';manifest.id='clinic-module-manifest';
+  manifest.textContent=JSON.stringify({paycompare});document.head.append(manifest);
+ },paycompare);
+ await p.addScriptTag({url:url+'/clinic-lazy-modules.js'});
  await p.evaluate(()=>{
   window.saasMode='auth';
   window.saasMe={role:'owner',clinic:{plan:'PRO'}};
   window.clinicPermissionKeys=()=>['personnel.manage'];
  });
+}
+
+for(const width of [390,1440])test('payroll ledger comparison opens inside personnel with the current month and preserves drafts '+width,async t=>{
+ const {p}=await fixture(t,width,'owner',true);
+ await enableLazyPayrollLedger(p);
  await p.route('**/clinic-pro/access',r=>r.fulfill({json:{ok:true,payroll:true}}));
  await p.route('**/clinic-pro/payroll?*',r=>r.fulfill({json:{ok:true,month:'2027-01',items:[{id:'account:staff',name:'가상 직원',stage:'초안',earnings:[{name:'기본급',amount:2500000}],deductions:[]}]}}));
  await card(p);await saved(p);
@@ -5212,14 +5222,10 @@ for(const width of [390,1440])test('payroll ledger comparison opens inside perso
 
 test('accountant ledger saves through the manager draft endpoint without confirming or publishing',async t=>{
  const f=await fixture(t),p=f.p,id='account:staff',month='2027-01',query='id='+id+'&payroll=1&month='+month;
+ const worker=fs.readFileSync(path.join(apiRoot,'worker.js'),'utf8');
+ require('node:vm').runInContext(worker.slice(worker.indexOf('/* CLINIC_PRO_WORKFLOWS_START */'),worker.indexOf('/* CLINIC_PRO_WORKFLOWS_END */')),f.c);
  await f.post({action:'save',id,person:{name:'가상 직원'}});
- await p.addScriptTag({url:url+'/clinic-pro-payroll.js'});
- await p.addScriptTag({url:url+'/clinic-pro-workflows.js'});
- await p.evaluate(()=>{
-  window.saasMode='auth';
-  window.saasMe={role:'owner',clinic:{plan:'PRO'}};
-  window.clinicPermissionKeys=()=>['personnel.manage'];
- });
+ await enableLazyPayrollLedger(p);
  await p.route('**/clinic-pro/access',r=>r.fulfill({json:{ok:true,payroll:true}}));
  await p.route('**/clinic-pro/payroll?*',async route=>{
   const data=await f.api('GET',null,f.owner,query);
@@ -5234,6 +5240,7 @@ test('accountant ledger saves through the manager draft endpoint without confirm
  const source='귀속연월,2027-01\n성명,기본급,식대,국민연금,지급합계,공제합계,차인지급액\n가상 직원,2200000,200000,90000,2400000,90000,2310000';
  const upload=async()=>dialog.getByLabel('세무사 급여대장 PDF·CSV').setInputFiles({name:'synthetic.csv',mimeType:'text/csv',buffer:Buffer.from(source)});
  await upload();
+ await dialog.getByRole('button',{name:'이 직원 확인',exact:true}).click();
  await dialog.getByText('명세서 초안에 저장했습니다.').waitFor();
  const written=await f.api('GET',null,f.owner,query);
  assert.deepEqual(Array.from(written.draft.earnings,({name,amount})=>[name,amount]),[['기본급',2200000],['식대',200000]]);
@@ -5294,13 +5301,7 @@ for(const width of [390,1440])test('payroll statement aligns print and separates
 });
 for(const width of [390,1440])test('payroll ledger comparison returns from edits with resolved and remaining differences '+width,async t=>{
  const f=await fixture(t,width,'owner',true),p=f.p,id='account:staff',editingMonth='2027-01',compareMonth='2027-02';
- await p.addScriptTag({url:url+'/clinic-pro-payroll.js'});
- await p.addScriptTag({url:url+'/clinic-pro-workflows.js'});
- await p.evaluate(()=>{
-  window.saasMode='auth';
-  window.saasMe={role:'owner',clinic:{plan:'PRO'}};
-  window.clinicPermissionKeys=()=>['personnel.manage'];
- });
+ await enableLazyPayrollLedger(p);
  await p.route('**/clinic-pro/access',r=>r.fulfill({json:{ok:true,payroll:true}}));
  let denyReadback=false;
  await p.route('**/clinic-pro/payroll?*',async route=>{

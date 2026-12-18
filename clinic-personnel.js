@@ -421,7 +421,7 @@
   function input(k,type='text',extra=''){return '<label>'+esc(labels[k]||k)+'<input name="'+k+'" type="'+type+'" value="'+esc(draft[k])+'" '+extra+' '+(!manager()?'readonly':'')+'></label>';}
   function select(k,opts){return '<label>'+esc(labels[k]||k)+'<select name="'+k+'" '+(!manager()?'disabled':'')+'>'+opts.map(([v,l])=>'<option value="'+esc(v)+'" '+(draft[k]===v?'selected':'')+'>'+esc(l)+'</option>').join('')+'</select></label>';}
   function textarea(k){return '<label class="wide">'+esc(labels[k])+'<textarea name="'+k+'" rows="3" '+(!manager()?'readonly':'')+'>'+esc(draft[k])+'</textarea></label>';}
-  function canOpenPayCompare(){return g.ClinicProWorkflows?.available('paycompare')===true;}
+  function canOpenPayCompare(){return (g.ClinicProAccess||g.ClinicProWorkflows)?.available('paycompare')===true;}
   function resetPayCompare(){
    payCompareReturn=null;
    if(!payCompare)return;
@@ -432,9 +432,19 @@
    if(!payCompare?.dialog.open||dialogs.size!==1||!manager()||!canOpenPayCompare()||extra?.busy())return {opened:false};
    return readCard(id,null,month,true,null,{id,month});
   }
-  function openPayCompare(month,trigger,{returning=false}={}){
-   const n=generation;
-   if(!valid(n)||!manager()||!canOpenPayCompare()||tab!=='payroll'||busy||loading||extra?.busy()||dialogs.size)return;
+  async function openPayCompare(month,trigger,{returning=false}={}){
+   const n=generation,personId=card?.card.id;
+   const current=()=>valid(n)&&personId===card?.card.id&&manager()&&canOpenPayCompare()&&tab==='payroll'&&
+    !busy&&!loading&&!extra?.busy()&&!dialogs.size;
+   if(!current())return;
+   if(g.ClinicLazyModules?.needs('paycompare')){
+    const label=trigger.textContent;
+    trigger.disabled=true;trigger.textContent='급여대장 화면 불러오는 중…';
+    try{await g.ClinicLazyModules.ensure('paycompare');}
+    catch(e){if(current()&&trigger.isConnected){const out=root.querySelector('[data-personnel-status]');if(out)out.textContent='급여대장 화면을 열지 못했습니다. 같은 버튼에서 다시 시도해주세요.';}return;}
+    finally{trigger.disabled=false;trigger.textContent=label;}
+    if(!current()||!trigger.isConnected)return;
+   }
    if(!payCompare){
     const dialog=document.createElement('dialog');
     dialog.className='personnel personnel-dialog';

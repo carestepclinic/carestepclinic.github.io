@@ -12,4 +12,42 @@ test('cloud settings precede hydration; content and category dependencies retain
 test('logout or identity change discards queued initializers',async()=>{for(const logout of [false,true]){const f=fixture();f.gates.saasCheckCloud=deferred();f.gates.saasRefreshAccount=deferred();const p=f.c.saasStartSessionServices('test',true);await tick();if(logout)f.c.saasMode='demo';else f.c.identity='clinic-b/user-b';f.gates.saasCheckCloud.resolve();f.gates.saasRefreshAccount.resolve();await p;await tick();assert.deepEqual(f.calls.map(x=>x.name).sort(),['applySaasPermissions','saasCheckCloud','saasRefreshAccount'].sort());}});
 test('failed optional service cannot block critical view and late onboarding cannot replace navigation',async()=>{const f=fixture();f.gates.saasRefreshAccount=deferred();await f.c.saasStartSessionServices('test');f.c.view='patients';f.gates.saasRefreshAccount.reject(Error('Synthetic unavailable'));await tick();assert.ok(f.errors.includes('test_account_refresh'));assert.equal(f.calls.find(x=>x.name==='loadOnboardingStatus').args[1],false);assert.ok(f.calls.some(x=>x.name==='renderAll'));});
 test('startup reuses authenticated session; explicit account refresh still revalidates it',async()=>{const calls=[],c=vm.createContext({Promise,saasMode:'auth',saasMe:{},saasSessionMeta:null,identity:'a',carestepActiveView:()=> 'practice',clinicReadScope:()=>c.identity,saasRequest:async p=>{calls.push(p);return {me:{name:'verified'}}},renderSaasAccount:()=>{},applySaasPermissions:()=>{},toast:()=>{}});for(const name of ['saasCheckCloud','saasLoadMembers','saasLoadUsage','saasLoadSessions','saasLoadDiagnostics','loadBillingOverview','loadProductionGovernance'])c[name]=async()=>calls.push(name);vm.runInContext(source('async function saasRefreshAccount(','function saasRecordUsageEvent('),c);await c.saasRefreshAccount(false,{skipSession:true,skipCloud:true});assert.ok(!calls.includes('/saas/me'));assert.ok(!calls.includes('saasCheckCloud'));calls.length=0;await c.saasRefreshAccount(false);assert.ok(calls.includes('/saas/me'));assert.ok(calls.includes('saasCheckCloud'));});
-test('bootstrap restores a route once and never reopens it after background work',async()=>{const calls=[],c=vm.createContext({Promise,setTimeout,performance,CARESTEP_DEFAULT_WORKER_URL:'synthetic',localStorage:{setItem(){}},$:()=>null,saasToken:'token',showSessionRestore:()=>{},saasBootstrapMeOnce:async()=>({me:{},session:{}}),saasStoredLastView:()=> 'practice',window:{ClinicNavigation:{resume:()=>({practiceTab:'surgery'})}},persistSaasSessionToken:()=>{},showApp:()=>{},saasCanView:()=>true,carestepSafeCall:(label,fn)=>fn(),go:(...x)=>calls.push(x),saasStartSessionServices:async()=>{},saasBootstrapRetryable:()=>false});vm.runInContext(source('let saasBootstrapFlight=null;' ,'function saasCancelRestoreAndLogin('),c);await c.saasBootstrap();assert.equal(calls.length,1);assert.equal(calls[0][1].practiceTab,'surgery');});
+function restoreFixture(){
+ const calls=[],clock={now:0},c=vm.createContext({Promise,setTimeout,performance:{now:()=>clock.now},CARESTEP_DEFAULT_WORKER_URL:'synthetic',
+  localStorage:{setItem(){}},$:()=>null,saasToken:'token',showSessionRestore:(...args)=>calls.push(['restore',...args]),
+  saasBootstrapMeOnce:async timeout=>{calls.push(['session',timeout]);return {me:{},session:{}};},
+  saasStoredLastView:()=> 'practice',window:{ClinicNavigation:{resume:()=>({practiceTab:'surgery'})}},
+  persistSaasSessionToken:token=>calls.push(['token',token]),showApp:()=>calls.push(['app']),
+  markClinicSessionVerified:()=>{},saasCanView:()=>true,carestepSafeCall:(label,fn)=>fn(),
+  go:(...args)=>calls.push(['go',...args]),saasStartSessionServices:async()=>{}});
+ vm.runInContext(source('function saasBootstrapRetryable(' ,'function saasCancelRestoreAndLogin('),c);
+ return {c,calls,clock};
+}
+test('bootstrap waits for screen modules and restores the permitted last route once',async()=>{
+ const {c,calls}=restoreFixture(),ready=deferred();
+ c.document={readyState:'loading',addEventListener:(name,listener)=>{assert.equal(name,'DOMContentLoaded');ready.promise.then(listener);}};
+ const opening=c.saasBootstrap();
+ await tick();assert.ok(!calls.some(([name])=>name==='app'));
+ ready.resolve();await opening;
+ const routes=calls.filter(([name])=>name==='go');
+ assert.equal(routes.length,1);assert.equal(routes[0][2].practiceTab,'surgery');
+});
+test('a stalled session opens manual retry within one attempt and retains the saved login',async()=>{
+ const {c,calls,clock}=restoreFixture();
+ c.saasBootstrapMeOnce=async timeout=>{calls.push(['session',timeout]);clock.now+=timeout;throw Object.assign(Error('slow'),{transient:true});};
+ await c.saasBootstrap();
+ assert.deepEqual(calls.filter(([name])=>name==='session'),[['session',6000]]);
+ assert.equal(calls.at(-1)[2],true);assert.ok(!calls.some(([name])=>name==='app'||name==='token'));
+ assert.equal(c.saasToken,'token');
+});
+test('a fast transient response is retried once and does not expose the application before verification',async()=>{
+ const {c,calls}=restoreFixture();
+ c.setTimeout=callback=>queueMicrotask(callback);
+ c.saasBootstrapMeOnce=async timeout=>{
+  calls.push(['session',timeout]);
+  if(timeout===6000)throw Object.assign(Error('temporary'),{status:503});
+  return {me:{},session:{}};
+ };
+ await c.saasBootstrap();
+ assert.deepEqual(calls.filter(([name])=>name==='session'||name==='app'),[['session',6000],['session',4500],['app']]);
+});

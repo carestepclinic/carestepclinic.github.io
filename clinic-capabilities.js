@@ -24,3 +24,20 @@ function clinicRecommendedFeatures(code){return {...Object.fromEntries(CLINIC_FE
 function clinicRecordModule(item){return ['dental','neuro','ophthalmic','chronic','healthcheck'].includes(item?.body?.category)?item.body.category:item?.kind==='surgery'?'anesthesia':'ward';}
 /* CLINIC_CAPABILITY_CATALOG_END */
 g.ClinicCapabilities={modules:CLINIC_MODULES,features:[...CLINIC_FEATURES,...CLINIC_PRO_FEATURES],proFeatures:CLINIC_PRO_FEATURES,proPlan:clinicProFeaturePlan,featuresFor:clinicClinicalFeatures,contractFeatures:clinicContractFeatures,recommended:clinicRecommendedFeatures};})(typeof window==='undefined'?globalThis:window);
+
+(function(g){
+ 'use strict';
+ function allowed(tab,{authenticated,plan,can}){
+  if(!authenticated||!g.ClinicCapabilities.proPlan(plan))return false;
+  if(tab==='paycompare')return can('personnel.manage');
+  const read=can('patients.read')&&can('records.read');
+  return tab==='estimate'?read:tab==='visitdraft'&&read&&can('records.edit')&&can('clinical.approve');
+ }
+ function available(tab){
+  const me=typeof saasMe==='undefined'?null:saasMe;
+  if((tab==='visitdraft'||tab==='paycompare')&&g.saasProWorkflow?.(tab==='visitdraft'?'clinicalVisitSummary':'staffPersonnel')===false)return false;
+  return allowed(tab,{authenticated:typeof saasMode!=='undefined'&&saasMode==='auth',plan:me?.entitlements?.plan?.planCode||me?.clinic?.plan,
+   can:key=>typeof clinicPermissionKeys==='function'&&clinicPermissionKeys(me?.permissions,me?.role).includes(key)});
+ }
+ g.ClinicProAccess={allowed,available};
+})(typeof window==='undefined'?globalThis:window);

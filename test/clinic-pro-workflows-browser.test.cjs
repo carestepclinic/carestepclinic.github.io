@@ -16,10 +16,10 @@ test.before(async()=>{
    const registration=url.searchParams.has('registration');
    const styles=['clinic-pro-workflows.css',...(registration?registrationStyles:[])];
    res.end('<!DOCTYPE html><html lang="ko"><head><meta name="viewport" content="width=device-width">'+styles.map(file=>'<link rel="stylesheet" href="/'+file+'">').join('')+
-    '<script src="/clinic-pro-payroll.js"></script><script src="/clinic-note-dictation.js"></script><script src="/clinic-pro-workflows.js"></script></head><body class="clinic-calm"><main id="work"></main>'+
+    '<script src="/clinic-capabilities.js"></script><script src="/clinic-pro-payroll.js"></script><script src="/clinic-note-dictation.js"></script><script src="/clinic-pro-workflows.js"></script></head><body class="clinic-calm"><main id="work"></main>'+
     (registration?crmDialogs+'<script>window.CarestepStabilization={asset:()=>true};window.saasMode="auth";window.saasMe={clinic:{id:"fixture-clinic"},user:{id:"fixture-user"}};window.toast=()=>{};</script><script src="/patient-crm.js"></script>':'')+'</body></html>');return;
   }
-  if(resource==='/patient-crm.js'||registrationStyles.includes(resource.slice(1))||resource==='/pretendard-variable-1.3.9.woff2'||resource.startsWith('/clinic-pro-')||['/clinic-note-dictation.js','/clinic-note-capture.js'].includes(resource)||resource.startsWith('/vendor/pdfjs-5.6.205/')){
+  if(resource==='/patient-crm.js'||registrationStyles.includes(resource.slice(1))||resource==='/pretendard-variable-1.3.9.woff2'||resource.startsWith('/clinic-pro-')||['/clinic-capabilities.js','/clinic-note-dictation.js','/clinic-note-capture.js'].includes(resource)||resource.startsWith('/vendor/pdfjs-5.6.205/')){
    const file=path.resolve(root,'.'+resource);
    if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404).end();return;}
    if(resource.endsWith('.mjs')||resource.endsWith('.js'))res.setHeader('Content-Type','application/javascript');
