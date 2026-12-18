@@ -57,12 +57,28 @@ body.builder-guide-active #clinicSyncStatus[data-state="error"],body.builder-gui
 #builder .builder-next-work{margin-top:10px}#builder .preview-toolbar{font-size:12px;padding:8px;gap:8px;flex-wrap:wrap}
 #builder .builder-preview-pages{display:flex;gap:10px;align-items:center;justify-content:center;margin:0 0 8px;font-size:12px}
 #builder .builder-preview-pages .btn{padding:5px 10px;min-height:32px}
+#builder .builder-preview-viewport{min-width:0;max-width:100%}
+#builder .builder-preview-enlarged{overflow-x:auto;overscroll-behavior-x:contain}
+#builder .builder-preview-zoom{display:none}
+#builder .builder-preview-zoom small{flex-basis:100%;color:var(--care-ui-muted,#435973);text-align:center}
+#builder .builder-preview-zoom .btn[aria-pressed="true"]{border-color:var(--cs-accent,#19766e);background:#e5f3ef;color:#114d47}
+#builder .builder-preview-picker{box-sizing:border-box;width:min(450px,calc(100vw - 24px));max-height:calc(var(--care-visible-height,100dvh) - 24px);overflow:auto;padding:0;border:1px solid var(--care-ui-line,#d7e1ef);border-radius:16px;background:#fff;color:var(--care-ui-ink,#172d50)}
+#builder .builder-preview-picker::backdrop{background:rgba(12,22,40,.45)}
+#builder .builder-preview-picker-header{position:sticky;top:0;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 16px;background:#fff;border-bottom:1px solid var(--care-ui-line,#d7e1ef)}
+#builder .builder-preview-picker-header h2{margin:0;font-size:17px}
+#builder .builder-preview-picker-choices{display:grid;gap:6px;padding:12px 16px 16px}
+#builder .builder-preview-page-option.btn{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;row-gap:4px;padding:10px 12px;text-align:left;white-space:normal;overflow-wrap:anywhere;font-size:13px}
+#builder .builder-preview-page-option small{grid-column:2;color:var(--care-ui-muted,#435973)}
+#builder .builder-preview-page-option[aria-current="page"]{border-color:var(--cs-accent,#19766e);background:#e5f3ef}
 @media screen{#builder .builder-page-hidden{display:none!important}}
 @media(max-width:1050px){
  #builder .builder-layout{grid-template-columns:minmax(0,1fr)}
  #builder .builder-panel-tabs{display:flex;gap:6px;margin-right:auto}
  #builder[data-panel="write"] .preview-wrap,#builder[data-panel="preview"] .builder-controls{display:none}
  #builder .preview-wrap{position:static;max-height:none;overflow:visible}
+ #builder .builder-preview-zoom{display:flex;justify-content:center;gap:6px;flex-wrap:wrap;padding-bottom:8px}
+ #builder .builder-preview-zoom .btn{min-height:40px;padding:6px 12px;font-size:13px}
+ #builder .builder-preview-page-option.btn{min-height:44px}
  #builder .builder-controls{padding:12px!important}
  #builder .builder-flow-bar{justify-content:flex-start}
 }

@@ -4,7 +4,7 @@
 const $=id=>document.getElementById(id);
 const homeTypes=new Set(['pdf','summary','medcheck']);
 let root,search,manual,delivery='home',previewPage=0,queued=false;
-let previewTimer=0,previewPending=false,previewKey='',stepBefore=0;
+let previewTimer=0,previewPending=false,previewKey='',previewEnlarged=false,stepBefore=0;
 const panelPositions={};let writeFocus=null;
 function previewVisible(){return root?.classList.contains('active-view')&&!(matchMedia('(max-width:1050px)').matches&&root.dataset.panel==='write');}
 function queuePreview(){
@@ -88,18 +88,68 @@ function syncOutputs(){
  $('builderExportError').hidden=home||$('builderExportError').textContent==='';
 }
 function previewPages(){return [...$('pdfDocument').children].filter(n=>n.matches('.page,.pdf-page,.med-page'));}
+function medicationPreviewActive(){
+ const doc=$('pdfDocument');
+ return currentOutput==='medcheck'&&!doc.classList.contains('hidden')&&!!doc.firstElementChild?.querySelector('.med-check-week');
+}
 function fitPreview(){
  if(!root||!root.classList.contains('active-view'))return;
  const wrap=root.querySelector('.preview-wrap'),doc=$('pdfDocument'),phone=$('phonePreview');
  const width=Math.max(0,wrap.clientWidth-24);
- for(const n of [doc,phone]){n.style.zoom='';const natural=n.scrollWidth;if(width>0&&natural>width)n.style.zoom=String(Math.min(1,width/natural));}
+ const enlarged=previewEnlarged&&medicationPreviewActive()&&matchMedia('(max-width:1050px)').matches;
+ const viewport=$('builderPreviewViewport');
+ viewport.classList.toggle('builder-preview-enlarged',enlarged);
+ viewport.tabIndex=enlarged?0:-1;
+ $('builderPreviewFit').setAttribute('aria-pressed',String(!enlarged));
+ $('builderPreviewEnlarge').setAttribute('aria-pressed',String(enlarged));
+ $('builderPreviewPanHint').hidden=!enlarged;
+ for(const n of [doc,phone]){
+  n.style.zoom='';
+  const natural=n.scrollWidth;
+  if(!(n===doc&&enlarged)&&width>0&&natural>width)n.style.zoom=String(Math.min(1,width/natural));
+ }
+}
+function changePreviewPage(index){previewPage=index;paintPreview();}
+function fillPreviewPageChoices(pages){
+ const list=$('builderPreviewPageChoices'),picker=$('builderPreviewPagePicker');
+ const focused=document.activeElement?.dataset.previewPage;
+ list.replaceChildren(...pages.map((page,index)=>{
+  const option=button('',()=>{picker.close();changePreviewPage(index);},'btn btn-secondary builder-preview-page-option');
+  option.dataset.previewPage=String(index);
+  if(index===previewPage)option.setAttribute('aria-current','page');
+  const dateRange=page.querySelector('.med-check-heading>span').textContent.split(' · ')[0];
+  const tables=[...page.querySelectorAll('.med-check-week h2')].map(title=>title.textContent).join(' / ');
+  option.append(el('strong',(index+1)+'쪽'),el('span',dateRange),el('small',tables));
+  return option;
+ }));
+ if(picker.open&&focused!==undefined)(list.children[Number(focused)]||list.children[previewPage])?.focus();
+}
+function openPreviewPagePicker(){
+ flushPreview();
+ const pages=previewPages();
+ if(pages.length<2||!medicationPreviewActive())return;
+ fillPreviewPageChoices(pages);
+ $('builderPreviewPagePicker').showModal();
+ $('builderPreviewPageChoices').children[previewPage].focus();
 }
 function paintPreview(){
  const pages=previewPages();previewPage=Math.max(0,Math.min(previewPage,pages.length-1));
  pages.forEach((p,i)=>p.classList.toggle('builder-page-hidden',i!==previewPage));
- $('builderPreviewPages').hidden=pages.length<2||$('pdfDocument').classList.contains('hidden');
- text('builderPreviewPage',(previewPage+1)+' / '+pages.length+'쪽');
+ const medication=medicationPreviewActive(),count=(previewPage+1)+' / '+pages.length+'쪽';
+ const documentHidden=$('pdfDocument').classList.contains('hidden');
+ $('builderPreviewViewport').hidden=documentHidden;
+ $('builderPreviewPages').hidden=pages.length<2||documentHidden;
+ $('builderPreviewPage').hidden=medication;
+ $('builderPreviewPageJump').hidden=!medication;
+ $('builderPreviewZoom').hidden=!medication;
+ text('builderPreviewPage',count);
+ text('builderPreviewPageJump',count);
+ $('builderPreviewPageJump').setAttribute('aria-label','쪽 이동 · '+count);
  $('builderPreviewPrev').disabled=previewPage<=0;$('builderPreviewNext').disabled=previewPage>=pages.length-1;
+ if($('builderPreviewPagePicker').open){
+  if(medication&&pages.length>1)fillPreviewPageChoices(pages);
+  else $('builderPreviewPagePicker').close();
+ }
  requestAnimationFrame(fitPreview);
 }
 function stepPreview(){
@@ -198,7 +248,32 @@ function mount(){
  const output=root.querySelector('[data-wizard-pane="5"]'),deliveryTabs=el('div',null,'builder-delivery-tabs');deliveryTabs.setAttribute('aria-label','전달 방법');for(const [mode,label] of [['home','HOME 게시'],['file','파일 저장·인쇄']]){const b=button(label,()=>selectDelivery(mode));b.dataset.builderDelivery=mode;deliveryTabs.append(b);}output.querySelector('.wizard-pane-title').after(deliveryTabs);
  const extras=details('추가 자료','builder-extra-outputs');extras.id='builderExtraOutputs';const extraGrid=el('div',null,'builder-extra-grid');extras.append(extraGrid);const chooser=$('outputChooser');for(const n of [...chooser.children])if(!['pdf','summary','meds','medcheck'].includes(n.dataset.output))extraGrid.append(n);chooser.append(extras);
  const note=el('p',null,'builder-help');note.id='builderDeliveryNote';$('selectedOutputSummary').after(note);
- const previewBar=el('div',null,'builder-preview-pages');previewBar.id='builderPreviewPages';const prev=button('이전 쪽',()=>{previewPage--;paintPreview();}),next=button('다음 쪽',()=>{previewPage++;paintPreview();}),count=el('span');prev.id='builderPreviewPrev';next.id='builderPreviewNext';count.id='builderPreviewPage';previewBar.append(prev,count,next);root.querySelector('.preview-toolbar').after(previewBar);
+ const previewBar=el('div',null,'builder-preview-pages');previewBar.id='builderPreviewPages';
+ const prev=button('이전 쪽',()=>changePreviewPage(previewPage-1)),next=button('다음 쪽',()=>changePreviewPage(previewPage+1));
+ const count=el('span'),jump=button('',openPreviewPagePicker);
+ prev.id='builderPreviewPrev';next.id='builderPreviewNext';count.id='builderPreviewPage';jump.id='builderPreviewPageJump';
+ jump.setAttribute('aria-haspopup','dialog');jump.setAttribute('aria-controls','builderPreviewPagePicker');
+ previewBar.append(prev,count,jump,next);
+ const zoomBar=el('div',null,'builder-preview-zoom');zoomBar.id='builderPreviewZoom';
+ zoomBar.setAttribute('role','group');zoomBar.setAttribute('aria-label','미리보기 크기');
+ const fit=button('페이지 맞춤',()=>{previewEnlarged=false;fitPreview();});
+ const enlarge=button('확대',()=>{previewEnlarged=true;fitPreview();});
+ const panHint=el('small','좌우로 밀어 다른 날짜를 확인할 수 있습니다.');
+ fit.id='builderPreviewFit';enlarge.id='builderPreviewEnlarge';panHint.id='builderPreviewPanHint';panHint.hidden=true;
+ zoomBar.append(fit,enlarge,panHint);
+ root.querySelector('.preview-toolbar').after(previewBar,zoomBar);
+
+ const viewport=el('div',null,'builder-preview-viewport');viewport.id='builderPreviewViewport';
+ viewport.setAttribute('role','region');viewport.setAttribute('aria-label','문서 미리보기');
+ $('pdfDocument').before(viewport);viewport.append($('pdfDocument'));
+
+ const picker=el('dialog',null,'builder-preview-picker');picker.id='builderPreviewPagePicker';
+ picker.setAttribute('aria-labelledby','builderPreviewPickerTitle');
+ const pickerHeader=el('header',null,'builder-preview-picker-header'),pickerTitle=el('h2','쪽 이동');
+ pickerTitle.id='builderPreviewPickerTitle';
+ pickerHeader.append(pickerTitle,button('닫기',()=>picker.close()));
+ const choices=el('div',null,'builder-preview-picker-choices');choices.id='builderPreviewPageChoices';
+ picker.append(pickerHeader,choices);root.append(picker);
  root.addEventListener('input',requestSync);root.addEventListener('change',requestSync);
  global.addEventListener('r61-auth-ready',requestSync);
  root.addEventListener('click',event=>{
@@ -215,7 +290,11 @@ function mount(){
  const previousSwitch=global.switchCaseTemplate;global.switchCaseTemplate=function(...args){const changed=previousSwitch.apply(this,args);if(changed&&clinicEducationReady())search.open=false;requestSync();return changed;};
  hook('clinicConfirmEducation',()=>{search.open=false;requestSync();});
  hook('beginBuilderEdit',target=>{if(target==='education')showSearch();if(target==='patient'){manual.open=true;$('patientName').focus({preventScroll:true});}});
- global.addEventListener('carestep:output-rendered',()=>{const key=previewIdentity();if(key!==previewKey)previewPage=0;previewKey=key;paintPreview();requestSync();});
+ global.addEventListener('carestep:output-rendered',()=>{
+  const key=previewIdentity();
+  if(key!==previewKey){previewPage=0;previewEnlarged=false;if(picker.open)picker.close();}
+  previewKey=key;paintPreview();requestSync();
+ });
  new MutationObserver(requestSync).observe(root,{attributes:true,attributeFilter:['class']});
  if(global.ResizeObserver)new ResizeObserver(()=>{fitPreview();if(previewVisible()&&previewPending)queuePreview();}).observe(root.querySelector('.preview-wrap'));
  selectDelivery('home');panelMode('write');sync();paintPreview();

@@ -62,6 +62,81 @@ test('material replacement cancel preserves draft and accept clears disease-spec
 test('search opens on request and unknown example cannot bypass selection',async t=>{const {p}=await page(t);await p.locator('#builderMaterialSearch summary').click();await p.locator('#templateSearch').fill('췌장염');await p.waitForTimeout(200);assert.ok(await p.locator('[data-template-search-id]').count()>0);await p.evaluate(()=>{clinicEducationChoice='';setWizardStep(3);});assert.equal(await p.evaluate(()=>currentWizardStep),1);assert.equal(await p.locator('#builderMaterialSearch').getAttribute('open'),'');});
 test('HOME and file modes expose only usable actions and preserve selections',async t=>{const {p}=await page(t);await p.evaluate(()=>setWizardStep(5));assert.equal(await p.locator('#builderSendNow').isVisible(),true);assert.equal(await p.locator('#generateOutputBtn').isVisible(),false);assert.equal(await p.locator('.output-option[data-output="meds"]').isVisible(),false);await p.screenshot({path:resolve(root,'../builder-flow-review/step5-home.png'),fullPage:true});await p.locator('[data-builder-delivery=file]').click();await p.locator('#builderExtraOutputs summary').click();await p.locator('.output-select[value=sms]').check();await p.locator('[data-preview-output=summary]').click();assert.deepEqual(await p.evaluate(()=>selectedOutputTypes()),['pdf','sms']);await p.locator('[data-builder-delivery=home]').click();assert.match(await p.locator('#selectedOutputSummary').innerText(),/HOME 게시 대상 1종/);assert.match(await p.locator('#builderDeliveryNote').innerText(),/파일 전용 1종/);await p.locator('[data-builder-delivery=file]').click();assert.equal(await p.locator('.output-select[value=sms]').isChecked(),true);await p.screenshot({path:resolve(root,'../builder-flow-review/step5-file.png'),fullPage:true});});
 test('preview paging retains every export page at full document size',async t=>{const {p}=await page(t);await p.evaluate(()=>{currentOutput='pdf';renderCurrentOutput();});assert.equal(await p.locator('#pdfDocument>.pdf-page').count(),8);assert.equal(await p.locator('#pdfDocument>.pdf-page:visible').count(),1);await p.locator('#builderPreviewNext').click();assert.match(await p.locator('#builderPreviewPage').innerText(),/2 \/ 8/);const clone=await p.evaluate(()=>{const n=document.getElementById('pdfDocument').cloneNode(true);n.style.zoom='';n.id='exportCheck';document.body.append(n);const result=[...n.children].map(p=>({display:getComputedStyle(p).display,width:p.getBoundingClientRect().width}));n.remove();return result;});assert.equal(clone.length,8);assert.ok(clone.every(p=>p.display!=='none'&&p.width===794));});
+async function openMedicationChecklist(p){
+ await p.evaluate(async()=>{
+  await document.fonts.load('10px "Carestep Pretendard"','투약');
+  $('dischargeDate').value='2026-12-18';
+  $('caseExtra').value='유지할 작성 중 안내';
+  medications=Array.from({length:8},(_,i)=>({
+   name:'가상 검증용 긴 이름을 가진 약품 '+(i+1),
+   dose:'가상 용량 · 약품 안내와 긴 설명의 줄바꿈 확인 '.repeat(5).trim(),
+   frequency:'하루 4회 · 긴 설명 확인',times:'06:00, 12:00, 18:00, 23:00',duration:String(i===7?14:28),meal:'식사와 무관'
+  }));
+  caseInfo.medicationCheckStart={date:'2026-12-18',time:'12:35'};
+  renderMedicationRows();setWizardStep(5);currentOutput='medcheck';renderCurrentOutput();
+ });
+}
+test('checklist page picker shows dates and table parts and jumps without editing the draft',async t=>{
+ const {p,errors}=await page(t);
+ await openMedicationChecklist(p);
+ const draft=await p.evaluate(()=>({medications,extra:$('caseExtra').value}));
+ const jump=p.locator('#builderPreviewPageJump');
+ await jump.click();
+ const dialog=p.getByRole('dialog',{name:'쪽 이동'});
+ const rows=dialog.locator('[data-preview-page]');
+ const count=await rows.count();
+ assert.ok(count>2);
+ assert.match(await rows.first().innerText(),/1쪽[\s\S]*2026\.12\.18[\s\S]*1-7일차 · 표 1\//);
+ assert.match(await rows.nth(1).innerText(),/1-7일차 · 표 2\//);
+ assert.equal(await rows.first().getAttribute('aria-current'),'page');
+ await p.keyboard.press('Escape');
+ assert.equal(await dialog.isVisible(),false);
+ assert.equal(await p.evaluate(()=>document.activeElement.id),'builderPreviewPageJump');
+ await jump.click();
+ await rows.last().click();
+ assert.equal(await dialog.isVisible(),false);
+ assert.match(await jump.innerText(),new RegExp('^'+count+' / '+count+'쪽$'));
+ await p.locator('#builderPreviewPrev').click();
+ assert.match(await jump.innerText(),new RegExp('^'+(count-1)+' / '+count+'쪽$'));
+ assert.equal(await p.locator('#builderPreviewZoom').isVisible(),false);
+ assert.deepEqual(await p.evaluate(()=>({medications,extra:$('caseExtra').value})),draft);
+ assert.deepEqual(errors,[]);
+});
+
+test('mobile checklist enlargement scrolls within the preview and keeps the chosen page and draft',async t=>{
+ const {p,errors}=await page(t,390);
+ await openMedicationChecklist(p);
+ await p.locator('[data-builder-panel=preview]').click();
+ const zoom=p.locator('#builderPreviewEnlarge'),fit=p.locator('#builderPreviewFit');
+ const viewport=p.locator('#builderPreviewViewport'),jump=p.locator('#builderPreviewPageJump');
+ const measure=()=>({paper:$('pdfDocument').getBoundingClientRect().width,
+  pageWidth:document.documentElement.scrollWidth,viewportWidth:innerWidth});
+ await p.waitForFunction(()=>document.getElementById('pdfDocument').getBoundingClientRect().width<innerWidth);
+ const wide=await p.evaluate(measure);
+ assert.equal(await fit.getAttribute('aria-pressed'),'true');
+ await zoom.click();
+ assert.equal(await zoom.getAttribute('aria-pressed'),'true');
+ assert.ok((await p.evaluate(measure)).paper>wide.paper);
+ assert.equal(await viewport.evaluate(el=>el.scrollWidth>el.clientWidth),true);
+ assert.ok(await viewport.evaluate(el=>{el.scrollLeft=400;return el.scrollLeft>0;}));
+ const expanded=await p.evaluate(measure);
+ assert.ok(expanded.pageWidth<=expanded.viewportWidth+1);
+ await jump.click();
+ await p.locator('#builderPreviewPageChoices [data-preview-page="1"]').click();
+ assert.match(await jump.innerText(),/^2 \/ /);
+ assert.equal(await zoom.getAttribute('aria-pressed'),'true');
+ await fit.click();
+ assert.equal(await fit.getAttribute('aria-pressed'),'true');
+ assert.match(await jump.innerText(),/^2 \/ /);
+ assert.ok((await p.evaluate(measure)).paper<=wide.paper+1);
+ await p.locator('[data-builder-panel=write]').click();
+ const values=await p.evaluate(()=>({extra:$('caseExtra').value,first:medications[0],
+  fields:[...$('medicationRows').querySelector('.med-row').querySelectorAll('[data-med-field]')].slice(0,4).map(el=>el.value)}));
+ assert.equal(values.extra,'유지할 작성 중 안내');
+ assert.deepEqual(values.fields,[values.first.name,values.first.dose,values.first.frequency,values.first.times]);
+ assert.deepEqual(errors,[]);
+});
+
 test('recheck date stays visible and can override the calculated date',async t=>{const {p}=await page(t);await p.evaluate(()=>{document.getElementById('dischargeDate').value='2028-02-28';readCaseInfoFromForm();setWizardStep(4);});assert.equal(await p.locator('#recheckManual').isVisible(),true);await p.locator('#recheckMode').selectOption('3');assert.equal(await p.locator('#recheckManual').inputValue(),'2028-03-02');await p.locator('#recheckManual').fill('2027-01-15');assert.equal(await p.locator('#recheckMode').inputValue(),'custom');assert.equal(await p.evaluate(()=>recheckIsoDate()),'2027-01-15');await p.locator('#recheckManual').fill('');assert.equal(await p.locator('#recheckMode').inputValue(),'');assert.equal(await p.locator('#downloadCalendarBtn').isDisabled(),true);});
 test('draft status remains explicit and toggles existing tab-only storage',async t=>{const {p}=await page(t);assert.match(await p.locator('#builderDraftSummary').innerText(),/꺼짐/);await p.locator('#builderDraftSummary').click();await p.locator('#clinicDraftTools input').check();await p.waitForTimeout(100);assert.match(await p.locator('#builderDraftSummary').innerText(),/켜짐/);assert.match(await p.locator('.builder-storage-help').innerText(),/보관·게시 안내/);assert.equal(await p.locator('#clinicDraftTools input').count(),1);});
 test('mobile preview switches back without losing inputs',async t=>{const {p}=await page(t,390);await p.evaluate(()=>setWizardStep(2));await p.locator('#caseActivity').fill('검증 활동 지시');await p.locator('[data-builder-panel=preview]').click();assert.equal(await p.locator('.builder-controls').isVisible(),false);assert.equal(await p.locator('.preview-wrap').isVisible(),true);assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);await p.locator('[data-builder-panel=write]').click();assert.equal(await p.locator('#caseActivity').inputValue(),'검증 활동 지시');});
