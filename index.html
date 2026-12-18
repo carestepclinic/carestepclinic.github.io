@@ -467,8 +467,10 @@ h1{font-size:34px;margin:0 0 10px;letter-spacing:-1.2px}.login-copy{color:var(--
 .med-check-page .med-check-table th,.med-check-page .med-check-table td{padding:5px 3px;font-size:11px;line-height:1.3;overflow-wrap:anywhere}
 .med-check-page .med-check-table th:first-child,.med-check-page .med-check-table td:first-child{width:auto}
 .med-check-page .med-check-table th>span{display:block;font-size:9px;font-weight:500;margin-top:2px}
+.med-check-page .med-check-table td.med-check-med{padding-inline-end:10px}
 .med-check-page .med-check-med b{font-size:12px;line-height:1.35}
 .med-check-page .med-check-med span{font-size:10px;line-height:1.4;margin-top:3px;color:#536078}
+.med-check-med > .med-check-fixed-lines{white-space:nowrap}
 .med-check-page .med-day-checks{gap:4px}
 .med-check-page .med-time-check{gap:4px;min-height:15px}
 .med-check-page .med-check-time-label{font-size:10px;line-height:1.2}
@@ -5883,6 +5885,31 @@ function medicationCheckDoses(m,start){
   }
   return {durationDays,totalDoses,daySlots,firstDoseDay:firstDay,scheduleEndDay:Math.max(durationDays,lastDay)};
 }
+function medicationCheckTextBreaks(field,range){
+  const text=field.firstChild,breaks=[];
+  if(text?.nodeType!==Node.TEXT_NODE)return breaks;
+  range.selectNodeContents(text);
+  if(range.getClientRects().length<2)return breaks;
+  const halfLine=parseFloat(getComputedStyle(field).lineHeight)/2;
+  let position=0,lineCenter=null;
+  for(const char of text.data){
+    range.setStart(text,position);range.setEnd(text,position+char.length);
+    const rect=range.getBoundingClientRect();
+    if(rect.width){
+      const center=rect.top+rect.height/2;
+      if(lineCenter===null)lineCenter=center;
+      else if(center-lineCenter>halfLine){breaks.push(position);lineCenter=center;}
+    }
+    position+=char.length;
+  }
+  return breaks;
+}
+function medicationCheckTextHtml(tag,value,breaks){
+  if(!breaks)return '<'+tag+'>'+escapeHtml(value)+'</'+tag+'>';
+  const text=String(value??'');let start=0,html='';
+  for(const end of breaks){html+=escapeHtml(text.slice(start,end))+'<br>';start=end;}
+  return '<'+tag+' class="med-check-fixed-lines">'+html+escapeHtml(text.slice(start))+'</'+tag+'>';
+}
 function medicationCheckWeekHtml(block){
   const days=Array.from({length:block.endDay-block.startDay+1},(_,i)=>block.startDay+i);
   const heads=days.map(day=>`<th scope="col">${day}일차<span>${escapeHtml(actualDateFor(day-1)||'')}</span></th>`).join('');
@@ -5896,13 +5923,17 @@ function medicationCheckWeekHtml(block){
       if(!slots.length)return `<td class="med-check-inactive${isEodMedication(m)?' med-check-eod-rest':''}" data-day="${day}">${isEodMedication(m)?'휴약':'—'}</td>`;
       return `<td data-day="${day}"><div class="med-day-checks">${slots.map(time=>`<span class="med-time-check"><span class="med-check-time-label">${escapeHtml(time)}</span><span class="med-check-box"></span></span>`).join('')}</div></td>`;
     }).join('');
-    return `<tr data-med-index="${m.checkIndex}"><td class="med-check-med"><b>${escapeHtml(m.name)}</b><span>${escapeHtml(schedule)}</span>${times.length?'':'<span>시간 미설정</span>'}</td>${cells}</tr>`;
+    const breaks=block.medicationBreaks?.[m.checkIndex];
+    const nameHtml=medicationCheckTextHtml('b',m.name,breaks?.[0]);
+    const scheduleHtml=medicationCheckTextHtml('span',schedule,breaks?.[1]);
+    const missingTimeHtml=times.length?'':medicationCheckTextHtml('span','시간 미설정',breaks?.[2]);
+    return `<tr data-med-index="${m.checkIndex}"><td class="med-check-med">${nameHtml}${scheduleHtml}${missingTimeHtml}</td>${cells}</tr>`;
   }).join('');
   return `<section class="med-check-week" data-start-day="${block.startDay}" data-end-day="${block.endDay}"><h2>${block.startDay===block.endDay?block.startDay:block.startDay+'-'+block.endDay}일차${block.continued?' · 이어서':''}</h2><table class="med-check-table"><colgroup><col style="width:190px">${days.map(()=>'<col>').join('')}</colgroup><thead><tr><th scope="col">약 · 1회 용량 / 복용법</th>${heads}</tr></thead><tbody>${rows}</tbody></table></section>`;
 }
 function medicationCheckPages(rows,maxDays){
   if(!maxDays)return [];
-  const key=JSON.stringify([rows,caseInfo.dischargeDate,document.fonts?.status]);
+  const key=JSON.stringify([rows,caseInfo.dischargeDate,document.fonts?.status,document.fonts?.check?.('10px "Carestep Pretendard"','투약')]);
   if(medicationCheckLayoutCache?.key===key)return medicationCheckLayoutCache.pages;
   const weeks=[];
   for(let startDay=1;startDay<=maxDays;startDay+=7)weeks.push({startDay,endDay:Math.min(maxDays,startDay+6),meds:rows.filter(m=>m.scheduleEndDay>=startDay)});
@@ -5914,6 +5945,11 @@ function medicationCheckPages(rows,maxDays){
   const budget=860,gap=12;
   const finish=()=>{if(blocks.length)pages.push(blocks);blocks=[];used=0;};
   try{
+    // Each weekly table uses the same medication column. Keep its A4 line breaks in every output.
+    const range=document.createRange();
+    const medicationBreaks=[...probe.firstElementChild.querySelectorAll('.med-check-med')].map(cell=>
+      [...cell.children].map(field=>medicationCheckTextBreaks(field,range)));
+    for(const week of weeks)week.medicationBreaks=medicationBreaks;
     [...probe.children].forEach((node,i)=>{
       const week=weeks[i],height=Math.ceil(node.getBoundingClientRect().height);
       if(height<=budget){
@@ -9492,9 +9528,16 @@ function renderMedicationCheckSheet(){
     const range=caseInfo.dischargeDate?actualDateFor(startDay-1)+' ~ '+actualDateFor(endDay-1):startDay+'-'+endDay+'일차';
     return '<div class="pdf-page med-check-page"><div class="pdf-brandline"></div><header class="med-check-heading"><h1>'+meta.prescriptionDays+'일 처방 투약 체크표</h1><span>'+escapeHtml(range)+' · '+(pageIndex+1)+' / '+meta.pageCount+'</span></header><div class="med-check-identity">'+escapeHtml(identity)+'</div><p class="med-check-note">시작 기준 '+escapeHtml(meta.start.date+' '+meta.start.time)+'. 총 투약 횟수를 유지합니다. 투약 후 □에 표시하세요.'+(hasEod?' 격일 약은 첫 복용일부터 이틀마다 복용합니다.':'')+' 처방 라벨을 따르고 놓친 약을 두 번 투여하지 마세요.</p><div class="med-check-content">'+blocks.map(medicationCheckWeekHtml).join('')+'</div><div class="med-check-recheck"><b>다음 재진</b> '+escapeHtml(recheckDetails())+'</div>'+pdfFooter()+'</div>';
   });
-  $('pdfDocument').dataset.r61Patient=window.crmCurrentPatient?.()?.patientId||'';
-  $('pdfDocument').innerHTML=pages.join('');
-  $('pdfDocument').classList.remove('hidden');$('messagePreview').classList.add('hidden');$('phonePreview').classList.add('hidden');
+  const output=$('pdfDocument');
+  output.dataset.r61Patient=window.crmCurrentPatient?.()?.patientId||'';
+  output.innerHTML=pages.join('');
+  output.classList.remove('hidden');$('messagePreview').classList.add('hidden');$('phonePreview').classList.add('hidden');
+  if(document.fonts?.status==='loading'){
+    const firstPage=output.firstElementChild;
+    document.fonts.ready.then(()=>{
+      if(currentOutput==='medcheck'&&output.firstElementChild===firstPage)requestBuilderPreview();
+    });
+  }
 }
 async function mobileCardPngBlob(day){
   const guard=outputPatientGuard();renderMobileCard(day);const el=$('activePhoneCard')?.cloneNode(true);if(!el)return null;await CarestepOutputLibraries.ensure('pdf');guard();let host=null;

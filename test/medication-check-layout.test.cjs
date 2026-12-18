@@ -4,8 +4,86 @@ const root=resolve(__dirname,'..');let browser,server,origin;
 before(async()=>{server=http.createServer((req,res)=>{try{const name=new URL(req.url,'http://local').pathname.slice(1)||'index.html';res.setHeader('Content-Type',({'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8'})[extname(name)]||'application/octet-stream');res.end(readFileSync(resolve(root,name)));}catch{res.writeHead(404);res.end();}});await new Promise(r=>server.listen(0,'127.0.0.1',r));origin='http://127.0.0.1:'+server.address().port;browser=await chromium.launch({headless:true,executablePath:process.env.HQ_TEST_BROWSER});});
 after(async()=>{await browser?.close();await new Promise(r=>server.close(r));});
 const med=(patch={})=>({name:'검증약 A',dose:'1/2정',frequency:'하루 2회',times:'08:00, 20:00',duration:'28',meal:'식후',...patch});
-async function sheet(t,meds,width=1200,options={}){const p=await browser.newPage({viewport:{width,height:1200}});p.setDefaultTimeout(8000);t.after(()=>p.close());const errors=[];p.on('pageerror',e=>errors.push(e.message));await p.route('**/*',r=>r.request().url().startsWith(origin)?r.continue():r.abort());await p.clock.install({time:new Date(options.now||'2026-11-07T07:00:00Z')});await p.goto(origin);await p.evaluate(({ms,date})=>{hospital.name='검증 병원';hospital.phone='02-000-0000';document.getElementById('patientName').value='검증 환자';document.getElementById('guardianName').value='검증 보호자';document.getElementById('dischargeDate').value=date;document.getElementById('recheckMode').value='';medications=ms;renderMedicationCheckSheet();const copy=document.getElementById('pdfDocument').cloneNode(true);copy.id='printTest';copy.style.zoom='';copy.className='pdf-document print-only';copy.style.display='block';document.body.append(copy);document.getElementById('appView').style.display='none';document.getElementById('loginView').style.display='none';},{ms:meds,date:options.date||'2026-11-05'});await p.emulateMedia({media:'print'});return {p,errors};}
+async function sheet(t,meds,width=1200,options={}){
+ const p=await browser.newPage({viewport:{width,height:1200}});
+ p.setDefaultTimeout(8000);
+ t.after(()=>p.close());
+ const errors=[];
+ p.on('pageerror',e=>errors.push(e.message));
+ await p.route('**/*',r=>r.request().url().startsWith(origin)?r.continue():r.abort());
+ await p.clock.install({time:new Date(options.now||'2026-11-07T07:00:00Z')});
+ await p.goto(origin);
+ await p.evaluate(async({ms,date})=>{
+  await document.fonts.load('10px "Carestep Pretendard"','투약');
+  hospital.name='검증 병원';hospital.phone='02-000-0000';
+  $('patientName').value='검증 환자';$('guardianName').value='검증 보호자';$('dischargeDate').value=date;$('recheckMode').value='';
+  medications=ms;
+  renderMedicationCheckSheet();
+  const copy=$('pdfDocument').cloneNode(true);
+  copy.id='printTest';copy.style.zoom='';copy.className='pdf-document print-only';copy.style.display='block';
+  document.body.append(copy);
+  $('appView').style.display='none';$('loginView').style.display='none';
+ },{ms:meds,date:options.date||'2026-11-05'});
+ await p.emulateMedia({media:'print'});
+ return {p,errors};
+}
 async function checkFits(p){const checks=await p.locator('#printTest .pdf-page').evaluateAll(pages=>pages.map(page=>{const footer=page.querySelector('.pdf-footer').getBoundingClientRect();const tail=page.querySelector('.med-check-recheck');return {width:page.getBoundingClientRect().width,height:page.getBoundingClientRect().height,overlap:tail?tail.getBoundingClientRect().bottom>footer.top-3:false,wide:page.scrollWidth>page.clientWidth+1,clipped:page.scrollHeight>page.clientHeight+1};}));assert.ok(checks.every(v=>v.width===794&&v.height===1123&&!v.overlap&&!v.wide&&!v.clipped),JSON.stringify(checks));}
+for(const width of [390,1200])test('downloaded medication PDF freezes the preview line breaks and keeps the draft '+width,async t=>{
+ const meds=[med({dose:'1포',frequency:'하루 3회',times:'00:00, 08:00, 16:00',meal:'식사와 무관'}),
+  med({name:'검증용 긴 약품 이름 '.repeat(4),dose:'1/2정 · 처방 라벨의 용량을 확인합니다. '.repeat(5),duration:'7'})];
+ const {p,errors}=await sheet(t,meds,width,{date:'2026-12-18',now:'2026-12-18T03:35:00Z'});
+ await p.evaluate(()=>document.fonts.ready);
+ const result=await p.evaluate(async()=>{
+  // Read the browser's visual lines independently of the PDF renderer.
+  const fields='.med-check-med > b,.med-check-med > span';
+  const reference=$('printTest').cloneNode(true);
+  reference.removeAttribute('id');
+  reference.style.position='absolute';
+  reference.style.left='-10000px';
+  document.body.append(reference);
+  const expected=[...reference.querySelectorAll(fields)].map(field=>{
+   field.classList.remove('med-check-fixed-lines');
+   field.textContent=field.textContent;
+   const range=document.createRange(),lines=new Map(),text=field.firstChild;
+   for(let i=0;i<text.length;i++){
+    range.setStart(text,i);range.setEnd(text,i+1);
+    const box=range.getBoundingClientRect(),line=Math.round(box.top);
+    if(box.width)lines.set(line,(lines.get(line)||'')+text.data[i]);
+   }
+   return [...lines.values()].map(line=>line.replace(/\s+/g,' ').trim());
+  });
+  reference.remove();
+  const rendered=[];
+  CarestepOutputLibraries.ensure=async()=>{};
+  window.html2pdf=()=>{
+   let node;
+   const job={set:()=>job,from:el=>(node=el,job),toPdf:()=>job,toCanvas:()=>job,get:async kind=>{
+    if(kind==='pdf')return {internal:{pageSize:{getWidth:()=>595,getHeight:()=>842}},addImage(){},addPage(){},getNumberOfPages:()=>$('printTest').querySelectorAll('.pdf-page').length,output:()=>new Blob(['synthetic PDF'])};
+    for(const field of node.querySelectorAll(fields)){
+     const lines=[''];
+     for(const child of field.childNodes){
+      if(child.nodeName==='BR')lines.push('');
+      else lines[lines.length-1]+=child.textContent;
+     }
+     rendered.push({lines:lines.map(line=>line.replace(/\s+/g,' ').trim()),wrapping:getComputedStyle(field).whiteSpace});
+    }
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=2;return canvas;
+   }};
+   return job;
+  };
+  const before=$('pdfDocument').innerHTML;
+  $('caseExtra').value='PDF를 저장해도 유지할 작성 내용';
+  await exportPdfElement('synthetic.pdf',{save:false,silent:true});
+  return {expected,rendered,draft:$('caseExtra').value,medications,sourceUnchanged:before===$('pdfDocument').innerHTML};
+ });
+ assert.ok(result.expected.some(lines=>lines.length>2));
+ assert.deepEqual(result.rendered.map(field=>field.lines),result.expected);
+ assert.ok(result.rendered.every(field=>field.wrapping==='nowrap'));
+ assert.equal(result.draft,'PDF를 저장해도 유지할 작성 내용');
+ assert.deepEqual(result.medications,meds);
+ assert.equal(result.sourceUnchanged,true);
+ assert.deepEqual(errors,[]);
+});
 for(const [width,duration] of [[1200,'28'],[390,'90']])test('medication checklist print window keeps preview geometry and A4 pages '+width,async t=>{
  const meds=[med({dose:'1포',frequency:'하루 3회',times:'00:00, 08:00, 16:00',duration,meal:'식사와 무관'})];
  const {p,errors}=await sheet(t,meds,width,{date:'2026-12-18',now:'2026-12-18T03:35:00Z'});
@@ -72,7 +150,7 @@ for(const width of [390,1200])test('afternoon BID prescription starts at 20:00 a
  assert.equal(await p.locator('#printTest td[data-day="8"] .med-check-time-label').innerText(),'08:00');
  assert.match(await p.locator('#printTest').innerText(),/7일 처방/);
  assert.match(await p.locator('#printTest').innerText(),/2026-11-07 16:00/);
- assert.match(await p.locator('#printTest').innerText(),/총 14회/);
+ assert.match(await p.locator('#printTest .med-check-med').first().textContent(),/총 14회/);
  await checkFits(p);assert.deepEqual(errors,[]);
  if(width===1200)await p.locator('#printTest .pdf-page').screenshot({path:resolve(root,'../medcheck-review/afternoon-14-doses.png')});
 });
