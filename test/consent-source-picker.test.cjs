@@ -185,8 +185,10 @@ test('selecting an exact same-kind result continues through comparison without a
  await change.waitFor();
  assert.equal(await frame.locator('dialog[open]').count(),0);
  const risk=frame.locator('.su-replace-row').filter({hasText:'후유증·부작용'}).locator('input');
- await risk.uncheck();
+ assert.equal(await risk.isChecked(),false);
+ await frame.locator('[data-replace-field=method]').check();
  await change.click();
+ await frame.getByText(/^1개 항목 적용 · 승인 설명/).waitFor();
  assert.match(await read('method'),/자동 방법/);
  assert.equal(await read('risks'),'합성 위험');
  assert.equal(await read('cost'),'새로 적은 비용');
@@ -505,6 +507,7 @@ for(const width of [390,1200])test('cancelling initial and repeated approved com
 
  await card.click();
  await panel.locator('[data-replace-field=method]').waitFor();
+ await panel.locator('[data-replace-field=method]').check();
  const otherKeys=await panel.locator('[data-replace-field]:checked:not([data-replace-field=method])').evaluateAll(rows=>rows.map(row=>row.dataset.replaceField));
  for(const key of otherKeys)await panel.locator('[data-replace-field="'+key+'"]').uncheck();
  await panel.getByRole('button',{name:'선택 항목 적용'}).click();

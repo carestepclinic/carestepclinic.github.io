@@ -30,10 +30,10 @@ async function carestepConsentSources({force=false}={}){
 function carestepPreloadConsentSources(){void carestepConsentSources().catch(()=>{});}
 async function carestepConsentSourceDocument(source){
  if(!saasPermission('materials.read',true)||source.sourceKind!=='prepared')throw Error('승인된 동의서 설명을 선택해주세요.');
- const scope=carestepConsentScope();let r;try{r=await saasRequest('/saas/practice/consent-explanations/'+encodeURIComponent(source.id));}catch(e){if(scope===carestepConsentScope())carestepConsentCatalog=null;throw e;}
+ const scope=carestepConsentScope();let r;try{r=await saasRequest('/saas/practice/consent-explanations/'+encodeURIComponent(source.id),{freshRead:true});}catch(e){if(scope===carestepConsentScope())carestepConsentCatalog=null;throw e;}
  if(scope!==carestepConsentScope())throw Error('병원 또는 계정이 변경되었습니다.');
  const d=r.document,v=d?.variants?.find(x=>x.id===source.variantId);
- if(!v||v.exclusion?.active||d.status!=='published'||d.sourceCurrent===false){carestepConsentCatalog=null;throw Error('현재 공개된 설명을 확인하지 못했습니다. 승인 목록을 새로고침해주세요.');}
+ if(!v||v.exclusion?.active||d.status!=='published'||d.sourceCurrent===false){carestepConsentCatalog=null;throw Object.assign(Error('현재 공개된 설명을 확인하지 못했습니다. 승인 목록을 새로고침해주세요.'),{code:'CONSENT_SOURCE_UNAVAILABLE'});}
  return {...source,...v,id:d.id,variantId:v.id,disease:d.disease,species:d.species,revision:d.revision,reviewedBy:d.reviewedBy,reviewedAt:d.reviewedAt,sourceKind:'prepared'};
 }
 window.CarestepPractice=PracticeTools.mount(document.getElementById('practiceRoot'),{
