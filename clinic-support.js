@@ -524,26 +524,29 @@
    (matching.length?'<p class="su-small">'+esc(titles[b.kind])+'에 맞는 설명</p>'+matching.slice(0,3).join('')+more('같은 종류 더 보기',matching.slice(3)):'')+
    more('다른 종류·관련 설명',other,!matching.length);
  }
+ async function readConsentSourceList(force){
+  try{return a.consentSources?await a.consentSources({force}):{items:[],warnings:[]};}
+  catch(e){return {items:[],failed:true,warnings:['승인 설명 조회 실패 · 다시 찾기로 재시도할 수 있습니다. '+e.message]};}
+ }
+ function showConsentSearchResults(query,result){
+  const b=readConsent();
+  autoCandidates=consentSearchCandidates(query,b,result.items||[]);
+  autoWarnings=[...(result.warnings||[]),...(prefsError?['병원 서식 조회 실패 · 설명 찾기로 다시 시도할 수 있습니다.']:[])];
+  const warnings=autoWarnings.length?' · '+autoWarnings.join(' · '):'';
+  root.querySelector('[data-consent-auto-status]').textContent=(autoCandidates.length?'설명 '+autoCandidates.length+'개':'일치하는 설명이 없습니다. 질환·수술명과 동물종을 확인해주세요.')+warnings;
+  if(autoCandidates.length)drawConsentCandidates(query,b);
+ }
  async function autoFillConsent({force=false}={}){
   clearConsentCandidates();
   const form=root.querySelector('[data-consent-form]'),notice=root.querySelector('[data-consent-auto-status]'),query=autoConsentQuery(),key=autoConsentContext();
   if(consentTopic(query).replace(/\s/g,'').length<2){notice.textContent='구체적인 질환명이나 수술명을 입력해주세요. 예: 슬개골 탈구';return;}
   notice.textContent='설명을 찾는 중…';
   rememberConsentTemplates(sharedPrefs?.templates);
-  const approved=async()=>{
-   try{return a.consentSources?await a.consentSources({force}):{items:[],warnings:[]};}
-   catch(e){return {items:[],warnings:['승인 설명 조회 실패 · 다시 찾기로 재시도할 수 있습니다. '+e.message]};}
-  };
-  const [r]=await Promise.all([approved(),refreshConsentPreferences(form)]);
+  const [result]=await Promise.all([readConsentSourceList(force),refreshConsentPreferences(form)]);
   if(!alive()||!form.isConnected)return;
   rememberConsentTemplates(sharedPrefs?.templates);
   if(key!==autoConsentContext()){notice.textContent='진료명·환자 정보가 바뀌었습니다. 다시 찾아주세요.';return;}
-  const b=readConsent();
-  autoCandidates=consentSearchCandidates(query,b,r.items||[]);
-  autoWarnings=[...(r.warnings||[]),...(prefsError?['병원 서식 조회 실패 · 설명 찾기로 다시 시도할 수 있습니다.']:[])];
-  const warnings=autoWarnings.length?' · '+autoWarnings.join(' · '):'';
-  notice.textContent=(autoCandidates.length?'설명 '+autoCandidates.length+'개':'일치하는 설명이 없습니다. 질환·수술명과 동물종을 확인해주세요.')+warnings;
-  if(autoCandidates.length)drawConsentCandidates(query,b);
+  showConsentSearchResults(query,result);
  }
  async function readConsentCandidatePreview(entry,form,key){
   const item=entry.item,template=entry.templateOrigin?currentConsentTemplate(entry.templateOrigin):null;
@@ -723,6 +726,17 @@
   button.disabled=blocked||!panel.querySelector('[data-replace-field]:checked:not(:disabled)');
   panel.querySelector('[data-replace-unavailable]').hidden=!blocked;
   panel.querySelector('[data-act=refresh-consent-comparison-sources]').hidden=!blocked;
+  const excluded=panel.querySelector('[data-replace-exclusions]');
+  const reasons=(active?.changes||[]).filter(c=>c.overLimit).map(c=>{
+   const {length,limit}=c.overLimit;
+   return consentFieldLabel(c.key)+' · '+length.toLocaleString()+'자 / '+limit.toLocaleString()+'자 한도 ('+(length-limit).toLocaleString()+'자 초과)';
+  });
+  const reasonKey=JSON.stringify(reasons);
+  if(excluded.dataset.reasons!==reasonKey){
+   excluded.dataset.reasons=reasonKey;
+   excluded.hidden=!reasons.length;
+   excluded.querySelector('ul').innerHTML=reasons.map(reason=>'<li>'+esc(reason)+'</li>').join('');
+  }
   const list=panel.querySelector('[data-replace-updates]'),keys=[...panel.querySelectorAll('[data-replace-field]:not(:disabled)')]
    .map(n=>n.dataset.replaceField).filter(key=>active?.updatedFields.has(key));
   const signature=keys.join(',');
@@ -741,9 +755,11 @@
  }
  function renderConsentReplacement(active,selected,{reviewUpdated=false,requireSelection=false}={}){
   const guidance=reviewUpdated?'병원 서식 본문이 변경되었습니다. 최신 내용을 읽고 반영할 항목을 선택해주세요.':requireSelection?'현재 내용과 새 설명을 비교하고 반영할 항목을 선택해주세요.':'미입력 항목과 수정하지 않은 기본 문구가 기본 선택됩니다. 직접 수정하거나 지운 내용은 선택한 경우에만 바뀝니다.';
-  root.querySelector('[data-consent-replacement]').innerHTML='<h4 data-replace-heading>바꿀 항목 선택</h4><p data-replace-guidance>'+guidance+'</p>'+active.changes.map(c=>consentReplacementRow(c,selected(c))).join('')+
+  root.querySelector('[data-consent-replacement]').innerHTML='<h4 data-replace-heading tabindex="-1">바꿀 항목 선택</h4><p data-replace-guidance>'+guidance+'</p>'+active.changes.map(c=>consentReplacementRow(c,selected(c))).join('')+
    '<div data-replace-footer><div data-replace-updates hidden><p class="su-small">바뀐 항목</p><div class="su-actions" data-replace-update-links role="group" aria-label="바뀐 항목으로 이동"></div></div>'+
+   '<div data-replace-exclusions class="su-warning" hidden><p>글자 수 한도로 제외된 항목</p><ul></ul></div>'+
    '<p class="su-warning" data-replace-unavailable hidden>현재 공개되지 않은 설명입니다. 최신 목록을 확인해주세요. 작성 중인 내용은 유지됩니다.</p>'+
+   '<p class="su-small" data-replace-reload-status role="status" hidden></p>'+
    '<div class="su-actions"><button type="button" data-act="apply-consent-replacement" class="su-primary" disabled>선택 항목 적용</button><button type="button" data-act="refresh-consent-comparison-sources" hidden>최신 설명 목록 열기</button><button type="button" data-act="cancel-consent-replacement">취소</button></div></div>';
   refreshConsentReplacementSelection();
  }
@@ -761,7 +777,7 @@
   const active=pendingReplacement={changes,context:explanationContext(body),form,template,reapply,warnings,origin,fullTemplate,searchChoice,missingOnly,approved,draftRevision:0,updatedFields:new Set(),approvalUnavailable:false};
   const cleared=c=>(approved||template)&&!String(c.before).trim()&&
    !!(c.manuallyChanged||String(doc.body[c.key]||body.explanationSources?.[c.key]?.text||'').trim());
-  const compare=reapply||reviewUpdated||changes.some(c=>c.before!==c.after&&(cleared(c)||(String(c.before).trim()&&!untouchedConsentPreset(body,c.key)&&!(c.key==='title'&&c.before===titles[body.kind])&&!c.appendOnly)));
+  const compare=reapply||missingOnly||reviewUpdated||changes.some(c=>c.before!==c.after&&(cleared(c)||(String(c.before).trim()&&!untouchedConsentPreset(body,c.key)&&!(c.key==='title'&&c.before===titles[body.kind])&&!c.appendOnly)));
   const requireSelection=origin==='승인 설명'&&!compare&&!missingOnly;
   if(!compare&&!requireSelection){
    if(template&&!busy)return run(()=>applyConsentReplacement(changes));
@@ -770,6 +786,10 @@
   const selected=c=>!requireSelection&&!reviewUpdated&&!c.manuallyChanged&&!cleared(c)&&
    (c.before===''||untouchedConsentPreset(body,c.key)||c.key==='title'&&c.before===titles[body.kind]);
   renderConsentReplacement(active,selected,{reviewUpdated,requireSelection});
+  if(missingOnly){
+   const heading=root.querySelector('[data-replace-heading]');
+   heading.focus({preventScroll:true});heading.scrollIntoView({block:'nearest'});
+  }
   notice.textContent=origin+' · 바꿀 항목을 선택해주세요.'+(warnings.length?' · '+warnings.join(' · '):'');
  }
  function consentReplacementCheckbox(key){return root.querySelector('[data-replace-field="'+key+'"]');}
@@ -897,8 +917,8 @@
   const previous=new Map(active.changes.map(c=>[c.key,c]));
   let fresh=normalizedConsentChanges(currentConsentChanges(candidates,form,body,{includeUnchanged:!active.missingOnly,trackTitle:previous.has('title')}),body.kind);
   if(active.missingOnly)fresh=fresh.filter(c=>missingConsentField(c,body));
-  const limits=consentChangeLimits(fresh),oversized=new Set(limits.map(c=>c.key));
-  for(const c of fresh)if(oversized.has(c.key)){c.overLimit=true;c.unavailable=true;}
+  const limits=consentChangeLimits(fresh),oversized=new Map(limits.map(c=>[c.key,c]));
+  for(const c of fresh)if(oversized.has(c.key)){c.overLimit=oversized.get(c.key);c.unavailable=true;}
   const remaining=new Set([...selected].filter(key=>!compareWasOpen||consentReplacementCheckbox(key)?.checked));
   const changed=fresh.length!==previous.size||fresh.some(c=>consentComparisonChanged(c,previous.get(c.key),true));
   if(changed){
@@ -916,11 +936,24 @@
   const active=pendingReplacement;
   if(!active?.approvalUnavailable)return;
   const search=root.querySelector('[data-consent-auto-query]');
-  if(!search.value.trim())search.value=active.approved.query;
-  const query=autoConsentQuery(),context=explanationContext(readConsent());
-  const loading=autoFillConsent({force:true}),epoch=consentLoadEpoch;
-  await loading;
-  if(!alive()||!active.form.isConnected||epoch!==consentLoadEpoch||query!==autoConsentQuery()||context!==explanationContext(readConsent())||root.querySelector('[data-loader-panel=disease]')?.hidden)return;
+  const searchValue=search.value,query=searchValue.trim()?autoConsentQuery():active.approved.query;
+  const status=root.querySelector('[data-replace-reload-status]'),retry=root.querySelector('[data-act=refresh-consent-comparison-sources]');
+  const current=()=>alive()&&active.form.isConnected&&pendingReplacement===active&&search.value===searchValue;
+  status.hidden=false;
+  status.textContent='최신 설명 목록을 확인하는 중…';
+  const result=await readConsentSourceList(true);
+  if(!current())return;
+  if(result.failed){
+   status.textContent='최신 설명 목록을 불러오지 못했습니다. 입력과 선택을 유지했습니다.';
+   retry.textContent='최신 목록 다시 조회';
+   return;
+  }
+  await refreshConsentPreferences(active.form);
+  if(!current())return;
+  rememberConsentTemplates(sharedPrefs?.templates);
+  if(!search.value.trim())search.value=query;
+  clearConsentCandidates();
+  showConsentSearchResults(query,result);
   const first=root.querySelector('[data-consent-auto-choice]');
   if(first){focusConsentSearchChoice(first.dataset.consentAutoChoice);return;}
   const refresh=root.querySelector('[data-act=refresh-consent-sources]');

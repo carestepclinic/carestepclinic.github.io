@@ -734,7 +734,12 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   check(apply.disabled&&!refresh.hidden&&!$('[data-replace-unavailable]').hidden&&d().activeElement===refresh&&$('[name=method]').value===original,'공개 중단 안내 또는 적용 차단 누락');
   method.click();method.click();
   check(apply.disabled&&method.checked,'선택을 바꾸자 공개 중단 적용이 다시 활성화됨');
-  input('[name=cost]','목록 조회 뒤 보존할 합성 입력');
+  input('[name=cost]','목록 조회 전 합성 메모');
+  F.autoMode('fail');F.delay(120);refresh.click();
+  await wait(()=>$('[data-replace-reload-status]').textContent.includes('확인하는 중'));
+  input('[name=cost]','목록 조회 뒤 보존할 합성 입력');await ready();F.delay(0);
+  check(apply.isConnected&&apply.disabled&&refresh.isConnected&&method.checked&&d().activeElement===refresh,'목록 조회 실패 후 같은 비교와 선택을 잃음');
+  check(refresh.textContent==='최신 목록 다시 조회'&&$('[data-replace-reload-status]').textContent.includes('불러오지 못했습니다')&&$('[name=cost]').value==='목록 조회 뒤 보존할 합성 입력','같은 화면에 실패 또는 재시도 안내 없음');
   F.autoMode(width===390?'none':'normal');await click('[data-act=refresh-consent-comparison-sources]');
   check(form===$('[data-consent-form]')&&$('[data-consent-auto-query]').value==='합성 질환'&&!$('[data-act=apply-consent-replacement]')&&$('[name=method]').value===original&&$('[name=cost]').value==='목록 조회 뒤 보존할 합성 입력','최신 목록을 열면서 검색 또는 작성 입력 소실');
   if(width===390)check(!$('[data-consent-auto-choice]')&&d().activeElement===$('[data-act=refresh-consent-sources]'),'최신 목록에 자료가 없을 때 재조회 위치 누락');
@@ -752,6 +757,18 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   await click('[data-jump-consent-replacement=risks]');check(d().activeElement===risk&&method.checked&&!risk.checked,'승인 변경 항목 이동 중 선택 변경');
   await click('[data-act=apply-consent-replacement]');
   check($('[name=method]').value.startsWith('자동 방법')&&$('[name=risks]').value==='합성 위험','최신 확인 뒤 선택 반영 오류');
+ });
+ for(const width of [390,1200])await run('최신 설명 길이 초과 사유를 적용 옆에 표시하고 다른 선택은 유지 '+width,async()=>{
+  frame.style.width=width+'px';await F.reset();await click('[data-consent=draft]');await source(false);
+  const method=$('[data-replace-field=method]'),risk=$('[data-replace-field=risks]'),stored=JSON.stringify(F.docs);
+  method.click();risk.click();F.autoMode('over-limit');await click('[data-act=apply-consent-replacement]');
+  const excluded=$('[data-replace-exclusions]');
+  check(!excluded.hidden&&excluded.closest('[data-replace-footer]').contains($('[data-act=apply-consent-replacement]'))&&excluded.textContent.includes('진료 방법·내용')&&excluded.textContent.includes((6000).toLocaleString()+'자 한도')&&excluded.textContent.includes('자 초과'),'적용 옆 항목명·한도·제외 이유 누락');
+  check(method.disabled&&!method.checked&&risk.checked&&$('[name=method]').value==='합성 방법'&&$('[name=risks]').value==='합성 위험','길이 초과 시 나머지 선택이나 작성 값 손실');
+  F.autoMode('normal');await click('[data-act=apply-consent-replacement]');
+  check(excluded.hidden&&!method.disabled&&!method.checked&&risk.checked,'승인 문구가 한도 이하로 돌아온 뒤 표시 또는 선택 오류');
+  await click('[data-act=apply-consent-replacement]');
+  check($('[name=method]').value==='합성 방법'&&$('[name=risks]').value==='자동 위험'&&JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'선택 밖 항목 또는 저장된 기록 변경');
  });
  await run('승인 상태를 조회하는 동안 수정해도 작성 내용과 나머지 선택 유지',async()=>{
   await F.reset();await click('[data-consent=draft]');await source(false);
@@ -816,13 +833,21 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   input(selector,before);input('[name=necessity]','');await source();
   check($('[data-consent-auto-status]').textContent.includes('이미 적용됨')&&!$('[data-replace-field]')&&$(selector).value===before,'동일 설명이 초기화를 제안');
   await click('[data-act=consent-fill-missing]');
-  check($('[name=necessity]').value===''&&!$('[data-replace-field=necessity]').checked&&$('[data-act=apply-consent-replacement]').disabled,'직접 지운 설명이 누락 채우기에서 자동 적용됨');
+  check(d().activeElement===$('[data-replace-heading]')&&$('[name=necessity]').value===''&&!$('[data-replace-field=necessity]').checked&&$('[data-act=apply-consent-replacement]').disabled,'직접 지운 설명의 비교 초점 또는 미선택 오류');
   await applyOnly(/진료의 필요성/);
   check($('[name=necessity]').value==='합성 적용 조건'&&$(selector).value===before,'누락 채우기가 작성 답변 변경');
   await saveAndReopen();await source();
   check($('[data-act=consent-fill-missing]')&&$(selector).value===before,'저장 재개 후 적용 출처 소실');
   await click('[data-act=consent-fill-missing]');
   check($('[data-consent-auto-status]').textContent.includes('누락된 설명 항목이 없습니다')&&$(selector).value===before,'미입력 환자 질문을 설명 누락으로 처리');
+ });
+ await run('처음부터 빈 항목도 누락 비교로 이동하고 선택 후 반영',async()=>{
+  await F.reset();draft().body.necessity='';await click('[data-consent=draft]');await source(false);
+  await applyOnly(/진료 방법·내용/);await source(false);
+  const fill=$('[data-act=consent-fill-missing]');fill.focus();await click('[data-act=consent-fill-missing]');
+  check(d().activeElement===$('[data-replace-heading]')&&$('[name=necessity]').value===''&&$('[data-replace-field=necessity]').checked,'일반 누락의 비교·기본 선택·초점 누락');
+  await click('[data-act=apply-consent-replacement]');
+  check($('[name=necessity]').value==='합성 적용 조건','선택한 일반 누락 반영 실패');
  });
  await run('전체 재적용은 수정 항목을 직접 선택한 후 적용·되돌리기',async()=>{
   await F.reset();await click('[data-act=new]');await source();input(clinical('method'),'수의사가 수정한 환자별 설명');
@@ -903,7 +928,7 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   input(selector,before);input('[name=necessity]','');await choose();
   check($('[data-act=consent-fill-missing]')&&!$('[data-replace-field]'),'반복 안내 없음');
   await click('[data-act=consent-fill-missing]');
-  check($('[name=necessity]').value===''&&!$('[data-replace-field=necessity]').checked&&$('[data-act=apply-consent-replacement]').disabled,'병원 서식에서 직접 지운 설명이 자동 적용됨');
+  check(d().activeElement===$('[data-replace-heading]')&&$('[name=necessity]').value===''&&!$('[data-replace-field=necessity]').checked&&$('[data-act=apply-consent-replacement]').disabled,'병원 서식의 비교 초점 또는 지운 항목의 미선택 오류');
   await applyOnly(/진료의 필요성/);
   check($(selector).value===before&&$('[name=necessity]').value==='합성 적용 조건','입력 손실 또는 누락 미복원');
   await saveTemplate('별개 서식');await saveAndReopen();await choose();
