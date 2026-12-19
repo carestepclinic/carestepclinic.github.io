@@ -103,6 +103,14 @@ for(const width of [390,1200])test('different kind previews safely and opens a n
  await confirm.getByRole('button',{name:'현재 초안 저장 후 새로 작성'}).click();
  await frame.locator('[name=kind]').locator('option:checked').filter({hasText:'입원 동의서'}).waitFor({state:'attached'});
  assert.equal(await read('kind'),'admission');
+ assert.doesNotMatch(await read('method'),/가상 입원 원문/);
+ const apply=frame.locator('[data-act=apply-consent-replacement]');
+ await apply.waitFor();
+ assert.equal(await apply.isDisabled(),true);
+ assert.equal(await frame.locator('[data-replace-field]:checked').count(),0);
+ await frame.locator('[data-replace-field=method]').check();
+ await apply.click();
+ await frame.getByText(/^1개 항목 적용 · 승인 설명/).waitFor();
  assert.match(await read('method'),/가상 입원 원문/);
  assert.equal(await read('patientName'),draft.body.patientName);
  const saved=await getRecords();

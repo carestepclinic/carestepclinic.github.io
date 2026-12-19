@@ -408,14 +408,31 @@
  }
  async function previewShortOperations(){
   const form=root.querySelector('[data-consent-form]'),snapshot=consentSnapshot();await loadConsentPrefs();if(!alive()||!form.isConnected)return;if(!sharedPrefs){error('병원 설정을 불러오지 못했습니다. 기존 입력은 유지됩니다.');return;}if(snapshot!==consentSnapshot()){error('작성 내용이 변경되었습니다. 다시 확인해주세요.','attention');return;}
-  const rows=[...form.querySelectorAll('[data-short-part=base]')].filter(n=>!n.closest('label').hidden&&consentOperationKey(n.dataset.rowLabel)),empty=rows.filter(n=>!n.value.trim()),available=empty.map(n=>({n,value:String(consentPrefs().operations?.[consentOperationKey(n.dataset.rowLabel)]||'').trim()})).filter(x=>x.value),missing=empty.length-available.length;
+  const combined=g.SurgeryConsentForm.combinedOperationModels(form,readConsent()),empty=combined.flatMap(field=>field.rows.map(row=>({field,row,label:row.label})));
+  for(const n of form.querySelectorAll('[data-short-part=base]'))if(!n.closest('label').hidden&&!n.value.trim()&&consentOperationKey(n.dataset.rowLabel))empty.push({n,label:n.dataset.rowLabel});
+  const operations=consentPrefs().operations,available=empty.map(entry=>({...entry,value:String(operations?.[consentOperationKey(entry.label)]||'').trim()})).filter(entry=>entry.value),missing=empty.length-available.length;
   if(!available.length){error(missing?'해당 병원 설정이 미등록입니다. 직접 입력하거나 병원 운영 설정에서 등록해주세요.':'적용할 빈 항목이 없습니다. 직접 입력한 안내는 유지됩니다.',missing?'attention':'neutral');return;}
-  const revision=sharedPrefs.revision,choice=await consentDecision('병원 공통 안내 확인',available.map(x=>x.n.dataset.rowLabel+'\n'+x.value).join('\n\n')+(missing?'\n미등록 '+missing+'개는 직접 입력해야 합니다.':'')+'\n빈칸에만 적용합니다. 이번 환자에게 맞는지 확인해주세요.',[['cancel','취소'],['apply','확인한 안내 적용']]);
+  const revision=sharedPrefs.revision,choice=await consentDecision('병원 공통 안내 확인',available.map(x=>x.label+'\n'+x.value).join('\n\n')+(missing?'\n미등록 '+missing+'개는 직접 입력해야 합니다.':'')+'\n빈칸에만 적용합니다. 이번 환자에게 맞는지 확인해주세요.',[['cancel','취소'],['apply','확인한 안내 적용']]);
   if(choice!=='apply'||!alive()||!form.isConnected)return;if(snapshot!==consentSnapshot()||revision!==sharedPrefs?.revision){error('작성 내용이나 병원 설정이 변경되었습니다. 다시 확인해주세요.','attention');return;}
-  // Preflight every field before changing any answer, including repeated prompts.
-  const projected=new Map();for(const {n,value} of available){const key=n.dataset.shortKey,model=projected.get(key)||consentDraftModel(readConsent(),key);if(!Array.isArray(model?.base)){error('입력 구조가 변경되었습니다. 개별 항목에서 불러와주세요.');return;}for(const row of model.base)if(row.token&&row.enabled&&!row.value.trim()&&consentQuestionIdentity(row.label)===consentQuestionIdentity(n.dataset.rowLabel))row.value=value;projected.set(key,model);}
-  if([...projected].some(([key,model])=>consentDraftText(model).length>consentLimit(key))){error('병원 안내를 적용하면 설명 길이 한도를 넘습니다. 기존 입력은 유지됩니다.');return;}
-  for(const {n,value} of available){n.value=value;n.dispatchEvent(new Event('input',{bubbles:true}));}error(available.length+'개 병원 안내를 반영했습니다. 이번 환자에게 맞는지 확인해주세요.','attention');
+  // Validate every projected field before applying any value to the draft.
+  const projected=new Map(),changed=new Set(),body=readConsent();
+  for(const {n,field,row,value} of available){
+   if(field){row.value=value;changed.add(field);continue;}
+   const key=n.dataset.shortKey,model=projected.get(key)||consentDraftModel(body,key);
+   if(!Array.isArray(model?.base)){error('입력 구조가 변경되었습니다. 개별 항목에서 불러와주세요.');return;}
+   for(const answer of model.base)if(answer.token&&answer.enabled&&!answer.value.trim()&&consentQuestionIdentity(answer.label)===consentQuestionIdentity(n.dataset.rowLabel))answer.value=value;
+   projected.set(key,model);
+  }
+  const combinedChanges=[...changed].map(({input,key,model})=>{
+   const text=model.render(),fullText=input.name?text:g.SurgeryConsentForm.replace(body[key],'base',text);
+   return {input,key,text,fullText};
+  });
+  if([...projected].some(([key,model])=>consentDraftText(model).length>consentLimit(key))||
+     combinedChanges.some(({key,fullText})=>fullText.length>consentLimit(key))){
+   error('병원 안내를 적용하면 설명 길이 한도를 넘습니다. 기존 입력은 유지됩니다.');return;
+  }
+  for(const {input,text} of combinedChanges){input.value=text;input.dispatchEvent(new Event('input',{bubbles:true}));}
+  for(const {n,value} of available){if(!n)continue;n.value=value;n.dispatchEvent(new Event('input',{bubbles:true}));}error(available.length+'개 병원 안내를 반영했습니다. 이번 환자에게 맞는지 확인해주세요.','attention');
  }
  async function previewOperationBatch(){if(root.querySelector('form.su-surgery-form'))return previewShortOperations();
   const form=root.querySelector('[data-consent-form]'),snapshot=consentSnapshot();await loadConsentPrefs();if(!alive()||!form.isConnected)return;if(prefsError){error('병원 설정을 불러오지 못했습니다. 기존 입력은 유지했습니다. 다시 시도해주세요.');return;}if(snapshot!==consentSnapshot()){error('작성 내용이 바뀌었습니다. 병원 설정 적용을 다시 열어주세요.','attention');return;}

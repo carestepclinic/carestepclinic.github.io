@@ -89,7 +89,7 @@
  function markPending(form,items){
   for(const n of form.querySelectorAll('[data-pending-input]')){n.classList.remove('su-input-pending');delete n.dataset.pendingInput;const ids=(n.getAttribute('aria-describedby')||'').split(/\s+/).filter(x=>x&&!x.startsWith('su-pending-note-'));if(ids.length)n.setAttribute('aria-describedby',ids.join(' '));else n.removeAttribute('aria-describedby');}
   for(const n of form.querySelectorAll('[data-pending-note]'))n.remove();
-  for(const item of items){const input=[...form.querySelectorAll('[id]')].find(n=>n.id===item.target);if(!input)continue;const target=input._choiceDetail||input,controls=input._choice?[input._choice,target]:[target],note=document.createElement('small');note.dataset.pendingNote='';note.id='su-pending-note-'+item.target;note.className='su-input-pending-note';note.textContent=item.detail||(!input.value.trim()||/\[입력\s*:/.test(input.value)?'입력 필요':item.label+' · 확인 필요');target.after(note);for(const n of controls){n.classList.add('su-input-pending');n.dataset.pendingInput=item.key;n.setAttribute('aria-describedby',[n.getAttribute('aria-describedby'),note.id].filter(Boolean).join(' '));}}
+  for(const item of items){const input=[...form.querySelectorAll('[id]')].find(n=>n.id===item.target);if(!input)continue;const target=input._choiceDetail||input,controls=input._choice?[input._choice,target]:[target],note=document.createElement('small');note.dataset.pendingNote='';note.id='su-pending-note-'+item.target;note.className='su-input-pending-note';note.textContent=item.detail?item.label+'. '+item.detail:(!input.value.trim()||/\[입력\s*:/.test(input.value)?'입력 필요':item.label+' · 확인 필요');target.after(note);for(const n of controls){n.classList.add('su-input-pending');n.dataset.pendingInput=item.key;n.setAttribute('aria-describedby',[n.getAttribute('aria-describedby'),note.id].filter(Boolean).join(' '));}}
  }
  function pendingHTML(form,items){if(!items.length)return '<span>입력 완료 · 내용을 확인하고 서명을 받으세요.</span>';const groups=new Map();for(const x of items){if(!groups.has(x.section))groups.set(x.section,[]);groups.get(x.section).push(x);}return '<b>작성할 입력칸 '+items.length+'개</b><div class="su-pending-groups">'+[...groups].sort((a,b)=>Number(a[0])-Number(b[0])).map(([section,rows])=>{const title=form.querySelector('[data-surgery-section="'+section+'"] h3')?.textContent.replace(/^\d+\s*/, '').trim()||'환자·진료 정보';return '<section><b>'+esc(title)+' <span>'+rows.length+'</span></b><div>'+rows.map(x=>'<button type="button" data-consent-issue="'+esc(x.key)+'" data-consent-target="'+esc(x.target)+'">'+esc(x.label)+'</button>').join('')+'</div></section>';}).join('')+'</div>';}
  function focusPending(form,id){const input=[...form.querySelectorAll('[id]')].find(n=>n.id===id);if(!input)return false;const host=input.closest('[data-consent-patient],[data-consent-hospital]');if(host?._identity)host._identity.visible.add(input.name);for(let p=input;p&&p!==form;p=p.parentElement){if(p.tagName==='DETAILS')p.open=true;if(p.tagName==='LABEL')p.hidden=false;}if(input.hidden){input.hidden=false;}focusInput(input);return true;}
@@ -134,9 +134,26 @@
    n._slot={box,render:model.render,refresh:()=>refreshReuse.forEach(fn=>fn()),dispose:()=>{summary.remove();box.remove();n.hidden=false;n.removeEventListener('input',onInput);delete n._slot;}};
   }
   for(const n of form.querySelectorAll('[data-surgery-key],textarea[name=necessity]'))n._slot?.refresh();
+  const target=combinedOperationModels(form,b)[0]?.input._combinedTools;
+  let batch=form._combinedOperationBatch;
+  if(target){
+   if(!batch){batch=document.createElement('button');batch.type='button';batch.dataset.act='preview-operation-batch';batch.textContent='병원 설정 확인·일괄 적용';form._combinedOperationBatch=batch;}
+   if(batch.parentElement!==target){const previous=batch.parentElement;target.append(batch);if(previous)previous.hidden=![...previous.children].some(button=>!button.hidden);}
+   target.hidden=false;
+  }else if(batch?.isConnected){const previous=batch.parentElement;batch.remove();previous.hidden=![...previous.children].some(button=>!button.hidden);}
+ }
+ function combinedOperationModels(form,b){
+  if(b.kind!=='surgery')return [];
+  const result=[];
+  for(const input of form.querySelectorAll('textarea[name=necessity][data-combined-explanation],[data-surgery-part=base][data-combined-explanation]')){
+   const key=input.dataset.surgeryKey||input.name,model=slotModel(b,key,'base',input.value);
+   const rows=model?.rows.filter(row=>row.token&&row.enabled&&!row.value.trim()&&g.ClinicSupport.consentOperationKey(row.label));
+   if(rows?.length)result.push({input,key,model,rows});
+  }
+  return result;
  }
  let limitId=0;
- function refreshLimits(form){if(!form)return;for(const input of form.querySelectorAll('[data-short-key],[data-draft-input],[data-surgery-key]')){const key=input.dataset.shortKey||input.dataset.draftInput||input.dataset.surgeryKey,canonical=form.elements[key];if(!canonical)continue;const limit=canonical.maxLength>0?canonical.maxLength:6000,used=canonical.value.length,target=input._choiceDetail||input;let note=input._limitNote;if(!note?.isConnected){note=document.createElement('small');note.dataset.consentLimit=key;note.id='su-input-limit-'+(++limitId);target.after(note);input._limitNote=note;target.setAttribute('aria-describedby',[target.getAttribute('aria-describedby'),note.id].filter(Boolean).join(' '));}note.textContent=used>limit?'전체 설명이 '+(used-limit).toLocaleString()+'자 초과했습니다. 내용을 줄여주세요.':'전체 설명 기준 '+limit.toLocaleString()+'자 중 '+(limit-used).toLocaleString()+'자 남음';note.hidden=used<limit*0.9;note.className=used>limit?'su-length-error':'su-small';target.setAttribute('aria-invalid',String(used>limit));}}
+ function refreshLimits(form){if(!form)return;for(const input of form.querySelectorAll('[data-short-key],[data-draft-input],[data-surgery-key],[data-combined-explanation][name]')){const key=input.dataset.shortKey||input.dataset.draftInput||input.dataset.surgeryKey||input.name,canonical=form.elements[key];if(!canonical)continue;const limit=canonical.maxLength>0?canonical.maxLength:6000,used=canonical.value.length,target=input._choiceDetail||input;let note=input._limitNote;if(!note?.isConnected){note=document.createElement('small');note.dataset.consentLimit=key;note.id='su-input-limit-'+(++limitId);target.after(note);input._limitNote=note;target.setAttribute('aria-describedby',[target.getAttribute('aria-describedby'),note.id].filter(Boolean).join(' '));}note.textContent=used>limit?'전체 설명이 '+(used-limit).toLocaleString()+'자 초과했습니다. 내용을 줄여주세요.':'전체 설명 기준 '+limit.toLocaleString()+'자 중 '+(limit-used).toLocaleString()+'자 남음';note.hidden=used<limit*0.9;note.className=used>limit?'su-length-error':'su-small';target.setAttribute('aria-invalid',String(used>limit));}}
  function careTimeLabel(b){return (b.emergency?'응급진료 실제 일시':({surgery:'수술 예정 일시',transfusion:'수혈 예정 일시',admission:'입원 예정 일시',discharge:'퇴원 예정 일시',euthanasia:'시행 예정 일시'})[b.kind]||'진료 예정 일시');}
  function anesthesiaLabel(b){const explicit=String(b.method||'').match(/선택한 마취 계획: (전신마취|진정|마취·진정 없음)/)?.[1];if(explicit==='마취·진정 없음'&&!b.generalAnesthesia)return '마취·진정 없이 진행';if(b.generalAnesthesia)return '전신마취';if(explicit==='진정')return '진정';return [b.method,b.risks,b.precautions].some(v=>/마취|진정/.test(v||''))?'저장된 진료 설명에 따름':'마취·진정 없이 진행';}
  function cleanText(text){return String(text||'').replace(/^선택한 마취 계획: 마취·진정 없음\n/,'');}
@@ -194,5 +211,5 @@
    (screen&&d.status==='draft'?'<section class="su-statutory-sign-slot" data-document-section="6"><h2>설명·동의 및 서명</h2><p>법정 서식과 별첨의 설명 내용을 확인한 뒤 서명해주세요.</p></section>':'')+'</article>';
  }
 
- g.SurgeryConsentForm= {identitySummary,pendingFields,markPending,pendingHTML,focusPending,split,replace,mount,sync,focus,documentHTML,statutoryHTML,titles,profiles,enhanceSlots,slotModel,entryChoices,addChoices,choiceParts,choiceValue,focusInput,refreshLimits,careTimeLabel,anesthesiaLabel};if(typeof module==='object')module.exports=g.SurgeryConsentForm;
+ g.SurgeryConsentForm= {identitySummary,pendingFields,markPending,pendingHTML,focusPending,split,replace,mount,sync,focus,documentHTML,statutoryHTML,titles,profiles,enhanceSlots,slotModel,combinedOperationModels,entryChoices,addChoices,choiceParts,choiceValue,focusInput,refreshLimits,careTimeLabel,anesthesiaLabel};if(typeof module==='object')module.exports=g.SurgeryConsentForm;
 })(typeof window==='undefined'?globalThis:window);
