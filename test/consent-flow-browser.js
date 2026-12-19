@@ -795,8 +795,45 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
  for(const width of [390,1200])await run('질환 추천·환자별 입력 화면 '+width,async()=>{frame.style.width=width+'px';await F.reset();await click('[data-act=new]');input('[name=species]','개');input('[data-consent-auto-query]','합성 질환');await click('[data-act=auto-consent-fill]');check(d().documentElement.scrollWidth<=frame.clientWidth+1,'추천 가로 넘침');await click('[data-consent-auto-choice]');await applyInitialComparison();check(d().documentElement.scrollWidth<=frame.clientWidth+1,'입력칸 가로 넘침');check($('.su-consent-assistant').compareDocumentPosition($('[data-consent-doctors]'))&4,'환자 뒤 배치 아님');});
 
  await run('질환명과 수술 접미사가 같은 경우에도 처치를 먼저 선택',async()=>{await F.reset();await click('[data-act=new]');F.autoMode('same-name');input('[name=species]','개');input('[data-consent-auto-query]','합성 질환');const before=$('[name=method]').value;await click('[data-act=auto-consent-fill]');check(all('[data-consent-auto-choice]').length===1&&$('[name=method]').value===before,'질환명으로 수술 자동 적용');await click('[data-consent-auto-choice]');await applyInitialComparison();check($('[name=method]').value.startsWith('자동 방법'),'명시 선택 미적용');});
- await run('긴 승인 설명은 진단·제목까지 모두 적용하지 않고 기존 입력·되돌리기 유지',async()=>{await F.reset();await click('[data-act=new]');input('[name=species]','개');input('[data-consent-auto-query]','합성 교정술');const before=JSON.stringify(all('[name]').map(n=>[n.name,n.value,n.checked]));F.autoMode('over-limit');await click('[data-act=auto-consent-fill]');await click('[data-consent-auto-choice]');check(JSON.stringify(all('[name]').map(n=>[n.name,n.value,n.checked]))===before,'길이 초과 부분 적용');check($('[data-consent-auto-status]').textContent.includes('초과')&&$('[data-consent-auto-status]').textContent.includes('적용하지 않았습니다'),'길이 안내 없음');check(!$('[data-consent-replacement]').textContent&&$('[data-act=undo-consent-auto]').hidden,'실패를 적용으로 표시');F.autoMode('normal');await click('[data-act=auto-consent-fill]');await click('[data-consent-auto-choice]');await applyInitialComparison();check($('[name=method]').value.startsWith('자동 방법'),'길이 보완 후 재시도 실패');});
- await run('종류가 다른 긴 설명도 현재 동의서 종류와 본문 유지',async()=>{await F.reset();await click('[data-act=new]');change('[name=kind]','admission');await ready();input('[name=species]','개');input('[data-consent-auto-query]','합성 교정술');const before=$('[name=method]').value;F.autoMode('over-limit');await click('[data-act=auto-consent-fill]');await click('[data-consent-auto-choice]');check($('[name=kind]').value==='admission'&&$('[name=method]').value===before,'실패 전 종류 변경');check($('[data-consent-auto-status]').textContent.includes('초과'),'종류 변경 전 길이 안내');});
+ for(const width of [390,1200])await run('처음 불러온 승인 설명에서 한도 초과 항목만 제외 '+width,async()=>{
+  frame.style.width=width+'px';F.clearPrefs();await F.reset();await click(width===390?'[data-act=new]':'[data-consent=draft]');
+  input('[name=cost]','보존할 합성 비용');
+  const form=$('[data-consent-form]'),keys=['method','diagnosis','title','risks','cost'],values=()=>Object.fromEntries(keys.map(key=>[key,form.elements[key].value]));
+  const before=values(),stored=JSON.stringify(F.docs);
+  F.autoMode('over-limit');await source(false);
+  const method=$('[data-replace-field=method]'),risks=$('[data-replace-field=risks]'),apply=$('[data-act=apply-consent-replacement]'),excluded=$('[data-replace-exclusions]');
+  check(method.disabled&&!method.checked&&!risks.disabled&&!risks.checked&&apply.disabled,'초과 항목 또는 다른 항목이 기본 선택됨');
+  check(!excluded.hidden&&excluded.textContent.includes('진료 방법·내용')&&excluded.textContent.includes('자 초과'),'첫 비교의 제외 사유 누락');
+  check(JSON.stringify(values())===JSON.stringify(before),'첫 비교를 열 때 기존 입력 변경');
+  await click('[data-act=cancel-consent-replacement]');
+  check(JSON.stringify(values())===JSON.stringify(before),'비교 취소 시 기존 입력을 변경');
+  await click('[data-consent-auto-choice]');await applyOnly(/후유증·부작용/);
+  check(JSON.stringify(values())===JSON.stringify({...before,risks:'자동 위험'}),'선택한 위험 외 항목까지 반영');
+  check(JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'기존 동의서나 서명이 변경됨');
+  await click('[data-act=undo-consent-auto]');check(JSON.stringify(values())===JSON.stringify(before),'선택 반영을 되돌릴 때 기존 내용 변경');
+ });
+ await run('종류가 다른 긴 승인 설명은 미리보기 후 확인한 경우에만 새 양식·부분 반영',async()=>{
+  await F.reset();await click('[data-act=new]');change('[name=kind]','admission');await ready();
+  input('[name=species]','개');input('[data-consent-auto-query]','합성 교정술');
+  const before=$('[name=method]').value,stored=JSON.stringify(F.docs);
+  F.autoMode('over-limit');await click('[data-act=auto-consent-fill]');await click('[data-consent-auto-choice]');
+  check($('[name=kind]').value==='admission'&&$('[name=method]').value===before,'미리보기에서 종류나 작성 내용 변경');
+  check($('[data-consent-kind-preview]').textContent.includes('자 초과')&&$('[data-act=use-consent-source-kind]'),'다른 종류의 제외 사유 또는 선택 가능한 다음 동작 누락');
+  $('[data-act=use-consent-source-kind]').click();await decide('open');
+  check($('[name=kind]').value==='surgery'&&$('[data-replace-field=method]').disabled&&$('[data-act=apply-consent-replacement]').disabled,'변경 확인 후 제외 항목이나 선택 확인 누락');
+  const method=$('[name=method]').value;await applyOnly(/후유증·부작용/);
+  check($('[name=method]').value===method&&$('[name=risks]').value==='자동 위험'&&JSON.stringify(F.docs)===stored,'다른 종류의 선택 밖 입력 또는 저장된 기록 변경');
+ });
+ await run('병원 서식 첫 비교도 한도 초과 항목만 제외',async()=>{
+  const name='합성 길이 제한 서식';F.clearPrefs();
+  F.replacePrefs({revision:1,canManage:true,templateSpeciesEnabled:true,operationsEnabled:true,doctors:[],templates:[{name,species:'dog',body:{kind:'surgery',title:'합성 서식 제목',method:'가'.repeat(6100),risks:'합성 병원 위험 안내'}}]});
+  await F.reset();await click('[data-consent=draft]');await click('[data-loader-tab=template]');
+  const stored=JSON.stringify(F.docs),method=$('[name=method]').value;
+  chooseTemplate(name);await ready();
+  check($('[data-replace-field=method]').disabled&&!$('[data-replace-exclusions]').hidden&&!$('[data-replace-field=risks]').checked&&$('[data-act=apply-consent-replacement]').disabled,'첫 서식 비교에서 제외 또는 선택 절차가 누락됨');
+  await applyOnly(/후유증·부작용/);
+  check($('[name=method]').value===method&&$('[name=risks]').value==='합성 병원 위험 안내'&&JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'첫 서식 비교에서 선택 밖 입력이나 저장 원본이 바뀜');
+ });
  await run('범위 중복 정리·통합 문장 좌우 수정·저장 재개',async()=>{
   await F.reset();await click('[data-act=new]');await source();
   const selector=clinical('method'),value=$(selector).value;
@@ -839,7 +876,7 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   await saveAndReopen();await source();
   check($('[data-act=consent-fill-missing]')&&$(selector).value===before,'저장 재개 후 적용 출처 소실');
   await click('[data-act=consent-fill-missing]');
-  check($('[data-consent-auto-status]').textContent.includes('누락된 설명 항목이 없습니다')&&$(selector).value===before,'미입력 환자 질문을 설명 누락으로 처리');
+  check(d().activeElement===$('[data-consent-auto-status]')&&$('[data-consent-auto-status]').textContent.includes('누락된 설명 항목이 없습니다')&&$(selector).value===before,'누락 없음 안내 초점 또는 기존 입력 보존 실패');
  });
  await run('처음부터 빈 항목도 누락 비교로 이동하고 선택 후 반영',async()=>{
   await F.reset();draft().body.necessity='';await click('[data-consent=draft]');await source(false);
@@ -848,6 +885,8 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   check(d().activeElement===$('[data-replace-heading]')&&$('[name=necessity]').value===''&&$('[data-replace-field=necessity]').checked,'일반 누락의 비교·기본 선택·초점 누락');
   await click('[data-act=apply-consent-replacement]');
   check($('[name=necessity]').value==='합성 적용 조건','선택한 일반 누락 반영 실패');
+  await source(false);const none=$('[data-act=consent-fill-missing]');none.focus();await click('[data-act=consent-fill-missing]');
+  check(d().activeElement===$('[data-consent-auto-status]')&&$('[data-consent-auto-status]').textContent.includes('누락된 설명 항목이 없습니다'),'작성 중인 초안에서 누락 없음 안내로 초점 이동 실패');
  });
  await run('전체 재적용은 수정 항목을 직접 선택한 후 적용·되돌리기',async()=>{
   await F.reset();await click('[data-act=new]');await source();input(clinical('method'),'수의사가 수정한 환자별 설명');
