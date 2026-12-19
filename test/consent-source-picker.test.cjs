@@ -366,7 +366,7 @@ test('identical operation edits and reverted changes cannot be saved again',asyn
 });
 
 for(const width of [390,1200])test('a template changed during comparison is refreshed by field and cancelling preserves search '+width,async t=>{
- const {frame,fixture,write,search,read,results,status,getRecords}=await setup(t,width);
+ const {page,frame,fixture,write,search,read,results,status,getRecords}=await setup(t,width);
  const update=(method,risks)=>fixture(({method,risks})=>{
   const f=document.querySelector('#fixture-frame').contentWindow.ConsentFixture,p=f.prefs();
   const template=p.templates[0];
@@ -389,13 +389,17 @@ for(const width of [390,1200])test('a template changed during comparison is refr
  await method.check();await risk.check();
  await fixture(()=>document.querySelector('#fixture-frame').contentWindow.ConsentFixture.prefsFail(true));
  await apply.click();
- await status.filter({hasText:'최신 병원 서식을 확인하지 못했습니다.'}).waitFor();
+ const warning=panel.locator('[data-replace-apply-error]').filter({hasText:'최신 병원 서식을 확인하지 못했습니다.'});
+ await warning.waitFor();
+ assert.equal(await warning.evaluate(el=>el===document.activeElement),true);
+ await page.keyboard.press('Tab');
+ assert.equal(await apply.evaluate(el=>el===document.activeElement),true);
  assert.equal(await method.isChecked(),true);
  assert.equal(await risk.isChecked(),true);
  assert.equal(await read('method'),originalMethod);
  await fixture(()=>document.querySelector('#fixture-frame').contentWindow.ConsentFixture.prefsFail(false));
  await update('적용 직전에 저장된 서식 본문','병원 서식 공통 위험');
- await apply.click();
+ await page.keyboard.press('Enter');
  await status.filter({hasText:'바뀐 항목을 갱신하고 선택을 해제했습니다.'}).waitFor();
  assert.equal(await method.isChecked(),false);
  assert.equal(await risk.isChecked(),true);

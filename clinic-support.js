@@ -772,22 +772,30 @@
   return reasons.map(({label,limit,excess})=>'<li><span class="su-exclusion-label">'+esc(label)+'</span> '+
    '<span class="su-exclusion-counts"><span>한도 '+esc(limit)+'자</span> <span>'+esc(excess)+'자 초과</span></span></li>').join('');
  }
+ const consentInputEdits=new WeakMap();
  function watchConsentInput(form){
   const initial=form.ownerDocument.activeElement;
   const initialValue=initial?.value??initial?.textContent;
   const start=initial?.selectionStart,end=initial?.selectionEnd;
+  const edits=consentInputEdits.get(initial);
   return ()=>{
    const active=form.ownerDocument.activeElement;
    if(!form.contains(active))return false;
    const textInput=active.matches('input:enabled:not([readonly])')&&/^(text|search|tel|url|email|password|number|date|datetime-local|time|month|week)$/.test(active.type);
    const editing=textInput||active.isContentEditable||active.matches('textarea:enabled:not([readonly])');
-   return editing&&(active!==initial||(active.value??active.textContent)!==initialValue||active.selectionStart!==start||active.selectionEnd!==end);
+   return editing&&(active!==initial||consentInputEdits.get(active)!==edits||(active.value??active.textContent)!==initialValue||active.selectionStart!==start||active.selectionEnd!==end);
   };
  }
  function focusConsentNotice(notice,keepInputFocus=false){
   if(keepInputFocus)return;
   notice.focus({preventScroll:true});
   notice.scrollIntoView({block:'nearest'});
+ }
+ function showConsentApplyReadError(status,message,keepInputFocus){
+  const notice=root.querySelector('[data-replace-apply-error]');
+  status.textContent='';
+  notice.innerHTML='<p class="su-warning">'+esc(message)+'</p>';
+  focusConsentNotice(notice,keepInputFocus);
  }
  function consentPreviewChanges(detail){
   const changes=Object.entries(detail.fields).map(([key,after])=>({key,after}));
@@ -804,6 +812,7 @@
    '<div data-replace-exclusions class="su-warning" role="group" aria-labelledby="su-replace-exclusion-title" aria-describedby="su-replace-exclusion-list" tabindex="-1" hidden><p id="su-replace-exclusion-title">글자 수 한도로 제외된 항목</p><ul id="su-replace-exclusion-list"></ul></div>'+
    '<p class="su-warning" data-replace-unavailable tabindex="-1" hidden>현재 공개되지 않은 설명입니다. 최신 목록을 확인해주세요. 작성 중인 내용은 유지됩니다.</p>'+
    '<p class="su-small" data-replace-reload-status role="status" hidden></p>'+
+   '<div data-replace-apply-error role="status" tabindex="-1"></div>'+
    '<div class="su-actions"><button type="button" data-act="apply-consent-replacement" class="su-primary" disabled>선택 항목 적용</button><button type="button" data-act="refresh-consent-comparison-sources" hidden>최신 설명 목록 열기</button><button type="button" data-act="cancel-consent-replacement">취소</button></div></div>';
   refreshConsentReplacementSelection();
  }
@@ -916,13 +925,15 @@
   if(!active?.template){commitConsentReplacement(changes);return;}
   const {form}=active,notice=root.querySelector('[data-consent-auto-status]');
   const editingWhileLoading=watchConsentInput(form);
+  root.querySelector('[data-replace-apply-error]')?.replaceChildren();
   notice.textContent='적용 전 최신 병원 서식 확인 중…';
   await refreshConsentPreferences(form);
   if(!alive()||!form.isConnected||pendingReplacement!==active||active.context!==explanationContext(readConsent())||!canEdit())return;
   const keepInputFocus=editingWhileLoading();
   if(!sharedPrefs){
    if(!root.querySelector('[data-act=apply-consent-replacement]'))renderConsentReplacement(active,c=>changes.includes(c));
-   notice.textContent='최신 병원 서식을 확인하지 못했습니다. 입력과 선택은 유지됩니다. 다시 적용을 눌러주세요.';return;
+   showConsentApplyReadError(notice,'최신 병원 서식을 확인하지 못했습니다. 입력과 선택은 유지됩니다. 다시 적용을 눌러주세요.',keepInputFocus);
+   return;
   }
   const latest=currentConsentTemplate(active.template,{latest:true}),body=readConsent();
   if(!latest||latest.body.kind!==body.kind||!consentTemplateMatches(latest,body.species)){
@@ -951,6 +962,7 @@
   const {form,approved,draftRevision}=active,notice=root.querySelector('[data-consent-auto-status]');
   const selected=new Set(changes.map(c=>c.key)),compareWasOpen=!!root.querySelector('[data-act=apply-consent-replacement]');
   const editingWhileLoading=watchConsentInput(form);
+  root.querySelector('[data-replace-apply-error]')?.replaceChildren();
   notice.textContent='적용 전 최신 승인 상태를 확인하는 중…';
   const results=await Promise.allSettled(approved.sources.map(source=>a.consentSourceDocument(source)));
   if(!alive()||!form.isConnected||pendingReplacement!==active||!canEdit())return;
@@ -960,12 +972,12 @@
   if(failures.length){
    if(!compareWasOpen)renderConsentReplacement(active,c=>selected.has(c.key),{requireSelection:true});
    const unavailable=failures.some(r=>[404,410].includes(r.reason?.status)||r.reason?.code==='CONSENT_SOURCE_UNAVAILABLE');
-   notice.textContent=unavailable?'공개가 중단되었거나 더 이상 승인된 설명이 아닙니다. 현재 입력은 유지됩니다. 설명을 다시 찾아주세요.':'최신 승인 상태를 확인하지 못했습니다. 입력과 선택은 유지됩니다. 다시 적용을 눌러주세요.';
    if(unavailable){
+    notice.textContent='공개가 중단되었거나 더 이상 승인된 설명이 아닙니다. 현재 입력은 유지됩니다. 설명을 다시 찾아주세요.';
     active.approvalUnavailable=true;
     refreshConsentReplacementSelection();
     focusConsentNotice(root.querySelector('[data-replace-unavailable]'),keepInputFocus);
-   }
+   }else showConsentApplyReadError(notice,'최신 승인 상태를 확인하지 못했습니다. 입력과 선택은 유지됩니다. 다시 적용을 눌러주세요.',keepInputFocus);
    return;
   }
   const warnings=[],candidates=approvedConsentCandidates(approved.sources,results,approved.query,body,warnings);
@@ -1606,7 +1618,14 @@
  function patientSummary(){const b=mode==='consents'?doc?.body:booking?.body,node=root.querySelector('[data-patient-selected]');if(!node||!b)return;if(mode==='consents'){const picker=root.querySelector('.su-patient .su-actions');if(picker)picker.hidden=!!b.patientId;const details=root.querySelector('[data-consent-patient]');if(details){details.querySelector('summary').textContent=b.patientId?'환자·보호자 정보 수정':'환자 직접 입력';if(!b.patientId&&b.patientName)details.open=true;}}if(mode==='bookings'){const picker=root.querySelector('.su-patient .su-actions');if(picker)picker.hidden=!!b.patientId;const manual=root.querySelector('[name=patientName]')?.closest('label');if(manual)manual.hidden=!!b.patientId;const details=root.querySelector('[data-manual-patient]');if(details){details.hidden=!!b.patientId;if(!b.patientId&&root.querySelector('[name=patientName]').value)details.open=true;}}const shown=mode==='consents'&&root.querySelector('[data-consent-form]')?readConsent():b;node.innerHTML=b.patientId?'<b>'+esc(shown.patientName||'연결된 환자')+'</b><span>'+esc([shown.chartNumber,shown.guardianName].filter(Boolean).join(' · '))+'</span><button type="button" data-act="patient-change">변경</button><button type="button" data-act="patient-unlink">연결 해제</button>':'';}
  function bookingSnapshot(){const f=root.querySelector('[data-booking-form]');if(!f)return '';const data=new FormData(f);return JSON.stringify({title:data.get('title')||'',patient:data.get('patientName')||'',patientId:booking?.body.patientId||'',start:f.querySelector('[data-time-date]')?.value+'T'+f.querySelector('[data-time-start]')?.value,duration:f.querySelector('[data-time-duration]')?.value,note:data.get('note')||'',resources:data.getAll('resourceIds').sort(),staff:data.getAll('staffIds').sort()});}
  function syncBookingDirty(){const f=root.querySelector('[data-booking-form]');if(!alive()||mode!=='bookings'||!panelOpen||!f||cancelLock||saveLock||f.dataset.saved==='true')return;dirty=bookingSnapshot()!==bookingBaseline;const save=f.querySelector('[type=submit]');if(save)save.disabled=!!booking?.id&&!dirty;}
- const deferDirty=()=>{if(mode==='bookings')queueMicrotask(syncBookingDirty);};root.addEventListener('input',deferDirty);root.addEventListener('change',deferDirty);root.addEventListener('click',deferDirty);
+ const deferDirty=event=>{
+  if(mode==='bookings'){queueMicrotask(syncBookingDirty);return;}
+  if(event.type==='input'&&event.target.closest('[data-consent-form]')){
+   const field=event.target;
+   consentInputEdits.set(field,(consentInputEdits.get(field)||0)+1);
+  }
+ };
+ root.addEventListener('input',deferDirty);root.addEventListener('change',deferDirty);root.addEventListener('click',deferDirty);
  async function openNextBooking(){if(!pendingNext)return;const next=pendingNext;date=local(next.startAt).slice(0,10);if(date!==displayedBookingDate)await load();if(!alive())return;pendingNext=null;newDuration=next.minutes;const draft=bookingDraft(date,0,next.resourceIds[0]||'');draft.startAt=next.startAt;draft.endAt=new Date(Date.parse(next.startAt)+next.minutes*60000).toISOString();draft.body.resourceIds=next.resourceIds;recentStaff=next.staffIds;editBooking(draft);feedback='저장 완료 · 다음 환자의 예약을 입력하세요.';boardMessage();}
  function refreshBookingOptions(){const form=root.querySelector('[data-booking-form]');if(!form||cancelLock||saveLock)return;const active=document.activeElement;for(const [name,selector,list] of [['resourceIds','[data-resource-choices]',resources.map(r=>({id:r.id,label:r.name,active:!!r.active&&!r.deleted}))],['staffIds','[data-staff-choices]',members.map(m=>({id:m.userId,label:m.displayName||m.email,active:true}))]]){const host=form.querySelector(selector);if(!host)continue;const existing=Array.from(host.querySelectorAll('input'));const ids=new Set(existing.filter(n=>n.checked).map(n=>n.value));for(const n of existing)if(!list.some(x=>x.id===n.value))list.push({id:n.value,label:n.closest('label').textContent.replace(/ · (비활성\/기존 담당자|사용 중지|사용 불가)$/,''),active:false});for(const item of list){let n=existing.find(n=>n.value===item.id);if(!item.active&&!ids.has(item.id)){n?.closest('label').remove();continue;}if(!n){const label=document.createElement('label');label.className='su-check';n=document.createElement('input');n.type='checkbox';n.name=name;n.value=item.id;label.append(n);host.append(label);}const label=n.closest('label');for(const child of Array.from(label.childNodes))if(child!==n)child.remove();label.append(document.createTextNode(item.label+(item.active?'':name==='staffIds'?' · 비활성/기존 담당자':' · 사용 불가')));if(name==='staffIds'){const q=form.querySelector('[data-staff-search]').value.trim().toLowerCase();label.hidden=!!q&&!label.textContent.toLowerCase().includes(q);}}}selectionSummary();if(active&&active.isConnected&&active!==document.activeElement)active.focus({preventScroll:true});}
  function bookingTimeFields(item){const st=local(item.startAt),en=local(item.endAt);return '<section class="su-time-editor su-wide" data-time-editor aria-label="예약 시간"><div class="su-grid"><input type="hidden" name="startAt" value="'+esc(st)+'"><input type="hidden" name="endAt" value="'+esc(en)+'"><label>날짜<input type="date" data-time-date required value="'+st.slice(0,10)+'"></label><label>시작 시각<input type="time" data-time-start required value="'+st.slice(11)+'"></label><label>소요시간 · 분<input type="number" data-time-duration min="1" max="10080" required value="'+((Date.parse(item.endAt)-Date.parse(item.startAt))/60000)+'"></label><output data-time-end>종료 '+esc(en.replace('T',' '))+'</output></div><p data-time-help hidden>소요시간은 유지됩니다. 날짜와 시작 시각을 바꾼 뒤 예약 저장을 누르세요.</p></section>';}

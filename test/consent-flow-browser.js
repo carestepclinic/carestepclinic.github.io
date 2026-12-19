@@ -719,9 +719,11 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
  await run('적용 직전 연결 실패는 같은 비교에서 선택 유지·재시도',async()=>{
   await F.reset();await click('[data-consent=draft]');await source(false);
   const method=$('[data-replace-field=method]'),stored=JSON.stringify(F.docs);
-  method.click();
+  const apply=$('[data-act=apply-consent-replacement]');method.click();apply.focus();
   F.autoMode('detail-fail');await click('[data-act=apply-consent-replacement]');
-  check(method.isConnected&&method.checked&&$('[name=method]').value==='합성 방법'&&$('[data-consent-auto-status]').textContent.includes('다시 적용')&&!$('[data-act=apply-consent-replacement]').disabled&&$('[data-act=refresh-consent-comparison-sources]').hidden,'조회 실패에 입력 또는 선택 손실');
+  const notice=$('[data-replace-apply-error]');
+  check(method.isConnected&&method.checked&&$('[name=method]').value==='합성 방법'&&!apply.disabled&&$('[data-act=refresh-consent-comparison-sources]').hidden,'조회 실패에 입력 또는 선택 손실');
+  check(d().activeElement===notice&&notice.textContent.includes('다시 적용')&&notice.nextElementSibling.querySelector('button')===apply,'오류 안내로 초점이 이동하지 않거나 재시도 버튼과 순서가 맞지 않음');
   F.autoMode('normal');await click('[data-act=apply-consent-replacement]');
   check($('[name=method]').value.startsWith('자동 방법')&&JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'복구 후 반영 실패 또는 원본 변경');
  });
@@ -782,7 +784,7 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   check($('[name=method]').value==='조회 중 작성한 가상 설명'&&$('[name=risks]').value==='자동 위험','수정하지 않은 선택의 재시도 실패');
  });
  for(const width of [390,1200])await run('최신 승인 상태 확인 중 다른 입력칸의 초점과 커서 유지 '+width,async()=>{
-  const outcomes={normal:'1개 항목 적용',unpublished:'공개가 중단되었거나', 'over-limit':'글자 수 한도를 넘은 항목은 반영할 수 없습니다'};
+  const outcomes={normal:'1개 항목 적용',unpublished:'공개가 중단되었거나','over-limit':'글자 수 한도를 넘은 항목은 반영할 수 없습니다','detail-fail':'최신 승인 상태를 확인하지 못했습니다.'};
   for(const [mode,message] of Object.entries(outcomes)){
    d().activeElement.blur();await F.reset();frame.style.width=width+'px';
    await click(width===390?'[data-act=new]':'[data-consent=draft]');await source(false);
@@ -795,10 +797,24 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
    cost.focus();input('[name=cost]','작성 중 가상 비용');cost.setSelectionRange(4,4);
    check(d().activeElement===cost,'조회 중 비용 입력칸을 열지 못함');
    await ready();F.delay(0);
-   check(notice.textContent.includes(message)&&d().activeElement===cost&&cost.selectionStart===4&&cost.selectionEnd===4&&cost.value==='작성 중 가상 비용','안내가 갱신될 때 입력값이나 커서가 이동함');
+   const result=mode==='detail-fail'?$('[data-replace-apply-error]'):notice;
+   check(result.textContent.includes(message)&&d().activeElement===cost&&cost.selectionStart===4&&cost.selectionEnd===4&&cost.value==='작성 중 가상 비용','안내가 갱신될 때 입력값이나 커서가 이동함');
    check((mode==='normal'?$('[name=method]').value.startsWith('자동 방법'):$('[name=method]').value===method)&&JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'반영 범위 또는 기존 저장 기록 변경');
   }
   d().activeElement.blur();
+ });
+ for(const width of [390,1200])await run('조회 중 적었다가 원래 값으로 돌려도 커서 유지 '+width,async()=>{
+  frame.style.width=width+'px';await F.reset();await click(width===390?'[data-act=new]':'[data-consent=draft]');await source(false);
+  const cost=$('[name=cost]'),apply=$('[data-act=apply-consent-replacement]'),stored=JSON.stringify(F.docs),method=$('[name=method]').value;
+  for(let el=cost.parentElement;el;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;
+  input('[name=cost]','기존 가상 비용');cost.focus();cost.setSelectionRange(4,4);
+  $('[data-replace-field=method]').click();F.autoMode('over-limit');F.delay(180);apply.click();
+  await wait(()=>$('[data-consent-auto-status]').textContent.includes('최신 승인 상태를 확인'));
+  input('[name=cost]','조회 중 바꾼 가상 비용');input('[name=cost]','기존 가상 비용');cost.setSelectionRange(4,4);
+  await ready();F.delay(0);
+  check(!$('[data-replace-exclusions]').hidden&&apply.disabled&&d().activeElement===cost&&cost.selectionStart===4&&cost.selectionEnd===4&&cost.value==='기존 가상 비용','원래 값으로 돌아오자 제외 안내가 커서를 옮기거나 입력을 변경');
+  check($('[name=method]').value===method&&JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'제외된 항목 또는 기존 저장 기록 변경');
+  cost.blur();
  });
  for(const width of [390,1200])await run('선택한 설명을 더 이상 반영할 수 없으면 사유로 이동 '+width,async()=>{
   for(const mode of ['over-limit','operations']){
