@@ -679,8 +679,8 @@
   const same=c.before===c.after;
   return '<section class="su-replace-row"'+(same?' hidden':'')+'><label class="su-check"><input type="checkbox" data-replace-field="'+esc(c.key)+'"'+(same?' disabled':'')+(!same&&checked?' checked':'')+'>'+esc(consentFieldLabel(c.key))+'</label><div class="su-grid"><div><small>현재 내용</small><p data-replace-current>'+esc(consentReplacementText(c.before))+'</p></div><div><small>새 내용</small><p data-replace-incoming>'+esc(consentReplacementText(c.after))+'</p></div></div></section>';
  }
- function renderConsentReplacement(active,selected,{reviewUpdated=false,allSelected=false}={}){
-  const guidance=reviewUpdated?'병원 서식 본문이 변경되었습니다. 최신 내용을 읽고 반영할 항목을 선택해주세요.':allSelected?'모든 항목이 선택되어 있습니다. 유지할 내용은 선택을 해제한 뒤 적용하세요.':'미입력 항목과 수정하지 않은 기본 문구가 기본 선택됩니다. 직접 수정하거나 지운 내용은 선택한 경우에만 바뀝니다.';
+ function renderConsentReplacement(active,selected,{reviewUpdated=false,allSelected=false,requireSelection=false}={}){
+  const guidance=reviewUpdated?'병원 서식 본문이 변경되었습니다. 최신 내용을 읽고 반영할 항목을 선택해주세요.':allSelected?'모든 항목이 선택되어 있습니다. 유지할 내용은 선택을 해제한 뒤 적용하세요.':requireSelection?'현재 내용과 새 설명을 비교하고 반영할 항목을 선택해주세요.':'미입력 항목과 수정하지 않은 기본 문구가 기본 선택됩니다. 직접 수정하거나 지운 내용은 선택한 경우에만 바뀝니다.';
   root.querySelector('[data-consent-replacement]').innerHTML='<h4 data-replace-heading>바꿀 항목 선택</h4><p data-replace-guidance>'+guidance+'</p>'+active.changes.map(c=>consentReplacementRow(c,selected(c))).join('')+'<div class="su-actions"><button type="button" data-act="apply-consent-replacement" class="su-primary" disabled>선택 항목 적용</button><button type="button" data-act="cancel-consent-replacement">취소</button></div>';
   refreshConsentReplacementSelection();
  }
@@ -697,13 +697,14 @@
   }
   const active=pendingReplacement={changes,context:explanationContext(body),form,template,reapply,warnings,origin,fullTemplate,searchChoice,missingOnly};
   const compare=reapply||reviewUpdated||changes.some(c=>String(c.before).trim()&&!untouchedConsentPreset(body,c.key)&&!(c.key==='title'&&c.before===titles[body.kind])&&!c.appendOnly);
-  if(!compare){
+  const requireSelection=origin==='승인 설명'&&!compare&&!missingOnly;
+  if(!compare&&!requireSelection){
    if(template&&!busy)return run(()=>applyConsentReplacement(changes));
    return applyConsentReplacement(changes);
   }
-  const allSelected=origin==='승인 설명'&&!reapply;
-  const selected=c=>!reviewUpdated&&!c.manuallyChanged&&(allSelected||c.before===''||untouchedConsentPreset(body,c.key)||c.key==='title'&&c.before===titles[body.kind]);
-  renderConsentReplacement(active,selected,{reviewUpdated,allSelected});
+  const allSelected=origin==='승인 설명'&&!reapply&&!requireSelection;
+  const selected=c=>!requireSelection&&!reviewUpdated&&!c.manuallyChanged&&(allSelected||c.before===''||untouchedConsentPreset(body,c.key)||c.key==='title'&&c.before===titles[body.kind]);
+  renderConsentReplacement(active,selected,{reviewUpdated,allSelected,requireSelection});
   notice.textContent=origin+' · 바꿀 항목을 선택해주세요.'+(warnings.length?' · '+warnings.join(' · '):'');
  }
  function consentReplacementCheckbox(key){return root.querySelector('[data-replace-field="'+key+'"]');}
