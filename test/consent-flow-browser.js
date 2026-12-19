@@ -808,9 +808,27 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   await click('[data-act=cancel-consent-replacement]');
   check(JSON.stringify(values())===JSON.stringify(before),'비교 취소 시 기존 입력을 변경');
   await click('[data-consent-auto-choice]');await applyOnly(/후유증·부작용/);
+  const result=$('[data-consent-auto-status]');
+  check(d().activeElement===result&&result.textContent.includes('1개 항목 적용')&&result.textContent.includes('글자 수 한도로 제외')&&result.textContent.includes('진료 방법·내용')&&result.textContent.includes((6000).toLocaleString()+'자 한도')&&result.textContent.includes('자 초과'),'반영 결과로 초점이 이동하지 않거나 건수·제외 사유 누락');
   check(JSON.stringify(values())===JSON.stringify({...before,risks:'자동 위험'}),'선택한 위험 외 항목까지 반영');
   check(JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'기존 동의서나 서명이 변경됨');
   await click('[data-act=undo-consent-auto]');check(JSON.stringify(values())===JSON.stringify(before),'선택 반영을 되돌릴 때 기존 내용 변경');
+ });
+ for(const width of [390,1200])await run('반영할 설명이 모두 제외되면 제외 사유로 초점 이동 '+width,async()=>{
+  frame.style.width=width+'px';F.clearPrefs();await F.reset();await click('[data-consent=draft]');
+  input('[name=diagnosis]','[환자별 진단 확인 필요] 합성 질환');
+  input('[name=necessity]','합성 적용 조건');
+  input(clinical('risks'),'자동 위험');input(clinical('precautions'),'자동 재검');
+  const stored=JSON.stringify(F.docs),method=$('[name=method]').value;
+  F.autoMode(width===390?'over-limit':'normal');await source(false);
+  if(width===1200){
+   $('[data-replace-field=method]').click();F.autoMode('over-limit');
+   await click('[data-act=apply-consent-replacement]');
+  }
+  const excluded=$('[data-replace-exclusions]');
+  check(!excluded.hidden&&d().activeElement===excluded&&excluded.textContent.includes('진료 방법·내용')&&excluded.textContent.includes('자 초과'),'반영할 수 없을 때 제외 사유로 초점 이동 실패');
+  check($('[data-act=apply-consent-replacement]').disabled&&!$('[data-replace-field]:not(:disabled)'),'반영 가능한 설명이 없는데 적용할 수 있음');
+  check($('[name=method]').value===method&&$('[name=risks]').value==='자동 위험'&&JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'제외된 항목을 반영하거나 저장된 기록을 변경');
  });
  await run('종류가 다른 긴 승인 설명은 미리보기 후 확인한 경우에만 새 양식·부분 반영',async()=>{
   await F.reset();await click('[data-act=new]');change('[name=kind]','admission');await ready();
@@ -832,6 +850,8 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   chooseTemplate(name);await ready();
   check($('[data-replace-field=method]').disabled&&!$('[data-replace-exclusions]').hidden&&!$('[data-replace-field=risks]').checked&&$('[data-act=apply-consent-replacement]').disabled,'첫 서식 비교에서 제외 또는 선택 절차가 누락됨');
   await applyOnly(/후유증·부작용/);
+  const result=$('[data-consent-auto-status]');
+  check(d().activeElement===result&&result.textContent.includes('1개 항목 적용')&&result.textContent.includes('진료 방법·내용')&&result.textContent.includes('자 초과'),'서식 반영 결과의 초점·건수·제외 사유 누락');
   check($('[name=method]').value===method&&$('[name=risks]').value==='합성 병원 위험 안내'&&JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'첫 서식 비교에서 선택 밖 입력이나 저장 원본이 바뀜');
  });
  await run('범위 중복 정리·통합 문장 좌우 수정·저장 재개',async()=>{

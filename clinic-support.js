@@ -571,12 +571,13 @@
    '<p class="su-small">'+esc([titles[item.kind],consentCandidateSpecies(entry),consentCandidateSource(item)].join(' · '))+'</p>'+
    '<p>현재 '+esc(titles[current.kind])+' 초안을 유지한 채 설명을 보고 있습니다.</p>'+
    (ready?'<div class="su-source-preview-body">'+sectionFields({kind:item.kind}).filter(([key])=>visible.has(key)).map(([key,label])=>'<section><h5>'+esc(label)+'</h5><p>'+esc(detail.fields[key])+'</p></section>').join('')+'</div>':'<p>불러올 설명이 없습니다.</p>')+
-   (excluded.length?'<div class="su-warning"><p>글자 수 한도로 제외된 항목</p><ul>'+excluded.map(reason=>'<li>'+esc(reason)+'</li>').join('')+'</ul></div>':'')+
+   (excluded.length?'<div data-preview-exclusions class="su-warning" role="group" aria-labelledby="su-preview-exclusion-title" aria-describedby="su-preview-exclusion-list" tabindex="-1"><p id="su-preview-exclusion-title">글자 수 한도로 제외된 항목</p><ul id="su-preview-exclusion-list">'+excluded.map(reason=>'<li>'+esc(reason)+'</li>').join('')+'</ul></div>':'')+
    '<div class="su-actions">'+(ready?'<button type="button" data-act="use-consent-source-kind" class="su-primary">'+esc(titles[item.kind])+' 새로 작성</button>'+
    (consentSourceCompatible(item,current.kind)?'<button type="button" data-act="use-consent-source-current">현재 동의서에 설명 불러오기</button>':''):'')+
    '<button type="button" data-act="close-consent-source-preview">미리보기 닫기</button></div></section>';
   notice.textContent=excluded.length?(ready?'글자 수 한도를 넘은 항목은 제외됩니다.':'글자 수 한도 내에서 불러올 설명이 없습니다.'):'';
-  const heading=host.querySelector('h4');heading.focus({preventScroll:true});host.scrollIntoView({block:'nearest'});
+  if(!ready&&excluded.length)focusConsentNotice(host.querySelector('[data-preview-exclusions]'));
+  else{host.querySelector('h4').focus({preventScroll:true});host.scrollIntoView({block:'nearest'});}
  }
  async function chooseConsentCandidate(index){
   clearConsentPending();
@@ -753,6 +754,10 @@
    return consentFieldLabel(c.key,b)+' · '+length.toLocaleString()+'자 / '+limit.toLocaleString()+'자 한도 ('+(length-limit).toLocaleString()+'자 초과)';
   });
  }
+ function focusConsentNotice(notice){
+  notice.focus({preventScroll:true});
+  notice.scrollIntoView({block:'nearest'});
+ }
  function consentPreviewChanges(detail){
   const changes=Object.entries(detail.fields).map(([key,after])=>({key,after}));
   return markConsentLengthExclusions(normalizedConsentChanges(changes,detail.source.kind));
@@ -765,7 +770,7 @@
   const guidance=reviewUpdated?'병원 서식 본문이 변경되었습니다. 최신 내용을 읽고 반영할 항목을 선택해주세요.':requireSelection?'현재 내용과 새 설명을 비교하고 반영할 항목을 선택해주세요.':'미입력 항목과 수정하지 않은 기본 문구가 기본 선택됩니다. 직접 수정하거나 지운 내용은 선택한 경우에만 바뀝니다.';
   root.querySelector('[data-consent-replacement]').innerHTML='<h4 data-replace-heading tabindex="-1">바꿀 항목 선택</h4><p data-replace-guidance>'+guidance+'</p>'+active.changes.map(c=>consentReplacementRow(c,selected(c))).join('')+
    '<div data-replace-footer><div data-replace-updates hidden><p class="su-small">바뀐 항목</p><div class="su-actions" data-replace-update-links role="group" aria-label="바뀐 항목으로 이동"></div></div>'+
-   '<div data-replace-exclusions class="su-warning" hidden><p>글자 수 한도로 제외된 항목</p><ul></ul></div>'+
+   '<div data-replace-exclusions class="su-warning" role="group" aria-labelledby="su-replace-exclusion-title" aria-describedby="su-replace-exclusion-list" tabindex="-1" hidden><p id="su-replace-exclusion-title">글자 수 한도로 제외된 항목</p><ul id="su-replace-exclusion-list"></ul></div>'+
    '<p class="su-warning" data-replace-unavailable hidden>현재 공개되지 않은 설명입니다. 최신 목록을 확인해주세요. 작성 중인 내용은 유지됩니다.</p>'+
    '<p class="su-small" data-replace-reload-status role="status" hidden></p>'+
    '<div class="su-actions"><button type="button" data-act="apply-consent-replacement" class="su-primary" disabled>선택 항목 적용</button><button type="button" data-act="refresh-consent-comparison-sources" hidden>최신 설명 목록 열기</button><button type="button" data-act="cancel-consent-replacement">취소</button></div></div>';
@@ -782,6 +787,7 @@
   if(!available&&!excluded){
    notice.textContent=reapply?'재적용할 변경사항이 없습니다.':reviewUpdated?'최신 병원 서식과 현재 입력의 내용이 같습니다.':approved?'적용할 새 설명이 없습니다. 기존 내용은 유지됩니다.':'적용할 새 내용이 없습니다.';
    if(reviewUpdated&&template)consentTemplateSeen.set(template.sourceId,template.variantId);
+   focusConsentNotice(notice);
    return;
   }
   const active=pendingReplacement={changes,context:explanationContext(body),form,template,reapply,warnings,origin,fullTemplate,searchChoice,missingOnly,approved,draftRevision:0,updatedFields:new Set(),approvalUnavailable:false};
@@ -796,11 +802,9 @@
   const selected=c=>!requireSelection&&!reviewUpdated&&!c.manuallyChanged&&!cleared(c)&&
    (c.before===''||untouchedConsentPreset(body,c.key)||c.key==='title'&&c.before===titles[body.kind]);
   renderConsentReplacement(active,selected,{reviewUpdated,requireSelection});
-  if(missingOnly){
-   const heading=root.querySelector('[data-replace-heading]');
-   heading.focus({preventScroll:true});heading.scrollIntoView({block:'nearest'});
-  }
   notice.textContent=(available?origin+' · 바꿀 항목을 선택해주세요.':'글자 수 한도 내에서 반영할 변경사항이 없습니다.')+(warnings.length?' · '+warnings.join(' · '):'');
+  if(!available)focusConsentNotice(root.querySelector('[data-replace-exclusions]'));
+  else if(missingOnly)focusConsentNotice(root.querySelector('[data-replace-heading]'));
  }
  function consentReplacementCheckbox(key){return root.querySelector('[data-replace-field="'+key+'"]');}
  function focusConsentReplacementField(key){
@@ -864,9 +868,11 @@
    }
    refreshConsentReplacementSelection();
   }
-  root.querySelector('[data-consent-auto-status]').textContent=consentReplacementHasChanges(changes)?
+  const available=consentReplacementHasChanges(changes),excluded=root.querySelector('[data-replace-exclusions]');
+  root.querySelector('[data-consent-auto-status]').textContent=available?
    (approved?'최신 승인 설명에서 바뀐 항목을 갱신하고 선택을 해제했습니다.':'최신 병원 서식으로 바뀐 항목을 갱신하고 선택을 해제했습니다.')+' 내용을 확인한 뒤 적용해주세요.':
-   active.reapply?'재적용할 변경사항이 없습니다.':approved?'적용할 변경사항이 없습니다.':'최신 병원 서식과 현재 입력의 내용이 같습니다.';
+   !excluded.hidden?'글자 수 한도 내에서 반영할 변경사항이 없습니다.':active.reapply?'재적용할 변경사항이 없습니다.':approved?'적용할 변경사항이 없습니다.':'최신 병원 서식과 현재 입력의 내용이 같습니다.';
+  if(!available&&!excluded.hidden)focusConsentNotice(excluded);
  }
  async function applyConsentReplacement(changes){
   const active=pendingReplacement;
@@ -1014,7 +1020,7 @@
   if(!changes.some(c=>c.before!==c.after)){
    const notice=root.querySelector('[data-consent-auto-status]');
    notice.textContent=all?'재적용할 변경사항이 없습니다.':'누락된 설명 항목이 없습니다. 작성 중인 환자별 입력은 유지됩니다.';
-   if(!all){notice.focus({preventScroll:true});notice.scrollIntoView({block:'nearest'});}
+   if(!all)focusConsentNotice(notice);
    return;
   }
   return proposeConsentReplacement(changes,{...p,reapply:all,missingOnly:!all});
@@ -1039,7 +1045,35 @@
   const candidates=fullConsentTemplateFields(t,f);
   return proposeConsentTemplate(t,candidates,{origin:'병원 서식 · '+t.name,fullTemplate:true},f,b);
  }
- function commitConsentReplacement(changes){const p=pendingReplacement,f=root.querySelector('[data-consent-form]');if(!p||f!==p.form||p.context!==explanationContext(readConsent())){error('환자·진료가 변경되었습니다. 설명을 다시 찾아주세요.','attention');return;}if(p.template&&!currentConsentTemplate(p.template)){error('최신 서식을 확인한 뒤 다시 불러와주세요. 입력은 유지됩니다.','attention');return;}if(refreshConsentDraftComparison(f))return;if(!changes.length){error('적용할 항목을 선택해주세요.','attention');return;}if(changes.some(c=>consentValue(f.elements[c.key])!==c.before)){error('비교 중 직접 수정한 내용이 있습니다. 설명을 다시 불러와주세요.','attention');return;}doc.body.explanationSources||={};autoApplied=changes.map(c=>({...c,previousSource:doc.body.explanationSources[c.key],previousReview:(doc.body.patientReviewFields||[]).includes(c.key)}));for(const c of changes)putConsentValue(f.elements[c.key],c.after);const context=explanationContext(readConsent());for(const c of changes){if(c.source)doc.body.explanationSources[c.key]={...c.source,text:c.after,context};else delete doc.body.explanationSources[c.key];if(c.needsReview||consentHasPlaceholder(c.after))doc.body.patientReviewFields=[...new Set([...(doc.body.patientReviewFields||[]),c.key].filter(k=>patientReviewKeys.includes(k)))];}root.querySelector('[data-consent-replacement]').replaceChildren();root.querySelector('[data-consent-auto-choices]').replaceChildren();root.querySelector('[data-act=undo-consent-auto]').hidden=false;root.querySelector('[data-consent-auto-status]').textContent=changes.length+'개 항목 적용 · '+p.origin+(p.warnings.length?' · '+p.warnings.join(' · '):'');if(p.template)consentTemplateSeen.set(p.template.sourceId,p.template.variantId);pendingReplacement=null;syncConsentDirty();error('');}
+ function commitConsentReplacement(changes){
+  const p=pendingReplacement,f=root.querySelector('[data-consent-form]');
+  if(!p||f!==p.form||p.context!==explanationContext(readConsent())){error('환자·진료가 변경되었습니다. 설명을 다시 찾아주세요.','attention');return;}
+  if(p.template&&!currentConsentTemplate(p.template)){error('최신 서식을 확인한 뒤 다시 불러와주세요. 입력은 유지됩니다.','attention');return;}
+  if(refreshConsentDraftComparison(f))return;
+  if(!changes.length){error('적용할 항목을 선택해주세요.','attention');return;}
+  if(changes.some(c=>consentValue(f.elements[c.key])!==c.before)){error('비교 중 직접 수정한 내용이 있습니다. 설명을 다시 불러와주세요.','attention');return;}
+  doc.body.explanationSources||={};
+  autoApplied=changes.map(c=>({...c,previousSource:doc.body.explanationSources[c.key],previousReview:(doc.body.patientReviewFields||[]).includes(c.key)}));
+  for(const c of changes)putConsentValue(f.elements[c.key],c.after);
+  const context=explanationContext(readConsent());
+  for(const c of changes){
+   if(c.source)doc.body.explanationSources[c.key]={...c.source,text:c.after,context};
+   else delete doc.body.explanationSources[c.key];
+   if(c.needsReview||consentHasPlaceholder(c.after))doc.body.patientReviewFields=[...new Set([...(doc.body.patientReviewFields||[]),c.key].filter(k=>patientReviewKeys.includes(k)))];
+  }
+  const comparison=root.querySelector('[data-consent-replacement]'),notice=root.querySelector('[data-consent-auto-status]');
+  const compared=!!comparison.querySelector('[data-act=apply-consent-replacement]'),excluded=consentExclusionReasons(p.changes);
+  comparison.replaceChildren();
+  root.querySelector('[data-consent-auto-choices]').replaceChildren();
+  root.querySelector('[data-act=undo-consent-auto]').hidden=false;
+  notice.textContent=[changes.length+'개 항목 적용 · '+p.origin,...p.warnings].join(' · ');
+  if(excluded.length)notice.insertAdjacentHTML('beforeend','<br>글자 수 한도로 제외 · '+esc(excluded.join(' / ')));
+  if(p.template)consentTemplateSeen.set(p.template.sourceId,p.template.variantId);
+  pendingReplacement=null;
+  syncConsentDirty();
+  error('');
+  if(compared)focusConsentNotice(notice);
+ }
  function refreshConsentExplanation(){const b=readConsent();for(const key of patientReviewKeys){const n=root.querySelector('[name="'+key+'"]');if(!n)continue;let info=n.parentElement.querySelector('[data-explanation-source]');const source=b.explanationSources?.[key];if(!source){info?.remove();continue;}if(!info){info=document.createElement('div');info.dataset.explanationSource=key;n.after(info);}info.className='su-explanation-source';info.hidden=true;info.textContent='출처 · '+source.title+(source.revision?' · v'+source.revision:'');}refreshDraftEditors();organizeConsentInputs();refreshPresetStatus();refreshClinicalReview();refreshAnesthesiaNotice();g.SurgeryConsentForm?.sync(root.querySelector('[data-consent-form]'),b);const linear=root.querySelector('.su-linear-form');if(linear){const review=linear.querySelector('[data-clinical-review]');if(review)review.hidden=true;}}
 
  function updateConsentReadiness(){const f=root.querySelector('[data-consent-form]');if(!f)return;refreshConsentExplanation();const b=readConsent(),missing=consentMissing(b),inputs=[...new Map(consentMissing(b,false).map(x=>[x.key,x])).values()];g.SurgeryConsentForm?.identitySummary(f,b);const pending=g.SurgeryConsentForm?.pendingFields(f,inputs)||[];g.SurgeryConsentForm?.markPending(f,pending);const n=root.querySelector('[data-consent-readiness]');if(n){n.hidden=true;n.replaceChildren();}for(const name of ['doctor-fields','hospital',...(doc.body.patientId?['patient']:[])]){const el=root.querySelector('[data-consent-'+name+']');if(el&&missing.some(x=>el.querySelector('[name="'+x.key+'"]')))el.open=true;}scheduleConsentAreas();}
