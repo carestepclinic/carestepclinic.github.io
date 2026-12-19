@@ -507,4 +507,7 @@
 .su-consents [data-consent-auto-status]>p{margin:0 0 4px}
 .su-consents [data-consent-auto-status]>ul{margin:4px 0 0;padding-inline-start:1.4em}
 .su-consents [data-consent-auto-status] li+li{margin-top:4px}
+.su-consents .su-exclusion-counts{display:inline-flex;flex-wrap:wrap;gap:2px 8px;margin-inline-start:6px}
+.su-consents .su-exclusion-counts>span{white-space:nowrap}
+@media(max-width:650px){.su-consents .su-exclusion-counts{display:flex;margin-inline-start:0}}
 @media(max-width:480px){.su-consents .su-source-preview .su-actions{flex-wrap:wrap}.su-consents .su-choice-action{max-width:7em}}

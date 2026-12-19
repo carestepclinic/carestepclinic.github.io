@@ -764,7 +764,7 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   const method=$('[data-replace-field=method]'),risk=$('[data-replace-field=risks]'),stored=JSON.stringify(F.docs);
   method.click();risk.click();F.autoMode('over-limit');await click('[data-act=apply-consent-replacement]');
   const excluded=$('[data-replace-exclusions]');
-  check(!excluded.hidden&&excluded.closest('[data-replace-footer]').contains($('[data-act=apply-consent-replacement]'))&&excluded.textContent.includes('진료 방법·내용')&&excluded.textContent.includes((6000).toLocaleString()+'자 한도')&&excluded.textContent.includes('자 초과'),'적용 옆 항목명·한도·제외 이유 누락');
+  check(!excluded.hidden&&excluded.closest('[data-replace-footer]').contains($('[data-act=apply-consent-replacement]'))&&excluded.textContent.includes('진료 방법·내용')&&excluded.textContent.includes('한도 '+(6000).toLocaleString()+'자')&&excluded.textContent.includes('자 초과'),'적용 옆 항목명·한도·제외 이유 누락');
   check(method.disabled&&!method.checked&&risk.checked&&$('[name=method]').value==='합성 방법'&&$('[name=risks]').value==='합성 위험','길이 초과 시 나머지 선택이나 작성 값 손실');
   F.autoMode('normal');await click('[data-act=apply-consent-replacement]');
   check(excluded.hidden&&!method.disabled&&!method.checked&&risk.checked,'승인 문구가 한도 이하로 돌아온 뒤 표시 또는 선택 오류');
@@ -780,6 +780,25 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   check(!method.checked&&risk.checked&&$('[name=method]').value==='조회 중 작성한 가상 설명'&&$('[name=risks]').value==='합성 위험','조회 중 수정 내용 또는 선택 손실');
   await click('[data-act=apply-consent-replacement]');
   check($('[name=method]').value==='조회 중 작성한 가상 설명'&&$('[name=risks]').value==='자동 위험','수정하지 않은 선택의 재시도 실패');
+ });
+ for(const width of [390,1200])await run('최신 승인 상태 확인 중 다른 입력칸의 초점과 커서 유지 '+width,async()=>{
+  const outcomes={normal:'1개 항목 적용',unpublished:'공개가 중단되었거나', 'over-limit':'글자 수 한도를 넘은 항목은 반영할 수 없습니다'};
+  for(const [mode,message] of Object.entries(outcomes)){
+   d().activeElement.blur();await F.reset();frame.style.width=width+'px';
+   await click(width===390?'[data-act=new]':'[data-consent=draft]');await source(false);
+   const cost=$('[name=cost]'),method=$('[name=method]').value,stored=JSON.stringify(F.docs);
+   $('[data-replace-field=method]').click();F.autoMode(mode);F.delay(180);
+   const apply=$('[data-act=apply-consent-replacement]'),notice=$('[data-consent-auto-status]');
+   for(let el=cost.parentElement;el;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;
+   if(mode==='normal')cost.focus();else apply.focus();
+   apply.click();await wait(()=>notice.textContent.includes('최신 승인 상태를 확인'));
+   cost.focus();input('[name=cost]','작성 중 가상 비용');cost.setSelectionRange(4,4);
+   check(d().activeElement===cost,'조회 중 비용 입력칸을 열지 못함');
+   await ready();F.delay(0);
+   check(notice.textContent.includes(message)&&d().activeElement===cost&&cost.selectionStart===4&&cost.selectionEnd===4&&cost.value==='작성 중 가상 비용','안내가 갱신될 때 입력값이나 커서가 이동함');
+   check((mode==='normal'?$('[name=method]').value.startsWith('자동 방법'):$('[name=method]').value===method)&&JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'반영 범위 또는 기존 저장 기록 변경');
+  }
+  d().activeElement.blur();
  });
  for(const width of [390,1200])await run('선택한 설명을 더 이상 반영할 수 없으면 사유로 이동 '+width,async()=>{
   for(const mode of ['over-limit','operations']){
@@ -823,7 +842,7 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   check(JSON.stringify(values())===JSON.stringify(before),'비교 취소 시 기존 입력을 변경');
   await click('[data-consent-auto-choice]');await applyOnly(/후유증·부작용/);
   const result=$('[data-consent-auto-status]');
-  check(d().activeElement===result&&result.textContent.includes('1개 항목 적용')&&result.textContent.includes('글자 수 한도로 제외')&&result.textContent.includes('진료 방법·내용')&&result.textContent.includes((6000).toLocaleString()+'자 한도')&&result.textContent.includes('자 초과'),'반영 결과로 초점이 이동하지 않거나 건수·제외 사유 누락');
+  check(d().activeElement===result&&result.textContent.includes('1개 항목 적용')&&result.textContent.includes('글자 수 한도로 제외')&&result.textContent.includes('진료 방법·내용')&&result.textContent.includes('한도 '+(6000).toLocaleString()+'자')&&result.textContent.includes('자 초과'),'반영 결과로 초점이 이동하지 않거나 건수·제외 사유 누락');
   check(JSON.stringify(values())===JSON.stringify({...before,risks:'자동 위험'}),'선택한 위험 외 항목까지 반영');
   check(JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'기존 동의서나 서명이 변경됨');
   await click('[data-act=undo-consent-auto]');check(JSON.stringify(values())===JSON.stringify(before),'선택 반영을 되돌릴 때 기존 내용 변경');
@@ -844,13 +863,19 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   check($('[data-act=apply-consent-replacement]').disabled&&!$('[data-replace-field]:not(:disabled)'),'반영 가능한 설명이 없는데 적용할 수 있음');
   check($('[name=method]').value===method&&$('[name=risks]').value==='자동 위험'&&JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'제외된 항목을 반영하거나 저장된 기록을 변경');
  });
- for(const width of [390,1200])await run('반영 건수 아래 여러 제외 사유를 항목별 표시 '+width,async()=>{
+ for(const width of [320,390,1200])await run('반영 건수 아래 여러 제외 사유를 항목별 표시 '+width,async()=>{
   frame.style.width=width+'px';F.clearPrefs();await F.reset();await click(width===390?'[data-act=new]':'[data-consent=draft]');
   const stored=JSON.stringify(F.docs),method=$('[name=method]').value,risks=$('[name=risks]').value;
   F.autoMode('multi-limit');await source(false);await applyOnly(/진료의 필요성/);
   const result=$('[data-consent-auto-status]'),reasons=all('[data-consent-auto-status] > ul > li');
   check(d().activeElement===result&&result.firstElementChild.textContent.startsWith('1개 항목 적용')&&reasons.length===2,'반영 건수나 항목별 제외 사유 또는 초점 누락');
-  check(reasons[0].textContent.includes('진료 방법·내용')&&reasons[0].textContent.includes((6000).toLocaleString()+'자 한도 (180자 초과)')&&reasons[1].textContent.includes('후유증·부작용')&&reasons[1].textContent.includes((6000).toLocaleString()+'자 한도 (200자 초과)'),'항목과 한도·초과 글자 수가 일치하지 않음');
+  for(const [index,label,excess] of [[0,'진료 방법·내용',180],[1,'후유증·부작용',200]]){
+   const name=reasons[index].querySelector('.su-exclusion-label'),counts=reasons[index].querySelector('.su-exclusion-counts');
+   const [limit,over]=counts.children;
+   check(name.textContent.includes(label)&&limit.textContent==='한도 '+(6000).toLocaleString()+'자'&&over.textContent===excess+'자 초과','항목과 한도·초과 글자 수가 일치하지 않음');
+   check([limit,over].every(unit=>frame.contentWindow.getComputedStyle(unit).whiteSpace==='nowrap'),'숫자와 단위가 중간에서 줄바꿈될 수 있음');
+   if(width<650)check(counts.getBoundingClientRect().top>=name.getBoundingClientRect().bottom,'모바일에서 항목명 아래에 글자 수가 표시되지 않음');
+  }
   check($('[name=method]').value===method&&$('[name=risks]').value===risks&&$('[name=necessity]').value==='합성 적용 조건'&&JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'선택 밖의 입력 또는 저장 기록 변경');
   check(d().documentElement.scrollWidth<=frame.clientWidth+1,'결과 안내가 화면 폭을 넘음');
  });
