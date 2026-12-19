@@ -738,6 +738,13 @@
   button.disabled=blocked||!panel.querySelector('[data-replace-field]:checked:not(:disabled)');
   panel.querySelector('[data-replace-unavailable]').hidden=!blocked;
   panel.querySelector('[data-act=refresh-consent-comparison-sources]').hidden=!blocked;
+  const readError=panel.querySelector('[data-replace-apply-error] p'),reselect=panel.querySelector('[data-replace-reselect]');
+  reselect.hidden=!readError||blocked||!available||!button.disabled;
+  if(readError){
+   const instruction=!button.disabled?'다시 적용을 눌러주세요.':available?'반영할 항목을 다시 선택한 뒤 적용해주세요.':'현재 반영할 항목이 없습니다.';
+   const message=readError.dataset.readError+' '+instruction;
+   if(readError.textContent!==message)readError.textContent=message;
+  }
   const excluded=panel.querySelector('[data-replace-exclusions]');
   const reasons=consentExclusionReasons(active?.changes||[]);
   const reasonKey=JSON.stringify(reasons);
@@ -794,7 +801,8 @@
  function showConsentApplyReadError(status,message,keepInputFocus){
   const notice=root.querySelector('[data-replace-apply-error]');
   status.textContent='';
-  notice.innerHTML='<p class="su-warning">'+esc(message)+'</p>';
+  notice.innerHTML='<p class="su-warning" data-read-error="'+esc(message)+'"></p>';
+  refreshConsentReplacementSelection();
   focusConsentNotice(notice,keepInputFocus);
  }
  function consentPreviewChanges(detail){
@@ -807,13 +815,25 @@
  }
  function renderConsentReplacement(active,selected,{reviewUpdated=false,requireSelection=false}={}){
   const guidance=reviewUpdated?'병원 서식 본문이 변경되었습니다. 최신 내용을 읽고 반영할 항목을 선택해주세요.':requireSelection?'현재 내용과 새 설명을 비교하고 반영할 항목을 선택해주세요.':'미입력 항목과 수정하지 않은 기본 문구가 기본 선택됩니다. 직접 수정하거나 지운 내용은 선택한 경우에만 바뀝니다.';
-  root.querySelector('[data-consent-replacement]').innerHTML='<h4 data-replace-heading tabindex="-1">바꿀 항목 선택</h4><p data-replace-guidance>'+guidance+'</p>'+active.changes.map(c=>consentReplacementRow(c,selected(c))).join('')+
+  const panel=root.querySelector('[data-consent-replacement]');
+  panel.innerHTML='<h4 data-replace-heading tabindex="-1">바꿀 항목 선택</h4><p data-replace-guidance>'+guidance+'</p>'+active.changes.map(c=>consentReplacementRow(c,selected(c))).join('')+
    '<div data-replace-footer><div data-replace-updates hidden><p class="su-small">바뀐 항목</p><div class="su-actions" data-replace-update-links role="group" aria-label="바뀐 항목으로 이동"></div></div>'+
    '<div data-replace-exclusions class="su-warning" role="group" aria-labelledby="su-replace-exclusion-title" aria-describedby="su-replace-exclusion-list" tabindex="-1" hidden><p id="su-replace-exclusion-title">글자 수 한도로 제외된 항목</p><ul id="su-replace-exclusion-list"></ul></div>'+
    '<p class="su-warning" data-replace-unavailable tabindex="-1" hidden>현재 공개되지 않은 설명입니다. 최신 목록을 확인해주세요. 작성 중인 내용은 유지됩니다.</p>'+
    '<p class="su-small" data-replace-reload-status role="status" hidden></p>'+
    '<div data-replace-apply-error role="status" tabindex="-1"></div>'+
-   '<div class="su-actions"><button type="button" data-act="apply-consent-replacement" class="su-primary" disabled>선택 항목 적용</button><button type="button" data-act="refresh-consent-comparison-sources" hidden>최신 설명 목록 열기</button><button type="button" data-act="cancel-consent-replacement">취소</button></div></div>';
+   '<div class="su-actions"><button type="button" data-act="apply-consent-replacement" class="su-primary" disabled>선택 항목 적용</button><button type="button" data-replace-reselect hidden>비교 항목으로</button><button type="button" data-act="refresh-consent-comparison-sources" hidden>최신 설명 목록 열기</button><button type="button" data-act="cancel-consent-replacement">취소</button></div></div>';
+  const reselect=panel.querySelector('[data-replace-reselect]');
+  const focusComparison=()=>{
+   const first=panel.querySelector('[data-replace-field]:not(:disabled)');
+   if(!reselect.hidden&&first)focusConsentReplacementField(first.dataset.replaceField);
+  };
+  reselect.onclick=event=>{event.stopPropagation();focusComparison();};
+  panel.querySelector('[data-replace-apply-error]').onkeydown=event=>{
+   if(reselect.hidden||event.key!=='Tab'||event.shiftKey||event.ctrlKey||event.altKey||event.metaKey)return;
+   event.preventDefault();
+   focusComparison();
+  };
   refreshConsentReplacementSelection();
  }
  function proposeConsentReplacement(changes,{warnings=[],origin='설명',reapply=false,template=null,reviewUpdated=false,fullTemplate=false,searchChoice=null,missingOnly=false,approved=null,keepInputFocus=false}={}){
@@ -932,7 +952,7 @@
   const keepInputFocus=editingWhileLoading();
   if(!sharedPrefs){
    if(!root.querySelector('[data-act=apply-consent-replacement]'))renderConsentReplacement(active,c=>changes.includes(c));
-   showConsentApplyReadError(notice,'최신 병원 서식을 확인하지 못했습니다. 입력과 선택은 유지됩니다. 다시 적용을 눌러주세요.',keepInputFocus);
+   showConsentApplyReadError(notice,'최신 병원 서식을 확인하지 못했습니다. 작성 중인 입력은 유지됩니다.',keepInputFocus);
    return;
   }
   const latest=currentConsentTemplate(active.template,{latest:true}),body=readConsent();
@@ -977,7 +997,7 @@
     active.approvalUnavailable=true;
     refreshConsentReplacementSelection();
     focusConsentNotice(root.querySelector('[data-replace-unavailable]'),keepInputFocus);
-   }else showConsentApplyReadError(notice,'최신 승인 상태를 확인하지 못했습니다. 입력과 선택은 유지됩니다. 다시 적용을 눌러주세요.',keepInputFocus);
+   }else showConsentApplyReadError(notice,'최신 승인 상태를 확인하지 못했습니다. 작성 중인 입력은 유지됩니다.',keepInputFocus);
    return;
   }
   const warnings=[],candidates=approvedConsentCandidates(approved.sources,results,approved.query,body,warnings);

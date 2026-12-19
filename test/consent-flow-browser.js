@@ -727,6 +727,27 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   F.autoMode('normal');await click('[data-act=apply-consent-replacement]');
   check($('[name=method]').value.startsWith('자동 방법')&&JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'복구 후 반영 실패 또는 원본 변경');
  });
+ for(const width of [390,1200])await run('최신 설명 조회 실패 때 선택이 없으면 비교 항목으로 이동 '+width,async()=>{
+  frame.style.width=width+'px';await F.reset();await click(width===390?'[data-act=new]':'[data-consent=draft]');await source(false);
+  input('[name=cost]','보존할 가상 비용');
+  const apply=$('[data-act=apply-consent-replacement]'),method=$('[data-replace-field=method]');
+  const stored=JSON.stringify(F.docs),before=$('[name=method]').value;
+  method.click();F.autoMode('detail-fail');F.delay(180);apply.focus();apply.click();
+  await wait(()=>$('[data-consent-auto-status]').textContent.includes('최신 승인 상태를 확인'));
+  method.click();await ready();F.delay(0);
+  const notice=$('[data-replace-apply-error]'),reselect=$('[data-replace-reselect]'),first=$('[data-replace-field]:not(:disabled)');
+  check(apply.disabled&&!reselect.hidden&&d().activeElement===notice&&notice.textContent.includes('반영할 항목을 다시 선택'),'선택을 모두 해제했을 때 오류 안내 또는 비교 복귀 누락');
+  const tab=new frame.contentWindow.KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true});
+  notice.dispatchEvent(tab);
+  check(tab.defaultPrevented&&d().activeElement===first&&!first.checked,'오류 안내에서 Tab이 비교 항목으로 이동하지 않거나 자동으로 선택됨');
+  notice.focus();reselect.click();
+  check(d().activeElement===first&&!first.checked,'비교 항목으로 버튼이 첫 항목을 열지 못하거나 선택을 바꿈');
+  method.click();
+  check(!apply.disabled&&reselect.hidden&&notice.textContent.includes('다시 적용'),'다시 선택한 뒤 기존 오류 안내와 재시도 동작이 갱신되지 않음');
+  check($('[name=method]').value===before&&$('[name=cost]').value==='보존할 가상 비용'&&JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'재시도 전 작성 내용이나 저장된 기록이 변경됨');
+  F.autoMode('normal');await click('[data-act=apply-consent-replacement]');
+  check($('[name=method]').value.startsWith('자동 방법')&&$('[name=cost]').value==='보존할 가상 비용'&&JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'재시도에서 선택한 항목 외 입력이나 저장 기록 변경');
+ });
  for(const width of [390,1200])await run('공개 중단된 비교에서 적용 차단과 최신 목록 복귀 '+width,async()=>{
   frame.style.width=width+'px';await F.reset();await click(width===390?'[data-act=new]':'[data-consent=draft]');await source(false);
   const form=$('[data-consent-form]'),original=$('[name=method]').value,stored=JSON.stringify(F.docs);
