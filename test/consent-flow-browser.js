@@ -5,7 +5,7 @@ function consentFixture(){
  const complete=()=>({kind:'surgery',title:'합성 수술',generalAnesthesia:true,patientName:'합성 환자',patientId:'',species:'개',sex:'수컷',chartNumber:'SYN001',guardianName:'합성 보호자',guardianPhone:'01000000000',guardianAddress:'합성 주소',relationship:'소유자',doctorName:'합성 수의사',licenseNumber:'TEST123',hospitalName:'합성 병원',hospitalPhone:'0310000000',hospitalAddress:'합성 병원주소',diagnosis:'합성 진단',necessity:'합성 필요성',method:'합성 방법',risks:'합성 위험',precautions:'합성 주의',cost:'합성 비용',plannedAt:future()});
  const make=(id,body={},status='draft')=>({id,status,revision:1,hash:'hash-'+id,updatedAt:'2026-11-18T00:00:00Z',body:{...complete(),...body}});
  const summary=d=>({id:d.id,deleted:!!d.deleted,kind:d.body.kind,status:d.status,revision:d.revision,updatedAt:d.updatedAt,patientName:d.body.patientName,guardianName:d.body.guardianName,title:d.body.title});
- const autoProtocol=()=>({id:'auto-protocol',variantId:'1',sourceKind:'prepared',sourceContentId:'auto-guide',title:'합성 질환 수술 설명',procedure:autoMode==='same-name'?'합성 질환 수술':'합성 교정술',kind:autoMode==='operations'?'admission':'surgery',disease:'합성 질환',species:'dog',status:'published',revision:autoMode==='changed-risk'?3:2,reviewedBy:'합성 검토자',fields:{diagnosis:{text:'합성 질환'},necessity:{text:'합성 적용 조건'},method:{text:autoMode==='over-limit'?'가'.repeat(6100):autoMode==='long'?'가'.repeat(2500):'자동 방법'},risks:{text:autoMode==='anesthesia'?'전신마취 위험을 설명합니다.':autoMode==='changed-risk'?'수정 승인한 가상 위험':'자동 위험'},precautions:{text:'자동 재검'}},patientChecks:autoMode==='operations'?['실제 환자별 재진일','병원 운영 · 응급·야간 연락']:autoMode==='long'?Array.from({length:12},(_,i)=>i+'나'.repeat(298)):['환자별 진료 범위 확인']});
+ const autoProtocol=()=>({id:'auto-protocol',variantId:'1',sourceKind:'prepared',sourceContentId:'auto-guide',title:'합성 질환 수술 설명',procedure:autoMode==='same-name'?'합성 질환 수술':'합성 교정술',kind:autoMode==='operations'?'admission':'surgery',disease:'합성 질환',species:'dog',status:'published',revision:autoMode==='changed-risk'?3:2,reviewedBy:'합성 검토자',fields:{diagnosis:{text:'합성 질환'},necessity:{text:'합성 적용 조건'},method:{text:['over-limit','multi-limit'].includes(autoMode)?'가'.repeat(6100):autoMode==='long'?'가'.repeat(2500):'자동 방법'},risks:{text:autoMode==='multi-limit'?'나'.repeat(6200):autoMode==='anesthesia'?'전신마취 위험을 설명합니다.':autoMode==='changed-risk'?'수정 승인한 가상 위험':'자동 위험'},precautions:{text:'자동 재검'}},patientChecks:autoMode==='operations'?['실제 환자별 재진일','병원 운영 · 응급·야간 연락']:autoMode==='long'?Array.from({length:12},(_,i)=>i+'나'.repeat(298)):['환자별 진료 범위 확인']});
  const pickerSources=()=>{
   const base=autoProtocol(),row=(id,kind,species,procedure)=>({...base,id,variantId:id,sourceContentId:id,kind,species,procedure,title:procedure+' 승인 원문'});
   return [base,row('cat','surgery','cat','합성 고양이 교정술'),row('unknown','surgery','','합성 미지정 교정술'),row('common','surgery','both','합성 공통 교정술'),row('detail','surgery','dog','합성 상태 확인'),row('tail','surgery','dog','합성 절개술'),row('discharge','discharge','dog','합성 퇴원 안내'),row('admission','admission','dog','합성 입원 계획')];
@@ -731,11 +731,12 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   const method=$('[data-replace-field=method]'),apply=$('[data-act=apply-consent-replacement]');method.click();
   F.autoMode('unpublished');await click('[data-act=apply-consent-replacement]');
   const refresh=$('[data-act=refresh-consent-comparison-sources]');
-  check(apply.disabled&&!refresh.hidden&&!$('[data-replace-unavailable]').hidden&&d().activeElement===refresh&&$('[name=method]').value===original,'공개 중단 안내 또는 적용 차단 누락');
+  const unavailable=$('[data-replace-unavailable]');
+  check(apply.disabled&&!refresh.hidden&&!unavailable.hidden&&d().activeElement===unavailable&&$('[name=method]').value===original,'공개 중단 안내로의 초점 또는 적용 차단 누락');
   method.click();method.click();
   check(apply.disabled&&method.checked,'선택을 바꾸자 공개 중단 적용이 다시 활성화됨');
   input('[name=cost]','목록 조회 전 합성 메모');
-  F.autoMode('fail');F.delay(120);refresh.click();
+  F.autoMode('fail');F.delay(120);refresh.focus();refresh.click();
   await wait(()=>$('[data-replace-reload-status]').textContent.includes('확인하는 중'));
   input('[name=cost]','목록 조회 뒤 보존할 합성 입력');await ready();F.delay(0);
   check(apply.isConnected&&apply.disabled&&refresh.isConnected&&method.checked&&d().activeElement===refresh,'목록 조회 실패 후 같은 비교와 선택을 잃음');
@@ -779,6 +780,19 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   check(!method.checked&&risk.checked&&$('[name=method]').value==='조회 중 작성한 가상 설명'&&$('[name=risks]').value==='합성 위험','조회 중 수정 내용 또는 선택 손실');
   await click('[data-act=apply-consent-replacement]');
   check($('[name=method]').value==='조회 중 작성한 가상 설명'&&$('[name=risks]').value==='자동 위험','수정하지 않은 선택의 재시도 실패');
+ });
+ for(const width of [390,1200])await run('선택한 설명을 더 이상 반영할 수 없으면 사유로 이동 '+width,async()=>{
+  for(const mode of ['over-limit','operations']){
+   frame.style.width=width+'px';F.clearPrefs();await F.reset();await click(width===390?'[data-act=new]':'[data-consent=draft]');
+   input('[name=cost]','유지할 합성 비용');await source(false);
+   const method=$('[name=method]').value,stored=JSON.stringify(F.docs);
+   $('[data-replace-field=method]').click();F.autoMode(mode);
+   const apply=$('[data-act=apply-consent-replacement]');apply.focus();await click('[data-act=apply-consent-replacement]');
+   const notice=mode==='over-limit'?$('[data-replace-exclusions]'):$('[data-consent-auto-status]');
+   check(apply.disabled&&d().activeElement===notice&&notice.textContent.includes(mode==='over-limit'?'자 초과':'동의서 종류가 현재 동의서와 다릅니다'),'반영할 수 없는 사유 또는 초점이 누락됨');
+   if(mode==='over-limit')check($('[data-replace-field=risks]:not(:disabled)')&&!$('[data-replace-field=risks]').checked,'다른 반영 후보가 사라지거나 자동 선택됨');
+   check($('[name=method]').value===method&&$('[name=cost]').value==='유지할 합성 비용'&&JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'작성 중인 입력 또는 저장 기록 변경');
+  }
  });
  await run('다른 종류는 미리보기 후 확인할 때만 새 양식·환자 유지',async()=>{await F.reset();await click('[data-act=new]');change('[name=kind]','admission');await ready();input('[name=patientName]','합성 대상');input('[name=species]','개');input('[data-consent-auto-query]','합성 교정술');await click('[data-act=auto-consent-fill]');check($('[data-consent-auto-choice]').textContent.includes('미리보기'),'다른 처치 누락');await click('[data-consent-auto-choice]');check($('[name=kind]').value==='admission'&&!$('[data-consent-dialog]'),'미리보기에서 종류 변경');$('[data-act=use-consent-source-kind]').click();await decide('open');await applyInitialComparison();check($('[name=kind]').value==='surgery'&&$('[name=method]').value.startsWith('자동 방법')&&$('[name=patientName]').value==='합성 대상','종류 전환·적용 실패');});
  await run('자동 설명의 환자별 입력은 미완성 저장·재개·인쇄에 유지',async()=>{
@@ -829,6 +843,16 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   check(!excluded.hidden&&d().activeElement===excluded&&excluded.textContent.includes('진료 방법·내용')&&excluded.textContent.includes('자 초과'),'반영할 수 없을 때 제외 사유로 초점 이동 실패');
   check($('[data-act=apply-consent-replacement]').disabled&&!$('[data-replace-field]:not(:disabled)'),'반영 가능한 설명이 없는데 적용할 수 있음');
   check($('[name=method]').value===method&&$('[name=risks]').value==='자동 위험'&&JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'제외된 항목을 반영하거나 저장된 기록을 변경');
+ });
+ for(const width of [390,1200])await run('반영 건수 아래 여러 제외 사유를 항목별 표시 '+width,async()=>{
+  frame.style.width=width+'px';F.clearPrefs();await F.reset();await click(width===390?'[data-act=new]':'[data-consent=draft]');
+  const stored=JSON.stringify(F.docs),method=$('[name=method]').value,risks=$('[name=risks]').value;
+  F.autoMode('multi-limit');await source(false);await applyOnly(/진료의 필요성/);
+  const result=$('[data-consent-auto-status]'),reasons=all('[data-consent-auto-status] > ul > li');
+  check(d().activeElement===result&&result.firstElementChild.textContent.startsWith('1개 항목 적용')&&reasons.length===2,'반영 건수나 항목별 제외 사유 또는 초점 누락');
+  check(reasons[0].textContent.includes('진료 방법·내용')&&reasons[0].textContent.includes((6000).toLocaleString()+'자 한도 (180자 초과)')&&reasons[1].textContent.includes('후유증·부작용')&&reasons[1].textContent.includes((6000).toLocaleString()+'자 한도 (200자 초과)'),'항목과 한도·초과 글자 수가 일치하지 않음');
+  check($('[name=method]').value===method&&$('[name=risks]').value===risks&&$('[name=necessity]').value==='합성 적용 조건'&&JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'선택 밖의 입력 또는 저장 기록 변경');
+  check(d().documentElement.scrollWidth<=frame.clientWidth+1,'결과 안내가 화면 폭을 넘음');
  });
  await run('종류가 다른 긴 승인 설명은 미리보기 후 확인한 경우에만 새 양식·부분 반영',async()=>{
   await F.reset();await click('[data-act=new]');change('[name=kind]','admission');await ready();
@@ -962,15 +986,24 @@ document.querySelector('#run').onclick=async()=>{await ready();results.replaceCh
   await click('[data-act=undo-consent-auto]');
   check($('[name=method]').value==='수의사 작성 방법'&&$('[name=risks]').value==='비교 도중 다시 작성한 위험','되돌릴 때 직접 수정 내용 변경');
  });
+ await run('전체 재적용할 변경사항이 없으면 안내로 초점 이동',async()=>{
+  await F.reset();await click('[data-act=new]');await source();
+  const stored=JSON.stringify(F.docs),method=$('[name=method]').value;await source();
+  const reapply=$('[data-act=consent-reapply-all]');reapply.focus();await click('[data-act=consent-reapply-all]');
+  const notice=$('[data-consent-auto-status]');
+  check(d().activeElement===notice&&notice.textContent==='재적용할 변경사항이 없습니다.'&&!$('[data-act=apply-consent-replacement]'),'재적용할 변경사항이 없을 때 안내로 이동하지 않음');
+  check($('[name=method]').value===method&&JSON.stringify(F.docs)===stored&&!F.calls.some(c=>c.method==='POST'),'재적용할 변경사항 없이 기존 내용이나 원본 변경');
+ });
  await run('재적용에서 마지막 차이가 없어지면 안내하고 다시 달라지면 선택 가능',async()=>{
   await F.reset();await click('[data-act=new]');await source();
   input(clinical('risks'),'직접 입력한 위험');await source();
   await click('[data-act=consent-reapply-all]');
   const risk=$('[data-replace-field=risks]'),apply=$('[data-act=apply-consent-replacement]');
   risk.click();
-  input(clinical('risks'),'자동 위험');
+  $(clinical('risks')).focus();input(clinical('risks'),'자동 위험');
   check(apply.disabled&&risk.disabled&&!risk.checked&&risk.closest('.su-replace-row').hidden,'이미 같은 값의 선택이 남음');
   check($('[data-consent-auto-status]').textContent==='재적용할 변경사항이 없습니다.'&&$('[data-replace-heading]').textContent==='재적용할 변경사항이 없습니다.','변경 없음 안내 누락');
+  check(d().activeElement===$(clinical('risks')),'직접 입력하는 중에 초점이 이동함');
   input(clinical('risks'),'다시 입력한 위험');
   check(!risk.disabled&&!risk.checked&&!risk.closest('.su-replace-row').hidden&&apply.disabled,'다시 달라진 값이 자동 선택되거나 비교에서 빠짐');
  });

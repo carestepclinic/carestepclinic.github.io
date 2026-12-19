@@ -503,4 +503,8 @@
 .su-consents .su-source-preview-body{max-height:42vh;overflow:auto;margin:8px 0;padding:0 10px;background:#fff;border:1px solid #d6e3e1;border-radius:6px}
 .su-consents .su-source-preview-body h5{margin:10px 0 4px}
 .su-consents .su-source-preview-body p{white-space:pre-wrap}
+.su-consents [data-consent-auto-status]:not(:empty){margin:12px 0}
+.su-consents [data-consent-auto-status]>p{margin:0 0 4px}
+.su-consents [data-consent-auto-status]>ul{margin:4px 0 0;padding-inline-start:1.4em}
+.su-consents [data-consent-auto-status] li+li{margin-top:4px}
 @media(max-width:480px){.su-consents .su-source-preview .su-actions{flex-wrap:wrap}.su-consents .su-choice-action{max-width:7em}}
