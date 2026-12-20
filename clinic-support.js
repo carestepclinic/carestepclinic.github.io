@@ -1759,6 +1759,7 @@
     ?'선택한 시설·장비가 사용 중지됐거나 삭제됐습니다. 시설·장비를 다시 선택해주세요.':'';
   }
   refreshBookingOptions();
+  clearBookingFacilityRefreshFailure(form);
   updateBookingFacilityWarning(form,selection);
   form.querySelector('[data-resource-options]').open=true;
   if(moveFocus)form.querySelector('[data-booking-resource-search]').focus();
@@ -2011,6 +2012,7 @@
   }
   if(savedReloadDate===target)savedReloadDate='';
   boardMessage();
+  if(Array.isArray(resourcePage.items))clearBookingFacilityRefreshFailure(form);
  }
  async function reloadBookingView(target,signal){
   const token=++seq;
@@ -2077,6 +2079,12 @@
   bookingFacilitiesRead=null;
   read.abort();
  }
+ function clearBookingFacilityRefreshFailure(form){
+  const status=form?.querySelector('[data-booking-resource-refresh-status][data-booking-resource-refresh-failed]');
+  if(!status)return;
+  status.removeAttribute('data-booking-resource-refresh-failed');
+  status.hidden=true;status.textContent='';
+ }
  async function reloadBookingFacilities(button){
   if(!alive()||!canEdit()||cancelLock||saveLock||pendingBookingCreate||button.hidden||bookingFacilitiesRead)return;
   const form=button.form,status=form.querySelector('[data-booking-resource-refresh-status]');
@@ -2084,6 +2092,7 @@
   bookingFacilitiesRead=controller;
   const current=()=>bookingFacilitiesRead===controller&&alive()&&canEdit()&&form.isConnected&&epoch===refreshEpoch&&sequence===seq&&!cancelLock&&!saveLock;
   const loading='시설·장비 목록을 불러오는 중…';
+  status.removeAttribute('data-booking-resource-refresh-failed');
   status.hidden=false;status.textContent=loading;
   button.setAttribute('aria-disabled','true');
   try{
@@ -2098,7 +2107,10 @@
    if(changed)schedulePreflight(false,true);
    if(resources.some(r=>r.active&&!r.deleted))status.textContent='시설·장비 목록을 갱신했습니다.';
   }catch(error){
-   if(current())status.textContent=error.status===401||error.status===403?'시설·장비 목록을 조회할 권한을 확인해주세요.':'시설·장비 목록을 불러오지 못했습니다. 다시 시도해주세요.';
+   if(current()){
+    status.setAttribute('data-booking-resource-refresh-failed','');
+    status.textContent=error?.status===401||error?.status===403?'시설·장비 목록을 조회할 권한을 확인해주세요.':'시설·장비 목록을 불러오지 못했습니다. 다시 시도해주세요.';
+   }
   }finally{
    if(bookingFacilitiesRead===controller)bookingFacilitiesRead=null;
    button.removeAttribute('aria-disabled');
