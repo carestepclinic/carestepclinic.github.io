@@ -49,7 +49,7 @@ function bookingFixture(){
  window.confirm=()=>true;window.prompt=()=> '합성 취소 사유';
  async function reset(readonly=false,empty=false,mode='bookings',{membersReady=null}={}){view?.dispose();reader=readonly;failSave=false;failLoad=false;failResources=false;incomplete=false;calls.length=0;saveDelay=0;extraMember=false;failAfterSave=false;dropSaveReply=false;dropBeforeCreate=false;failSaveLookup=0;heldResourcePage=null;heldDay=null;creates.clear();closedCreates.clear();memberReady=membersReady;deleteResourceAfterSave=null;resources=empty?[]:structuredClone(baseResources);bookings=empty?[]:[make('surgery','복강경 수술 · 긴 예약명과 준비사항 확인',['s','e'],'09:10','11:20'),make('us1','복부 초음파',['u'],'09:30','10:15'),make('us2','심장 초음파',['u'],'10:30','11:00'),make('night','야간 처치',['s'],'23:00','23:50',shift(-1),shift(-1)),{...make('cancelled','취소된 검진',['u'],'13:00','14:00'),status:'cancelled'}];view=ClinicSupport.mount(document.querySelector('#fixture'),adapter,mode);await view.open();}
  const hold=()=>({enter:Promise.withResolvers(),release:Promise.withResolvers(),returned:Promise.withResolvers()});
- window.BookingFixture={reset,calls,date,shift,holdResources:()=>heldResourcePage=hold(),holdDay:value=>heldDay={date:value,...hold()},pauseResource:id=>{resources.find(r=>r.id===id).active=0;},resumeResource:id=>{resources.find(r=>r.id===id).active=1;},remoteNext:(start,end)=>bookings.push(make('next-booked','다른 직원이 예약한 합성 일정',['u'],start,end,shift(1),shift(1))),dropBeforeCreate:()=>{dropBeforeCreate=true;},dropSaveReply:(lookupFailures=0)=>{dropSaveReply=true;failSaveLookup=lookupFailures;},deleteResourceAfterSave:id=>{deleteResourceAfterSave=id;},fail:v=>failSave=v,failAfterSave:v=>failAfterSave=v,remoteOptions:()=>{resources.push({id:"new-r",name:"새 검사실",kind:"ultrasound",active:1});resources.find(r=>r.id==="u").active=0;extraMember=true;},failLoad:v=>failLoad=v,failResources:v=>failResources=v,incomplete:v=>incomplete=v,nextDayLateOnly:()=>bookings.push(make('next-all-day','합성 다음 날 종일 검사',['u'],'00:00','23:30',shift(1),shift(1))),remoteTimed:(id,start,end)=>bookings.push(make(id,'합성 변경된 예약',['u'],start,end)),remoteOvernight:()=>bookings.push(make('late-overlap','합성 익일 겹침',['u'],'23:45','00:30',date,shift(1))),remoteAdd:(id='remote')=>bookings.push(make(id,'외부에서 추가한 예약',['u'],'15:00','15:15')),remoteEdit:id=>{const b=bookings.find(x=>x.id===id);b.body.title='다른 직원 수정';b.revision++;},remoteStaff:()=>{extraMember=true;const b=make('new-staff-booking','신규 담당 예약',['u'],'16:00','16:30');b.body.staffIds=['newvet'];b.body.staffNames=['신규 합성수의사'];bookings.push(b);},remoteCancel:id=>{const b=bookings.find(x=>x.id===id);b.status='cancelled';b.revision++;},saveDelay:v=>saveDelay=v,get bookings(){return bookings;},get view(){return view;}};void reset();
+ window.BookingFixture={reset,calls,date,shift,holdResources:()=>heldResourcePage=hold(),publishFacility:resource=>resources.push(resource),holdDay:value=>heldDay={date:value,...hold()},pauseResource:id=>{resources.find(r=>r.id===id).active=0;},resumeResource:id=>{resources.find(r=>r.id===id).active=1;},remoteNext:(start,end)=>bookings.push(make('next-booked','다른 직원이 예약한 합성 일정',['u'],start,end,shift(1),shift(1))),dropBeforeCreate:()=>{dropBeforeCreate=true;},dropSaveReply:(lookupFailures=0)=>{dropSaveReply=true;failSaveLookup=lookupFailures;},deleteResourceAfterSave:id=>{deleteResourceAfterSave=id;},fail:v=>failSave=v,failAfterSave:v=>failAfterSave=v,remoteOptions:()=>{resources.push({id:"new-r",name:"새 검사실",kind:"ultrasound",active:1});resources.find(r=>r.id==="u").active=0;extraMember=true;},failLoad:v=>failLoad=v,failResources:v=>failResources=v,incomplete:v=>incomplete=v,nextDayLateOnly:()=>bookings.push(make('next-all-day','합성 다음 날 종일 검사',['u'],'00:00','23:30',shift(1),shift(1))),remoteTimed:(id,start,end)=>bookings.push(make(id,'합성 변경된 예약',['u'],start,end)),remoteOvernight:()=>bookings.push(make('late-overlap','합성 익일 겹침',['u'],'23:45','00:30',date,shift(1))),remoteAdd:(id='remote')=>bookings.push(make(id,'외부에서 추가한 예약',['u'],'15:00','15:15')),remoteEdit:id=>{const b=bookings.find(x=>x.id===id);b.body.title='다른 직원 수정';b.revision++;},remoteStaff:()=>{extraMember=true;const b=make('new-staff-booking','신규 담당 예약',['u'],'16:00','16:30');b.body.staffIds=['newvet'];b.body.staffNames=['신규 합성수의사'];bookings.push(b);},remoteCancel:id=>{const b=bookings.find(x=>x.id===id);b.status='cancelled';b.revision++;},saveDelay:v=>saveDelay=v,get bookings(){return bookings;},get view(){return view;}};void reset();
 }
 const frame=document.querySelector('#fixture-frame'),result=document.querySelector('#results');
 frame.srcdoc='<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="../practice-tools.css"><link rel="stylesheet" href="../clinic-support.css"><link rel="stylesheet" href="../clinic-calm.css"><style>body{margin:0;padding:16px;background:#f6f5f1;font-family:system-ui,sans-serif}#practiceRoot{max-width:1240px;margin:auto}</style></head><body class="clinic-calm"><div id="appView"><main id="practiceRoot" class="pt"><section id="fixture"></section></main></div><script src="../clinic-support.js"><\/script><script>('+bookingFixture.toString()+')();<\/script></body></html>';
@@ -535,6 +535,36 @@ document.querySelector('#run').onclick=async()=>{await ready();result.innerHTML=
   check(existing.every(id=>all('[data-booking]').some(node=>node.dataset.booking===id))&&!$('[name=resourceIds][value=e]')&&!$(reload).hidden,'기존 예약을 지우거나 실패한 시설 조회 결과로 갱신함');
   check(d().activeElement===filter&&filter.selectionStart===2&&filter.value==='초음파'&&$('[name=resourceIds][value=u]').checked,'예약 갱신 후 검색어, 커서 또는 시설 선택이 변경됨');
   check($('[name=title]').value==='예약 갱신 중 유지할 가상 초안'&&F.calls.every(call=>call.method!=='POST'),'예약 갱신 후 초안 변경 또는 자동 저장');
+ });
+ await run('시설 응답 대기 중 최신 예약을 표시하고 미확인 시설의 새 예약을 제한',async()=>{
+  await F.reset();await click('[data-slot-hour="15"][data-slot-resource="u"]');
+  const focus=()=>frame.contentWindow.dispatchEvent(new frame.contentWindow.Event('focus'));
+  const filter=$('[data-booking-resource-search]');
+  $('[data-resource-options]').open=true;
+  input('[name=title]','유지할 가상 예약 초안');
+  input('[data-booking-resource-search]','초음파');filter.focus();filter.setSelectionRange(2,2);
+  check(d().activeElement===filter&&filter.selectionStart===2,'시설 검색칸 초기 초점');
+  F.failResources(true);focus();
+  await wait(()=>$('[data-panel-sync]').textContent.includes('시설·장비 목록 자동 갱신 실패'));
+  F.failResources(false);
+  F.remoteAdd('new-facility-booking');
+  const resource={id:'new-facility',name:'새 가상 장비',kind:'equipment',active:1};
+  const item=F.bookings.find(row=>row.id==='new-facility-booking');
+  item.body.resourceIds=[resource.id];item.body.resources=[resource];
+  F.publishFacility(resource);
+  const pending=F.holdResources();
+  try{
+   focus();await pending.enter.promise;
+   await wait(()=>$('[data-booking="new-facility-booking"]'));
+   check(all('.su-resource-heading').find(node=>node.textContent.includes(resource.name))?.textContent.includes('상태 확인 필요'),'미확인 시설 상태 누락');
+   check(!$('[data-slot-resource="new-facility"]')&&!$('[name=resourceIds][value="new-facility"]'),'최신 상태 확인 전 예약 가능');
+   check($('[data-panel-sync]').textContent.includes('시설·장비 목록 자동 갱신 실패'),'대기 중 기존 오류 안내 소실');
+   check(d().activeElement===filter&&filter.selectionStart===2&&filter.value==='초음파','검색어 또는 커서 변경');
+   check($('[name=title]').value==='유지할 가상 예약 초안'&&$('[name=resourceIds][value=u]').checked,'초안이나 시설 선택 변경');
+  }finally{pending.release.resolve();}
+  await wait(()=>$('[data-add-resource="new-facility"]'));
+  check(!$('[data-panel-sync]').textContent.includes('시설·장비 목록 자동 갱신 실패'),'최신 시설 반영 후 오류 안내 잔류');
+  check(F.calls.every(call=>call.method!=='POST'),'자동 저장 실행');
  });
  await run('시설 목록을 같은 창에서 갱신하고 숨겨지는 재검색 버튼의 초점을 이동',async()=>{
   await F.reset();F.remoteAdd();await click('[data-slot-hour="15"][data-slot-resource="u"]');
