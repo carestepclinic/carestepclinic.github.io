@@ -383,6 +383,30 @@ document.querySelector('#run').onclick=async()=>{await ready();result.innerHTML=
   check($('[data-booking-resource-search]').value===''&&$('[name=resourceIds][value=u]').checked&&!$('[name=resourceIds][value=e]').parentElement.hidden,'모두 보기에서 검색 조건 또는 기존 선택이 올바르게 유지되지 않음');
   await click('[name=resourceIds][value=u]');await click('[name=resourceIds][value=e]');
   check($('[name=resourceIds][value=e]').checked&&!F.calls.some(x=>x.method==='POST'),'대체 시설 선택 불가 또는 자동 저장');
+  await wait(()=>$(target)&&$(target).textContent.includes(F.shift(1)));
+  check($('[data-time-date]').value===F.date&&$('[data-time-start]').value==='15:00','대체 시설의 추천 시간 자동 적용');
+  await click(target);await wait(()=>$("[data-time-date]").value===F.shift(1));
+  check($('[name=resourceIds][value=e]').checked&&$('[name=note]').value==='보관할 메모','추천 적용 후 대체 시설이나 메모가 바뀜');
+ });
+ await run('자동 새로고침이 사용 중지를 먼저 확인하면 조회를 취소하고 시설 선택 열기',async()=>{
+  await F.reset();F.remoteAdd();await click('[data-slot-hour="15"][data-slot-resource="u"]');
+  input('[name=title]','새로고침 중 유지할 가상 예약');
+  await wait(()=>$('[data-act=find-next-booking-time]'));await click('[data-act=find-next-booking-time]');
+  const target='[data-booking-next-day] [data-act=use-booking-time]';await wait(()=>$(target));
+  F.pauseResource('u');const board=F.holdResources(),boardDay=F.holdDay(F.date);
+  let catalog,schedule;
+  try{
+   frame.contentWindow.dispatchEvent(new frame.contentWindow.Event('focus'));
+   await Promise.all([board.enter.promise,boardDay.enter.promise]);
+   catalog=F.holdResources();schedule=F.holdDay(F.shift(1));
+   await click(target);await Promise.all([catalog.enter.promise,schedule.enter.promise]);
+   const note=$('[name=note]');note.closest('details').open=true;input('[name=note]','새로고침 중인 메모');note.focus();note.setSelectionRange(3,3);
+   board.release.resolve();
+   await wait(()=>$('[data-resource-options]').open);
+   check(schedule.signal?.aborted,'자동 새로고침 후 대기 중인 일정 조회가 취소되지 않음');
+   check(d().activeElement===note&&note.selectionStart===3,'자동 새로고침이 메모 초점이나 커서를 이동함');
+   check($('[name=resourceIds][value=u]').checked&&note.value==='새로고침 중인 메모'&&$('[data-time-date]').value===F.date,'재선택 안내 중 예약 또는 입력 변경');
+  }finally{board.release.resolve();boardDay.release.resolve();catalog?.release.resolve();schedule?.release.resolve();}
  });
  await run('다른 입력칸에서 작성하면 추천 확인 후 초점과 커서 위치 유지',async()=>{
   await F.reset();F.remoteAdd();await click('[data-slot-hour="15"][data-slot-resource="u"]');
