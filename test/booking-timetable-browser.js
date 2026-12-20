@@ -22,7 +22,7 @@ function bookingFixture(){
   }
   if(path.includes('/bookings?createRequestId=')){if(failSaveLookup>0){failSaveLookup--;throw Error('합성 저장 확인 연결 오류');}const key=new URLSearchParams(path.split('?')[1]).get('createRequestId');return {booking:creates.get(key)||null,closed:closedCreates.has(key)};}
   if(path.includes('/bookings?')){if(failLoad)throw Error('합성 조회 실패');const day=new URLSearchParams(path.split('?')[1]).get('day'),from=Date.parse(at(day,'00:00'));const result={items:structuredClone(bookings.filter(b=>Date.parse(b.startAt)<from+86400000&&Date.parse(b.endAt)>from)),truncated:incomplete};
-   if(heldDay?.date===day){const held=heldDay;heldDay=null;held.enter.resolve();await held.release.promise;held.returned.resolve();}
+   if(heldDay?.date===day){const held=heldDay;heldDay=null;held.signal=o.signal;held.enter.resolve();await held.release.promise;held.returned.resolve();}
    return result;
   }
   if(path.endsWith('/bookings/resolve-create')&&o.method==='POST'){
@@ -361,13 +361,26 @@ document.querySelector('#run').onclick=async()=>{await ready();result.innerHTML=
   input('[name=title]','유지할 시설 변경 초안');input('[name=note]','보관할 메모');
   await wait(()=>$('[data-act=find-next-booking-time]'));await click('[data-act=find-next-booking-time]');
   const target='[data-booking-next-day] [data-act=use-booking-time]';await wait(()=>$(target));
-  F.pauseResource('u');const before=F.calls.length;await click(target);
-  await wait(()=>$('[data-booking-next-day-status]').textContent.includes('다시 선택해주세요'));
+  $('[data-resource-options]').open=true;
+  input('[data-booking-resource-search]','초음파실');
+  $('[data-resource-options]').open=false;
+  F.pauseResource('u');
+  const before=F.calls.length,schedule=F.holdDay(F.shift(1)),catalog=F.holdResources();
+  try{
+   await click(target);
+   await Promise.all([schedule.enter.promise,catalog.enter.promise]);
+   catalog.release.resolve();
+   await wait(()=>$('[data-booking-next-day-status]').textContent.includes('다시 선택해주세요'));
+   check(schedule.signal?.aborted,'사용 중지 확인 후 대기 중인 일정 조회가 취소되지 않음');
+  }finally{catalog.release.resolve();schedule.release.resolve();}
   check(F.calls.slice(before).some(x=>x.method==='GET'&&x.path.endsWith('/resources')),'추천 적용 직전 시설 조회 누락');
   check($('[data-time-date]').value===F.date&&$('[data-time-start]').value==='15:00','사용 중지 시설로 추천 적용');
   check($('[data-resource-options]').open&&$('[name=resourceIds][value=u]').checked,'시설 선택으로 안내하지 않거나 기존 선택 해제');
   check($('[name=resourceIds][value=u]').parentElement.textContent.includes('사용 중지'),'최신 시설 상태 미표시');
   check($('[name=title]').value==='유지할 시설 변경 초안'&&$('[name=note]').value==='보관할 메모','시설 확인 중 초안 손실');
+  check($('[name=resourceIds][value=e]').parentElement.hidden,'검색 조건이 선택 없이 초기화됨');
+  await click('[data-act=show-available-booking-resources]');
+  check($('[data-booking-resource-search]').value===''&&$('[name=resourceIds][value=u]').checked&&!$('[name=resourceIds][value=e]').parentElement.hidden,'모두 보기에서 검색 조건 또는 기존 선택이 올바르게 유지되지 않음');
   await click('[name=resourceIds][value=u]');await click('[name=resourceIds][value=e]');
   check($('[name=resourceIds][value=e]').checked&&!F.calls.some(x=>x.method==='POST'),'대체 시설 선택 불가 또는 자동 저장');
  });

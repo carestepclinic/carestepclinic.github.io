@@ -1763,18 +1763,19 @@
   let overlapped=false;
   try{
    if(choice){
-    const [catalog,schedule]=await Promise.allSettled([
-     request('resources','GET',undefined,controller.signal),
-     verifySchedule?checkSelection(selectionAtBookingTime(selection,choice.dataset.start),readDay):null
-    ]);
+    // Handle the availability result independently, even if the schedule is still loading.
+    const scheduleRead=verifySchedule?Promise.allSettled([checkSelection(selectionAtBookingTime(selection,choice.dataset.start),readDay)]):null;
+    let available;
+    try{available=(await request('resources','GET',undefined,controller.signal))?.items;}catch{}
     if(!current())return;
-    if(catalog.status!=='fulfilled'||!Array.isArray(catalog.value?.items)){
+    if(!Array.isArray(available)){
+     controller.abort();
      retryChoice('시설·장비의 최신 상태를 불러오지 못했습니다. 다시 눌러 확인해주세요.');
      return;
     }
-    const available=catalog.value.items;
     const unavailable=selection.resourceIds.filter(id=>bookingFacilityStatus(available.find(r=>r.id===id)));
     if(unavailable.length){
+     controller.abort();
      resources=available;
      if(root.querySelector('[data-booking-view]'))renderBookingView();
      for(const suggested of form.querySelectorAll('[data-act=use-booking-time]'))suggested.remove();
@@ -1785,7 +1786,9 @@
      focusTarget=form.querySelector('[data-booking-resource-search]');
      return;
     }
-    if(verifySchedule){
+    if(scheduleRead){
+     const [schedule]=await scheduleRead;
+     if(!current())return;
      if(schedule.status==='rejected')throw schedule.reason;
      if(!schedule.value?.complete){retryChoice('추천 시간의 일정을 모두 확인하지 못했습니다. 다시 눌러 확인해주세요.');return;}
      if(schedule.value.conflicts.length){
@@ -1969,6 +1972,7 @@
   const groups=[['selected','선택한 시설·장비'],...resourceKinds];
   return '<details class="su-selection" data-resource-options><summary data-resource-summary>시설·장비 선택</summary>'+
    '<input type="search" data-booking-resource-search aria-label="시설·장비 검색" placeholder="시설·장비 이름 검색">'+
+   '<button type="button" data-act="show-available-booking-resources" hidden>사용 가능한 시설 모두 보기</button>'+
    '<div data-resource-choices>'+groups.map(([key,label])=>'<section data-booking-resource-group="'+key+'" hidden><h4>'+esc(label)+'</h4><div class="su-options"></div></section>').join('')+'</div>'+
    '<p class="su-small" data-booking-resource-empty role="status" hidden></p></details>';
  }
@@ -2011,9 +2015,14 @@
    rows.forEach((label,index)=>{if(options.children[index]!==label)options.insertBefore(label,options.children[index]||null);});
    group.hidden=!visible;
   }
+  const showAll=form.querySelector('[data-act=show-available-booking-resources]');
+  showAll.hidden=!search;
   const empty=form.querySelector('[data-booking-resource-empty]');
   empty.hidden=!search||Array.from(groups.entries()).some(([key,{visible}])=>key!=='selected'&&visible);
-  if(!empty.hidden)empty.textContent='추가로 선택할 시설·장비가 없습니다.';
+  if(!empty.hidden){
+   const alternatives=resources.some(r=>r.active&&!r.deleted&&!selected.has(r.id));
+   empty.textContent=alternatives?'검색어와 일치하는 시설·장비가 없습니다.':'추가로 선택할 시설·장비가 없습니다.';
+  }
   if(focused?.matches('[name=resourceIds]')&&focused!==document.activeElement){
    const focus=focused.isConnected&&!focused.parentElement.hidden?focused:form.querySelector('[data-booking-resource-search]');
    focus.focus({preventScroll:true});
@@ -2443,6 +2452,11 @@
  if(button.dataset.conflictPreview!==undefined){showConflict(Number(button.dataset.conflictPreview));return;}
  if(act==='close-conflict'){root.querySelector('[data-conflict-details]')?.replaceChildren();return;}
  if(act==='latest-booking'){run(showLatestBooking);return;}
+ if(act==='show-available-booking-resources'){
+  const search=button.closest('[data-resource-options]')?.querySelector('[data-booking-resource-search]');
+  if(search){search.value='';search.focus({preventScroll:true});search.dispatchEvent(new Event('input',{bubbles:true}));}
+  return;
+ }
  if(act==='clear-booking-search'){clearFeedback();bookingQuery='';bookingStaff='';root.querySelector('[data-booking-query]').value='';root.querySelector('[data-booking-staff]').value='';renderBookingView();return;}
  if(button.hasAttribute('data-booking-view-mode')||button.hasAttribute('data-day')||button.hasAttribute('data-booking-kind')||['today','new','resources'].includes(act))clearFeedback();
  if(button.dataset.bookingViewMode){viewMode=button.dataset.bookingViewMode;renderBookingView();return;}
