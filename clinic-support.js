@@ -1754,7 +1754,8 @@
   if(box){
    delete box.dataset.resumeBookingSearch;
    box.querySelector('[data-act=find-next-booking-time]').hidden=true;
-   box.querySelector('[data-booking-next-day-status]').textContent='선택한 시설·장비가 사용 중지됐거나 삭제됐습니다. 시설·장비를 다시 선택해주세요.';
+   box.querySelector('[data-booking-next-day-status]').textContent=resources.some(r=>r.active&&!r.deleted)
+    ?'선택한 시설·장비가 사용 중지됐거나 삭제됐습니다. 시설·장비를 다시 선택해주세요.':'';
   }
   refreshBookingOptions();
   updateBookingFacilityWarning(form,selection);
@@ -1829,40 +1830,41 @@
   // Keep the search in the tab order while the in-flight read blocks repeat activation.
   search.setAttribute('aria-disabled','true');
   choices.forEach(control=>control.disabled=true);
-  status.textContent=choice?'추천 시간의 시설·장비와 일정을 확인하는 중…':'다음 날 일정을 확인하는 중…';
+  status.textContent=choice?'추천 시간의 시설·장비와 일정을 확인하는 중…':'선택한 시설·장비의 최신 상태를 확인하는 중…';
   let overlapped=false;
   try{
-   if(choice){
-    // Handle the availability result independently, even if the schedule is still loading.
-    const scheduleRead=verifySchedule?Promise.allSettled([checkSelection(selectionAtBookingTime(selection,choice.dataset.start),readDay)]):null;
-    let available;
-    try{available=(await request('resources','GET',undefined,controller.signal))?.items;}catch{}
-    if(!current())return;
-    if(!Array.isArray(available)){
-     controller.abort();
-     retryChoice('시설·장비의 최신 상태를 불러오지 못했습니다. 다시 눌러 확인해주세요.');
-     return;
-    }
-    const unavailable=selection.resourceIds.filter(id=>bookingFacilityStatus(available.find(r=>r.id===id)));
-    if(unavailable.length){
-     refreshEpoch++;
-     resources=available;
-     recoverBookingFacilities(form,selection,read);
-     if(root.querySelector('[data-booking-view]'))renderBookingView();
-     return;
-    }
-    if(scheduleRead){
-     const [schedule]=await scheduleRead;
-     if(!current())return;
-     if(schedule.status==='rejected')throw schedule.reason;
-     if(!schedule.value?.complete){retryChoice('추천 시간의 일정을 모두 확인하지 못했습니다. 다시 눌러 확인해주세요.');return;}
-     if(schedule.value.conflicts.length){
-      overlapped=true;choice.remove();old?.remove();
-      status.textContent='추천 시간이 겹쳐 새 시간을 찾는 중…';
-     }
-    }
-    if(!overlapped){setBookingTime(choice.dataset.start,mayMoveFocus());return;}
+   // Rechecking an existing suggestion can overlap its facility read. A new search waits for the catalog.
+   const scheduleRead=verifySchedule?Promise.allSettled([checkSelection(selectionAtBookingTime(selection,choice.dataset.start),readDay)]):null;
+   let available;
+   try{available=(await request('resources','GET',undefined,controller.signal))?.items;}catch{}
+   if(!current())return;
+   if(!Array.isArray(available)){
+    controller.abort();
+    const message='시설·장비의 최신 상태를 불러오지 못했습니다. 다시 눌러 확인해주세요.';
+    if(choice)retryChoice(message);
+    else{status.textContent=message;focusTarget=search;}
+    return;
    }
+   const unavailable=selection.resourceIds.some(id=>bookingFacilityStatus(available.find(r=>r.id===id)));
+   if(unavailable||!available.some(r=>r.active&&!r.deleted)){
+    refreshEpoch++;
+    resources=available;
+    recoverBookingFacilities(form,selection,read);
+    if(root.querySelector('[data-booking-view]'))renderBookingView();
+    return;
+   }
+   if(scheduleRead){
+    const [schedule]=await scheduleRead;
+    if(!current())return;
+    if(schedule.status==='rejected')throw schedule.reason;
+    if(!schedule.value?.complete){retryChoice('추천 시간의 일정을 모두 확인하지 못했습니다. 다시 눌러 확인해주세요.');return;}
+    if(schedule.value.conflicts.length){
+     overlapped=true;choice.remove();old?.remove();
+     status.textContent='추천 시간이 겹쳐 새 시간을 찾는 중…';
+    }
+   }
+   if(choice&&!overlapped){setBookingTime(choice.dataset.start,mayMoveFocus());return;}
+   if(!overlapped)status.textContent='다음 날 일정을 확인하는 중…';
    const result=await nextDayBookingOpening(selection,day,readDay);
    if(!current())return;
    status.textContent=overlapped?'이전 추천 시간이 겹칩니다. '+(result.start?'새 추천 시간을 확인해주세요.':result.message):result.message||'';
@@ -2088,7 +2090,8 @@
   const original=booking.id?booking.body.resourceIds:[];
   const remembered=new Map((booking.body.resources||[]).map(r=>[r.id,r]));
   const available=new Map(resources.map(r=>[r.id,r]));
-  const ids=new Set([...resources.filter(r=>r.active&&!r.deleted).map(r=>r.id),...original,...selected]);
+  const active=resources.filter(r=>r.active&&!r.deleted);
+  const ids=new Set([...active.map(r=>r.id),...original,...selected]);
   const groups=new Map(Array.from(host.children).map(group=>[group.dataset.bookingResourceGroup,{group,options:group.querySelector('.su-options'),rows:[],visible:0}]));
   const byName=id=>available.get(id)?.name||remembered.get(id)?.name||'기존 시설·장비';
   const focused=document.activeElement;
@@ -2118,10 +2121,12 @@
   const showAll=form.querySelector('[data-act=show-available-booking-resources]');
   showAll.hidden=!search;
   const empty=form.querySelector('[data-booking-resource-empty]');
-  empty.hidden=!search||Array.from(groups.entries()).some(([key,{visible}])=>key!=='selected'&&visible);
+  const alternatives=active.filter(r=>!selected.has(r.id));
+  empty.hidden=!!active.length&&(!search||alternatives.some(r=>bookingFacilitySearchKey(r.name).includes(search)));
   if(!empty.hidden){
-   const alternatives=resources.some(r=>r.active&&!r.deleted&&!selected.has(r.id));
-   empty.textContent=alternatives?'검색어와 일치하는 시설·장비가 없습니다.':'추가로 선택할 시설·장비가 없습니다.';
+   const message=!active.length?'사용 가능한 시설·장비가 없습니다.'
+    :alternatives.length?'검색어와 일치하는 시설·장비가 없습니다.':'추가로 선택할 시설·장비가 없습니다.';
+   if(empty.textContent!==message)empty.textContent=message;
   }
   if(focused?.matches('[name=resourceIds]')&&focused!==document.activeElement){
    const focus=focused.isConnected&&!focused.parentElement.hidden?focused:form.querySelector('[data-booking-resource-search]');
@@ -2198,7 +2203,8 @@
   let hour=date===day()?Math.min(23.5,Math.ceil((Number(local(new Date()).slice(11,13))*60+Number(local(new Date()).slice(14)))/30)/2):9;
   booking=item?{...item,body:{...item.body}}:bookingDraft(date,hour,selected?.id||'');if(!booking.id){booking.endAt=new Date(Date.parse(booking.startAt)+(booking.slotMax?Math.min(newDuration,booking.slotMax):newDuration)*60000).toISOString();booking.body.staffIds=recentStaff.filter(id=>members.some(m=>m.userId===id));}
   const b=booking.body,readonly=!canEdit()||booking.status==='cancelled';lastDuration=(Date.parse(booking.endAt)-Date.parse(booking.startAt))/60000;lastStart=local(booking.startAt);panelOpen=true;root.classList.add('su-panel-open');
-  root.querySelector('[data-booking-panel-host]').innerHTML='<aside class="su-booking-panel" role="'+(g.matchMedia('(max-width:650px)').matches?'dialog':'region')+'" '+(g.matchMedia('(max-width:650px)').matches?'aria-modal="true"':'')+' aria-label="예약 상세"><form data-booking-form><header class="su-panel-heading"><h3>'+(booking.id?'예약 상세':'새 예약')+'</h3><button type="button" data-act="close-booking" aria-label="예약 패널 닫기">✕</button></header><div class="su-panel-content"><p data-panel-sync class="su-small" role="status" aria-live="polite"></p><div data-panel-reload></div><button type="button" data-act="latest-booking" hidden>최신 예약 확인</button><section data-latest-preview></section><p data-panel-message role="status" aria-live="polite"></p><div data-booking-recovery hidden><p class="su-warning" data-booking-recovery-status role="status"></p><button type="button" data-act="check-booking-save">저장 여부 다시 확인</button></div><fieldset'+(readonly?' disabled':'')+'>'+patientPicker()+bookingTemplates()+'<div class="su-grid">'+field('title','수술·검사명',b.title,'text',true).replace('<label>','<label class="su-wide">').replace('<input ','<input placeholder="예: 슬개골 수술, 복부 초음파" ').replace('<input ','<input list="su-booking-titles" ')+'<datalist id="su-booking-titles">'+['수술','복부 초음파','심장 초음파','내시경','장비 사용'].map(t=>'<option value="'+t+'">').join('')+ '</datalist>'+bookingTimeFields(booking)+'</div><div data-booking-conflicts class="su-conflict-preview" role="status" aria-live="polite"></div><section data-conflict-details></section><div class="su-duration" role="group" aria-label="소요시간">'+[[30,'30분'],[60,'1시간'],[120,'2시간']].map(([v,l])=>'<button type="button" data-duration="'+v+'" aria-pressed="'+(lastDuration===v)+'">'+l+'</button>').join('')+'<span data-duration-label>'+lastDuration+'분</span></div>'+bookingFacilityPicker()+'<p class="su-warning" data-booking-facility-warning role="status" hidden></p>'+(!resources.some(r=>r.active&&!r.deleted)?'<p class="su-warning">시설 설정에서 사용할 공간·장비를 등록하세요.</p>':'')+'<details class="su-selection" data-staff-options><summary data-staff-summary>담당자 선택</summary><input type="search" data-staff-search aria-label="담당자 검색" placeholder="담당자 검색">'+(recentStaff.length?'<button type="button" data-act="recent-staff">이번 화면에서 최근 사용한 담당자 선택</button>':'')+'<div class="su-options" data-staff-choices>'+bookingMembers(b).map(m=>check('staffIds',esc(m.displayName||m.email)+(m.historical?' · 비활성/기존 담당자':''),b.staffIds.includes(m.userId)).replace('name="staffIds"','name="staffIds" value="'+esc(m.userId)+'"')).join('')+'</div></details><details'+(b.note?' open':'')+'><summary>메모 · 선택</summary>'+area('note','메모',b.note)+'</details>'+(!readonly&&booking.id?'<details data-booking-more><summary>예약 관리</summary><button type="button" data-act="change-time">시간 변경</button><button type="button" data-act="cancel-booking" class="su-danger">예약 취소</button></details>':'')+'</fieldset>'+(readonly?'<p>'+esc(labels[booking.status]||'조회 전용')+(b.cancelReason?' · '+esc(b.cancelReason):'')+'</p>':'')+'</div><footer class="su-panel-actions">'+(!readonly?'<button type="submit" class="su-primary">예약 저장</button>'+(!booking.id?'<label class="su-check"><input type="checkbox" data-save-next'+(booking.continuing?' checked':'')+'>저장 후 다음 예약</label>'+(booking.continuing?'<button type="submit" data-save-close>저장하고 닫기</button>':''):''):'')+'<button type="button" data-act="close-booking">닫기</button>'+(!readonly&&booking.id?'<section data-cancel-panel hidden></section>':'')+'</footer></form></aside>';
+  root.querySelector('[data-booking-panel-host]').innerHTML='<aside class="su-booking-panel" role="'+(g.matchMedia('(max-width:650px)').matches?'dialog':'region')+'" '+(g.matchMedia('(max-width:650px)').matches?'aria-modal="true"':'')+' aria-label="예약 상세"><form data-booking-form><header class="su-panel-heading"><h3>'+(booking.id?'예약 상세':'새 예약')+'</h3><button type="button" data-act="close-booking" aria-label="예약 패널 닫기">✕</button></header><div class="su-panel-content"><p data-panel-sync class="su-small" role="status" aria-live="polite"></p><div data-panel-reload></div><button type="button" data-act="latest-booking" hidden>최신 예약 확인</button><section data-latest-preview></section><p data-panel-message role="status" aria-live="polite"></p><div data-booking-recovery hidden><p class="su-warning" data-booking-recovery-status role="status"></p><button type="button" data-act="check-booking-save">저장 여부 다시 확인</button></div><fieldset'+(readonly?' disabled':'')+'>'+patientPicker()+bookingTemplates()+'<div class="su-grid">'+field('title','수술·검사명',b.title,'text',true).replace('<label>','<label class="su-wide">').replace('<input ','<input placeholder="예: 슬개골 수술, 복부 초음파" ').replace('<input ','<input list="su-booking-titles" ')+'<datalist id="su-booking-titles">'+['수술','복부 초음파','심장 초음파','내시경','장비 사용'].map(t=>'<option value="'+t+'">').join('')+ '</datalist>'+bookingTimeFields(booking)+'</div><div data-booking-conflicts class="su-conflict-preview" role="status" aria-live="polite"></div><section data-conflict-details></section><div class="su-duration" role="group" aria-label="소요시간">'+[[30,'30분'],[60,'1시간'],[120,'2시간']].map(([v,l])=>'<button type="button" data-duration="'+v+'" aria-pressed="'+(lastDuration===v)+'">'+l+'</button>').join('')+'<span data-duration-label>'+lastDuration+'분</span></div>'+bookingFacilityPicker()+'<p class="su-warning" data-booking-facility-warning role="status" hidden></p>'+
+  '<details class="su-selection" data-staff-options><summary data-staff-summary>담당자 선택</summary><input type="search" data-staff-search aria-label="담당자 검색" placeholder="담당자 검색">'+(recentStaff.length?'<button type="button" data-act="recent-staff">이번 화면에서 최근 사용한 담당자 선택</button>':'')+'<div class="su-options" data-staff-choices>'+bookingMembers(b).map(m=>check('staffIds',esc(m.displayName||m.email)+(m.historical?' · 비활성/기존 담당자':''),b.staffIds.includes(m.userId)).replace('name="staffIds"','name="staffIds" value="'+esc(m.userId)+'"')).join('')+'</div></details><details'+(b.note?' open':'')+'><summary>메모 · 선택</summary>'+area('note','메모',b.note)+'</details>'+(!readonly&&booking.id?'<details data-booking-more><summary>예약 관리</summary><button type="button" data-act="change-time">시간 변경</button><button type="button" data-act="cancel-booking" class="su-danger">예약 취소</button></details>':'')+'</fieldset>'+(readonly?'<p>'+esc(labels[booking.status]||'조회 전용')+(b.cancelReason?' · '+esc(b.cancelReason):'')+'</p>':'')+'</div><footer class="su-panel-actions">'+(!readonly?'<button type="submit" class="su-primary">예약 저장</button>'+(!booking.id?'<label class="su-check"><input type="checkbox" data-save-next'+(booking.continuing?' checked':'')+'>저장 후 다음 예약</label>'+(booking.continuing?'<button type="submit" data-save-close>저장하고 닫기</button>':''):''):'')+'<button type="button" data-act="close-booking">닫기</button>'+(!readonly&&booking.id?'<section data-cancel-panel hidden></section>':'')+'</footer></form></aside>';
   const form=root.querySelector('[data-booking-form]');syncBookingFacilities(form,b.resourceIds);patientSummary();selectionSummary();templateManager();bookingBaseline=bookingSnapshot();syncBookingDirty();g.ClinicWorkflowState?.watchForm(form);form.onsubmit=e=>{e.preventDefault();if(readonly||(busy&&!pendingRead?.bookingList)||cancelLock||e.submitter?.closest('[data-template-tools]'))return;
    syncBookingDirty();if(booking.id&&!dirty)return;
    if(pendingRead?.bookingList)cancelRead();

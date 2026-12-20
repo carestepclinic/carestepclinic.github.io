@@ -459,6 +459,25 @@ document.querySelector('#run').onclick=async()=>{await ready();result.innerHTML=
   check(nextReads().length===1&&$('[data-time-date]').value===F.date&&$('[data-time-start]').value==='15:10','대체 시설 추천 중복 조회 또는 자동 적용');
   check($('[name=title]').value==='시설이 중지되어도 남겨둘 예약'&&$('[name=note]').value==='예약 목록을 기다리며 남긴 메모','시설 재선택 중 작성 내용이 사라짐');
  });
+ await run('빈 시간 검색 전 최신 시설을 확인하고 선택 가능한 시설이 없으면 바로 안내',async()=>{
+  await F.reset();F.remoteAdd();await click('[data-slot-hour="15"][data-slot-resource="u"]');
+  const search='[data-act=find-next-booking-time]',option='[data-booking-next-day] [data-act=use-booking-time]';
+  await wait(()=>$(search));
+  F.pauseResource('u');F.pauseResource('s');F.pauseResource('e');
+  const held=F.holdResources(),before=F.calls.length;
+  const searched=()=>F.calls.slice(before).some(call=>call.path.endsWith('day='+F.shift(1)));
+  try{
+   await click(search);await held.enter.promise;
+   check(!searched(),'최신 시설 상태가 확인되기 전에 빈 시간 조회를 시작함');
+   const note=$('[name=note]');note.closest('details').open=true;input('[name=note]','시설 검색을 기다리는 메모');note.focus();note.setSelectionRange(3,3);
+   held.release.resolve();
+   await wait(()=>$('[data-resource-options]').open);
+   const empty=$('[data-booking-resource-empty]');
+   check(!empty.hidden&&empty.textContent==='사용 가능한 시설·장비가 없습니다.'&&$('[data-booking-resource-search]').value==='','검색어 입력 전 사용 가능한 시설 없음 안내 누락');
+   check(!searched()&&!$(option)&&$('[name=resourceIds][value=u]').checked,'사용 중지 시설로 추천하거나 기존 선택을 바꿈');
+   check(d().activeElement===note&&note.selectionStart===3&&note.value==='시설 검색을 기다리는 메모','시설 선택 화면이 커서나 작성 내용을 바꿈');
+  }finally{held.release.resolve();}
+ });
  await run('소요시간 수정 뒤 같은 날짜 자동 검색과 재검색 한 번만 실행',async()=>{
   await F.reset();F.remoteAdd();await click('[data-slot-hour="15"][data-slot-resource="u"]');
   const search='[data-act=find-next-booking-time]',option='[data-booking-next-day] [data-act=use-booking-time]';
