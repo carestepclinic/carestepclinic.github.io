@@ -283,7 +283,13 @@
   if(read)read.finish=finish;
   try{const value=read?await fn(current,read.signal):await fn();if(current()&&(mode!=='consents'||root.querySelector('[data-su-message]')?.textContent==='처리 중…'))error('');return current()?value:false;}
   catch(e){if(current())error(e.message||'처리하지 못했습니다. 입력은 유지됩니다. 다시 시도해주세요.');}
-  finally{if(!read||pendingRead===read){if(read)pendingRead=null;finish();}}
+  finally{
+   if(!read||pendingRead===read){
+    if(read)pendingRead=null;
+    finish();
+    if(read?.queuedBookingSearch)resumeQueuedBookingSearch(read.queuedBookingSearch);
+   }
+  }
  }
  function cancelRead(){
   const read=pendingRead;if(!read)return;
@@ -1736,7 +1742,7 @@
   const read=nextTimeRead;
   if(!read)return;
   nextTimeRead=null;read.controller.abort();read.stopTrackingFocus();
-  read.buttons.forEach(button=>button.disabled=false);
+  read.unlock();
   read.status.textContent='';
  }
  function recoverBookingFacilities(form,selection,read){
@@ -1752,14 +1758,20 @@
   read.status.textContent='선택한 시설·장비가 사용 중지됐거나 삭제됐습니다. 시설·장비를 다시 선택해주세요.';
   if(moveFocus)form.querySelector('[data-booking-resource-search]').focus();
  }
+ function resumeQueuedBookingSearch({form,day}){
+  if(!alive()||!form.isConnected||form.dataset.bookingSearchDay!==day)return;
+  const box=form.querySelector('[data-booking-next-day]'),search=box?.querySelector('[data-act=find-next-booking-time]');
+  if(box?.dataset.bookingNextDay===day&&search&&!search.hidden)void findNextBookingTime(search,false);
+ }
  async function findNextBookingTime(button,moveFocus=true){
   const selection=selectionFromForm();
-  if(!canEdit()||!selection||!button.isConnected||button.disabled||busy||cancelLock||nextTimeRead)return;
+  if(!canEdit()||!selection||!button.isConnected||button.disabled||button.hidden||cancelLock||nextTimeRead)return;
   const box=button.closest('[data-booking-next-day]')||root.querySelector('[data-booking-next-day]');
   if(!box)return;
   const form=button.closest('[data-booking-form]'),doc=form.ownerDocument;
   const status=box.querySelector('[data-booking-next-day-status]');
   const choice=button.dataset.act==='use-booking-time'?button:null,key=bookingSelectionKey(selection);
+  if(busy&&(choice||!pendingRead?.bookingList))return;
   if(choice&&choice.dataset.selection!==key)return;
   const search=box.querySelector('[data-act=find-next-booking-time]');
   const old=box.querySelector('[data-act=use-booking-time]');
@@ -1769,14 +1781,21 @@
   const nextDay=box.contains(button);
   delete box.dataset.resumeBookingSearch;
   if(!choice)form.dataset.bookingSearchDay=day;
+  if(busy){
+   pendingRead.queuedBookingSearch={form,day};
+   const message='예약 목록을 불러온 뒤 빈 시간을 확인합니다.';
+   if(status.textContent!==message)status.textContent=message;
+   return;
+  }
   const verifySchedule=choice&&(nextDay||day>selectedDate);
-  const controller=new AbortController(),pages=new Map(),buttons=[...new Set([search,choice,choice&&old].filter(Boolean))];
+  const controller=new AbortController(),pages=new Map(),choices=[...new Set([choice,choice&&old].filter(Boolean))];
+  const unlock=()=>{search.removeAttribute('aria-disabled');choices.forEach(control=>control.disabled=false);};
   let focusStayed=doc.activeElement===button||doc.activeElement===doc.body,focusTarget=null;
   const trackFocus=e=>{if(e.target!==button&&e.target!==doc.body)focusStayed=false;};
   doc.addEventListener('focusin',trackFocus);
   const stopTrackingFocus=()=>doc.removeEventListener('focusin',trackFocus);
   const mayMoveFocus=()=>moveFocus&&focusStayed&&doc.hasFocus()&&(doc.activeElement===button||doc.activeElement===doc.body);
-  const read={controller,buttons,status,stopTrackingFocus,mayMoveFocus,box,recoveryDay:nextDay?day:''};nextTimeRead=read;
+  const read={controller,unlock,status,stopTrackingFocus,mayMoveFocus,box,recoveryDay:nextDay?day:''};nextTimeRead=read;
   const readDay=day=>{
    if(controller.signal.aborted)throw controller.signal.reason;
    if(!pages.has(day))pages.set(day,readBookingDay(day,controller.signal));
@@ -1791,7 +1810,9 @@
    choice.textContent=choice.textContent.replace('추천 시간 적용','추천 시간 다시 확인');
    focusTarget=choice;
   };
-  buttons.forEach(control=>control.disabled=true);
+  // Keep the search in the tab order while the in-flight read blocks repeat activation.
+  search.setAttribute('aria-disabled','true');
+  choices.forEach(control=>control.disabled=true);
   status.textContent=choice?'추천 시간의 시설·장비와 일정을 확인하는 중…':'다음 날 일정을 확인하는 중…';
   let overlapped=false;
   try{
@@ -1840,7 +1861,7 @@
    }
   }finally{
    if(nextTimeRead===read){
-    nextTimeRead=null;stopTrackingFocus();buttons.forEach(control=>control.disabled=false);
+    nextTimeRead=null;stopTrackingFocus();unlock();
     if(focusTarget?.isConnected&&mayMoveFocus())focusTarget.focus();
    }
   }
@@ -2462,7 +2483,8 @@
   if(e.target.value){e.preventDefault();e.target.value='';e.target.dispatchEvent(new Event('input',{bubbles:true}));return;}
  }if(e.key==='Enter'&&!e.isComposing&&e.target.matches('[data-consent-auto-query]')){e.preventDefault();run(autoFillConsent);return;}if(e.key==='Enter'&&!e.isComposing&&e.target.closest('[data-consent-tools],[data-consent-education],[data-consent-auto]')&&!e.target.closest('button')){e.preventDefault();return;}if(e.target.closest('[data-template-tools]')&&e.key==='Enter'&&!e.isComposing&&!e.target.closest('button')){e.preventDefault();const index=e.target.dataset.templateName;if(index!==undefined)root.querySelector('[data-template-rename="'+index+'"]')?.click();return;}if(cancelLock&&e.key==='Enter'&&!e.target.closest('button')){e.preventDefault();return;}if(cancelLock&&e.key==='Escape'){e.preventDefault();dismissCancellation();return;}if(e.key==='Tab'&&panelOpen&&g.matchMedia('(max-width:650px)').matches){const items=Array.from(root.querySelectorAll('.su-booking-panel button:not(:disabled),.su-booking-panel input:not(:disabled),.su-booking-panel textarea:not(:disabled),.su-booking-panel select:not(:disabled),.su-booking-panel summary')).filter(x=>!x.closest('fieldset[disabled]')&&x.getClientRects().length&&getComputedStyle(x).visibility!=='hidden'&&x.type!=='hidden');if(e.shiftKey&&document.activeElement===items[0]){e.preventDefault();items.at(-1)?.focus();}else if(!e.shiftKey&&document.activeElement===items.at(-1)){e.preventDefault();items[0]?.focus();}}if(e.key==='Escape'&&panelOpen){e.preventDefault();closeBooking();return;}if(e.key==='Enter'&&!e.isComposing&&e.target.matches('[data-patient-query]')){e.preventDefault();run(patientSearch);}};
  root.onchange=e=>{if(e.target.closest('[data-resource-settings]')){syncResourceDirty();return;}if(e.target.matches('[data-replace-field]')){refreshConsentReplacementSelection();return;}if(e.target.matches('[data-consent-template-rename],[data-template-species-edit]')){refreshConsentTemplateEdits();return;}if(e.target.matches('[data-education-target],[data-education-mode]')){clearConsentPending();return;}if(e.target.matches('[data-consent-template-species]')){e.target.dataset.explicit='true';return;}if(e.target.matches('[data-draft-side]')){changeConsentSide(e.target);return;}if(e.target.matches('[data-discharge-medication]')){run(()=>changeDischargeMedication(e.target));return;}if(e.target.matches('[data-draft-option]')){changeDraftInput(e.target);return;}if(e.target.matches('[data-anesthesia-plan]')){run(()=>changeAnesthesiaPlan(e.target.value));return;}if(e.target.closest('.su-sign-panel')){syncConsentSigningInput();return;}if(e.target.matches('[data-consent-kind],[data-consent-from],[data-consent-to],[data-filter=status]')){consentKind=root.querySelector('[data-consent-kind]').value;consentFrom=root.querySelector('[data-consent-from]').value;consentTo=root.querySelector('[data-consent-to]').value;status=root.querySelector('[data-filter=status]').value;queueConsentSearch(true);return;}if(e.target.matches('[data-consent-template]')){clearConsentPending();if(e.target.value!=='')applyConsentTemplate(Number(e.target.value));return;}if(e.target.matches('[data-consent-doctor]')){if(!e.target.value){root.querySelector('[data-consent-doctor-fields]').open=true;return;}const p=consentPrefs(),d=consentDoctorChoices()[Number(e.target.value)];if(!d)return;root.querySelector('[name=doctorName]').value=d.name;root.querySelector('[name=licenseNumber]').value=d.license;consentDoctorSummary();root.querySelector('[data-consent-doctor-fields]').open=!d.license;syncConsentDirty();p.lastDoctor=d.name+'|'+d.license;rememberConsentDoctor(p.lastDoctor);return;}if(e.target.closest('[data-consent-form]')&&e.target.name!=='kind'){syncConsentDirty();return;}if(e.target.matches('[data-time-date],[data-time-start],[data-time-duration]')){dirty=true;syncCompactTime({skipUnchanged:true,resumeNextDay:true});return;}if(e.target.matches('[data-booking-template]')){pendingTemplate=null;root.querySelector('[data-template-repair]').replaceChildren();const t=readTemplates()[Number(e.target.value)];if(e.target.value!==''&&t)chooseTemplate(t);return;}if(e.target.matches('[data-booking-staff]')){clearFeedback();bookingStaff=e.target.value;renderBookingView();return;}if(e.target.closest('[data-booking-form]')&&['startAt','endAt'].includes(e.target.name)){durationChanged();dirty=true;schedulePreflight();return;}if(e.target.matches('[data-save-next]')){const close=e.target.form.querySelector('[data-save-close]');if(close)close.hidden=!e.target.checked;}if(['resourceIds','staffIds'].includes(e.target.name)){selectionSummary();schedulePreflight(false,e.target.name==='resourceIds');}if(e.target.name==='kind'&&e.target.closest('[data-consent-form]')){const next=e.target.value,form=e.target.form;e.target.value=doc.body.kind;run(()=>changeConsentKind(next,form));return;}if(!e.target.dataset.filter)return;clearFeedback();if(panelOpen){closeBooking();if(panelOpen){if(e.target.dataset.filter==='inactive')e.target.checked=includeInactive;else e.target.value=e.target.dataset.filter==='day'?date:resourceFilter;return;}}run(async(_,signal)=>{if(e.target.dataset.filter==='status')status=e.target.value;if(e.target.dataset.filter==='day'){if(!validDay(e.target.value)){e.target.value=date;return;}date=e.target.value;}if(e.target.dataset.filter==='inactive'){includeInactive=e.target.checked;listBookings();return;}if(e.target.dataset.filter==='resource'){resourceFilter=e.target.value;listBookings();return;}await load(false,signal);if(mode==='consents'&&consentKind)await searchAllConsents();},{readOnly:mode==='bookings'&&e.target.dataset.filter==='day'});};
- root.onclick=e=>{const button=e.target.closest('button');if(button?.dataset.act==='stop-consent-search'&&alive()){consentStop=true;button.disabled=true;return;}if(!button||(button.type==='submit'&&button.closest('form')&&!button.dataset.act)||busy||!alive())return;const act=button.dataset.act;
+ root.onclick=e=>{const button=e.target.closest('button');if(button?.dataset.act==='stop-consent-search'&&alive()){consentStop=true;button.disabled=true;return;}if(!button||(button.type==='submit'&&button.closest('form')&&!button.dataset.act)||!alive())return;const act=button.dataset.act;
+ if(busy&&!(mode==='bookings'&&act==='find-next-booking-time'&&pendingRead?.bookingList))return;
  if(mode==='consents'){
   if(closedConsentDraft&&closedConsentDraft.id===doc?.id&&button.matches(closedDraftControls))return;
   if(dirty&&['back','refresh','new','edit','copy'].includes(act)){offerConsentLeave(()=>button.click());return;}

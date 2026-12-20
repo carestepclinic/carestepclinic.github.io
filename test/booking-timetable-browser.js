@@ -408,6 +408,29 @@ document.querySelector('#run').onclick=async()=>{await ready();result.innerHTML=
    check($('[name=resourceIds][value=u]').checked&&note.value==='새로고침 중인 메모'&&$('[data-time-date]').value===F.date,'재선택 안내 중 예약 또는 입력 변경');
   }finally{board.release.resolve();boardDay.release.resolve();catalog?.release.resolve();schedule?.release.resolve();}
  });
+ await run('예약 목록 재조회 중에 누른 빈 시간 검색은 조회 후 한 번만 실행',async()=>{
+  await F.reset();await click('[data-slot-hour="15"][data-slot-resource="u"]');
+  input('[name=title]','목록 연결 오류를 재현할 합성 예약');$('[data-save-next]').checked=true;F.failAfterSave(true);
+  await click('[data-booking-form] button[type=submit]');
+  const retry='[data-panel-reload] [data-act=reload-saved]',search='[data-act=find-next-booking-time]',option='[data-booking-next-day] [data-act=use-booking-time]';
+  await wait(()=>$(retry));F.failAfterSave(false);F.failLoad(false);
+  input('[name=title]','최신 시간이 필요한 합성 예약');input('[data-time-start]','15:10');
+  await wait(()=>$(search));await click(search);await wait(()=>$(option));
+  const list=F.holdResources(),before=F.calls.length;
+  const searchedDays=()=>F.calls.slice(before).filter(call=>call.path.endsWith('day='+F.shift(1)));
+  try{
+   $(retry).click();await list.enter.promise;
+   $(search).click();$(search).click();
+   check($('[data-booking-next-day-status]').textContent.includes('목록을 불러온 뒤'),'예약 목록 조회 중 검색 요청을 받았다는 표시가 없음');
+   input('[data-time-duration]','75');
+   await wait(()=>$('[data-booking-next-day-status]').textContent.includes('목록을 불러온 뒤'));
+   check(!searchedDays().length,'예약 목록 조회가 끝나기 전에 빈 시간 조회가 시작됨');
+  }finally{list.release.resolve();}
+  await wait(()=>$(option)?.textContent.includes('00:00 ~ 01:15'));
+  check(searchedDays().length===1,'예약 목록 조회 뒤 빈 시간을 여러 번 조회함');
+  check($('[data-time-date]').value===F.date&&$('[data-time-start]').value==='15:10'&&$('[name=title]').value==='최신 시간이 필요한 합성 예약','예약 목록 조회 또는 추천이 작성 내용에 반영됨');
+  check(F.calls.slice(before).every(call=>call.method!=='POST'),'대기 중인 검색이 예약 저장을 실행함');
+ });
  await run('소요시간 수정 뒤 같은 날짜 자동 검색과 재검색 한 번만 실행',async()=>{
   await F.reset();F.remoteAdd();await click('[data-slot-hour="15"][data-slot-resource="u"]');
   const search='[data-act=find-next-booking-time]',option='[data-booking-next-day] [data-act=use-booking-time]';
@@ -430,8 +453,18 @@ document.querySelector('#run').onclick=async()=>{await ready();result.innerHTML=
   await wait(()=>$(option)?.textContent.includes('00:00 ~ 01:30'));
   await new Promise(resolve=>setTimeout(resolve,275));
   check(F.calls.slice(after).filter(x=>x.path.endsWith('day='+F.shift(1))).length===1,'수동 재검색과 자동 재검색이 중복 실행됨');
+  const automatic=F.holdDay(F.shift(1)),previous=F.calls.length;
+  try{
+   input('[data-time-duration]','95');$(search).focus();
+   await automatic.enter.promise;
+   check(d().activeElement===$(search)&&$(search).getAttribute('aria-disabled')==='true','자동 검색이 재검색 버튼의 초점을 잃게 함');
+   $(search).click();
+   check(F.calls.slice(previous).filter(call=>call.path.endsWith('day='+F.shift(1))).length===1,'자동 검색 중 재검색이 중복 실행됨');
+  }finally{automatic.release.resolve();}
+  await wait(()=>$(option)?.textContent.includes('00:00 ~ 01:35'));
+  check(d().activeElement===$(search)&&!$(search).hasAttribute('aria-disabled'),'자동 검색 후 재검색 버튼의 초점이나 상태가 바뀜');
   await click(option);await wait(()=>$('[data-time-date]').value===F.shift(1));
-  check($('[data-time-start]').value==='00:00'&&duration.value==='90'&&!F.calls.some(x=>x.method==='POST'),'직접 적용 후 값 변경 또는 자동 저장');
+  check($('[data-time-start]').value==='00:00'&&duration.value==='95'&&!F.calls.some(x=>x.method==='POST'),'직접 적용 후 값 변경 또는 자동 저장');
  });
  await run('유효하지 않은 날짜·시작 시각·소요시간에는 대체 시설 추천을 조회하지 않음',async()=>{
   await F.reset();F.remoteAdd();await click('[data-slot-hour="15"][data-slot-resource="u"]');
