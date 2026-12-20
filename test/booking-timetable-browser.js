@@ -634,7 +634,7 @@ document.querySelector('#run').onclick=async()=>{await ready();result.innerHTML=
  });
  await run('예약 조회 복구 시 예약 오류만 지우고 시설·저장 오류는 유지',async()=>{
   await F.reset();await click('[data-slot-hour="15"][data-slot-resource="u"]');
-  const sync=$('[data-panel-sync]'),notice=$('[data-panel-message]');
+  const sync=$('[data-panel-sync]'),notice=$('[data-booking-form] [data-booking-list-notice]'),saveError=$('[data-panel-message]');
   const refresh=()=>frame.contentWindow.dispatchEvent(new frame.contentWindow.Event('focus'));
   input('[name=title]','실패 안내를 확인할 가상 예약');
   F.failLoad(true);F.failResources(true);
@@ -643,7 +643,7 @@ document.querySelector('#run').onclick=async()=>{await ready();result.innerHTML=
   F.failLoad(false);F.remoteTimed('booking-error-recovered','17:15','17:45');
   refresh();
   await wait(()=>$('[data-booking="booking-error-recovered"]'));
-  check(!notice.textContent&&!$('[data-su-message]').textContent,'예약이 갱신된 뒤 같은 조회 오류가 남음');
+  check(!notice.textContent&&!$('[data-booking-list-notice]').textContent,'예약이 갱신된 뒤 같은 조회 오류가 남음');
   check(sync.textContent.includes('시설·장비 목록')&&sync.textContent.includes('실패')&&!sync.textContent.includes('예약 목록'),'시설 조회 오류까지 지워지거나 예약 오류가 남음');
   await click('[data-act=refresh]');
   check(notice.textContent.includes('합성 시설 조회 실패'),'시설 자체 오류가 표시되지 않음');
@@ -653,11 +653,52 @@ document.querySelector('#run').onclick=async()=>{await ready();result.innerHTML=
   check(notice.textContent.includes('합성 시설 조회 실패'),'예약 갱신이 시설 자체 오류를 지움');
   F.failResources(false);F.fail(true);
   await click('[data-booking-form] button[type=submit]');
-  check(notice.textContent.includes('합성 충돌'),'저장 실패 안내가 표시되지 않음');
+  check(saveError.textContent.includes('합성 충돌'),'저장 실패 안내가 표시되지 않음');
   F.remoteTimed('save-error-retained','18:15','18:45');
   refresh();
   await wait(()=>$('[data-booking="save-error-retained"]'));
-  check(notice.textContent.includes('합성 충돌'),'예약 갱신이 저장 실패 안내를 지움');
+  check(saveError.textContent.includes('합성 충돌'),'예약 갱신이 저장 실패 안내를 지움');
+  const pending=F.holdResources();
+  try{
+   $('[data-act=refresh]').click();
+   await pending.enter.promise;
+   check(!notice.hidden&&notice.textContent.includes('일정을 불러오는 중'),'수동 조회 진행 안내가 별도로 표시되지 않음');
+   check(saveError.textContent.includes('합성 충돌'),'수동 조회 중 저장 실패 안내가 사라짐');
+  }finally{pending.release.resolve();}
+  await ready();
+  check(notice.hidden&&saveError.textContent.includes('합성 충돌'),'수동 조회 성공 후 저장 실패 안내가 사라지거나 진행 안내가 남음');
+  F.failLoad(true);
+  await click('[data-act=refresh]');
+  check(notice.textContent.includes('합성 조회 실패')&&saveError.textContent.includes('합성 충돌'),'수동 조회와 저장 오류가 함께 표시되지 않음');
+  F.failLoad(false);F.remoteTimed('recover-alongside-save-error','18:45','19:00');
+  refresh();
+  await wait(()=>$('[data-booking="recover-alongside-save-error"]'));
+  check(notice.hidden&&saveError.textContent.includes('합성 충돌'),'조회 복구가 저장 오류를 지우거나 조회 오류가 남음');
+ });
+ await run('같은 예약 초안으로 돌아오면 마지막 소요시간과 시작 시각 입력칸에 초점 복원',async()=>{
+  await F.reset();await click('[data-slot-hour="15"][data-slot-resource="u"]');
+  const form=$('[data-booking-form]'),workspace=$('#fixture'),parent=workspace.parentNode;
+  $('[data-resource-options]').open=true;
+  const search=$('[data-booking-resource-search]');
+  input('[name=title]','유지할 가상 초안');
+  input('[data-booking-resource-search]','초음파');search.focus();search.setSelectionRange(2,2);
+  const menu=d().createElement('button');
+  parent.append(menu);
+  try{
+   for(const selector of ['[data-time-duration]','[data-time-start]','[data-time-date]']){
+    const field=$(selector),value=field.value;
+    field.focus();
+    check(d().activeElement===field,'이동 전 입력칸 초점 누락');
+    menu.focus();
+    check(F.view.leave(),'초안에서 다른 메뉴로 이동하지 못함');
+    workspace.remove();parent.append(workspace);
+    await F.view.open();
+    check(d().activeElement===field&&field.value===value,'같은 초안의 마지막 시간 입력칸으로 돌아오지 않음');
+   }
+  }finally{menu.remove();}
+  check($('[data-booking-form]')===form&&$('[name=title]').value==='유지할 가상 초안','다른 메뉴에서 돌아온 후 초안 교체');
+  check(search.value==='초음파'&&search.selectionStart===2,'이전 검색어 또는 커서 소실');
+  check(F.calls.every(call=>call.method!=='POST'),'메뉴 복귀 중 자동 저장');
  });
  await run('시설 목록을 같은 창에서 갱신하고 숨겨지는 재검색 버튼의 초점을 이동',async()=>{
   await F.reset();F.remoteAdd();await click('[data-slot-hour="15"][data-slot-resource="u"]');
