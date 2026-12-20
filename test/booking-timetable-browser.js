@@ -590,9 +590,45 @@ document.querySelector('#run').onclick=async()=>{await ready();result.innerHTML=
    check($('[data-booking="us1"]')&&F.calls.every(call=>call.method!=='POST'),'기존 예약 제거 또는 자동 저장');
    check($('[data-booking-form]')===form&&$('[name=title]').value==='수동 조회 중 보존할 초안','수동 조회 중 초안 변경');
    check(d().activeElement===filter&&filter.selectionStart===2&&filter.value==='초음파','수동 조회 중 검색 또는 커서 변경');
+   const getCount=path=>F.calls.filter(call=>call.method==='GET'&&call.path.endsWith(path)).length;
+   const facilitiesBeforeReturn=getCount('/resources'),scheduleBeforeReturn=getCount('/bookings?day='+F.date);
+   F.remoteTimed('manual-return','18:15','18:45');
+   check(F.view.leave(),'수동 조회 중 화면 이동이 막힘');
+   const workspace=$('#fixture'),parent=workspace.parentNode;
+   workspace.remove();parent.append(workspace);
+   check(filter.value==='초음파'&&filter.selectionStart===2,'화면 복귀 후 검색어나 커서 위치 소실');
+   filter.focus();
+   void F.view.open();
+   frame.contentWindow.dispatchEvent(new frame.contentWindow.Event('focus'));
+   d().dispatchEvent(new frame.contentWindow.Event('visibilitychange'));
+   await wait(()=>$('[data-booking="manual-return"]'));
+   check(getCount('/resources')===facilitiesBeforeReturn,'수동 조회에서 화면 복귀 후 시설을 다시 조회함');
+   check(getCount('/bookings?day='+F.date)===scheduleBeforeReturn+1,'수동 조회에서 화면 복귀 후 예약을 한 번 더 조회하지 않음');
+   check(d().activeElement===filter&&filter.selectionStart===2,'화면 복귀 조회 후 커서 변경');
   }finally{pending.release.resolve();}
   await ready();
   check($('[data-booking="manual-refresh"]')&&$('[name=resourceIds][value=u]').checked,'시설 반영 후 예약 또는 기존 선택 소실');
+ });
+ await run('수동 새로고침에서 예약 조회가 실패해도 성공한 시설 상태를 표시',async()=>{
+  await F.reset();await click('[data-slot-hour="15"][data-slot-resource="u"]');
+  const form=$('[data-booking-form]'),search=$('[data-booking-resource-search]');
+  $('[data-resource-options]').open=true;
+  input('[name=title]','시설 확인 중 유지할 초안');
+  input('[data-booking-resource-search]','초음파');search.focus();search.setSelectionRange(2,2);
+  F.pauseResource('e');F.failLoad(true);
+  const catalog=F.holdResources();
+  const heading=()=>all('.su-resource-heading').find(node=>node.textContent.includes('내시경'));
+  try{
+   $('[data-act=refresh]').click();
+   await catalog.enter.promise;
+   await wait(()=>$('[data-panel-sync]').textContent.includes('예약 목록 조회 실패'));
+   check($('[data-booking="surgery"]')&&heading().querySelector('[data-add-resource]'),'예약 조회 실패로 기존 목록이나 시설 상태가 사라짐');
+  }finally{catalog.release.resolve();}
+  await ready();
+  check(heading().textContent.includes('사용 중지')&&!heading().querySelector('[data-add-resource]'),'정상 시설 조회 결과가 반영되지 않음');
+  check($('[data-booking="surgery"]')&&$('[data-panel-sync]').textContent.includes('예약 목록 조회 실패'),'기존 예약이나 예약 조회 오류 안내가 사라짐');
+  check($('[data-booking-form]')===form&&$('[name=title]').value==='시설 확인 중 유지할 초안'&&d().activeElement===search&&search.value==='초음파'&&search.selectionStart===2,'초안, 검색어 또는 커서 위치 변경');
+  check(F.calls.every(call=>call.method!=='POST'),'자동 저장 발생');
  });
  await run('시설 목록을 같은 창에서 갱신하고 숨겨지는 재검색 버튼의 초점을 이동',async()=>{
   await F.reset();F.remoteAdd();await click('[data-slot-hour="15"][data-slot-resource="u"]');
