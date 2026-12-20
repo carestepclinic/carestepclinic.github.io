@@ -560,11 +560,39 @@ document.querySelector('#run').onclick=async()=>{await ready();result.innerHTML=
    check(!$('[data-slot-resource="new-facility"]')&&!$('[name=resourceIds][value="new-facility"]'),'최신 상태 확인 전 예약 가능');
    check($('[data-panel-sync]').textContent.includes('시설·장비 목록 자동 갱신 실패'),'대기 중 기존 오류 안내 소실');
    check(d().activeElement===filter&&filter.selectionStart===2&&filter.value==='초음파','검색어 또는 커서 변경');
+   const count=path=>F.calls.filter(call=>call.path.endsWith(path)).length;
+   const previousResources=count('/resources'),previousBookings=count('/bookings?day='+F.date);
+   F.remoteTimed('booking-on-return','16:15','16:45');
+   focus();focus();d().dispatchEvent(new frame.contentWindow.Event('visibilitychange'));
+   await wait(()=>$('[data-booking="booking-on-return"]'));
+   check(count('/resources')===previousResources,'시설을 중복 조회함');
+   check(count('/bookings?day='+F.date)===previousBookings+1,'복귀 후 예약을 한 번만 조회하지 않음');
+   check(d().activeElement===filter&&filter.selectionStart===2&&filter.value==='초음파','복귀 조회로 검색어나 커서 변경');
    check($('[name=title]').value==='유지할 가상 예약 초안'&&$('[name=resourceIds][value=u]').checked,'초안이나 시설 선택 변경');
   }finally{pending.release.resolve();}
   await wait(()=>$('[data-add-resource="new-facility"]'));
   check(!$('[data-panel-sync]').textContent.includes('시설·장비 목록 자동 갱신 실패'),'최신 시설 반영 후 오류 안내 잔류');
   check(F.calls.every(call=>call.method!=='POST'),'자동 저장 실행');
+ });
+ await run('수동 새로고침에서 시설 응답 전에 예약 표시와 입력 유지',async()=>{
+  await F.reset();await click('[data-slot-hour="15"][data-slot-resource="u"]');
+  const form=$('[data-booking-form]'),filter=$('[data-booking-resource-search]');
+  $('[data-resource-options]').open=true;
+  input('[data-booking-resource-search]','초음파');filter.focus();filter.setSelectionRange(2,2);
+  input('[name=title]','수동 조회 중 보존할 초안');
+  F.remoteTimed('manual-refresh','17:15','17:45');
+  const pending=F.holdResources();
+  try{
+   $('[data-act=refresh]').click();
+   await pending.enter.promise;
+   await wait(()=>$('[data-booking="manual-refresh"]'));
+   check($('.su').getAttribute('aria-busy')==='true','시설 응답 대기 중 예약을 표시하지 않음');
+   check($('[data-booking="us1"]')&&F.calls.every(call=>call.method!=='POST'),'기존 예약 제거 또는 자동 저장');
+   check($('[data-booking-form]')===form&&$('[name=title]').value==='수동 조회 중 보존할 초안','수동 조회 중 초안 변경');
+   check(d().activeElement===filter&&filter.selectionStart===2&&filter.value==='초음파','수동 조회 중 검색 또는 커서 변경');
+  }finally{pending.release.resolve();}
+  await ready();
+  check($('[data-booking="manual-refresh"]')&&$('[name=resourceIds][value=u]').checked,'시설 반영 후 예약 또는 기존 선택 소실');
  });
  await run('시설 목록을 같은 창에서 갱신하고 숨겨지는 재검색 버튼의 초점을 이동',async()=>{
   await F.reset();F.remoteAdd();await click('[data-slot-hour="15"][data-slot-resource="u"]');
