@@ -48,7 +48,7 @@ function bookingFixture(){
  window.confirm=()=>true;window.prompt=()=> '합성 취소 사유';
  async function reset(readonly=false,empty=false,mode='bookings',{membersReady=null}={}){view?.dispose();reader=readonly;failSave=false;failLoad=false;incomplete=false;calls.length=0;saveDelay=0;extraMember=false;failAfterSave=false;dropSaveReply=false;dropBeforeCreate=false;failSaveLookup=0;heldResourcePage=null;heldDay=null;creates.clear();closedCreates.clear();memberReady=membersReady;deleteResourceAfterSave=null;resources=empty?[]:structuredClone(baseResources);bookings=empty?[]:[make('surgery','복강경 수술 · 긴 예약명과 준비사항 확인',['s','e'],'09:10','11:20'),make('us1','복부 초음파',['u'],'09:30','10:15'),make('us2','심장 초음파',['u'],'10:30','11:00'),make('night','야간 처치',['s'],'23:00','23:50',shift(-1),shift(-1)),{...make('cancelled','취소된 검진',['u'],'13:00','14:00'),status:'cancelled'}];view=ClinicSupport.mount(document.querySelector('#fixture'),adapter,mode);await view.open();}
  const hold=()=>({enter:Promise.withResolvers(),release:Promise.withResolvers(),returned:Promise.withResolvers()});
- window.BookingFixture={reset,calls,date,shift,holdResources:()=>heldResourcePage=hold(),holdDay:value=>heldDay={date:value,...hold()},remoteNext:(start,end)=>bookings.push(make('next-booked','다른 직원이 예약한 합성 일정',['u'],start,end,shift(1),shift(1))),dropBeforeCreate:()=>{dropBeforeCreate=true;},dropSaveReply:(lookupFailures=0)=>{dropSaveReply=true;failSaveLookup=lookupFailures;},deleteResourceAfterSave:id=>{deleteResourceAfterSave=id;},fail:v=>failSave=v,failAfterSave:v=>failAfterSave=v,remoteOptions:()=>{resources.push({id:"new-r",name:"새 검사실",kind:"ultrasound",active:1});resources.find(r=>r.id==="u").active=0;extraMember=true;},failLoad:v=>failLoad=v,incomplete:v=>incomplete=v,nextDayLateOnly:()=>bookings.push(make('next-all-day','합성 다음 날 종일 검사',['u'],'00:00','23:30',shift(1),shift(1))),remoteTimed:(id,start,end)=>bookings.push(make(id,'합성 변경된 예약',['u'],start,end)),remoteOvernight:()=>bookings.push(make('late-overlap','합성 익일 겹침',['u'],'23:45','00:30',date,shift(1))),remoteAdd:(id='remote')=>bookings.push(make(id,'외부에서 추가한 예약',['u'],'15:00','15:15')),remoteEdit:id=>{const b=bookings.find(x=>x.id===id);b.body.title='다른 직원 수정';b.revision++;},remoteStaff:()=>{extraMember=true;const b=make('new-staff-booking','신규 담당 예약',['u'],'16:00','16:30');b.body.staffIds=['newvet'];b.body.staffNames=['신규 합성수의사'];bookings.push(b);},remoteCancel:id=>{const b=bookings.find(x=>x.id===id);b.status='cancelled';b.revision++;},saveDelay:v=>saveDelay=v,get bookings(){return bookings;},get view(){return view;}};void reset();
+ window.BookingFixture={reset,calls,date,shift,holdResources:()=>heldResourcePage=hold(),holdDay:value=>heldDay={date:value,...hold()},pauseResource:id=>{resources.find(r=>r.id===id).active=0;},remoteNext:(start,end)=>bookings.push(make('next-booked','다른 직원이 예약한 합성 일정',['u'],start,end,shift(1),shift(1))),dropBeforeCreate:()=>{dropBeforeCreate=true;},dropSaveReply:(lookupFailures=0)=>{dropSaveReply=true;failSaveLookup=lookupFailures;},deleteResourceAfterSave:id=>{deleteResourceAfterSave=id;},fail:v=>failSave=v,failAfterSave:v=>failAfterSave=v,remoteOptions:()=>{resources.push({id:"new-r",name:"새 검사실",kind:"ultrasound",active:1});resources.find(r=>r.id==="u").active=0;extraMember=true;},failLoad:v=>failLoad=v,incomplete:v=>incomplete=v,nextDayLateOnly:()=>bookings.push(make('next-all-day','합성 다음 날 종일 검사',['u'],'00:00','23:30',shift(1),shift(1))),remoteTimed:(id,start,end)=>bookings.push(make(id,'합성 변경된 예약',['u'],start,end)),remoteOvernight:()=>bookings.push(make('late-overlap','합성 익일 겹침',['u'],'23:45','00:30',date,shift(1))),remoteAdd:(id='remote')=>bookings.push(make(id,'외부에서 추가한 예약',['u'],'15:00','15:15')),remoteEdit:id=>{const b=bookings.find(x=>x.id===id);b.body.title='다른 직원 수정';b.revision++;},remoteStaff:()=>{extraMember=true;const b=make('new-staff-booking','신규 담당 예약',['u'],'16:00','16:30');b.body.staffIds=['newvet'];b.body.staffNames=['신규 합성수의사'];bookings.push(b);},remoteCancel:id=>{const b=bookings.find(x=>x.id===id);b.status='cancelled';b.revision++;},saveDelay:v=>saveDelay=v,get bookings(){return bookings;},get view(){return view;}};void reset();
 }
 const frame=document.querySelector('#fixture-frame'),result=document.querySelector('#results');
 frame.srcdoc='<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="../practice-tools.css"><link rel="stylesheet" href="../clinic-support.css"><link rel="stylesheet" href="../clinic-calm.css"><style>body{margin:0;padding:16px;background:#f6f5f1;font-family:system-ui,sans-serif}#practiceRoot{max-width:1240px;margin:auto}</style></head><body class="clinic-calm"><div id="appView"><main id="practiceRoot" class="pt"><section id="fixture"></section></main></div><script src="../clinic-support.js"><\/script><script>('+bookingFixture.toString()+')();<\/script></body></html>';
@@ -146,6 +146,7 @@ document.querySelector('#run').onclick=async()=>{await ready();result.innerHTML=
   check($('[name=startAt]').value===F.date+'T15:00'&&suggestion.textContent.includes('15:15'),'시간을 자동으로 바꾸었거나 추천 시간 오류');
   input('[name=title]','둘째 검사');input('[name=note]','유지할 메모');
   await click('[data-act=use-booking-time]');
+  await wait(()=>$('[name=startAt]').value===F.date+'T15:15');
   check($('[name=startAt]').value===F.date+'T15:15'&&$('[name=endAt]').value===F.date+'T16:15','추천 시간·소요시간 적용 오류');
   check($('[name=title]').value==='둘째 검사'&&$('[name=note]').value==='유지할 메모'&&$('[data-save-next]').checked,'추천 적용 시 작성 입력 또는 연속 등록 선택 소실');
   check(F.calls.filter(c=>c.method==='POST').length===1,'추천 시간 자동 저장');
@@ -354,6 +355,36 @@ document.querySelector('#run').onclick=async()=>{await ready();result.innerHTML=
   check($('[data-time-date]').value===F.date&&$('[data-time-start]').value==='23:30','새 추천을 직접 선택하기 전에 원래 날짜 또는 시각 변경');
   await click(replacement);await wait(()=>$('[data-time-date]').value===F.shift(1));
   check($('[data-time-start]').value==='01:00','직접 선택한 새 추천 시간이 반영되지 않음');
+ });
+ await run('추천 적용 직전에 중지된 시설은 현재 선택과 입력을 유지한 채 다시 선택',async()=>{
+  await F.reset();F.remoteAdd();await click('[data-slot-hour="15"][data-slot-resource="u"]');
+  input('[name=title]','유지할 시설 변경 초안');input('[name=note]','보관할 메모');
+  await wait(()=>$('[data-act=find-next-booking-time]'));await click('[data-act=find-next-booking-time]');
+  const target='[data-booking-next-day] [data-act=use-booking-time]';await wait(()=>$(target));
+  F.pauseResource('u');const before=F.calls.length;await click(target);
+  await wait(()=>$('[data-booking-next-day-status]').textContent.includes('다시 선택해주세요'));
+  check(F.calls.slice(before).some(x=>x.method==='GET'&&x.path.endsWith('/resources')),'추천 적용 직전 시설 조회 누락');
+  check($('[data-time-date]').value===F.date&&$('[data-time-start]').value==='15:00','사용 중지 시설로 추천 적용');
+  check($('[data-resource-options]').open&&$('[name=resourceIds][value=u]').checked,'시설 선택으로 안내하지 않거나 기존 선택 해제');
+  check($('[name=resourceIds][value=u]').parentElement.textContent.includes('사용 중지'),'최신 시설 상태 미표시');
+  check($('[name=title]').value==='유지할 시설 변경 초안'&&$('[name=note]').value==='보관할 메모','시설 확인 중 초안 손실');
+  await click('[name=resourceIds][value=u]');await click('[name=resourceIds][value=e]');
+  check($('[name=resourceIds][value=e]').checked&&!F.calls.some(x=>x.method==='POST'),'대체 시설 선택 불가 또는 자동 저장');
+ });
+ await run('다른 입력칸에서 작성하면 추천 확인 후 초점과 커서 위치 유지',async()=>{
+  await F.reset();F.remoteAdd();await click('[data-slot-hour="15"][data-slot-resource="u"]');
+  await wait(()=>$('[data-act=find-next-booking-time]'));await click('[data-act=find-next-booking-time]');
+  const target='[data-booking-next-day] [data-act=use-booking-time]';await wait(()=>$(target));
+  const held=F.holdResources();
+  try{
+   $(target).click();await held.enter.promise;
+   const note=$('[name=note]');note.closest('details').open=true;
+   input('[name=note]','계속 작성할 합성 메모');note.focus();note.setSelectionRange(3,3);
+   const focused=d().activeElement===note;
+   held.release.resolve();await wait(()=>$('[data-time-date]').value===F.shift(1));
+   check(note.value==='계속 작성할 합성 메모'&&note.selectionStart===3,'메모 또는 커서 위치 변경');
+   if(focused)check(d().activeElement===note,'추천이 메모 초점을 가져감');
+  }finally{held.release.resolve();}
  });
  resize(1200);await F.reset();document.querySelector('#morning').click();document.querySelector('#state').textContent='검증 완료';
 };
