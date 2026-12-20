@@ -517,6 +517,25 @@ document.querySelector('#run').onclick=async()=>{await ready();result.innerHTML=
   check($('[name=title]').value==='시설 갱신 중 유지할 가상 예약'&&$('[name=resourceIds][value=u]').checked&&!$('[name=resourceIds][value=e]').checked,'시설 갱신 후 초안이나 기존 시설 선택이 바뀜');
   check(F.calls.every(call=>call.method!=='POST'),'자동 갱신이 예약 저장을 실행함');
  });
+ await run('시설 목록 자동 갱신 실패 시 최신 예약만 반영하고 시설 오류 안내 유지',async()=>{
+  await F.reset();F.remoteAdd();await click('[data-slot-hour="15"][data-slot-resource="u"]');
+  const search='[data-act=find-next-booking-time]',reload='[data-act=reload-booking-facilities]';
+  await wait(()=>$(search));
+  F.pauseResource('s');F.pauseResource('u');F.pauseResource('e');
+  await click(search);await wait(()=>$(reload)&&!$(reload).hidden);
+  F.failResources(true);await click(reload);
+  const status=$('[data-booking-resource-refresh-status]'),filter=$('[data-booking-resource-search]');
+  await wait(()=>!status.hidden&&status.textContent.includes('불러오지 못했습니다'));
+  input('[name=title]','예약 갱신 중 유지할 가상 초안');input('[data-booking-resource-search]','초음파');filter.focus();filter.setSelectionRange(2,2);
+  const existing=all('[data-booking]').map(node=>node.dataset.booking);
+  F.resumeResource('e');F.remoteTimed('fresh-booking','16:15','16:45');
+  frame.contentWindow.dispatchEvent(new frame.contentWindow.Event('focus'));
+  await wait(()=>$('[data-booking="fresh-booking"]'));
+  check($('[data-panel-sync]').textContent.includes('시설·장비 목록 자동 갱신 실패')&&!status.hidden&&status.textContent.includes('불러오지 못했습니다'),'시설 조회 실패 안내가 사라짐');
+  check(existing.every(id=>all('[data-booking]').some(node=>node.dataset.booking===id))&&!$('[name=resourceIds][value=e]')&&!$(reload).hidden,'기존 예약을 지우거나 실패한 시설 조회 결과로 갱신함');
+  check(d().activeElement===filter&&filter.selectionStart===2&&filter.value==='초음파'&&$('[name=resourceIds][value=u]').checked,'예약 갱신 후 검색어, 커서 또는 시설 선택이 변경됨');
+  check($('[name=title]').value==='예약 갱신 중 유지할 가상 초안'&&F.calls.every(call=>call.method!=='POST'),'예약 갱신 후 초안 변경 또는 자동 저장');
+ });
  await run('시설 목록을 같은 창에서 갱신하고 숨겨지는 재검색 버튼의 초점을 이동',async()=>{
   await F.reset();F.remoteAdd();await click('[data-slot-hour="15"][data-slot-resource="u"]');
   const search='[data-act=find-next-booking-time]',option='[data-booking-next-day] [data-act=use-booking-time]';
