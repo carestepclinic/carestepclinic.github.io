@@ -496,6 +496,27 @@ document.querySelector('#run').onclick=async()=>{await ready();result.innerHTML=
   check($('[data-booking-resource-empty]').textContent==='사용 가능한 시설·장비가 없습니다.'&&!$(reload).hidden,'시설이 없는 최신 목록의 상태를 잘못 표시함');
   check(d().activeElement===filter&&filter.selectionStart===2&&filter.value==='초음파'&&$('[name=resourceIds][value=u]').checked,'오류 안내를 지우면서 검색어, 커서 또는 시설 선택이 변경됨');
  });
+ await run('예약 목록 자동 갱신 실패 시 최신 시설 목록만 반영',async()=>{
+  await F.reset();F.remoteAdd();await click('[data-slot-hour="15"][data-slot-resource="u"]');
+  const search='[data-act=find-next-booking-time]',reload='[data-act=reload-booking-facilities]';
+  await wait(()=>$(search));
+  F.pauseResource('s');F.pauseResource('u');F.pauseResource('e');
+  await click(search);await wait(()=>$(reload)&&!$(reload).hidden);
+  F.failResources(true);await click(reload);
+  const status=$('[data-booking-resource-refresh-status]'),filter=$('[data-booking-resource-search]');
+  await wait(()=>!status.hidden&&status.textContent.includes('불러오지 못했습니다'));
+  const before=all('[data-booking]').map(node=>node.dataset.booking).sort().join(',');
+  const checked=$('[data-last-checked]').textContent;
+  input('[name=title]','시설 갱신 중 유지할 가상 예약');input('[data-booking-resource-search]','내시경');filter.focus();filter.setSelectionRange(2,2);
+  F.failResources(false);F.failLoad(true);F.resumeResource('e');F.remoteTimed('not-fetched','16:15','16:45');
+  frame.contentWindow.dispatchEvent(new frame.contentWindow.Event('focus'));
+  await wait(()=>status.hidden&&$('[name=resourceIds][value=e]'));
+  check($('[data-panel-sync]').textContent.includes('예약 목록 자동 갱신 실패'),'예약 목록 실패 안내가 사라짐');
+  check(all('[data-booking]').map(node=>node.dataset.booking).sort().join(',')===before&&$('[data-last-checked]').textContent===checked,'예약 목록 또는 최근 예약 확인 시각이 변경됨');
+  check(d().activeElement===filter&&filter.selectionStart===2&&filter.value==='내시경','시설 갱신 후 검색어, 초점 또는 커서가 바뀜');
+  check($('[name=title]').value==='시설 갱신 중 유지할 가상 예약'&&$('[name=resourceIds][value=u]').checked&&!$('[name=resourceIds][value=e]').checked,'시설 갱신 후 초안이나 기존 시설 선택이 바뀜');
+  check(F.calls.every(call=>call.method!=='POST'),'자동 갱신이 예약 저장을 실행함');
+ });
  await run('시설 목록을 같은 창에서 갱신하고 숨겨지는 재검색 버튼의 초점을 이동',async()=>{
   await F.reset();F.remoteAdd();await click('[data-slot-hour="15"][data-slot-resource="u"]');
   const search='[data-act=find-next-booking-time]',option='[data-booking-next-day] [data-act=use-booking-time]';
