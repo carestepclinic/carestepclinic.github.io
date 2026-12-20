@@ -41,6 +41,7 @@
 .su [data-booking-resource-group] label span{min-width:0;overflow-wrap:anywhere}
 .su [data-booking-resource-group][hidden],.su [data-booking-facility-warning][hidden],.su [data-save-close][hidden]{display:none}
 .su .su-booking-suggested-time{margin-top:8px;color:#115d54;border-color:#91bcb4;white-space:normal}
+[data-booking-next-day]{margin-top:8px}[data-booking-next-day] button{white-space:normal;max-width:100%}[data-booking-next-day-status]:empty{display:none}
 
 /* Align schedule controls independently of the date caption and shared form margins. */
 .su.su-bookings .su-booking-toolbar{align-items:flex-start;gap:8px}
