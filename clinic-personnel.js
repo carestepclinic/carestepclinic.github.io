@@ -16,6 +16,9 @@
   const extra=g.ClinicPersonnelPayroll?.create({identity:a.identity,ready:a.ready,request:a.request,refresh:refreshExtra,navigateTab:extraNavigate,openAttendance,openPayrollWorkBasis,mountHrHistory,canOpenPayCompare,openPayCompare,openPayrollEmployee:(id,month)=>readCard(id,null,month)});
   const essentials=g.ClinicStaffEssentials?.create({
    openDocuments:openStaffDocuments,
+   uploadContractDocument,
+   contractDocumentPending:id=>documentRefresh.get(id),
+   retryContractDocument,
    downloadDocument:downloadPersonnelDocument,
    previewDocument:previewPersonnelDocument,
    openLedgerPayroll,
@@ -496,9 +499,21 @@
    if(!g.ClinicEmploymentContract)return;
    const entry=document.createElement('section');
    entry.className='personnel-panel';
-   entry.innerHTML='<h3>근로계약서 작성</h3><button type="button" data-open-employment-contract>근로계약서 작성</button><p data-contract-entry-status role="status"></p>';
+   entry.innerHTML='<h3>근로계약서 작성</h3><button type="button" data-open-employment-contract>근로계약서 작성</button> '+
+    '<button type="button" data-contract-use-dates hidden>작성한 계약으로 등록 이어가기</button><p data-contract-entry-status role="status"></p>';
    body.append(entry);
    const trigger=entry.querySelector('button'),status=entry.querySelector('p'),key=staffDraftKey(person);
+   const registrationButton=entry.querySelector('[data-contract-use-dates]');
+   const registrationDates=()=>g.ClinicEmploymentContract.registrationDates?.(contractDrafts.get(key));
+   const showRegistration=()=>{registrationButton.hidden=!registrationDates();};
+   showRegistration();
+   registrationButton.onclick=()=>{
+    const dates=registrationDates();
+    if(!dates||!valid(generation)||!manager()||!card?.stored||staffDraftKey(card.card)!==key||
+       tab!=='employment'||busy||loading||extra?.busy()||dialogs.size)return;
+    documentResume={id:person.id,kind:'contracts',contractDates:dates};
+    render();
+   };
    trigger.onclick=async()=>{
     const n=generation;
     const isCurrent=()=>valid(n)&&root.isConnected&&tab==='employment'&&manager()&&card?.stored&&staffDraftKey(card.card)===key;
@@ -511,6 +526,7 @@
      if(!isCurrent()||!trigger.isConnected||dialogs.size)return;
      if(!latest.manager||!latest.stored||!latest.card||staffDraftKey(latest.card)!==key){
       contractDrafts.delete(key);
+      showRegistration();
       status.textContent='이 직원의 근로계약서 작성 권한을 확인할 수 없습니다.';
       return;
      }
@@ -518,11 +534,15 @@
      status.textContent='';
      g.ClinicEmploymentContract.open({person:latest.card,clinic:{...clinic,name:clinic.name||a.clinicName?.()},
       trigger,dialogs,isCurrent,read,draft:contractDrafts.get(key),
-      onDraft:value=>value?contractDrafts.set(key,value):contractDrafts.delete(key)});
+      onDraft:value=>{
+       if(value)contractDrafts.set(key,value);
+       else contractDrafts.delete(key);
+       showRegistration();
+      }});
     }catch(error){
      if(!isCurrent()||!trigger.isConnected)return;
      const denied=[401,403,404].includes(Number(error.status||error.statusCode));
-     if(denied)contractDrafts.delete(key);
+     if(denied){contractDrafts.delete(key);showRegistration();}
      status.textContent=denied?'이 직원의 근로계약서 작성 권한을 확인할 수 없습니다.':'최신 인사카드를 조회하지 못했습니다. 같은 버튼에서 다시 시도할 수 있습니다.';
     }finally{trigger.disabled=false;}
    };
@@ -1171,26 +1191,9 @@
     body.querySelector('[data-clear-file]').onclick=()=>{documentChoices.delete(p.id);syncDocumentChoice();};
     syncDocumentChoice();
    }
-   body.querySelector('[data-upload]')?.addEventListener('click',()=>operation(async n=>{
-    const f=documentChoice().file;
-    if(!f||f.size>5*1024*1024)throw Error('5MB 이하 문서를 선택해주세요.');
-    const dataUrl=await new Promise((resolve,reject)=>{
-     const reader=new FileReader();
-     reader.onload=()=>resolve(reader.result);
-     reader.onerror=()=>reject(Error('파일을 읽지 못했습니다.'));
-     reader.readAsDataURL(f);
-    });
-    const previousIds=(p.documents||[]).map(doc=>doc.id);
-    const result=await post({action:'document.add',id:p.id,revision:card.revision,name:f.name,dataUrl,employeeAccess:documentChoice().employeeAccess});
-    if(!valid(n)||card?.card.id!==p.id)return;
-    documentChoices.delete(p.id);
-    const attachment={flow:picker&&documentFlow===flow?flow:null,previousIds,revision:result.revision,duplicateId:result.duplicate?.id,filename:f.name,bytes:f.size};
-    const receipt=result.duplicate
-     ?{id:result.duplicate.id,name:result.duplicate.name,duplicate:result.duplicate}
-     :{name:f.name};
-    documentMatches.set(p.id,receipt);
-    if(result.duplicate)await refreshMeta(n,card.revision,'동일한 문서가 이미 등록되어 있습니다.',attachment);
-    else await refreshMeta(n,result.revision||card.revision+1,'문서를 등록했습니다.',attachment);
+   body.querySelector('[data-upload]')?.addEventListener('click',()=>operation(n=>{
+    const {file,employeeAccess}=documentChoice();
+    return uploadPersonnelDocument(n,p.id,file,{employeeAccess,flow:picker?flow:null,onStored:()=>documentChoices.delete(p.id)});
    }));
    for(const b of body.querySelectorAll('[data-download]'))b.onclick=()=>downloadPersonnelDocument(p.id,b.dataset.download);
    const receipt=documentMatches.get(p.id);
@@ -1238,6 +1241,38 @@
    }
    if(pending){const notice=body.querySelector('[data-doc-refresh]');notice.innerHTML='<p>'+esc(pending.done)+' 문서 목록을 불러오지 못했습니다. 다시 등록하지 않고 목록만 새로 확인할 수 있습니다.</p><button type="button" data-doc-retry>문서 목록 다시 불러오기</button>';notice.querySelector('button').onclick=()=>operation(n=>refreshMeta(n,pending.revision,pending.done,pending.attachment));for(const b of body.querySelectorAll('[data-access],[data-archive]'))b.disabled=true;}
   }
+  function uploadContractDocument(id,file,onStored){
+   if(tab!=='employment'||card?.card.id!==id||!card.stored||!manager()||documentRefresh.has(id))return;
+   return operation(n=>uploadPersonnelDocument(n,id,file,{inlineContract:true,onStored}));
+  }
+  function retryContractDocument(id){
+   const pending=documentRefresh.get(id);
+   if(!pending||tab!=='employment'||card?.card.id!==id||!manager())return;
+   return operation(n=>refreshMeta(n,pending.revision,pending.done,pending.attachment));
+  }
+  async function uploadPersonnelDocument(n,id,file,{employeeAccess=false,flow=null,inlineContract=false,onStored}={}){
+   if(!file||file.size>5*1024*1024)throw Error('5MB 이하 문서를 선택해주세요.');
+   const dataUrl=await new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result);
+    reader.onerror=()=>reject(Error('파일을 읽지 못했습니다.'));
+    reader.readAsDataURL(file);
+   });
+   if(!valid(n)||card?.card.id!==id||!manager())return;
+   const previousIds=(card.card.documents||[]).map(doc=>doc.id);
+   const result=await post({action:'document.add',id,revision:card.revision,name:file.name,dataUrl,employeeAccess});
+   if(!valid(n)||card?.card.id!==id)return;
+   onStored?.();
+   const attachment={flow:documentFlow===flow?flow:null,inlineContract,previousIds,revision:result.revision,
+    duplicateId:result.duplicate?.id,filename:file.name,bytes:file.size};
+   const receipt=result.duplicate
+    ?{id:result.duplicate.id,name:result.duplicate.name,duplicate:result.duplicate}
+    :{name:file.name};
+   documentMatches.set(id,receipt);
+   const revision=result.duplicate?card.revision:result.revision||card.revision+1;
+   const done=result.duplicate?'동일한 문서가 이미 등록되어 있습니다.':inlineContract?'서명본을 등록했습니다.':'문서를 등록했습니다.';
+   await refreshMeta(n,revision,done,attachment);
+  }
   async function refreshMeta(n,writeRevision,done,attachment=null){
    const id=card.card.id,previous=documentRefresh.get(id);
    const pending={revision:writeRevision,done,attachment,denied:!!previous?.denied};
@@ -1269,8 +1304,14 @@
      returnToEditor=!!pickerCandidate&&tab==='documents';
     }
     list.revision=fresh.revision;documentRefresh.delete(id);
-    if(restored){returnToStaffForm(flow,'');message='증빙을 복원했습니다.';}
+   if(restored){returnToStaffForm(flow,'');message='증빙을 복원했습니다.';}
     else if(returnToEditor)returnToStaffForm(flow,flow.documentId);
+   else if(attachment?.inlineContract&&tab==='employment'){
+    if(pickerCandidate){
+     documentResume={id,kind:'contracts',documentId:pickerCandidate.id};
+     message='서명본을 선택했습니다.';
+    }else message=done+' 저장된 계약서 목록에서 파일을 선택해주세요.';
+   }
     else message=done;
     render();
    }catch(e){

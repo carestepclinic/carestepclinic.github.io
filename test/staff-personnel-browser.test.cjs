@@ -129,6 +129,93 @@ for(const width of [390,1440])test('standard employment contract uses saved wage
  assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
 });
 
+for(const width of [390,1440])test('standard employment contract continues to dates, signed upload and manual delivery '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff',filename='가상 서명본.pdf';
+ const date='2026-12-02',start='2027-01-03',end='2027-12-31';
+ const read=()=>f.api('GET',null,f.owner,'id='+id);
+ await f.post({action:'save',id,person:{name:'가상 직원',job:'진료 보조',contractStart:'2026-01-01',contractEnd:'2026-12-31'}});
+ await f.post({action:'document.add',id,name:filename,employeeAccess:true,
+  dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 legacy signed file').toString('base64')});
+ const old=(await read()).card.documents[0];
+ await f.post({action:'contract.record',id,contract:{signedOn:'2026-01-01',start:'2026-01-01',end:'2026-12-31',documentId:old.id}});
+ const priorContract=(await read()).card.staffRecords.contracts[0];
+ await p.reload();await card(p);await p.locator('[data-tab=employment]').click();
+ const panel=p.locator('[data-staff-person=contracts]');
+ const registration=name=>panel.locator('[data-staff-field="'+name+'"]');
+ if(width===390){
+  await panel.locator(':scope > summary').click();
+  await registration('signedOn').fill('2026-12-03');
+  await registration('end').fill('');
+ }
+ await p.locator('[data-open-employment-contract]').click();
+ const dialog=p.getByRole('dialog',{name:'근로계약서 작성'});
+ const field=name=>dialog.locator('[name="'+name+'"]');
+ await field('size').selectOption('standard');
+ await field('type').selectOption('fixed');
+ await field('signed').fill(date);
+ await field('start').fill(start);
+ await field('end').fill(end);
+ await field('extra').fill('보존할 가상 근로계약 약정');
+ await dialog.getByRole('button',{name:'닫기',exact:true}).click();
+ await p.getByRole('button',{name:'작성한 계약으로 등록 이어가기',exact:true}).click();
+ await registration('signedOn').waitFor();
+ assert.equal(await registration('signedOn').inputValue(),width===390?'2026-12-03':date);
+ assert.equal(await registration('start').inputValue(),start);
+ assert.equal(await registration('end').inputValue(),width===390?'':end);
+
+ if(width===390)await p.evaluate(()=>failGet=true);
+ const chooser=p.waitForEvent('filechooser');
+ await panel.getByRole('button',{name:'서명본 올리기',exact:true}).click();
+ await (await chooser).setFiles({name:filename,mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 new synthetic signed file')});
+ if(width===390){
+  const retry=panel.getByRole('button',{name:'문서 목록 다시 불러오기',exact:true});
+  await retry.waitFor();
+  assert.equal(await panel.getByRole('button',{name:'계약 이력 등록',exact:true}).isDisabled(),true);
+  assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),1);
+  await retry.click();
+ }
+ await p.locator('[data-personnel-status]').filter({hasText:'서명본을 선택했습니다'}).waitFor();
+ const attached=(await read()).card.documents.find(doc=>doc.id!==old.id);
+ assert.equal(attached.name,filename);
+ assert.equal(attached.employeeAccess,false);
+ assert.equal((await read()).card.documents.find(doc=>doc.id===old.id).employeeAccess,true);
+ assert.equal(await registration('documentId').inputValue(),attached.id);
+ assert.equal(await registration('signedOn').inputValue(),width===390?'2026-12-03':date);
+ assert.equal(await registration('start').inputValue(),start);
+ assert.equal(await registration('end').inputValue(),width===390?'':end);
+ assert.equal(await p.locator('[data-tab=employment]').getAttribute('aria-pressed'),'true');
+ assert.equal((await read()).card.staffRecords.contracts.length,1);
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),1);
+
+ await panel.getByRole('button',{name:'계약 이력 등록',exact:true}).click();
+ const deliveryLink=panel.getByRole('button',{name:'교부 기록 열기',exact:true});
+ await deliveryLink.waitFor();
+ const contract=(await read()).card.staffRecords.contracts.find(row=>row.id!==priorContract.id);
+ assert.equal(contract.documentId,attached.id);
+ assert.equal(contract.deliveries.length,0);
+ await deliveryLink.click();
+ const current=panel.locator('[data-contract-record="'+contract.id+'"]');
+ const deliveryDate=current.locator('[data-staff-field^=delivery-]');
+ const method=current.locator('[data-staff-field^=method-]');
+ const save=current.getByRole('button',{name:'교부 기록 저장',exact:true});
+ assert.equal(await current.locator('details').evaluate(el=>el.open),true);
+ assert.equal(await panel.locator('[data-contract-record="'+priorContract.id+'"] details').evaluate(el=>el.open),false);
+ assert.equal(await deliveryDate.inputValue(),'');
+ assert.equal(await method.inputValue(),'');
+ assert.equal(await save.isDisabled(),true);
+ await deliveryDate.fill('2026-12-04');await method.selectOption('paper');await save.click();
+ await current.locator('[data-delivery-result]').filter({hasText:'교부 기록을 저장했습니다.'}).waitFor();
+ const records=(await read()).card.staffRecords.contracts;
+ assert.equal(records.find(row=>row.id===priorContract.id).deliveries.length,0);
+ assert.equal(records.find(row=>row.id===contract.id).deliveries[0].date,'2026-12-04');
+ assert.equal(records.find(row=>row.id===contract.id).deliveries[0].method,'paper');
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),3);
+ await p.locator('[data-open-employment-contract]').click();
+ assert.equal(await field('extra').inputValue(),'보존할 가상 근로계약 약정');
+ assert.equal(await field('signed').inputValue(),date);
+ assert.equal(await field('end').inputValue(),end);
+});
+
 test('standard employment contract compares a newer wage before printing and applies selected items only',async t=>{
  const f=await fixture(t,390),p=f.p,id='account:staff',date='2027-01-01';
  await f.post({action:'save',id,person:{name:'가상 직원',job:'가상 직무',contractStart:date}});

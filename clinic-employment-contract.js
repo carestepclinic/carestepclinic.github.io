@@ -661,5 +661,12 @@
   else fields.namedItem('size').focus();
  }
 
- g.ClinicEmploymentContract = {open};
+ function registrationDates(draft) {
+  const fields = draft?.fields;
+  if (!fields?.signed || !fields.start || !forms[fields.type] ||
+      (fields.type === 'part' && !fields.partTerm) || (hasEnd(fields) && !fields.end)) return null;
+  return {signedOn:fields.signed, start:fields.start, end:hasEnd(fields) ? fields.end : ''};
+ }
+
+ g.ClinicEmploymentContract = {open, registrationDates};
 })(window);
