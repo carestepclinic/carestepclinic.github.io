@@ -1231,12 +1231,17 @@ for(const width of [390,1440])for(const failed of ['clock','month'])test('attend
  await retry.waitFor();
  assert.equal(await p.locator(failed==='clock'?'[data-month-retry]':'[data-clock-recheck]').count(),0);
  assert.equal(await clock.isDisabled(),failed==='clock');
- await retry.click();
+ if(failed==='clock'){await retry.focus();await p.keyboard.press('Enter');}
+ else await retry.click();
  await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
  assert.equal(await retry.count(),0);
  assert.equal(await summaryValue(p,'근태 기록'),'1건');
  assert.equal(await clock.isEnabled(),true);
- if(failed==='clock')assert.equal(await p.evaluate(()=>document.querySelector('.att-calendar')===window.displayedMonth),true);
+ if(failed==='clock'){
+  assert.equal(await p.evaluate(()=>document.querySelector('.att-calendar')===window.displayedMonth),true);
+  assert.equal(await clock.innerText(),'출근 기록');
+  assert.equal(await clock.evaluate(el=>el===document.activeElement),false);
+ }
  assert.deepEqual(await p.evaluate(()=>window.partialReads),[monthQuery,clockQuery,failed==='clock'?clockQuery:monthQuery]);
  assert.equal(statusSnapshot(f),baseline);
 });
@@ -3561,11 +3566,11 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
   assert.equal(await p.locator('[data-month-retry]').count(),0);
   assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
  });
- for(const [width,role] of [[390,'staff'],[1440,'owner']])test('checkout recovery keeps its confirmation and restores keyboard focus after a failed clock retry '+width,async t=>{
+ for(const [width,role] of [[390,'staff'],[1440,'owner']])test('checkout clock retry moves keyboard focus to the available record only when focus stayed '+width,async t=>{
   const f=await fixture(t,width,role),p=f.p,workDate='2026-11-30';
-  const start=workDate+'T12:00:00.000Z',end=workDate+'T23:00:00.000Z';
+  const start=workDate+'T12:00:00.000Z',end=workDate+'T22:00:00.000Z';
   await f.c.staffAttendance(new Request('https://test.invalid/saas/attendance?month=2026-11',{
-   method:'POST',body:JSON.stringify({...schedule(workDate),userId:role,startAt:start,endAt:end,breakMinutes:90,requestKey:'checkout-notice-plan'})
+   method:'POST',body:JSON.stringify({...schedule(workDate),userId:role,startAt:start,endAt:workDate+'T23:00:00.000Z',breakMinutes:90,requestKey:'checkout-notice-plan'})
   }),f.env,f.owner);
   f.setClock(start);await f.post({action:'clock.in'});f.setClock(end);
   await refreshDay(p,'2026-12-01');
@@ -3582,7 +3587,9 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
      if(clockReads===3)await new Promise((_,reject)=>{
       window.rejectAfterFocusMove=()=>reject(Error('가상 조회 중 초점 이동 후 실패'));
      });
-     if(clockReads===5)throw Object.assign(Error('가상 조회 권한 거부'),{status:403});
+     if(clockReads===5)throw Error('가상 추가 조회 실패');
+     if(clockReads===6)await new Promise(resolve=>{window.releaseClockAfterFocusMove=resolve;});
+     if(clockReads===7)throw Object.assign(Error('가상 조회 권한 거부'),{status:403});
     }
     const value=await original(path,opts);
     if(!lost&&opts.method==='POST'&&JSON.parse(opts.body).action==='clock.out'){
@@ -3619,8 +3626,25 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
   assert.equal(await confirmation.isVisible(),true);
   await retry.focus();await p.keyboard.press('Enter');
   await error.waitFor({state:'detached'});
-  await p.waitForFunction(()=>!document.querySelector('[data-clock]').disabled);
+  const ownRecord=p.getByRole('button',{name:'내 기록 보기',exact:true});
+  await ownRecord.waitFor();
+  await p.waitForFunction(()=>document.activeElement?.matches('[data-clock]'));
+  assert.equal(await ownRecord.evaluate(el=>el===document.activeElement),true);
   assert.equal(await confirmation.isVisible(),true);
+  assert.equal(await retry.count(),0);
+  await p.locator('[data-refresh]').click();
+  await error.filter({hasText:'가상 추가 조회 실패'}).waitFor();
+  await retry.focus();await p.keyboard.press('Enter');
+  await p.waitForFunction(()=>!!window.releaseClockAfterFocusMove);
+  await month.focus();
+  if(width===390)await month.evaluate(el=>el.blur());
+  await p.evaluate(()=>releaseClockAfterFocusMove());
+  await ownRecord.waitFor();
+  assert.equal(await ownRecord.isEnabled(),true);
+  assert.equal(await ownRecord.evaluate(el=>el===document.activeElement),false);
+  assert.equal(await month.evaluate(el=>el===document.activeElement),width===1440);
+  assert.equal(await confirmation.isVisible(),true);
+  assert.equal(await error.count(),0);
   assert.equal(await retry.count(),0);
   const row=f.sqlite.prepare('SELECT * FROM care_staff_attendance WHERE user_id=?').get(role);
   assert.equal(row.work_date,workDate);

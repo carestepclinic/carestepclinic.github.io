@@ -185,20 +185,26 @@
    else if(selfDate&&selfDate!==selfClock.today)status=selfDate+' 근무표에 연결 · 실제 출근 시각 기록';
    panel.innerHTML='<section class="att-clock"><div><b>내 출퇴근</b>'+(status?'<span>'+esc(status)+'</span>':'')+
     (needsChoice?'<label>연결할 근무표<select data-clock-shift '+(disabled?'disabled':'')+'><option value="">근무표 선택</option>'+selfClock.choices.map(x=>'<option value="'+esc(x.date)+'" '+(x.date===selfDate?'selected':'')+'>'+esc(x.date+' · '+leaveRange(x.date,x.startAt,x.endAt))+'</option>').join('')+'</select></label>':'')+'</div>'+
-    button(current?'퇴근 기록':completed?'내 기록 보기':'출근 기록','data-clock '+(disabled||needsChoice&&!selfDate?'disabled':''),'att-primary')+
+    button(current?'퇴근 기록':completed?'내 기록 보기':'출근 기록','data-clock '+(completed?'data-clock-record ':'')+(disabled||needsChoice&&!selfDate?'disabled':''),'att-primary')+
     (completed?button('다시 출근','data-clock-resume '+(disabled?'disabled':'')):'')+'</section>'+
     (clockMessage?'<p role="status" data-clock-status>'+esc(clockMessage)+'</p>':'')+
     (showRetry?'<div class="att-toolbar">'+(clockError&&!clockRecovery?'<p role="status" data-clock-error>내 출퇴근 조회 실패 · '+esc(clockError)+'</p>':'')+
      button(clockRecovery?'출근 상태 다시 확인':'내 출퇴근 다시 불러오기','data-clock-recheck '+(busy?'disabled':''))+'</div>':'');
    panel.querySelector('[data-clock-recheck]')?.addEventListener('click',async e=>{
     if(busy||clockLoading)return;
-    const keyboardRetry=e.detail===0&&document.activeElement===e.currentTarget,k=epoch;
-    const read=load('clock'),ticket=clockSeq;
-    await read;
-    if(!keyboardRetry||!valid(k)||ticket!==clockSeq||!clockError||dialog||
-     ![document.body,document.documentElement].includes(document.activeElement))return;
-    const retryButton=root.querySelector('[data-clock-recheck]:not(:disabled)');
-    if(retryButton?.getClientRects().length)retryButton.focus({preventScroll:true});
+    if(e.detail!==0||document.activeElement!==e.currentTarget){void load('clock');return;}
+    const k=epoch,defaultFocus=[document.body,document.documentElement];
+    let focusMoved=false;
+    const trackFocus=e=>{if(!defaultFocus.includes(e.target))focusMoved=true;};
+    document.addEventListener('focusin',trackFocus,true);
+    try{
+     const read=load('clock'),ticket=clockSeq;
+     await read;
+     if(focusMoved||!valid(k)||ticket!==clockSeq||dialog||!defaultFocus.includes(document.activeElement))return;
+     const target=clockError?'data-clock-recheck':'data-clock-record';
+     const next=root.querySelector('['+target+']:not(:disabled)');
+     if(next?.getClientRects().length)next.focus({preventScroll:true});
+    }finally{document.removeEventListener('focusin',trackFocus,true);}
    });
    panel.querySelector('[data-clock]').onclick=()=>current?checkout(current):completed?void ownRecord():void clockIn();
    panel.querySelector('[data-clock-resume]')?.addEventListener('click',()=>void clockIn(selfToday));
