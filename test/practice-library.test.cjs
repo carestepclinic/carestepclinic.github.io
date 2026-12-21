@@ -4,8 +4,85 @@ before(async()=>{ref=await import(pathToFileURL(resolve(process.env.TRAINING_WOR
 after(async()=>{await browser?.close();if(server)await new Promise(r=>server.close(r));});
 async function page(t,n=2,width=1280,custom=null){const f=ref.referencesFixture(t),doc=custom||ref.bundle(n),id=await ref.install(f,doc),key=crypto.randomUUID();cases.set(key,f);const p=await browser.newPage({viewport:{width,height:960}});const errors=[];p.on('pageerror',e=>errors.push(e.message));t.after(async()=>{await p.close();assert.deepEqual(errors,[]);});await p.route('**/*',r=>r.request().url().startsWith(origin)?r.continue():r.abort());await p.goto(origin+'/fixture?case='+key);await p.getByRole('button',{name:'Plumb’s 약물 찾기',exact:true}).click();await p.locator('[data-library-item]').count();await p.locator('[data-library-results] button').first().waitFor();return {p,f,doc,id};}
 for(const width of [390,1280])test('complete library search, topical filter and responsive reading '+width,async t=>{const {p}=await page(t,737,width);assert.match(await p.locator('[data-library-status]').innerText(),/737개/);await p.locator('[data-library-query]').fill('Synthetic medicine 736');await p.locator('[data-library-results] button').click();await p.locator('[data-library-detail] h3').waitFor();assert.equal(await p.locator('[data-library-detail] h3').innerText(),'Synthetic medicine 736');assert.match(await p.locator('[data-library-reading]').innerText(),/SYNTHETIC TEST ONLY/);await p.locator('[data-library-query]').fill('');await p.locator('[data-library-group]').selectOption('ophthalmic');await p.locator('[data-library-results] button').click();await p.getByText('Synthetic medicine 1',{exact:true}).last().waitFor();assert.equal(await p.locator('[data-library-prepare]').count(),0);assert.ok(await p.locator('body').evaluate(e=>e.scrollWidth<=innerWidth+1));await p.screenshot({path:resolve(root,'../plumb-library-'+width+'.png'),fullPage:true});});
-test('reference prepares blank values, requires review, supports U and preserves source on protocol save',async t=>{const {p,f}=await page(t);await p.locator('[data-ref-species]').selectOption('dog');await p.locator('[data-common-weight]').fill('10');await p.locator('[data-library-results] button').first().click();await p.locator('[data-library-prepare]').click();assert.match(await p.locator('[data-library-action-status]').innerText(),/확인/);await p.locator('[data-library-reviewed]').check();await p.locator('[data-library-prepare]').click();const form=p.locator('[data-calc=dose]');assert.equal(await form.locator('[name=dose]').inputValue(),'');await form.locator('[name=doseBasis]').selectOption('fixed');await form.locator('[name=doseUnit]').selectOption('U');await form.locator('[name=strengthUnit]').selectOption('U');for(const [k,v] of Object.entries({dose:'2',concentration:'100',times:'1',days:'1'}))await form.locator('[name='+k+']').fill(v);await form.getByRole('button',{name:'계산',exact:true}).click();assert.equal(await form.locator('output').innerText(),'');await form.locator('[data-private-confirm]').check();await form.getByRole('button',{name:'계산',exact:true}).click();assert.match(await form.locator('output').innerText(),/1회 총량 2 U/);assert.match(await form.locator('output').innerText(),/0.02 mL/);await form.locator('[name=dose]').fill('3');assert.equal(await form.locator('[data-private-confirm]').isChecked(),false);assert.equal(await form.locator('output').innerText(),'');await form.locator('[data-protocol-manage] summary').click();await form.getByRole('button',{name:'현재 설정 새로 저장',exact:true}).click();assert.equal(await p.locator('dialog [name=title]').inputValue(),'Synthetic medicine 0');assert.match(await p.locator('dialog [name=source]').inputValue(),/책 1쪽/);await p.locator('dialog [name=indication]').fill('Synthetic only');await p.locator('dialog [name=route]').selectOption('SC');await p.locator('dialog [name=confirm]').check();await p.getByRole('button',{name:'확인 후 병원 서식 저장',exact:true}).click();await p.locator('dialog').waitFor({state:'detached'});assert.equal((await f.extras('/presets?protocols=1')).items[0].body.defaults.doseUnit,'U');await p.locator('[data-ref-species]').selectOption('cat');assert.equal(await form.locator('[name=dose]').inputValue(),'');assert.equal(await form.locator('[data-private-context]').count(),0);});
-test('manual m2 calculation and unit changes clear old dose; clinic switch clears source',async t=>{const {p}=await page(t);await p.locator('[data-ref-species]').selectOption('dog');await p.locator('[data-common-weight]').fill('10');const form=p.locator('[data-calc=dose]');await form.locator('[data-settings]').evaluate(x=>x.open=true);await form.locator('[name=doseBasis]').selectOption('bsa');await form.locator('[name=bsa]').fill('0.4');await form.locator('[name=dose]').fill('2');await form.locator('[name=concentration]').fill('10');await form.locator('[name=times]').fill('1');await form.locator('[name=days]').fill('1');await form.getByRole('button',{name:'계산',exact:true}).click();assert.match(await form.locator('output').innerText(),/1회 총량 0.8 mg/);await form.locator('[name=doseBasis]').selectOption('fixed');assert.equal(await form.locator('[name=dose]').inputValue(),'');await p.evaluate(()=>{identity='b';app.clear();app.calculator();});await p.getByRole('button',{name:'Plumb’s 약물 찾기',exact:true}).click();await p.getByText('등록된 병원 전용 약물 자료가 없습니다.',{exact:true}).waitFor();assert.equal(await p.locator('[data-library-results]').count(),0);});
+test('reference prepares blank values, requires review, supports U and preserves source on protocol save',async t=>{
+ const {p,f}=await page(t);
+ await p.locator('[data-ref-species]').selectOption('dog');
+ await p.locator('[data-common-weight]').fill('10');
+ await p.locator('[data-library-results] button').first().click();
+ await p.locator('[data-library-prepare]').click();
+ assert.match(await p.locator('[data-library-action-status]').innerText(),/확인/);
+ await p.locator('[data-library-reviewed]').check();
+ await p.locator('[data-library-prepare]').click();
+
+ const form=p.locator('[data-calc=dose]'),calculate=form.getByRole('button',{name:'계산',exact:true});
+ assert.equal(await form.locator('[name=dose]').inputValue(),'');
+ await form.locator('[name=doseBasis]').selectOption('fixed');
+ await form.locator('[name=doseUnit]').selectOption('U');
+ await form.locator('[name=strengthUnit]').selectOption('U');
+ await form.locator('[name=courseMode]').selectOption('days');
+ for(const [name,value] of Object.entries({dose:'2',concentration:'100',times:'1',days:'1'})){
+  await form.locator('[name='+name+']').fill(value);
+ }
+ await calculate.click();
+ assert.equal(await form.locator('output').innerText(),'');
+ await form.locator('[data-private-confirm]').check();
+ await calculate.click();
+ assert.match(await form.locator('output').innerText(),/1회 총량 2 U/);
+ assert.match(await form.locator('output').innerText(),/0.02 mL/);
+ await form.locator('[name=dose]').fill('3');
+ assert.equal(await form.locator('[data-private-confirm]').isChecked(),false);
+ assert.equal(await form.locator('output').innerText(),'');
+
+ await form.locator('[data-protocol-manage] summary').click();
+ await form.getByRole('button',{name:'현재 설정 새로 저장',exact:true}).click();
+ const dialog=p.getByRole('dialog'),save=dialog.getByRole('button',{name:'확인 후 병원 계산 설정 저장',exact:true});
+ assert.equal(await dialog.locator('[name=title]').inputValue(),'Synthetic medicine 0');
+ assert.match(await dialog.locator('[name=source]').inputValue(),/책 1쪽/);
+ await dialog.locator('[name=indication]').fill('Synthetic only');
+ await dialog.locator('[name=route]').selectOption('SC');
+ await save.click();
+ assert.equal(await dialog.isVisible(),true);
+ assert.equal((await f.extras('/presets?protocols=1')).items.length,0);
+ await dialog.locator('[name=confirm]').check();
+ await save.click();
+ await dialog.waitFor({state:'detached'});
+ const saved=(await f.extras('/presets?protocols=1')).items[0];
+ assert.equal(saved.body.defaults.doseUnit,'U');
+ assert.match(saved.body.source,/책 1쪽/);
+ await p.locator('[data-ref-species]').selectOption('cat');
+ assert.equal(await form.locator('[name=dose]').inputValue(),'');
+ assert.equal(await form.locator('[data-private-context]').count(),0);
+});
+test('manual m2 calculation and basis changes clear old dose; clinic switch clears source',async t=>{
+ const {p}=await page(t);
+ await p.locator('[data-ref-species]').selectOption('dog');
+ await p.locator('[data-common-weight]').fill('10');
+ await p.locator('[data-kind=med]').click();
+ const form=p.locator('[data-calc=dose]'),settings=form.locator('[data-settings=dose]');
+ if(!await settings.evaluate(el=>el.open))await settings.locator('summary').click();
+ await form.locator('[name=doseBasis]').selectOption('bsa');
+ await form.locator('[name=bsa]').fill('0.4');
+ await form.locator('[name=dose]').fill('2');
+ await form.locator('[name=concentration]').fill('10');
+ await form.locator('[name=courseMode]').selectOption('days');
+ await form.locator('[name=times]').fill('1');
+ await form.locator('[name=days]').fill('1');
+ await form.getByRole('button',{name:'계산',exact:true}).click();
+ assert.match(await form.locator('output').innerText(),/1회 총량 0.8 mg/);
+ await form.locator('[name=doseBasis]').selectOption('fixed');
+ assert.equal(await form.locator('[name=dose]').inputValue(),'');
+ assert.equal(await form.locator('output').innerText(),'');
+
+ await p.locator('[data-library-results] button').first().click();
+ await p.locator('[data-library-reviewed]').check();
+ await p.locator('[data-library-prepare]').click();
+ await form.locator('[data-private-context]').waitFor();
+ await p.evaluate(()=>{identity='b';app.clear();app.calculator();});
+ await p.getByRole('button',{name:'Plumb’s 약물 찾기',exact:true}).click();
+ await p.getByText('등록된 병원 전용 약물 자료가 없습니다.',{exact:true}).waitFor();
+ assert.equal(await p.locator('[data-library-results]').count(),0);
+ assert.equal(await form.locator('[data-private-context]').count(),0);
+});
 test('bulk import UI accepts a private package and never approves dosing automatically',async t=>{const {p,f}=await page(t);await p.locator('[data-library-import]').click();const doc=ref.bundle(4);delete doc.index;delete doc.confirmInternalUse;doc.sourceHash='b'.repeat(64);await p.locator('[data-library-file]').setInputFiles({name:'synthetic.carestep-reference.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(doc))});await p.getByRole('button',{name:'병원 내부 자료로 등록',exact:true}).click();await p.locator('dialog').waitFor({state:'detached'});await p.getByText(/4개 항목 · 병원 내부 전용/).waitFor();assert.equal((await f.extras('/presets?protocols=1')).items.length,0);});
 function syntheticDoses(){const doc=ref.bundle(2);doc.items[0].errata=false;doc.items[0].sections=[{heading:'Dosages',text:'DOGS:\nMass test (extra-label): 3–8 mg/kg PO every 12 hours.\nArea test (extra-label): 0.3–0.8 mg/m² IV every 24 hours.\nActivity test (extra-label): 0.2–0.4 units/kg SC every 12 hours.\nInfusion test (extra-label): 2–4 mcg/kg/minute IV CRI.\nConditional test (extra-label): 1 mg/kg PO followed by 2 mg/kg PO every 12 hours.\nCATS:\nFixed test (extra-label): 2–6 mg/cat PO once.'},{heading:'Contraindications/Precautions/Warnings',text:'SYNTHETIC TEST ONLY. No real-world dosing.'}];doc.index=doc.items.map(e=>({...e,sections:undefined,segments:undefined,hash:require('node:crypto').createHash('sha256').update(JSON.stringify(e)).digest('hex')}));return doc;}
 async function dosePage(t,width=1280){const out=await page(t,2,width,syntheticDoses());await out.p.locator('[data-ref-species]').selectOption('dog');await out.p.locator('[data-common-weight]').fill('10');await out.p.locator('[data-library-results] button').first().click();await out.p.locator('[data-dose-candidate]').first().waitFor();return out;}
