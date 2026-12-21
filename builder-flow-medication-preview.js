@@ -21,6 +21,7 @@ function details(label,cls){const d=el('details',null,cls);d.append(el('summary'
 function text(id,value){const n=$(id);if(n&&n.textContent!==value)n.textContent=value;}
 function requestSync(){if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;sync();});}
 function confirmTemplateChange(){
+ if(typeof global.confirmClinicTemplateChange==='function')return global.confirmClinicTemplateChange();
  const fields=['caseProcedure','caseMedication','caseFeeding','caseActivity','caseProtection','caseExtra','recheckNote'];
  const changed=fields.some(id=>$(id)?.value?.trim())||typeof validMedications==='function'&&validMedications().length>0||$('recheckManual')?.value||!!$('recheckMode')?.value;
  const following=typeof activePatientJourney!=='undefined'&&!!activePatientJourney;
@@ -425,5 +426,5 @@ function mount(){
  selectDelivery('home');panelMode('write');sync();paintPreview();
 }
 global.CarestepBuilderFlow={confirmTemplateChange,mount,selectDelivery,panelMode,queuePreview,flushPreview,refreshMedications};
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount);else mount();
+if(!document.currentScript?.dataset.clinicLazy){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount);else mount();}
 })(window);

@@ -49,11 +49,9 @@
    if(!tab){root.querySelector('[data-body]').textContent='사용 가능한 실무 도구 권한이 없습니다.';return;}
    const requestedTab=tab,section=clinicalSection;
    const wardRestore=tab==='clinical'&&section==='ward'?options.wardRestore:undefined;
-   const modules=tab==='clinical'&&section==='surgery'?['clinical','anesthesia-editor']:[tab];
-   const pendingModules=modules.filter(key=>g.ClinicLazyModules?.needs(key));
-   if(pendingModules.length){
+   if(g.ClinicLazyModules?.needs(tab)){
     const notice=root.querySelector('[data-notice]');notice.textContent='화면을 불러오는 중…';notice.setAttribute('role','status');const placeholder=root.querySelector('[data-body]');if(placeholder&&!placeholder.textContent.trim())placeholder.innerHTML='<div class="cs-module-loading cs-record-placeholder" aria-hidden="true"><span></span><span></span><span></span></div>';
-    try{await Promise.all(pendingModules.map(key=>g.ClinicLazyModules.ensure(key)));}catch(error){wardRestore?.cancel();if(moduleTicket!==moduleOpenSequence||!current(key)||tab!==requestedTab)return;root.querySelector('.cs-module-loading')?.remove();notice.textContent=(error.message||'화면을 불러오지 못했습니다.')+' ';const retry=document.createElement('button');retry.textContent='다시 시도';retry.onclick=()=>open(options);notice.append(retry);return;}
+    try{await g.ClinicLazyModules.ensure(tab);}catch(error){wardRestore?.cancel();if(moduleTicket!==moduleOpenSequence||!current(key)||tab!==requestedTab)return;root.querySelector('.cs-module-loading')?.remove();notice.textContent=(error.message||'화면을 불러오지 못했습니다.')+' ';const retry=document.createElement('button');retry.textContent='다시 시도';retry.onclick=()=>open(options);notice.append(retry);return;}
     if(moduleTicket!==moduleOpenSequence||!current(key)||tab!==requestedTab){wardRestore?.cancel();return;}
     notice.textContent='';root.querySelector('.cs-module-loading')?.remove();
    }

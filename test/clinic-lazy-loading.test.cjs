@@ -54,13 +54,16 @@ for(const allowed of [true,false])test('direct ward restore '+(allowed?'starts r
  p.on('pageerror',e=>errors.push(e.message));
  let finishStartup;
  const startup=new Promise(resolve=>finishStartup=resolve);
- t.after(async()=>{finishStartup();await p.close();});
+ let finishAnesthesia;
+ const anesthesia=new Promise(resolve=>finishAnesthesia=resolve);
+ t.after(async()=>{finishStartup();finishAnesthesia();await p.close();});
  const requests=[];
  p.on('request',r=>requests.push(new URL(r.url()).pathname));
  await p.route('**/*',async r=>{
   const target=new URL(r.request().url());
   if(target.origin!==url)return r.abort();
   if(target.pathname==='/practice-clinic.js')await startup;
+  if(target.pathname==='/anesthesia-record.js')await anesthesia;
   return r.continue();
  });
  await p.addInitScript(allowed=>{
@@ -69,7 +72,7 @@ for(const allowed of [true,false])test('direct ward restore '+(allowed?'starts r
   sessionStorage.setItem('carestep.navigation.route:'+JSON.stringify(['clinic','staff']),JSON.stringify({view:'practice',route:{practiceTab:'ward'}}));
   const fetch=window.fetch,reads=window.wardRestoreReads=[];
   window.fetch=async (input,options)=>{
-   const path=new URL(input,location.href).pathname;
+   const target=new URL(input,location.href),path=target.pathname;
    if(!path.startsWith('/saas/'))return fetch(input,options);
    reads.push(path);
    if(path==='/saas/me'){
@@ -79,7 +82,9 @@ for(const allowed of [true,false])test('direct ward restore '+(allowed?'starts r
    }
    if(path==='/saas/practice/clinical/members')await new Promise(resolve=>window.finishWardMembers=resolve);
    const item={id:'cc_first',kind:'admission',status:'active',revision:1,room_id:'room',patient:{name:'가상 입원 환자',sex:'male',neutered:'yes'},body:{species:'dog',weight:5,tasks:[],orders:[]}};
-   if(path.endsWith('/clinical/cases'))return Response.json({items:[item],canManage:true});
+   const surgery={...item,id:'cc_surgery',kind:'surgery',created_at:'2026-12-20T01:00:00Z',patient:{name:'가상 마취 기록'},body:{...item.body,anesthesiaSheet:{date:'2026-12-20'}}};
+   if(path.endsWith('/clinical/cases'))return Response.json({items:[target.searchParams.has('closed')?surgery:item],canManage:true});
+   if(path.endsWith('/clinical/cases/cc_surgery'))return Response.json({item:surgery,events:[],canRecord:true,canManage:true});
    if(path.endsWith('/clinical/rooms'))return Response.json({items:[{id:'room',kind:'dog',name:'가상 입원실',patientCase:item}]});
    if(path.endsWith('/clinical/cases/cc_first'))return Response.json({item,events:[],canRecord:true,canManage:true});
    return Response.json({ok:true,items:[],members:[],patients:[],runs:[]});
@@ -114,9 +119,11 @@ for(const allowed of [true,false])test('direct ward restore '+(allowed?'starts r
   assert.equal(reads.filter(path=>path.endsWith('/clinical/rooms')).length,1);
   assert.match(await p.locator('.cl-ward-overview').innerText(),/가상 입원 환자.*중성화 수컷/s);
   for(const file of ['/anesthesia-record.js','/anesthesia-record.css','/clinical-efficiency.js','/ward-fluid-care.js'])assert.ok(!requests.includes(file),file);
-  await p.evaluate(()=>finishWardMembers());
   await p.locator('.cl-room.occupied').click();
   await p.locator('.cl-ward-patient').waitFor();
+  assert.equal(await p.locator('[data-cl-action=ward-medication]').count(),0);
+  await p.evaluate(()=>finishWardMembers());
+  await p.locator('[data-cl-action=ward-medication]').waitFor();
   await p.waitForFunction(()=>!!window.ClinicalEfficiency?.create);
   assert.equal(requests.filter(path=>path==='/clinical-efficiency.js').length,1);
   assert.ok(!requests.includes('/ward-fluid-care.js'));
@@ -125,6 +132,12 @@ for(const allowed of [true,false])test('direct ward restore '+(allowed?'starts r
   assert.equal(requests.filter(path=>path==='/ward-fluid-care.js').length,1);
   assert.ok(!requests.includes('/anesthesia-record.js'));
   await goTab(p,'surgery');
+  await p.locator('[data-cl-case=cc_surgery]').waitFor();
+  assert.ok(!requests.includes('/anesthesia-record.js'));
+  await p.locator('[data-cl-case=cc_surgery]').click();
+  await p.waitForFunction(()=>wardRestoreReads.includes('/saas/practice/clinical/cases/cc_surgery'));
+  assert.equal(await p.evaluate(()=>!!window.AnesthesiaRecord),false);
+  finishAnesthesia();
   await p.waitForFunction(()=>!!window.AnesthesiaRecord?.mount);
   assert.equal(requests.filter(path=>path==='/anesthesia-record.js').length,1);
  }else{
@@ -133,6 +146,40 @@ for(const allowed of [true,false])test('direct ward restore '+(allowed?'starts r
   assert.deepEqual(await p.evaluate(()=>wardRestoreReads.filter(path=>path.startsWith('/saas/practice/clinical/'))),[]);
  }
  assert.deepEqual(errors,[]);
+});
+test('education and medication preview load only for their own views and preserve a draft',async t=>{
+ const {p,requests}=await fixture(t,390);
+ for(const file of ['/staff-training.js','/staff-training-clinic.js','/staff-training.css','/builder-flow-medication-preview.js','/builder-flow-medication-preview.css'])assert.ok(!requests.includes(file),file);
+ let release;
+ const loading=new Promise(resolve=>release=resolve);
+ await p.route('**/staff-training.js?*',async route=>{await loading;await route.continue();});
+ try{
+  await p.evaluate(()=>go('training',{trainingSection:'sop'}));
+  await p.locator('#training [data-clinic-view-loading]').waitFor();
+  await p.evaluate(()=>go('dashboard'));
+  release();
+  await p.waitForFunction(()=>!!window.CarestepTraining);
+  assert.equal(await p.evaluate(()=>carestepActiveView()),'dashboard');
+  await p.evaluate(()=>go('training',{trainingSection:'sop'}));
+  await p.waitForFunction(()=>CarestepTraining.section()==='sop');
+  assert.equal(requests.filter(path=>path==='/staff-training.js').length,1);
+  assert.ok(!requests.includes('/builder-flow-medication-preview.js'));
+  await p.evaluate(()=>{
+   document.getElementById('caseExtra').value='합성 작성 중 문장';
+   const original=window.confirm;
+   try{
+    window.confirm=()=>false;
+    const alternative=templates.find(t=>t.id!==currentTemplateId);
+    if(!alternative||switchCaseTemplate(alternative.id)!==false)throw Error('미리보기 로딩 전에도 작성 내용 변경 확인이 필요합니다.');
+   }finally{window.confirm=original;}
+  });
+  await p.evaluate(()=>{
+   const field=document.getElementById('caseExtra');field.value='합성 작성 중 문장';field.dispatchEvent(new Event('input',{bubbles:true}));go('builder');
+  });
+  await p.locator('#builderFlowBar').waitFor();
+  assert.equal(await p.locator('#caseExtra').inputValue(),'합성 작성 중 문장');
+  assert.equal(requests.filter(path=>path==='/builder-flow-medication-preview.js').length,1);
+ }finally{release();}
 });
 test('own clock is ready while the month is pending and annual leave tools load only for a grant',async t=>{
  const {p,requests}=await fixture(t,390);

@@ -39,7 +39,7 @@
   if(loaded.has(src))return Promise.resolve();
   if(pending.has(src))return pending.get(src);
   const task=new Promise((resolve,reject)=>{
-   const script=document.createElement('script');script.src=src;script.async=true;
+   const script=document.createElement('script');script.dataset.clinicLazy='true';script.src=src;script.async=true;
    let settled=false;
    const finish=error=>{if(settled)return;settled=true;clearTimeout(timer);script.onload=script.onerror=null;if(error){script.remove();preloaded.delete(src);for(const link of document.querySelectorAll('link[rel=preload]'))if(link.getAttribute('href')===src)link.remove();reject(error);}else{loaded.add(src);resolve();}};
    const timer=setTimeout(()=>finish(Error('화면 조회 시간이 초과되었습니다. 다시 시도해주세요.')),20000);

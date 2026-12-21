@@ -1115,7 +1115,7 @@ body:has(#builder.active-view) #r61-patient-context{position:relative;top:auto}
 <style>
 .billing-contract-comparison{margin:16px 0;border:1px solid var(--line);border-radius:12px;padding:14px;background:#f8faff;line-height:1.65;font-size:14px}.billing-contract-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.billing-contract-columns span,.billing-contract-columns strong,.billing-contract-columns small{display:block}.billing-contract-columns strong{font-size:19px;margin:5px 0;color:#143d83}.billing-contract-comparison p{font-size:13px}.billing-contract-comparison summary{cursor:pointer;padding:8px 0;font-weight:700}.billing-catalog-row{padding:10px 0;border-top:1px solid var(--line)}.billing-catalog-row b,.billing-catalog-row span,.billing-catalog-row small{display:block}#billingReadStatus[data-state="error"]{color:#9a372d;background:#fff3f0;padding:12px;border-radius:10px}@media(max-width:600px){.billing-contract-columns{grid-template-columns:minmax(0,1fr)}.billing-contract-columns>div+div{border-top:1px solid var(--line);padding-top:12px}}
 </style>
-<link rel="stylesheet" href="staff-training.css?v=20261211-training-flow">
+<link rel="stylesheet" data-clinic-style="training" data-href="staff-training.css?v=20261211-training-flow">
 <link rel="stylesheet" data-clinic-style="ophthalmic chronic" data-href="ophthalmic-record.css?v=20261102-eye-followup">
 <link rel="stylesheet" data-clinic-style="chronic" data-href="chronic-record.css?v=20261112-choices"><link rel="stylesheet" data-clinic-style="neuro" data-href="neuro-record.css?v=20261102-neuro-reliability"><link rel="stylesheet" data-clinic-style="dental" data-href="dental-record.css?v=20261101-dental-workflow-compact"><link rel="stylesheet" data-clinic-style="clinical" data-href="clinical-workspace.css?v=20261212-ward-discharge-assignment">
 <link rel="stylesheet" data-clinic-style="anesthesia-editor" data-href="anesthesia-record.css?v=20261119-weight-button">
@@ -1129,8 +1129,8 @@ body:has(#builder.active-view) #r61-patient-context{position:relative;top:auto}
 <link rel="stylesheet" href="clinic-today-purchases.css?v=20261117-inline-times">
 <link rel="stylesheet" href="clinic-navigation.css?v=20261215-pro-notice">
 <link rel="stylesheet" href="clinic-settings.css?v=20261108-permissions-wide"><script src="clinic-read-deadline.js?v=20261121-loading"></script><script src="clinic-capabilities.js?v=20261218-mobile"></script>
-<script id="clinic-module-manifest" type="application/json">{"personnel":["clinic-staff-essentials.js?v=20261221-contract-delivery-conflict","clinic-personnel.js?v=20261221-progressive-loading"],"attendance":["clinic-attendance.js?v=20261221-clock-entry"],"dental":["dental-record.js?v=20261205-dental-reference","dental-workflow.js?v=20261203-continuity"],"neuro":["neuro-record.js?v=20261203-continuity"],"ophthalmic":["ophthalmic-record.js?v=20261203-continuity"],"chronic":["ophthalmic-record.js?v=20261203-continuity","chronic-choices.js?v=20261112-record-choices-2","chronic-record.js?v=20261203-record-noop"],"calc":["prescription-review-core.js?v=20261127-calculator-reads","practice-prescription-safety.js?v=20261127-calculator-reads","practice-acid-base.js?v=20261026tb1","practice-calcium-transfusion.js?v=20261031-calc-cleanup-2","practice-potassium-mix.js?v=20261031-calc-cleanup-2","practice-cri-presets.js?v=20261031-calc-clarity-1","practice-nutrition-foods.js?v=20261031-prunus","practice-nutrition.js?v=20261031-food1","practice-calculator-workspace.js?v=20261218-menu-changes","practice-calcium-guided.js?v=20261026ca1","practice-fluid-plan.js?v=20261031-calc-cleanup-2"],"healthcheck":["healthcheck-record.js?v=20261203-continuity"],"consents":["consent-pagination.js?v=20261121-consent-navigation","surgery-consent-form.js?v=20261219-consent-editing","consent-ink.js?v=20261128-consent-ink","consent-source-search.js?v=20261218-surgical-search","clinic-support.js?v=20261221-progressive-loading"],"bookings":["clinic-support.js?v=20261221-progressive-loading"],"ledger":["surgery-ledger.js?v=20261218-mobile-continuity"],"purchases":["clinic-purchases.js?v=20261203-receive-current"],"clinical":["clinical-compact.js?v=20261221-ward-first-compat","clinical-workspace.js?v=20261221-ward-first-compat"],"visitdraft":["clinic-note-dictation.js?v=3","clinic-pro-workflows.js?v=20261218-mobile-continuity"],"paycompare":["clinic-pro-payroll.js?v=20261217-payroll-name-reconfirm","clinic-pro-workflows.js?v=20261218-mobile-continuity"],"demo":["clinic-demo.js?v=20261121-consent-title"],"calc-emergency":["practice-emergency.js?v=20261031-calc-cleanup-2"],"calc-anesthesia":["practice-anesthesia-cri.js?v=20261128-calculator-flow"],"calc-cardiac":["practice-cardiac.js?v=20261128-calculator-flow"],"personnel-contract":["clinic-employment-contract.js?v=20261221-signed-contract-flow"],"personnel-payroll":["clinic-payroll-estimate.js?v=20261210-deductions","clinic-personnel-payroll.js?v=20261215-pay-statement"],"attendance-allowance":["clinic-staff-essentials.js?v=20261221-contract-delivery-conflict"],"ward-treatment":["clinical-efficiency.js?v=20261221-ward-first-compat"],"anesthesia-editor":["clinical-compact.js?v=20261221-ward-first-compat","anesthesia-efficiency.js?v=20261115-anesthesia-ward-usability","anesthesia-dashboard.js?v=20261120-team-controls","anesthesia-record.js?v=20261221-ward-first-compat"],"ward-fluids":["ward-fluid-care.js?v=20261031-prunus"]}</script>
-<script src="clinic-lazy-modules.js?v=20261221-ward-first-compat"></script>
+<script id="clinic-module-manifest" type="application/json">{"personnel":["clinic-staff-essentials.js?v=20261221-contract-delivery-conflict","clinic-personnel.js?v=20261221-progressive-loading"],"attendance":["clinic-attendance.js?v=20261221-clock-entry"],"dental":["dental-record.js?v=20261205-dental-reference","dental-workflow.js?v=20261203-continuity"],"neuro":["neuro-record.js?v=20261203-continuity"],"ophthalmic":["ophthalmic-record.js?v=20261203-continuity"],"chronic":["ophthalmic-record.js?v=20261203-continuity","chronic-choices.js?v=20261112-record-choices-2","chronic-record.js?v=20261203-record-noop"],"calc":["prescription-review-core.js?v=20261127-calculator-reads","practice-prescription-safety.js?v=20261127-calculator-reads","practice-acid-base.js?v=20261026tb1","practice-calcium-transfusion.js?v=20261031-calc-cleanup-2","practice-potassium-mix.js?v=20261031-calc-cleanup-2","practice-cri-presets.js?v=20261031-calc-clarity-1","practice-nutrition-foods.js?v=20261031-prunus","practice-nutrition.js?v=20261031-food1","practice-calculator-workspace.js?v=20261218-menu-changes","practice-calcium-guided.js?v=20261026ca1","practice-fluid-plan.js?v=20261031-calc-cleanup-2"],"healthcheck":["healthcheck-record.js?v=20261203-continuity"],"consents":["consent-pagination.js?v=20261121-consent-navigation","surgery-consent-form.js?v=20261219-consent-editing","consent-ink.js?v=20261128-consent-ink","consent-source-search.js?v=20261218-surgical-search","clinic-support.js?v=20261221-progressive-loading"],"bookings":["clinic-support.js?v=20261221-progressive-loading"],"ledger":["surgery-ledger.js?v=20261218-mobile-continuity"],"purchases":["clinic-purchases.js?v=20261203-receive-current"],"clinical":["clinical-compact.js?v=20261221-ward-first-compat","clinical-workspace.js?v=20261221-view-loading"],"visitdraft":["clinic-note-dictation.js?v=3","clinic-pro-workflows.js?v=20261218-mobile-continuity"],"paycompare":["clinic-pro-payroll.js?v=20261217-payroll-name-reconfirm","clinic-pro-workflows.js?v=20261218-mobile-continuity"],"demo":["clinic-demo.js?v=20261121-consent-title"],"calc-emergency":["practice-emergency.js?v=20261031-calc-cleanup-2"],"calc-anesthesia":["practice-anesthesia-cri.js?v=20261128-calculator-flow"],"calc-cardiac":["practice-cardiac.js?v=20261128-calculator-flow"],"personnel-contract":["clinic-employment-contract.js?v=20261221-signed-contract-flow"],"personnel-payroll":["clinic-payroll-estimate.js?v=20261210-deductions","clinic-personnel-payroll.js?v=20261215-pay-statement"],"attendance-allowance":["clinic-staff-essentials.js?v=20261221-contract-delivery-conflict"],"ward-treatment":["clinical-efficiency.js?v=20261221-ward-first-compat"],"anesthesia-editor":["clinical-compact.js?v=20261221-ward-first-compat","anesthesia-efficiency.js?v=20261115-anesthesia-ward-usability","anesthesia-dashboard.js?v=20261120-team-controls","anesthesia-record.js?v=20261221-ward-first-compat"],"ward-fluids":["ward-fluid-care.js?v=20261031-prunus"],"training":["staff-training.js?v=20261214-personnel-training-link","staff-training-clinic.js?v=20261221-view-loading"],"builder-preview":["builder-flow-medication-preview.js?v=20261221-view-loading"]}</script>
+<script src="clinic-lazy-modules.js?v=20261221-view-loading"></script>
 <style id="clinic-onboarding-start">
 #onboarding{font-size:14px;line-height:1.6}
 #onboarding :is(button,input,select){font:inherit}
@@ -5561,7 +5561,13 @@ function beginNewCase(confirmFirst=false,silent=false){
 function clinicDraftBadge({active,phase='editing',patientName='',topic='',samePatient=true}){if(!active)return '자료 작성 전';if(!samePatient)return '작성 환자 확인 필요';if(!patientName.trim())return '자료 작성 중 · 환자 확인 필요';const label=({editing:'자료 작성 중',generated:'자료 출력 완료',followup:'후속관리 중',completed:'자료 작성 완료'})[phase]||'자료 작성 중';return [label,patientName,topic].filter(Boolean).join(' · ');}
 function renderGlobalCaseBadge(){const el=$('globalCaseBadge');readCaseInfoFromForm();const t=templates.find(x=>x.id===currentTemplateId)||templates[0],phaseMap={editing:['작성 중','progress'],generated:['출력 완료','ok'],followup:['후속관리 중','progress'],completed:['완료','ok']},ph=phaseMap[currentCasePhase]||['작성 중','progress'],who=caseInfo.patientName||'환자명 미입력',topic=clinicEducationReady()?(templateDisplayTitle(t)||'자료 미선택'):'보호자 안내자료 선택 필요';if(el){const selected=window.crmMaterialContext?.(),draft=window.crmCurrentPatient?.();el.textContent=clinicDraftBadge({active:caseHasActiveWork(),phase:currentCasePhase,patientName:caseInfo.patientName||'',topic,samePatient:!selected?.patientId||selected.patientId===draft?.patientId});el.title=el.textContent;}const bar=$('caseContextBar'),active=caseHasActiveWork();if(el)el.hidden=!active;if($('globalNewCase'))$('globalNewCase').hidden=!active;if(bar)bar.classList.toggle('hidden',!active);const st=$('caseContextState');if(st){st.className=`ux-state ${ph[1]}`;st.textContent=ph[0];}if($('caseContextTitle'))$('caseContextTitle').textContent=`${who} · ${topic}`;if($('caseContextMeta')){const d=caseInfo.dischargeDate?` · 관리 시작 ${caseInfo.dischargeDate}`:'';$('caseContextMeta').textContent=(currentCasePhase==='followup'?'후속관리 설정':currentCasePhase==='generated'?'출력 완료':`자료 작성 ${currentWizardStep}/5 · ${wizardStepName(currentWizardStep)}`)+d;}updateDailyWorkflowIndicators();}
 function resetDiseaseSpecificCaseForTemplate(nextTemplateId){readCaseInfoFromForm();const keep={patientName:caseInfo.patientName,guardianName:caseInfo.guardianName,dischargeDate:caseInfo.dischargeDate||localTodayIso(),includeNames:caseInfo.includeNames};currentTemplateId=nextTemplateId;clearPreparedIndividualArtifacts();resetFollowupCaseNonce();resetMessagingCaseState();resetFollowupMessageEdits();activePatientJourney=null;activeJourneyStageSelection=[];patientJourneySelectedId='';patientJourneyBrowserSyncKey='';try{sessionStorage.removeItem(patientJourneySessionKey());}catch{}clearCaseInfo();caseInfo.patientName=keep.patientName;caseInfo.guardianName=keep.guardianName;caseInfo.dischargeDate=keep.dischargeDate;caseInfo.includeNames=keep.includeNames;if($('patientName'))$('patientName').value=keep.patientName;if($('guardianName'))$('guardianName').value=keep.guardianName;if($('dischargeDate'))$('dischargeDate').value=keep.dischargeDate;if($('includePatientNames'))$('includePatientNames').checked=keep.includeNames;currentCasePhase='editing';currentWizardStep=1;renderBuilder();renderGlobalCaseBadge();}
-function switchCaseTemplate(nextTemplateId,{preserveIdentity=true,notify=true}={}){const next=templates.find(x=>x.id===nextTemplateId);if(!next)return false;if(next.id===currentTemplateId){clinicConfirmEducation();return true;}if(preserveIdentity&&window.CarestepBuilderFlow&&!window.CarestepBuilderFlow.confirmTemplateChange())return false;if(preserveIdentity)resetDiseaseSpecificCaseForTemplate(next.id);else{currentTemplateId=next.id;beginNewCase(false,true);}clinicSetEducationChoice(next.id);renderSelect();renderBuilder();renderBuilderContext();markRecentTemplate(currentTemplateId);applyPackagePreset(true);updateReadiness();renderTemplateSearch();if(notify)toast(`보호자 안내자료를 ${templateDisplayTitle(next)}(으)로 변경했습니다. 환자명·보호자명·관리 시작일은 유지하고 이전 질환의 개별지시·복약·후속관리 계획은 자동 초기화했습니다.`);return true;}
+function confirmClinicTemplateChange(){
+ const fields=['caseProcedure','caseMedication','caseFeeding','caseActivity','caseProtection','caseExtra','recheckNote'];
+ const changed=fields.some(id=>$(id)?.value?.trim())||validMedications().length>0||$('recheckManual')?.value||!!$('recheckMode')?.value;
+ if(!changed&&!activePatientJourney)return true;
+ return window.confirm('안내자료를 변경하면 현재 입력한 진단·개별 안내·복약·재진·후속관리 계획이 초기화됩니다. 환자명·보호자명·관리 시작일은 유지됩니다. 변경할까요?');
+}
+function switchCaseTemplate(nextTemplateId,{preserveIdentity=true,notify=true}={}){const next=templates.find(x=>x.id===nextTemplateId);if(!next)return false;if(next.id===currentTemplateId){clinicConfirmEducation();return true;}if(preserveIdentity&&!confirmClinicTemplateChange())return false;if(preserveIdentity)resetDiseaseSpecificCaseForTemplate(next.id);else{currentTemplateId=next.id;beginNewCase(false,true);}clinicSetEducationChoice(next.id);renderSelect();renderBuilder();renderBuilderContext();markRecentTemplate(currentTemplateId);applyPackagePreset(true);updateReadiness();renderTemplateSearch();if(notify)toast(`보호자 안내자료를 ${templateDisplayTitle(next)}(으)로 변경했습니다. 환자명·보호자명·관리 시작일은 유지하고 이전 질환의 개별지시·복약·후속관리 계획은 자동 초기화했습니다.`);return true;}
 
 
 
@@ -6337,6 +6343,33 @@ function syncSidebarNavGroup(view){window.ClinicNavigation?.sync(view);}
 
 function announceClinicView(view,title){let live=$('clinicViewAnnouncement');if(!live){live=document.createElement('p');live.id='clinicViewAnnouncement';live.className='care-sr-only';live.setAttribute('role','status');live.setAttribute('aria-live','polite');document.body.append(live);}live.textContent=title+' 화면으로 이동했습니다.';const heading=$('viewTitle'),origin=document.activeElement;if(heading){heading.setAttribute('tabindex','-1');requestAnimationFrame(()=>{if(document.querySelector('.view.active-view')?.id!==view||document.querySelector('dialog[open]')||(document.activeElement!==origin&&document.activeElement!==document.body))return;heading.focus({preventScroll:true});});}document.querySelectorAll('.nav-item').forEach(n=>{if(n.dataset.view===view)n.setAttribute('aria-current','page');else n.removeAttribute('aria-current');});}
 
+let clinicViewOpening=0;
+function openClinicViewFiles(view,group,label,activate){
+ const turn=clinicViewOpening,identity=clinicReadScope(),host=$(view);
+ const isCurrent=()=>clinicViewOpening===turn&&carestepActiveView()===view&&clinicReadScope()===identity&&saasCanView(view)&&!$('appView')?.classList.contains('hidden');
+ host.querySelector('[data-clinic-view-loading]')?.remove();
+ if(!window.ClinicLazyModules?.needs(group))return activate();
+ const status=document.createElement('p');
+ status.dataset.clinicViewLoading='';
+ status.setAttribute('role','status');
+ host.prepend(status);
+ const load=async()=>{
+  if(!isCurrent())return;
+  status.textContent=label+' 화면을 불러오는 중입니다…';
+  try{
+   await window.ClinicLazyModules.ensure(group);
+   if(!isCurrent())return;
+   await activate();
+   status.remove();
+  }catch{
+   if(!isCurrent())return;
+   status.textContent=label+' 화면을 불러오지 못했습니다. ';
+   const retry=document.createElement('button');retry.type='button';retry.className='btn btn-secondary';
+   retry.textContent='다시 시도';retry.onclick=load;status.append(retry);
+  }
+ };
+ return load();
+}
 function go(view,options={}){
   if(window.ClinicDemo?.active())return window.ClinicDemo.show(view,options);
   if(view==='practice'&&options.practiceTab&&window.ClinicNavigation?.showPlanNotice(options.practiceTab))return false;
@@ -6345,12 +6378,14 @@ function go(view,options={}){
   if(options.attendanceDate&&previousView==='practice'&&window.CarestepPractice?.route()==='attendance'&&window.CarestepPractice.leave(resume)===false)return false;
   if(previousView!==view){if(previousView==='practice'&&window.CarestepPractice?.leave?.(resume)===false)return false;if(previousView==='training'&&window.CarestepTraining?.leave?.()===false)return false;}
   if(options.practiceTab&&view==='practice'&&window.CarestepPractice?.prepareTab(options.practiceTab,resume)===false)return false;
+  const trainingReady=!!window.CarestepTraining;
   if(options.trainingSection&&view==='training'&&saasCanView(view)&&window.CarestepTraining?.prepareSection(options.trainingSection)===false)return false;
   if(options.accountTab&&view==='account'&&!window.ClinicNavigation?.accountAllowed(options.accountTab))return false;
   if(view!=='account'||!options.personnelAccount)personnelTeamOrigin=null;else if(options.accountTab==='team'&&previousView==='practice'&&window.CarestepPractice?.route()==='personnel'){personnelTeamOrigin={scope:clinicReadScope(),userId:String(options.personnelAccount.userId||''),name:String(options.personnelAccount.name||'직원'),focused:false};}else personnelTeamOrigin=null;
   if(currentCasePhase==='completed'&&(view==='library'||view==='builder'))beginNewCase(false,true);
   if(!saasCanView(view)){const featureByView={library:'library',builder:'builder',followup:'followupAutomation',voice:'customerVoice',pilot:'pilotAnalytics'};toast(featureByView[view]&&roleUiCanView(view)?saasFeatureMessage(featureByView[view]):'현재 역할에 필요한 화면만 표시하고 있습니다.');view=roleUiProfile().defaultView;}
   if(['practice','training','dashboard','patients','library','builder','followup','onboarding','settings','account','voice','pilot'].includes(view)){try{sessionStorage.setItem(SAAS_LAST_VIEW_SESSION_KEY,view);}catch{}}
+  clinicViewOpening++;
   document.querySelectorAll('.view').forEach(v=>v.classList.remove('active-view'));
   document.querySelectorAll('.nav-item').forEach(v=>v.classList.remove('active'));
   $(view).classList.add('active-view');
@@ -6365,12 +6400,25 @@ function go(view,options={}){
   if(view==='patients'&&typeof window.crmOpen==='function')setTimeout(()=>window.crmOpen(),0);
   if(view==='training'){
     const scope=clinicReadScope(),fromPersonnel=options.trainingPerson&&previousView==='practice'&&window.CarestepPractice?.route()==='personnel';
-    window.CarestepTraining?.open({trainingPerson:options.trainingPerson,trainingAssignment:fromPersonnel?options.trainingAssignment:null,returnToPersonnel:fromPersonnel?()=>{
-      if(scope===clinicReadScope()&&carestepActiveView()==='training')go('practice',{practiceTab:'personnel'});
-    }:null});
+    void openClinicViewFiles('training','training','직원교육',()=>{
+      const training=window.CarestepTraining;
+      if(!training)return;
+      if(!trainingReady&&options.trainingSection){
+        training.prepareSection(options.trainingSection);
+        window.ClinicNavigation?.sync('training');
+        carestepRecordHistory('training','replace');
+      }
+      if(options.trainingVersion)return training.openVersion(options.trainingVersion);
+      return training.open({trainingPerson:options.trainingPerson,trainingAssignment:fromPersonnel?options.trainingAssignment:null,returnToPersonnel:fromPersonnel?()=>{
+        if(scope===clinicReadScope()&&carestepActiveView()==='training')go('practice',{practiceTab:'personnel'});
+      }:null});
+    });
   }
   const practiceOpening=view==='practice'?window.CarestepPractice?.open(options):null;
-  if(view==='builder'){renderMedicationRows();updateMedicationPreview();renderBuilder();}
+  if(view==='builder'){
+    renderMedicationRows();updateMedicationPreview();renderBuilder();
+    void openClinicViewFiles('builder','builder-preview','복약 미리보기',()=>window.CarestepBuilderFlow?.mount());
+  }
   if(view==='followup'){
     const session=JSON.stringify([followupScope(),saasSessionMeta?.id]);
     if(followupGuideSession!==session){followupGuideSession=session;followupGuideMode='setup';}
@@ -11689,8 +11737,6 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 <script src="clinic-care.js?v=20261218-mobile"></script>
 <script src="clinic-account-reads.js?v=20261031-account"></script>
 <script src="clinic-organization.js?v=20261128-workflow-colors"></script>
-<script src="staff-training.js?v=20261214-personnel-training-link"></script>
-<script src="staff-training-clinic.js?v=20261105-operations"></script>
 <script src="practice-intake.js?v=20261105-selection"></script>
 <script src="practice-reference.js?v=20261025reuse1"></script>
 <script src="practice-reference-ui.js?v=20261030-efficient2"></script>
@@ -11750,7 +11796,7 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 
 
 
-<script src="clinic-navigation.js?v=20261221-ward-first-compat"></script>
+<script src="clinic-navigation.js?v=20261221-view-loading"></script>
 
 
 
@@ -11778,18 +11824,17 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 
 
 
-<script src="practice-tools.js?v=20261221-ward-first-compat"></script>
+<script src="practice-tools.js?v=20261221-view-loading"></script>
 <script src="clinic-attendance-notices.js?v=20261214-attendance-notice-date"></script>
 <script>window.CarestepAttendanceNotices=ClinicAttendanceNotices.mount({identity:()=>saasMode==='auth'&&saasMe?.clinic?.id&&saasMe?.user?.id&&!window.ClinicDemo?.active()&&saasProWorkflow('staffAttendance')?saasMe.clinic.id+'|'+saasMe.user.id:'',request:(p,o)=>saasRequest('/saas'+p,o),onChange:()=>renderCareNotificationCenter(),navigate:(date,resumeAttendanceNotice)=>go('practice',{practiceTab:'attendance',attendanceDate:date,attendanceNotice:true,resumeAttendanceNotice})});</script>
 <script src="clinic-today-ward.js?v=20261218-mobile"></script>
 <script src="clinic-today-purchases.js?v=20261127-summary"></script>
 <script src="clinic-today-documents.js?v=20261221-progressive-loading"></script>
-<script src="practice-clinic.js?v=20261221-contract-writer"></script>
+<script src="practice-clinic.js?v=20261221-view-loading"></script>
 <script src="clinic-settings.js?v=20261210-employee-permissions"></script>
 <link rel="stylesheet" href="clinic-followup-tasks.css?v=20261126-followup-preparation">
 <script src="clinic-followup-tasks.js?v=20261203-continuity"></script>
-<link rel="stylesheet" href="builder-flow-medication-preview.css?v=20261218-date-snap-table">
-<script src="builder-flow-medication-preview.js?v=20261218-date-snap-table"></script>
+<link rel="stylesheet" data-clinic-style="builder-preview" data-href="builder-flow-medication-preview.css?v=20261218-date-snap-table">
 <link rel="stylesheet" href="clinic-calm.css?v=20261215-registration-design">
 <link rel="stylesheet" href="clinic-workflow-state.css?v=20261129-inactive-status">
 <script src="signup-events.js?v=20261127-monitor"></script>

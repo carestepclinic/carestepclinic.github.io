@@ -6,4 +6,4 @@ window.CarestepTraining=StaffTraining.mount(document.getElementById('staffTraini
  isReady:()=>saasMode==='auth'&&!!saasMe,
  identity:()=>[saasMe?.clinic?.id,saasMe?.user?.id,saasSessionMeta?.id].join(':')
 });
-if(document.getElementById('training').classList.contains('active-view'))window.CarestepTraining.open();
+if(!document.currentScript?.dataset.clinicLazy&&document.getElementById('training').classList.contains('active-view'))window.CarestepTraining.open();
