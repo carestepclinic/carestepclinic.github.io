@@ -26,19 +26,31 @@
    openRegisterPerson:(id,issue)=>manager()&&!card?readCard(id,{...issue,fromRegister:true},null,true):{opened:false,denied:!manager()},
    request:a.request,clinicName:()=>a.clinicName?.()||'',current:()=>card?.card,profileRevision:()=>card?.profileRevision,canRehire:()=>!profileChanges().length&&same(draft.status,baseline.status),busy:()=>busy||loading||extra?.busy(),canReadAttendance:()=>list?.attendanceManager!==false||card?.card.userId===list?.selfId,printStatement:statement=>extra?.print(statement),
    navigate:(next,month,focus,fromExit)=>{if(next==='payroll'&&fromExit)exitReturn={...fromExit,id:card.card.id};if(next==='account'){openTeam();return;}if(next==='attendance'&&month&&card?.card.userId)summaryMonths.set(card.card.userId,month);tab=next;renderCard(month,false,null,next==='payroll'&&focus!=='compare',focus==='compare');},
-   async save(payload,onAck,onConflict){
+   async save(payload,onAck,onConflict,deliveryRevision){
     let result=null;
     await operation(async n=>{
      const id=card.card.id;
+     const delivery=payload.action==='contract.deliver';
+     const revision=delivery&&Number.isInteger(deliveryRevision)?Math.max(card.revision,deliveryRevision):card.revision;
      let r;
-     try{r=await post({...payload,id,revision:card.revision});}
+     try{r=await post({...payload,id,revision});}
      catch(error){
-      if(!onConflict||Number(error.status||error.statusCode)!==409)throw error;
+      if(Number(error.status||error.statusCode)!==409)throw error;
+      if(delivery){
+       result={deliveryConflict:await loadContractDeliveryHistory(n,id,payload.contractId)};
+       return;
+      }
+      if(!onConflict)throw error;
       if(!await refreshStaffRecords(n,id,{departure:payload.action==='staff.departure'}))return;
       if(!onConflict())throw error;
       requestCache=null;result={pending:false};render();return;
      }
      if(!valid(n)||card?.card.id!==id)return;
+     if(delivery&&r.unchanged){
+      result={deliveryConflict:await loadContractDeliveryHistory(n,id,payload.contractId)};
+      return;
+     }
+     if(revision!==card.revision)card.draftRevision??=card.revision;
      card.revision=r.revision??card.revision;requestCache=null;onAck(r);result={pending:true};
      try{if(await refreshStaffRecords(n,id,{employment:payload.action==='employment.rehire'})){result.pending=false;render();}}catch(e){tell('저장은 완료됐습니다. 최신 내역을 다시 조회해주세요.');}
     });
@@ -50,35 +62,44 @@
     return ok;
    }
   });
-  async function readContractDeliveries(id){
+  async function readContractDeliveries(id,contractId){
    if(tab!=='employment'||card?.card.id!==id||!manager()||busy||loading||extra?.busy()||!valid(generation))return false;
-   let ok=false;
+   let loaded;
+   await operation(async n=>{loaded=await loadContractDeliveryHistory(n,id,contractId);});
+   return loaded;
+  }
+  async function loadContractDeliveryHistory(n,id,contractId){
+   if(!valid(n)||tab!=='employment'||card?.card.id!==id||!manager())return;
    const key=staffDraftKey(card.card);
-   await operation(async n=>{
-    const current=()=>valid(n)&&tab==='employment'&&card?.card.id===id&&staffDraftKey(card.card)===key;
-    const deny=docs=>{
-     card.manager=false;
-     card.card.staffRecords={};
-     card.card.documents=clone(docs||[]);
-     message='근로계약서와 교부 기록의 조회 권한을 확인해주세요.';
-     render();
-    };
-    let latest;
-    try{latest=await a.request('/personnel?id='+encodeURIComponent(id));}
-    catch(error){
-     if(current()&&[401,403].includes(Number(error.status||error.statusCode)))deny([]);
-     return;
-    }
-    if(!current()||!latest.card||staffDraftKey(latest.card)!==key)return;
-    if(!latest.manager){deny(latest.card.documents);return;}
+   const current=()=>valid(n)&&tab==='employment'&&card?.card.id===id&&staffDraftKey(card.card)===key;
+   const deny=docs=>{
+    card.manager=false;
+    card.card.staffRecords={};
+    card.card.documents=clone(docs||[]);
+    message='근로계약서와 교부 기록의 조회 권한을 확인해주세요.';
+    render();
+   };
+   let latest;
+   try{latest=await a.request('/personnel?id='+encodeURIComponent(id));}
+   catch(error){
+    if(current()&&[401,403].includes(Number(error.status||error.statusCode)))deny([]);
+    return;
+   }
+   if(!current()||!latest.card||staffDraftKey(latest.card)!==key)return;
+   if(!latest.manager){deny(latest.card.documents);return;}
+   if(contractId){
+    const contract=card.card.staffRecords?.contracts?.find(item=>item.id===contractId);
+    const fresh=latest.card.staffRecords?.contracts?.find(item=>item.id===contractId);
+    if(!contract||!fresh)return;
+    contract.deliveries=clone(fresh.deliveries||[]);
+   }else{
     if(latest.revision!==card.revision)card.draftRevision??=card.revision;
     card.revision=latest.revision;
     card.card.staffRecords=clone(latest.card.staffRecords||{});
     card.card.documents=clone(latest.card.documents||[]);
-    requestCache=null;
-    ok=true;
-   });
-   return ok;
+   }
+   requestCache=null;
+   return {revision:latest.revision};
   }
   async function refreshStaffRecords(n,id,{employment=false,departure=false}={}){
    const latest=await a.request('/personnel?id='+encodeURIComponent(id));
