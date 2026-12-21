@@ -48,7 +48,15 @@
   const active=()=>alive()&&!host.closest('[data-kind-panel]')?.hidden;
   summaryView=g.PracticePrescriptionSummary?.mount(box.querySelector('[data-private-summary]'),{request:o.request,guard:alive,onConnect:drug=>{const row=rows.find(r=>(r.drug||'미확인 약물')===drug),card=row&&cards.get(rowKey(row));if(!card)return;box.querySelector('[data-private-originals]').open=true;card.querySelector('.pt-private-picker').open=true;card.scrollIntoView({block:'center',behavior:'smooth'});card.querySelector('[data-private-search]').focus({preventScroll:true});}});
   if(!summaryView)box.querySelector('[data-private-summary]').textContent='한국어 요약 화면을 불러오지 못했습니다. 새로고침해주세요.';
-  box.querySelector('[data-private-prepare]').onclick=()=>g.ClinicalKnowledge?.openQueue({request:(p,v)=>o.request('/practice'+p,v),guard:alive},'safety');
+  const prepare=box.querySelector('[data-private-prepare]');
+  prepare.onclick=async()=>{
+   if(prepare.hasAttribute('aria-busy'))return;
+   prepare.setAttribute('aria-busy','true');
+   try{await g.ClinicLazyModules?.ensure('clinical-knowledge');}
+   catch(e){if(active())status.textContent=e.message;return;}
+   finally{prepare.removeAttribute('aria-busy');}
+   if(active()&&prepare.isConnected)g.ClinicalKnowledge?.openQueue({request:(p,v)=>o.request('/practice'+p,v),guard:alive},'safety');
+  };
   function updateSummary(){if(!catalog)return;const selected=[],missing=[];for(const row of rows){const key=rowKey(row),item=catalog.items.find(e=>e.key===choice.get(key))||automatic(candidates(catalog.items,row),row);if(item){choice.set(key,item.key);selected.push(item);}else missing.push(row.drug||'미확인 약물');}summaryView?.update(selected,missing);}
   function clearCards(){generation++;cards.clear();list.replaceChildren();}
   function picker(card,row,found){

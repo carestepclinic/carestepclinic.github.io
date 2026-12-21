@@ -655,9 +655,59 @@ test('follow-up ignores the former patient’s status and safety reads and keeps
 
 test('the demo file is skipped until the guest opens the demo',async t=>{
  const {p,requests}=await fixture(t,390);
- assert.ok(!requests.includes('/clinic-demo.js'));
+ for(const asset of ['clinic-demo.js','clinic-demo.css'])assert.ok(!requests.includes('/'+asset),asset);
  await p.evaluate(()=>saasCancelRestoreAndLogin());
  await p.locator('#enterDemo').click();
  await p.locator('body.clinic-demo-active').waitFor();
- assert.equal(requests.filter(x=>x==='/clinic-demo.js').length,1);
+ for(const asset of ['clinic-demo.js','clinic-demo.css'])assert.equal(requests.filter(x=>x==='/'+asset).length,1,asset);
+});
+
+test('record guidance loads on first editor and can be retried without losing the active draft',async t=>{
+ const {p,requests}=await fixture(t,390);
+ let fail=true;
+ await p.route('**/record-flow-guidance.js?*',r=>fail?r.abort():r.continue());
+ await goTab(p,'healthcheck');
+ await p.locator('[data-action=new]').waitFor();
+ for(const asset of ['record-flow-guidance.js','record-flow-guidance.css'])assert.ok(!requests.includes('/'+asset),asset);
+ await p.locator('[data-action=new]').click();
+ await p.getByRole('button',{name:'작성 안내 다시 시도'}).waitFor();
+ await p.locator('[data-start-mode=quick]').click();
+ const name=p.locator('[data-start-field=name]');
+ await name.fill('가상 검진 환자');
+ fail=false;
+ await p.getByRole('button',{name:'작성 안내 다시 시도'}).click();
+ await p.waitForFunction(()=>!!window.RecordFlowGuidance);
+ await p.getByRole('button',{name:'작성 안내 다시 시도'}).waitFor({state:'hidden'});
+ assert.equal(await name.inputValue(),'가상 검진 환자');
+ assert.equal(requests.filter(x=>x==='/record-flow-guidance.js').length,2);
+ assert.equal(requests.filter(x=>x==='/record-flow-guidance.css').length,1);
+});
+test('protocol details load on selection and a late file does not open a departed screen',async t=>{
+ const {p,requests}=await fixture(t,390);
+ await p.evaluate(()=>{
+  const fallback=saasRequest;
+  const document={id:'local-protocol',title:'가상 병원 프로토콜',species:'dog',status:'published',revision:1,body:{title:'가상 병원 프로토콜',species:'dog',summary:'검증 전용',steps:[{id:'s',stage:'assessment',title:'가상 단계',detail:'검증 전용'}],sources:[]}};
+  saasRequest=(path,options)=>path.endsWith('/clinical/protocols')?Promise.resolve({items:[document]}):fallback(path,options);
+ });
+ let release;
+ const gate=new Promise(resolve=>release=resolve);
+ await p.route('**/clinical-knowledge.js?*',async route=>{await gate;await route.continue();});
+ await goTab(p,'protocols');
+ await p.locator('[data-protocol-source=hospital]').click();
+ const card=p.locator('[data-cl-action=hospital-protocol]').first();
+ await card.waitFor();
+ for(const asset of ['clinical-knowledge.js','clinical-knowledge.css'])assert.ok(!requests.includes('/'+asset),asset);
+ await card.click();
+ await p.locator('[data-cl-action=hospital-protocol][aria-busy=true]').waitFor();
+ try{await goTab(p,'dental');await p.locator('[data-dn=new]').waitFor();}
+ finally{release();}
+ await p.waitForFunction(()=>!!window.ClinicalKnowledge);
+ assert.equal(await p.locator('.ck-protocol-reader').count(),0);
+ await goTab(p,'protocols');
+ await p.locator('[data-protocol-source=hospital]').click();
+ await card.click();
+ await p.locator('.ck-protocol-reader').waitFor();
+ await p.locator('[data-ck-close]').click();
+ assert.equal(await card.evaluate(e=>e===document.activeElement),true);
+ for(const asset of ['clinical-knowledge.js','clinical-knowledge.css'])assert.equal(requests.filter(x=>x==='/'+asset).length,1,asset);
 });

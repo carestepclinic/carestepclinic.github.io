@@ -68,4 +68,48 @@
   warmStyles(group){return Promise.allSettled(styles(group).map(link=>loadStyle(link,true)));},
   async ensure(group){await Promise.all([execute(group),...styles(group).map(link=>loadStyle(link))]);}
  };
+ function watchRecordGuidance(){
+  // Keep this list in sync with the editors enhanced by record-flow-guidance.js.
+  const selectors='[data-record-start],[data-hc-editor],.nr.record-layout,.dn.record-layout,.sl form[data-record],.ae-inline,form.su-linear-form,form.su-surgery-form';
+  let frame=0,loading=false,retry=null;
+  const visibleEditor=()=>[...document.querySelectorAll(selectors)].find(editor=>
+   !editor.closest('[hidden],[inert],dialog:not([open])')&&editor.getClientRects().length);
+  const schedule=()=>{if(!frame)frame=requestAnimationFrame(scan);};
+  const observer=new MutationObserver(schedule);
+  function scan(){
+   frame=0;
+   const editor=visibleEditor();
+   if(retry&&!editor?.contains(retry)){retry.remove();retry=null;}
+   if(editor&&!loading&&!retry)loadGuide();
+  }
+  async function loadGuide(){
+   loading=true;
+   retry?.remove();
+   retry=null;
+   try{
+    await g.ClinicLazyModules.ensure('record-guidance');
+    observer.disconnect();
+    if(frame)cancelAnimationFrame(frame);
+   }catch{
+    const editor=visibleEditor();
+    if(editor){
+     retry=document.createElement('p');
+     retry.setAttribute('role','status');
+     retry.append('작성 안내를 불러오지 못했습니다. ');
+     const button=document.createElement('button');
+     button.type='button';
+     button.textContent='작성 안내 다시 시도';
+     button.onclick=loadGuide;
+     retry.append(button);
+     editor.prepend(retry);
+    }
+   }finally{loading=false;}
+  }
+  observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','inert','open','class']});
+  schedule();
+ }
+ if(manifest['record-guidance']){
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',watchRecordGuidance,{once:true});
+  else watchRecordGuidance();
+ }
 })(window);
