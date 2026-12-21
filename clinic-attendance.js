@@ -2686,7 +2686,7 @@
      const status=Number(e.status||e.statusCode||0);
      if(!valid(k)||dialog!==d||status&&status<500&&status!==409)throw e;
      recovering=true;touched=true;errorText.textContent='퇴근 저장 상태를 확인하고 있습니다.';
-     if(await read()==='saved'){d.afterSave=finishRecovered;return;}
+     if(await read()==='saved'){d.onReturn=finishRecovered;return;}
      throw Error(errorText.textContent||'퇴근 상태를 확인할 수 없습니다.');
     }
    });
@@ -2701,9 +2701,14 @@
     if(limit.textContent!==notice)limit.textContent=notice;
     field.setAttribute('aria-invalid',String(tooLong));
    }
-   function finishRecovered(){
-    if(!valid(k)||dialog!==d)return;
-    close(true);clockStatus='퇴근 기록이 저장된 것을 확인했습니다.';render();
+   async function finishRecovered(){
+    if(!valid(k))return;
+    pendingReads.clear();
+    const refresh=load('both','',{waitForClock:true});
+    clockStatus='퇴근 기록이 저장된 것을 확인했습니다.';
+    renderClock();
+    await refresh;
+    if(valid(k)&&!dialog&&!busy)restoreDialogFocus(d);
    }
    async function read(){
     if(fetching)return;const checking=recovering;fetching=true;ready=false;d.refresh();retryArea.replaceChildren();
@@ -2739,7 +2744,7 @@
       retryArea.innerHTML=button(checking?'퇴근 상태 다시 확인':'근무표 다시 확인','data-read-clock');
       retryArea.querySelector('button').onclick=async()=>{
        if(busy||fetching)return;
-       if(await read()==='saved'){await load();finishRecovered();}
+       if(await read()==='saved'&&valid(k)&&dialog===d){close(true);await finishRecovered();}
       };
      }
     }
