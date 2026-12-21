@@ -66,11 +66,8 @@
    const queryMonth=month,queryUser=user;
    const monthPath=attendancePath(queryMonth,queryUser);
    const knownUser=selfClock?.userId||data?.userId,clockMonth=day().slice(0,7);
-   const sameRead=queryMonth===clockMonth&&(!queryUser||queryUser===knownUser);
-   if(error&&clockError&&sameRead)part='both';
-   const reuseMonth=part==='both'&&sameRead;
    const monthRead=part==='clock'?null:loadMonth(monthPath,queryUser,focusDate);
-   const clockRead=part==='month'?null:loadClock(reuseMonth?monthPath:attendanceClockPath(clockMonth,knownUser));
+   const clockRead=part==='month'?null:loadClock(attendanceClockPath(clockMonth,knownUser));
    if(part==='clock')renderClock();else render();
    await Promise.all([monthRead,clockRead]);
   }
@@ -220,6 +217,8 @@
   }
   function render(){
    if(disposed)return;
+   const clockFocus=['data-clock','data-clock-resume','data-clock-shift','data-clock-recheck','data-rest-request']
+    .find(attr=>root.querySelector('[data-clock-pane] ['+attr+']')===document.activeElement);
    if(pendingIssue&&(pendingIssue.month!==month||pendingIssue.user!==user||pendingIssue.selected!==selected))pendingIssue=null;
    if(processedIssue&&(processedIssue.month!==month||processedIssue.user!==user))processedIssue=null;
    rememberLeavePanel();leavePanelView=null;
@@ -287,6 +286,7 @@
     if(part!=='clock'&&state&&state===allInbox&&!error)await readAllInbox('',true);
    };
    renderClock();
+   if(clockFocus&&document.activeElement===document.body)root.querySelector('['+clockFocus+']:not(:disabled)')?.focus({preventScroll:true});
    root.querySelector('[data-hours-settings]')?.addEventListener('click',hoursDialog);
    root.querySelector('[data-fill-holidays]')?.addEventListener('click',()=>bulkScheduleDialog(true));root.querySelector('[data-plan]')?.addEventListener('click',()=>scheduleDialog());root.querySelector('[data-manual]')?.addEventListener('click',openManualAttendance);
    root.querySelector('[data-month]').onchange=e=>void changeCalendarMonth(e.target.value);

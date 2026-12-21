@@ -270,35 +270,36 @@
   function renderRows(){const rows=list.items.filter(p=>(filter==='all'||p.status===filter||filter==='pending'&&p.pendingChanges?.length)&&[p.name,p.job,p.position].join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));root.querySelector('[data-people]').innerHTML=rows.length?'<div class="personnel-table"><table><thead><tr><th>직원</th><th>직무·직책</th><th>상태</th>'+(manager()?'<th>확인할 일정</th>':'')+'<th>인사카드</th></tr></thead><tbody>'+rows.map(p=>'<tr data-roster-employee="'+esc(p.id)+'" tabindex="-1"><th>'+esc(p.name)+'</th><td>'+esc([p.job,p.position].filter(Boolean).join(' · ')||'미등록')+'</td><td>'+esc(states[p.status])+(manager()?'<small>'+esc(p.accountStatus==='unlinked'?'계정 미연결':p.accountStatus!=='active'?'계정 이용 중지':'')+'</small>':'')+'</td>'+(manager()?'<td>'+upcoming(p)+'</td>':'')+'<td>'+(p.canOpen?'<button data-person="'+esc(p.id)+'">'+(p.userId===list.selfId?'내 인사카드':'열기')+'</button><small data-card-row-status role="status"></small>':'본인·관리자만 조회')+'</td></tr>').join('')+'</tbody></table></div>':'<p class="personnel-empty">조건에 맞는 직원이 없습니다.</p>';bindCardRows();bindDeadlines();}
   function cancelRosterRead(){
    if(!activeRosterRead)return;
-   const {id,label,controller}=activeRosterRead;
+   const selection=activeRosterRead;
    activeRosterRead=null;
-   controller.abort();
+   selection.controller.abort();
    loading=false;
-   cardReads.delete(id);
-   const row=[...root.querySelectorAll('[data-person]')].find(button=>button.dataset.person===id);
-   if(row)paintCardRow(row,label);
+   paintRosterRead(selection);
+  }
+  function paintRosterRead({key,reads,label,due},state){
+   if(state)reads.set(key,state);else reads.delete(key);
+   const controls=root.querySelectorAll(due?'[data-deadline]':'[data-person]');
+   const target=[...controls].find(button=>(due?deadlineTarget(button).key:button.dataset.person)===key);
+   if(target)(due?paintDeadline:paintCardRow)(target,label,state);
+  }
+  async function selectRosterCard({id,key,label,due=null}){
+   const n=generation,access=rosterAccessRevision,reads=due?deadlineReads:cardReads;
+   const state=reads.get(key);
+   if(!valid(n)||card||busy||loading&&!activeRosterRead||due&&!manager()||state==='loading'||state==='denied')return;
+   cancelRosterRead();
+   const selection={key,reads,label,due,controller:new AbortController()};
+   activeRosterRead=selection;
+   paintRosterRead(selection,'loading');
+   const result=await readCard(id,due,null,!due,null,null,selection);
+   if(!valid(n)||access!==rosterAccessRevision||activeRosterRead!==selection)return;
+   activeRosterRead=null;
+   paintRosterRead(selection,result?.opened?undefined:result?.denied?'denied':'failed');
   }
   function bindCardRows(){
    for(const button of root.querySelectorAll('[data-person]')){
     const id=button.dataset.person,label=button.textContent;
     paintCardRow(button,label,cardReads.get(id));
-    button.onclick=async()=>{
-     const n=generation,access=rosterAccessRevision;
-     if(!valid(n)||card||busy||loading&&!activeRosterRead||activeRosterRead?.id===id||cardReads.get(id)==='denied')return;
-     cancelRosterRead();
-     const selection={id,label,controller:new AbortController()};
-     activeRosterRead=selection;
-     cardReads.set(id,'loading');
-     paintCardRow(button,label,'loading');
-     const result=await readCard(id,null,null,true,null,null,selection);
-     if(!valid(n)||access!==rosterAccessRevision||activeRosterRead!==selection)return;
-     activeRosterRead=null;
-     if(result?.opened){cardReads.delete(id);return;}
-     const state=result?.denied?'denied':'failed';
-     cardReads.set(id,state);
-     const target=[...root.querySelectorAll('[data-person]')].find(control=>control.dataset.person===id);
-     if(target)paintCardRow(target,label,state);
-    };
+    button.onclick=()=>void selectRosterCard({id,key:id,label});
    }
   }
   function paintCardRow(button,label,state){
@@ -324,19 +325,7 @@
     const {employee,due,key}=deadlineTarget(button);
     const label=button.textContent;
     paintDeadline(button,label,deadlineReads.get(key));
-    button.onclick=async()=>{
-     const n=generation,access=rosterAccessRevision;
-     if(!valid(n)||!manager()||card||loading||busy||deadlineReads.get(key)==='denied')return;
-     deadlineReads.set(key,'loading');
-     paintDeadline(button,label,'loading');
-     const result=await readCard(employee,{...due,rosterKey:key});
-     if(!valid(n)||access!==rosterAccessRevision)return;
-     if(result?.opened){deadlineReads.delete(key);return;}
-     const state=result?.denied?'denied':'failed';
-     deadlineReads.set(key,state);
-     const current=[...root.querySelectorAll('[data-deadline]')].find(el=>deadlineTarget(el).key===key);
-     if(current)paintDeadline(current,label,state);
-    };
+    button.onclick=()=>void selectRosterCard({id:employee,key,label,due:{...due,rosterKey:key}});
    }
   }
   function paintDeadline(button,label,state){
@@ -409,7 +398,7 @@
    const r=await a.request('/personnel?id='+encodeURIComponent(id),selection?{signal:selection.controller.signal}:undefined);
    if(!current())return;
    if(access!==rosterAccessRevision||!list)return {opened:false,denied:true};
-   if((ledger||due?.fromRegister)&&(!manager()||!r.manager))return {opened:false,denied:true};
+   if((ledger||due)&&(!manager()||!r.manager))return {opened:false,denied:true};
    if(comparison&&(!manager()||!r.manager||!canOpenPayCompare()||r.card.id!==id))return {opened:false,denied:true};
    if(payrollMonth)parkStaffDraft();
    const key=staffDraftKey(r.card),cached=r.stored&&r.manager&&list?.manager?staffDrafts.get(key):null;

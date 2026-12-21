@@ -3523,6 +3523,54 @@ for(const width of [390,1440])test('personnel directory opens the latest chosen 
  assert.deepEqual(await p.evaluate(()=>selectedCardReads),['/personnel?id=account%3Astaff','/personnel?id=account%3Aowner']);
  assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
 });
+for(const width of [390,1440])test('personnel latest deadline opens its employee and field while a card read is pending '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,first='account:staff',last='account:vet';
+ const date=new Date(Date.now()+32400000+86400000).toISOString().slice(0,10);
+ await f.post({action:'save',id:first,person:{name:'가상 인사 직원',probationEnd:date}});
+ await f.post({action:'save',id:last,person:{name:'가상 인사 수의사',qualifications:[{name:'가상 면허',expires:date}]}});
+ await p.reload();await card(p,last);
+ await p.locator('[name=phone]').fill('저장하지 않은 연락처');
+ await p.locator('[data-back]').click();
+ await p.locator('[data-query]').fill('가상 인사');
+ await p.locator('[data-filter]').selectOption('all');
+ await p.evaluate(()=>{
+  const original=adapter.request;
+  window.selectedCards=[];
+  adapter.request=async(path,options)=>{
+   if(path.startsWith('/personnel?id='))selectedCards.push(path);
+   if(path==='/personnel?id=account%3Astaff'){
+    window.earlierSignal=options?.signal;
+    const result=await original(path);
+    // Simulate a response already in flight, even after cancelling its selection.
+    await new Promise(resolve=>window.releaseEarlier=resolve);
+    return result;
+   }
+   return original(path,options);
+  };
+ });
+ const firstControl=p.locator(width===390?'[data-person="'+first+'"]':'[data-deadline=probationEnd][data-employee="'+first+'"]');
+ const lastControl=p.locator('[data-deadline=expires][data-employee="'+last+'"]');
+ await firstControl.click();
+ await p.waitForFunction(()=>!!window.releaseEarlier);
+ await lastControl.click();
+ await p.locator('[data-tab=qualifications][aria-pressed=true]').waitFor();
+ const expires=p.locator('[data-field=expires]');
+ assert.equal(await expires.inputValue(),date);
+ assert.equal(await expires.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await p.evaluate(()=>earlierSignal.aborted),true);
+ await p.evaluate(async()=>{releaseEarlier();await new Promise(requestAnimationFrame);});
+ assert.equal(await p.locator('[data-tab=qualifications][aria-pressed=true]').count(),1);
+ assert.deepEqual(await p.evaluate(()=>selectedCards),['/personnel?id=account%3Astaff','/personnel?id=account%3Avet']);
+ await p.locator('[data-tab=basic]').click();
+ assert.equal(await p.locator('[name=name]').inputValue(),'가상 인사 수의사');
+ assert.equal(await p.locator('[name=phone]').inputValue(),'저장하지 않은 연락처');
+ await p.locator('[data-back]').click();
+ await p.waitForFunction(()=>document.activeElement.matches('[data-deadline=expires][data-employee="account:vet"]'));
+ assert.equal(await p.locator('[data-filter]').inputValue(),'all');
+ assert.equal(await p.locator('[data-query]').inputValue(),'가상 인사');
+ assert.equal(await firstControl.getAttribute('aria-disabled'),'false');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
+});
 for(const width of [390,1440])test('personnel directory resumes each stored staff draft over fresh records '+width,async t=>{
  const f=await fixture(t,width),p=f.p,id='account:staff',other='account:vet';
  const latest=async personId=>(await f.api('GET',null,f.owner,'id='+personId)).card;
