@@ -37,6 +37,8 @@ test('authorized ward and attendance styles download after the shell and activat
  await p.waitForFunction(()=>[...document.querySelectorAll('link[data-clinic-style="clinical"],link[data-clinic-style="attendance"]')].every(link=>link.sheet&&link.media==='not all'));
  assert.ok(!requests.includes('/clinical-workspace.js'));
  assert.ok(!requests.includes('/clinic-attendance.js'));
+ assert.ok(!requests.includes('/practice-calculator-simple.js'));
+ assert.ok(!requests.includes('/practice-prescription-ui.js'));
  await goTab(p,'ward');
  await p.locator('.cl-ward-overview').waitFor();
  assert.equal(await p.locator('link[data-clinic-style="clinical"][media="not all"]').count(),0);
@@ -80,11 +82,23 @@ for(const allowed of [true,false])test('direct ward restore '+(allowed?'starts r
     const me={clinic:{id:'clinic',name:'합성 병원',plan:'ENTERPRISE'},user:{id:'staff'},role:'staff',permissions:allowed?{mode:'all'}:{mode:'custom',keys:['clinical.scope','operations.read']}};
     return Response.json({me,session:{id:'test'}});
    }
-   if(path==='/saas/practice/clinical/members')await new Promise(resolve=>window.finishWardMembers=resolve);
+   if(path==='/saas/practice/clinical/members')await new Promise(resolve=>{
+   if(window.holdSurgeryRoster)window.finishSurgeryMembers=resolve;
+   else window.finishWardMembers=resolve;
+  });
    const item={id:'cc_first',kind:'admission',status:'active',revision:1,room_id:'room',patient:{name:'가상 입원 환자',sex:'male',neutered:'yes'},body:{species:'dog',weight:5,tasks:[],orders:[]}};
    const surgery={...item,id:'cc_surgery',kind:'surgery',created_at:'2026-12-20T01:00:00Z',patient:{name:'가상 마취 기록'},body:{...item.body,anesthesiaSheet:{date:'2026-12-20'}}};
    if(path.endsWith('/clinical/cases'))return Response.json({items:[target.searchParams.has('closed')?surgery:item],canManage:true});
-   if(path.endsWith('/clinical/cases/cc_surgery'))return Response.json({item:surgery,events:[],canRecord:true,canManage:true});
+   if(path.endsWith('/clinical/cases/cc_surgery')){
+    await new Promise(resolve=>window.finishSurgeryDetail=resolve);
+    return Response.json({item:{...surgery,revision:5},events:[],canRecord:true,canManage:true});
+   }
+   if(path.endsWith('/clinical/cases/cc_surgery/anesthesia')){
+    const after=target.searchParams.get('after'),through=target.searchParams.get('through');
+    (window.surgeryHistoryRequests||=[]).push([after,through]);
+    await new Promise(resolve=>(window.finishSurgeryHistory||={})[after]=resolve);
+    return Response.json({events:[],hasMore:after==='0',next:3});
+   }
    if(path.endsWith('/clinical/rooms'))return Response.json({items:[{id:'room',kind:'dog',name:'가상 입원실',patientCase:item}]});
    if(path.endsWith('/clinical/cases/cc_first'))return Response.json({item,events:[],canRecord:true,canManage:true});
    return Response.json({ok:true,items:[],members:[],patients:[],runs:[]});
@@ -98,7 +112,8 @@ for(const allowed of [true,false])test('direct ward restore '+(allowed?'starts r
  assert.deepEqual(await p.evaluate(()=>wardRestoreReads),['/saas/me']);
  await p.evaluate(()=>finishWardAuth());
  if(allowed){
-  await p.waitForFunction(()=>document.querySelector('link[rel=preload][href^="clinical-workspace.js?"]'));
+  await p.waitForFunction(()=>document.querySelector('link[rel=preload][as=script][fetchpriority=high][href^="clinical-workspace.js?"]'));
+  await p.waitForFunction(()=>document.querySelector('link[rel=preload][as=style][fetchpriority=high][href^="clinical-workspace.css?"]'));
   await p.waitForFunction(()=>document.querySelector('link[data-href^="clinical-workspace.css?"]')?.sheet);
   assert.ok(wardFiles().includes('/clinical-workspace.js'));
   assert.equal(await p.evaluate(()=>document.readyState),'loading');
@@ -131,14 +146,30 @@ for(const allowed of [true,false])test('direct ward restore '+(allowed?'starts r
   await p.locator('[data-wf-host]').waitFor();
   assert.equal(requests.filter(path=>path==='/ward-fluid-care.js').length,1);
   assert.ok(!requests.includes('/anesthesia-record.js'));
+  await p.evaluate(()=>{window.holdSurgeryRoster=true;});
   await goTab(p,'surgery');
   await p.locator('[data-cl-case=cc_surgery]').waitFor();
   assert.ok(!requests.includes('/anesthesia-record.js'));
   await p.locator('[data-cl-case=cc_surgery]').click();
-  await p.waitForFunction(()=>wardRestoreReads.includes('/saas/practice/clinical/cases/cc_surgery'));
+  await p.waitForFunction(()=>!!window.finishSurgeryDetail);
+  assert.deepEqual(await p.evaluate(()=>window.surgeryHistoryRequests||[]),[]);
+  await p.evaluate(()=>finishSurgeryDetail());
+  await p.waitForFunction(()=>!!window.finishSurgeryHistory?.['0']);
+  assert.deepEqual(await p.evaluate(()=>surgeryHistoryRequests),[['0','5']]);
   assert.equal(await p.evaluate(()=>!!window.AnesthesiaRecord),false);
   finishAnesthesia();
-  await p.waitForFunction(()=>!!window.AnesthesiaRecord?.mount);
+  await p.locator('[data-anesthesia-record]').waitFor();
+  assert.equal(await p.locator('[data-ar-tube]').count(),0);
+  await p.waitForFunction(()=>!!window.finishSurgeryMembers);
+  await p.evaluate(()=>finishSurgeryMembers());
+  await p.waitForFunction(()=>document.querySelector('[data-ar=sheet]')?.disabled===true);
+  await p.evaluate(()=>finishSurgeryHistory['0']());
+  await p.waitForFunction(()=>!!window.finishSurgeryHistory?.['3']);
+  assert.equal(await p.locator('[data-ar=sheet]').isDisabled(),true);
+  await p.evaluate(()=>finishSurgeryHistory['3']());
+  await p.waitForFunction(()=>document.querySelector('[data-ar=sheet]')?.disabled===false);
+  assert.equal(await p.locator('[data-ar-tube]').count(),1);
+  assert.deepEqual(await p.evaluate(()=>surgeryHistoryRequests),[['0','5'],['3','5']]);
   assert.equal(requests.filter(path=>path==='/anesthesia-record.js').length,1);
  }else{
   assert.deepEqual(wardFiles(),[]);
@@ -322,12 +353,14 @@ test('calculator opens the prescription workspace first and retains inputs acros
 });
 
 test('calculator keeps the draft across menus only for the same account, patient and permissions',async t=>{
- const {p}=await fixture(t,390);
+ const {p,requests}=await fixture(t,390);
  const selectPatient=id=>p.evaluate(id=>{window.crmMaterialContext=()=>({patientId:id,patient:{name:'가상 환자',species:'dog'},guardian:{name:'가상 보호자'}});},id);
+ assert.ok(!requests.includes('/practice-calculator-simple.js'));
  const weight=p.locator('[data-common-weight]');
  const open=async()=>{await goTab(p,'calc');await weight.waitFor();};
  await selectPatient('patient-1');
  await open();
+ assert.ok(requests.includes('/practice-calculator-simple.js'));
  await weight.fill('4.5');
  await goTab(p,'ops');
  await open();

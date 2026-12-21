@@ -6,7 +6,7 @@ async function fixture(t,{width=1440,resume=false}={}){const p=await browser.new
  window.item={id:'cc_test',revision:1,kind:'surgery',status:'active',patient:{name:'합성 환자',breed:'합성 품종'},body:{species:'dog',weight:5,tasks:[],orders:[],wardChecks:[],infusions:[],anesthesiaSheet:{},careTeam:{},patientDemographics:{}}};
  window.AnesthesiaRecord={sexLabel:()=>'',ageAt:()=>'',mount:(root,a)=>{root.innerHTML='<h3>'+a.item.patient.name+'</h3><button data-record '+(!a.canRecord?'disabled':'')+'>합성 기록</button>';}};
  if(resume)sessionStorage.setItem('carestep.anesthesia.resume:a',JSON.stringify({id:item.id,at:Date.now(),draft:{}}));
- window.app=ClinicalWorkspace.mount(document.querySelector('#root'),{ready:()=>true,identity:()=>identity,preferencesIdentity:()=>identity,medical:()=>true,can:()=>true,patient:()=>null,request:async(url,o={})=>{calls.push(url);if(gates[url])await gates[url];if(failed[url])throw Error('합성 조회 실패');if(url.endsWith('/members'))return {members:[],userId:'staff'};if(url.endsWith('/rooms'))return {canConfigure:true,items:[{id:'r',kind:'dog',name:'합성 입원실',care_state:'ready',patientCase:structuredClone(item)}]};if(url.endsWith('/cases/cc_test'))return {item:structuredClone(item),events:[],canRecord:true,canManage:true};return {items:[structuredClone(item)],canManage:true};}});
+ window.app=ClinicalWorkspace.mount(document.querySelector('#root'),{ready:()=>true,identity:()=>identity,preferencesIdentity:()=>identity,medical:()=>true,can:()=>true,patient:()=>null,request:async(url,o={})=>{calls.push(url);if(gates[url])await gates[url];if(failed[url])throw Error('합성 조회 실패');if(url.endsWith('/members'))return {members:[],userId:'staff'};if(url.endsWith('/rooms'))return {canConfigure:true,items:[{id:'r',kind:'dog',name:'합성 입원실',care_state:'ready',patientCase:structuredClone(item)}]};if(url.endsWith('/cases/cc_test'))return {item:structuredClone(item),events:[],canRecord:true,canManage:true};if(url.includes('/anesthesia?'))return {events:[],hasMore:false};return {items:[structuredClone(item)],canManage:true};}});
  },{resume});t.after(async()=>{await p.evaluate(()=>{Object.values(release).forEach(r=>r());app.dispose();});await p.close();assert.deepEqual(errors,[]);});return p;}
 test('surgery load skips rooms and switching to ward still fetches its own board',async t=>{const p=await fixture(t);await p.evaluate(()=>{gate('/practice/clinical/rooms');return app.open('surgery');});assert.equal(await p.evaluate(()=>calls.some(x=>x.endsWith('/rooms'))),false);await p.evaluate(()=>{window.pending=app.open('ward');});await p.waitForFunction(()=>calls.some(x=>x.endsWith('/rooms')));await p.evaluate(async()=>{release['/practice/clinical/rooms']();await pending;});assert.ok(await p.locator('.cl-room').isVisible());});
 test('ward overview displays admitted patients while the staff list is pending',async t=>{
@@ -56,3 +56,19 @@ for(const width of [390,1440])test('patient summary appears before slow detail, 
 test('failed detail keeps preview read only, and retry fetches fresh authorized detail',async t=>{const p=await fixture(t);await p.evaluate(()=>{item.kind='admission';failed['/practice/clinical/cases/cc_test']=true;return app.open('ward');});await p.evaluate(()=>app.openPatient('cc_test'));assert.match(await p.locator('.cl-ward-patient').innerText(),/합성 환자/);assert.equal(await p.locator('[data-cl-action=ward-medication]').count(),0);await p.evaluate(()=>{failed['/practice/clinical/cases/cc_test']=false;return app.openPatient('cc_test');});assert.ok(await p.locator('[data-cl-action=ward-medication]').isVisible());});
 test('slow surgery response cannot replace a later ward navigation',async t=>{const p=await fixture(t,{resume:true});await p.evaluate(()=>{gate('/practice/clinical/cases/cc_test');window.pending=app.open('surgery');});await p.waitForFunction(()=>calls.some(x=>x.endsWith('/cases/cc_test')));await p.evaluate(()=>app.open('ward'));await p.evaluate(async()=>{release['/practice/clinical/cases/cc_test']();await pending;});assert.equal(await p.locator('[data-record]').count(),0);assert.ok(await p.locator('.cl-room').isVisible());});
 test('failed restored record retains the fetched patient list for recovery',async t=>{const p=await fixture(t,{resume:true});await p.evaluate(()=>{failed['/practice/clinical/cases/cc_test']=true;return app.open('surgery');});assert.match(await p.locator('#root').innerText(),/합성 환자/);assert.equal(await p.locator('[data-record]').count(),0);await p.evaluate(()=>{failed['/practice/clinical/cases/cc_test']=false;});await p.locator('[data-cl-case=cc_test]').click();await p.waitForFunction(()=>document.querySelector('[data-record]')?.disabled===false);});
+
+test('failed anesthesia history leaves the editor read-only until the same record is rechecked',async t=>{
+ const p=await fixture(t,{width:390});
+ const read='/practice/clinical/cases/cc_test/anesthesia?after=0&through=1';
+ await p.addScriptTag({content:fs.readFileSync(path.join(root,'anesthesia-record.js'),'utf8')});
+ await p.evaluate(read=>{failed[read]=true;return app.open('surgery');},read);
+ await p.locator('[data-cl-case=cc_test]').click();
+ await p.locator('.ar-sync-status').filter({hasText:'최신 기록 확인 실패'}).waitFor();
+ assert.equal(await p.locator('[data-ar=sheet]').isDisabled(),true);
+ assert.equal(await p.locator('[data-ar-tube]').count(),0);
+ await p.evaluate(read=>{failed[read]=false;},read);
+ await p.locator('[data-ar=refresh]').click();
+ await p.waitForFunction(()=>document.querySelector('[data-ar=sheet]')?.disabled===false);
+ assert.equal(await p.locator('[data-ar-tube]').count(),1);
+ assert.equal(await p.evaluate(read=>calls.filter(url=>url===read).length,read),2);
+});

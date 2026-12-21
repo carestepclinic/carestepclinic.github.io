@@ -2,19 +2,20 @@
 (function(g){
  'use strict';
  const manifest=JSON.parse(document.getElementById('clinic-module-manifest')?.textContent||'{}');
- const loaded=new Set(),pending=new Map(),preloaded=new Set(),stylesPending=new Map(),stylesReady=new Set();
+ const loaded=new Set(),pending=new Map(),preloaded=new Map(),stylesPending=new Map(),stylesReady=new Set();
  const styles=group=>[...document.querySelectorAll('link[data-clinic-style~="'+group+'"]')];
- function loadStyle(link,warm=false){
+ function loadStyle(link,warm=false,priority){
   // A prepared stylesheet can download before navigation without affecting the current view.
   if(!warm)link.removeAttribute('media');
   if(stylesReady.has(link))return Promise.resolve();
+  if(priority==='high'){link.fetchPriority='high';preloadAsset(link.dataset.href,'style',priority);}
   if(stylesPending.has(link))return stylesPending.get(link);
   if(warm)link.media='not all';
   const task=new Promise((resolve,reject)=>{
    const finish=error=>{
     clearTimeout(timer);
     link.onload=link.onerror=null;
-    if(error){link.removeAttribute('href');reject(error);}
+    if(error){link.removeAttribute('href');forgetPreload('style',link.dataset.href);reject(error);}
     else{stylesReady.add(link);resolve();}
    };
    const timer=setTimeout(()=>finish(Error('화면 스타일을 불러오는 시간이 초과되었습니다.')),20000);
@@ -27,13 +28,18 @@
   task.then(clear,clear);
   return task;
  }
+ function preloadAsset(src,kind,priority){
+  const key=kind+'|'+src,existing=preloaded.get(key);
+  if(existing){if(priority==='high')existing.fetchPriority='high';return;}
+  const link=document.createElement('link');link.rel='preload';link.as=kind;link.href=src;
+  if(priority)link.fetchPriority=priority;
+  preloaded.set(key,link);document.head.append(link);
+ }
+ function forgetPreload(kind,src){
+  const key=kind+'|'+src;preloaded.get(key)?.remove();preloaded.delete(key);
+ }
  function preload(group,priority){
-  for(const src of manifest[group]||[]){
-   if(loaded.has(src)||preloaded.has(src))continue;
-   const link=document.createElement('link');link.rel='preload';link.as='script';link.href=src;
-   if(priority)link.fetchPriority=priority;
-   preloaded.add(src);document.head.append(link);
-  }
+  for(const src of manifest[group]||[])if(!loaded.has(src))preloadAsset(src,'script',priority);
  }
  function load(src){
   if(loaded.has(src))return Promise.resolve();
@@ -41,7 +47,7 @@
   const task=new Promise((resolve,reject)=>{
    const script=document.createElement('script');script.dataset.clinicLazy='true';script.src=src;script.async=true;
    let settled=false;
-   const finish=error=>{if(settled)return;settled=true;clearTimeout(timer);script.onload=script.onerror=null;if(error){script.remove();preloaded.delete(src);for(const link of document.querySelectorAll('link[rel=preload]'))if(link.getAttribute('href')===src)link.remove();reject(error);}else{loaded.add(src);resolve();}};
+   const finish=error=>{if(settled)return;settled=true;clearTimeout(timer);script.onload=script.onerror=null;if(error){script.remove();forgetPreload('script',src);reject(error);}else{loaded.add(src);resolve();}};
    const timer=setTimeout(()=>finish(Error('화면 조회 시간이 초과되었습니다. 다시 시도해주세요.')),20000);
    script.onload=()=>finish();
    script.onerror=()=>finish(Error('화면 파일 조회 실패'));
@@ -53,7 +59,7 @@
  async function execute(group){preload(group);for(const src of manifest[group]||[])await load(src);}
  g.ClinicLazyModules={
   needs:group=>(manifest[group]||[]).some(src=>!loaded.has(src))||styles(group).some(link=>!stylesReady.has(link)||link.media==='not all'),
-  prepare(group,{priority='low'}={}){preload(group,priority);return this.warmStyles(group);},
+  prepare(group,{priority='low'}={}){preload(group,priority);return Promise.allSettled(styles(group).map(link=>loadStyle(link,true,priority)));},
   warmStyles(group){return Promise.allSettled(styles(group).map(link=>loadStyle(link,true)));},
   async ensure(group){await Promise.all([execute(group),...styles(group).map(link=>loadStyle(link))]);}
  };
