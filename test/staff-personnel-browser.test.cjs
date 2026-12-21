@@ -28,11 +28,24 @@ for(const width of [390,1440])test('standard employment contract uses saved wage
  assert.deepEqual(await dialog.locator('[data-pay-field=amount]').evaluateAll(rows=>rows.map(row=>row.value)),['2300000','200000']);
  await field('size').selectOption(width===390?'small':'standard');
  await field('type').selectOption(width===390?'part':'fixed');
+ if(width===390){
+  assert.equal(await field('end').isVisible(),false);
+  assert.equal(await field('partTerm').evaluate(e=>e.validity.valueMissing),true);
+  await field('partTerm').selectOption('fixed');
+  assert.equal(await field('end').evaluate(e=>e.validity.valueMissing),true);
+ }
  assert.equal(await field('end').isVisible(),true);
  await field('end').fill('2027-06-30');
+ if(width===390){
+  await field('partTerm').selectOption('indefinite');
+  assert.equal(await field('end').isVisible(),false);
+  await field('partTerm').selectOption('fixed');
+  assert.equal(await field('end').inputValue(),'2027-06-30');
+ }
  await field('payDay').fill('매월 25일');
  await field('method').fill('근로자 본인 계좌 이체');
  await field('extra').fill('가상 추가 약정 <원문>');
+ await field('extraLeave').fill('병원 개원기념일은 별도 유급휴일');
  const monday=dialog.locator('[data-contract-shift="0"]');
  await monday.getByRole('checkbox').check();
  await monday.locator('[data-shift=start]').fill('22:00');
@@ -49,7 +62,13 @@ for(const width of [390,1440])test('standard employment contract uses saved wage
  assert.match(await paper.innerText(),/주 소정근로시간 13시간/);
  assert.match(await paper.innerText(),/가상 추가 약정 <원문>/);
  assert.match(await paper.innerText(),width===390?/상시 5인 미만[\s\S]*단시간|단시간[\s\S]*상시 5인 미만/:/기간제[\s\S]*상시 5인 이상/);
- assert.equal(await paper.innerText().then(s=>s.includes('대체공휴일')),width===1440);
+ const statutory=paper.getByRole('row',{name:/법정 휴일·휴가/});
+ assert.match(await statutory.innerText(),/5월 1일 노동절/);
+ assert.match(await statutory.innerText(),/평균 주 소정근로시간이 15시간 미만/);
+ assert.doesNotMatch(await statutory.innerText(),/개원기념일/);
+ assert.match(await paper.getByRole('row',{name:/별도 약정 휴일·휴가/}).innerText(),/개원기념일/);
+ assert.equal((await statutory.innerText()).includes('법정 적용 요건을 충족하면 소정근로일과 겹치는'),width===1440);
+ assert.match(await paper.innerText(),/2027-01-05 ~ 2027-06-30/);
  assert.equal(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
  await p.evaluate(()=>{
   const append=document.body.append.bind(document.body);
@@ -75,10 +94,14 @@ for(const width of [390,1440])test('standard employment contract uses saved wage
  await field('type').selectOption('indefinite');
  assert.equal(await field('end').isVisible(),false);
  await field('start').fill('2027-02-01');
- await dialog.getByRole('button',{name:'적용일별 급여 기준 조회'}).click();
- await dialog.getByRole('button',{name:'조회한 기준으로 급여 항목 바꾸기'}).waitFor();
+ const offer=dialog.locator('[data-contract-offer]');
+ await offer.waitFor();
+ assert.match(await offer.innerText(),/2027-01-01[\s\S]*2027-02-01/);
+ assert.match(await offer.getByRole('row',{name:/기본급/}).innerText(),/2,300,000원[\s\S]*2,600,000원/);
  assert.equal(await dialog.locator('[data-pay-field=amount]').first().inputValue(),'2300000');
- await dialog.getByRole('button',{name:'조회한 기준으로 급여 항목 바꾸기'}).click();
+ assert.equal(await offer.getByRole('button',{name:'선택한 항목 반영'}).isDisabled(),true);
+ await offer.getByRole('checkbox',{name:'기본급 반영'}).check();
+ await offer.getByRole('button',{name:'선택한 항목 반영'}).click();
  assert.equal(await dialog.locator('[data-pay-field=amount]').first().inputValue(),'2600000');
  await dialog.getByRole('button',{name:'닫기',exact:true}).click();
  await p.locator('[data-open-employment-contract]').click();
@@ -91,6 +114,115 @@ for(const width of [390,1440])test('standard employment contract uses saved wage
  assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
 });
 
+test('standard employment contract compares a newer wage before printing and applies selected items only',async t=>{
+ const f=await fixture(t,390),p=f.p,id='account:staff',date='2027-01-01';
+ await f.post({action:'save',id,person:{name:'가상 직원',job:'가상 직무',contractStart:date}});
+ const term=(base,meal)=>({effective:date,reason:'가상 급여 기준',lines:[
+  {name:'기본급',amount:base,calculation:'월 정액'},{name:'식대',amount:meal,calculation:'월 식대'}
+ ]});
+ await f.post({action:'salary.term.save',id,term:term(2500000,200000)});
+ const updateWage=async (base,meal)=>{
+  const state=await f.api('GET',null,f.owner,'id='+id),old=state.card.salaryTerms[0];
+  await f.post({action:'salary.term.save',id,termId:old.id,expectedTerm:old,term:term(base,meal)});
+ };
+ await p.reload();
+ await card(p);
+ await p.locator('[data-tab=employment]').click();
+ await p.locator('[data-open-employment-contract]').click();
+ const dialog=p.getByRole('dialog',{name:'근로계약서 작성'});
+ const field=name=>dialog.locator('[name="'+name+'"]');
+ const button=name=>dialog.getByRole('button',{name,exact:true});
+ const offer=dialog.locator('[data-contract-offer]');
+ const paper=dialog.locator('[data-contract-sheet]');
+ await field('size').selectOption('standard');
+ await field('type').selectOption('part');
+ await field('partTerm').selectOption('indefinite');
+ await field('payDay').fill('매월 25일');
+ await field('method').fill('계좌이체');
+ await field('extraLeave').fill('가상 휴일 약정');
+ await dialog.locator('[data-pay-field=amount]').nth(1).fill('240000');
+ const row=dialog.locator('[data-contract-shift="0"]');
+ await row.getByRole('checkbox').check();
+ await row.locator('[data-shift=start]').fill('09:00');
+ await row.locator('[data-shift=end]').fill('12:00');
+ await button('미리보기').click();
+ await paper.waitFor();
+ assert.match(await paper.innerText(),/기간의 정함 없음/);
+ await p.evaluate(()=>{
+  const append=document.body.append.bind(document.body);
+  window.contractPrints=[];
+  document.body.append=(...nodes)=>{
+   append(...nodes);
+   for(const node of nodes)if(node.matches?.('iframe.personnel-contract-print')){
+    node.contentWindow.print=()=>window.contractPrints.push(node.contentDocument.querySelector('[data-contract-sheet]').innerText);
+   }
+  };
+ });
+ const print=button('인쇄 · PDF 저장');
+ await updateWage(2700000,210000);
+ await print.click();
+ await offer.waitFor();
+ assert.equal(await print.isDisabled(),true);
+ assert.equal(await p.evaluate(()=>window.contractPrints.length),0);
+ assert.equal(await offer.locator('h3').evaluate(el=>el===document.activeElement),true);
+ assert.match(await offer.getByRole('row',{name:/기본급/}).innerText(),/2,500,000원[\s\S]*2,700,000원/);
+ assert.match(await offer.getByRole('row',{name:/식대/}).innerText(),/240,000원[\s\S]*210,000원/);
+ assert.equal(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
+ await offer.getByRole('checkbox',{name:'기본급 반영'}).check();
+ await button('선택한 항목 반영').click();
+ assert.equal(await offer.isVisible(),false);
+ assert.match(await paper.innerText(),/기본급\s+2,700,000원[\s\S]*식대\s+240,000원/);
+ await updateWage(2800000,220000);
+ await print.click();
+ await offer.waitFor();
+ assert.match(await offer.getByRole('row',{name:/기본급/}).innerText(),/2,700,000원[\s\S]*2,800,000원/);
+ assert.equal(await p.evaluate(()=>window.contractPrints.length),0);
+ await button('작성한 급여 유지').click();
+ await print.click();
+ await p.waitForFunction(()=>window.contractPrints.length===1);
+ assert.equal(await p.evaluate(()=>window.contractPrints[0]),await paper.innerText());
+ assert.match(await paper.innerText(),/가상 휴일 약정/);
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
+});
+
+test('standard employment contract compares only the latest start date after a slow lookup',async t=>{
+ const f=await fixture(t),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 직원',job:'가상 직무'}});
+ await f.post({action:'salary.term.save',id,term:{
+  effective:'2027-02-01',reason:'가상 급여 기준',lines:[{name:'기본급',amount:2200000,calculation:'월 정액'}]
+ }});
+ await p.reload();
+ await card(p);
+ await p.locator('[data-tab=employment]').click();
+ await p.locator('[data-open-employment-contract]').click();
+ const dialog=p.getByRole('dialog',{name:'근로계약서 작성'});
+ const start=dialog.locator('[name=start]');
+ await dialog.waitFor();
+ await dialog.locator('[data-pay-field=name]').fill('수기 기본급');
+ await dialog.locator('[data-pay-field=amount]').fill('2050000');
+ let release, lookups=0;
+ const held=new Promise(resolve=>{release=resolve;});
+ await p.route('**/personnel?id=*',async route=>{
+  if(++lookups===1)await held;
+  await route.continue();
+ });
+ const requested=p.waitForRequest(request=>new URL(request.url()).searchParams.get('id')===id);
+ try{
+  await start.fill('2027-02-01');
+  await requested;
+  await start.fill('2027-03-01');
+  await start.fill('2027-01-15');
+ }finally{release();}
+ const offer=dialog.locator('[data-contract-offer]');
+ await offer.waitFor();
+ assert.equal(lookups,2);
+ assert.match(await offer.innerText(),/근로 시작일 2027-01-15[\s\S]*해당 시작일에 적용할 기준 없음/);
+ assert.match(await offer.innerText(),/수기 기본급[\s\S]*2,050,000원/);
+ assert.equal(await offer.getByRole('checkbox').count(),0);
+ await offer.getByRole('button',{name:'작성한 급여 유지'}).click();
+ assert.equal(await dialog.locator('[data-pay-field=amount]').inputValue(),'2050000');
+});
+
 test('standard employment contract preserves staff access limits and hides the form on revoked authorization',async t=>{
  const f=await fixture(t),p=f.p,id='account:staff';
  await f.post({action:'save',id,person:{name:'가상 직원',job:'진료 보조'}});
@@ -100,9 +232,8 @@ test('standard employment contract preserves staff access limits and hides the f
  await p.locator('[data-open-employment-contract]').click();
  const dialog=p.getByRole('dialog',{name:'근로계약서 작성'});
  await dialog.waitFor();
- await dialog.locator('[name=start]').fill('2027-01-01');
  sessions.get(new URL(p.url()).searchParams.get('id')).actor=f.staff;
- await dialog.getByRole('button',{name:'적용일별 급여 기준 조회'}).click();
+ await dialog.locator('[name=start]').fill('2027-01-01');
  await dialog.locator('[data-contract-status]').filter({hasText:'권한을 확인할 수 없습니다'}).waitFor();
  assert.equal(await dialog.locator('form').count(),0);
  await p.reload();

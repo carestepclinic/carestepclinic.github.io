@@ -48,9 +48,10 @@
  }
 
  const payLines = term => term.lines.map(({name, amount, calculation}) => ({name, amount:String(amount), calculation:calculation || ''}));
- const signature = term => JSON.stringify([term.id, term.effective, payLines(term)]);
+ const signature = term => term ? JSON.stringify([term.effective, payLines(term)]) : null;
  const sum = lines => lines.reduce((total, line) => total + Number(line.amount || 0), 0);
  const isPayLine = row => row.name || row.amount || row.calculation;
+ const hasValidPay = lines => lines.length && lines.every(line => line.name && line.amount !== '') && sum(lines) > 0;
  const textField = (name, label, type = 'text', attrs = '') =>
   '<label>' + label + '<input name="' + name + '" type="' + type + '" ' + attrs + '></label>';
  const select = (name, label, values, prompt = '선택') => '<label>' + label + '<select name="' + name +
@@ -62,13 +63,14 @@
   const term = wageAt(person, start);
   const weeklyHoliday = start && workOn(person.profile, start)?.weeklyHoliday;
   return {
-   fields:{size:'', type:'', start, end:person.contractEnd || '', signed:day(), employer:clinic.name || '',
+   fields:{size:'', type:'', partTerm:'', start, end:person.contractEnd || '', signed:day(), employer:clinic.name || '',
     representative:clinic.director || '', address:clinic.address || '', employerPhone:clinic.phone || '',
     worker:person.name || '', workerAddress:person.address || '', workerPhone:person.phone || '',
     workplace:clinic.address || '', duty:person.job || '', unit:'month', payDay:'', method:'',
     weeklyHoliday:Number.isInteger(weeklyHoliday) && weeklyHoliday >= 0 ? String(weeklyHoliday) : '', extraLeave:'', extra:''},
    shifts:days.map(emptyShift), lines:term ? payLines(term) : [payLine()],
-   source:term ? {signature:signature(term), effective:term.effective} : null
+   source:term ? {effective:term.effective} : null,
+   wageChecked:{date:start, signature:signature(term)}
   };
  }
 
@@ -92,6 +94,21 @@
 
  const hours = minutes => [Math.floor(minutes / 60) + '시간', minutes % 60 ? minutes % 60 + '분' : ''].filter(Boolean).join(' ');
 
+ function comparePay(current, term) {
+  const proposed = term ? payLines(term) : [];
+  const used = new Set();
+  const rows = current.filter(isPayLine).map(before => {
+   const index = proposed.findIndex((line, i) => !used.has(i) && line.name === before.name);
+   if (index >= 0) used.add(index);
+   return {before, after:proposed[index]};
+  });
+  proposed.forEach((after, index) => { if (!used.has(index)) rows.push({after}); });
+  return rows.map(({before, after}) => ({before, after,
+   changed:!!term && JSON.stringify(before) !== JSON.stringify(after)
+  }));
+ }
+ const hasEnd = fields => fields.type === 'fixed' || (fields.type === 'part' && fields.partTerm === 'fixed');
+
  function sheet(draft) {
   const f = draft.fields;
   const shifts = draft.shifts.flatMap((shift, index) => shift.work ? [{...shift, label:days[index] + '요일'}] : []);
@@ -102,14 +119,16 @@
   const list = (heads, entries) => '<table><thead><tr>' + heads.map(head => '<th scope="col">' + esc(head) + '</th>').join('') +
    '</tr></thead><tbody>' + entries.map(entry => '<tr>' + entry.map(value => '<td>' + esc(value) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
   const contact = (address, phone) => [address, phone].filter(Boolean).join('\n');
-  const end = f.end && f.type !== 'indefinite' ? ' ~ ' + f.end : '부터 · 기간의 정함 없음';
+  const end = hasEnd(f) ? ' ~ ' + f.end : '부터 · 기간의 정함 없음';
   const weekly = f.weeklyHoliday !== '' && f.weeklyHoliday !== 'agreement' ?
    (['일', ...days.slice(0, 6)][Number(f.weeklyHoliday)] + '요일') : '';
-  const holiday = (weekly ? '유급 주휴일은 ' + weekly + '로 하며 법정 요건에 따른다. ' : '주휴일은 관계 법령의 요건에 따른다. ') +
+  const holiday = (weekly ? '법정 요건을 충족하는 경우 주휴일은 ' + weekly + '로 한다. ' : '유급 주휴일은 법정 요건에 따른다. ') +
    '5월 1일 노동절은 유급휴일로 한다.';
   const leave = f.size === 'standard'
-   ? '관계 법령이 정한 공휴일과 대체공휴일은 유급으로 부여한다. 연차유급휴가는 적용 요건에 따라 부여한다.'
-   : '휴일·휴가의 법정 적용 사항은 관계 법령에 따르며 병원이 별도로 약정한 휴일·휴가는 아래에 따른다.';
+   ? '법정 적용 요건을 충족하면 소정근로일과 겹치는 관공서 공휴일 및 대체공휴일을 유급으로 보장하고 연차유급휴가를 부여한다.'
+   : '관공서 공휴일·대체공휴일 및 연차유급휴가의 법정 적용 범위는 사업장 규모에 관한 관계 법령에 따른다.';
+  const shortHours = '4주(근로기간이 4주 미만이면 그 기간) 평균 주 소정근로시간이 15시간 미만이면 근로기준법상 ' +
+   (f.size === 'standard' ? '주휴일·관공서 공휴일·대체공휴일 및 연차유급휴가' : '주휴일') + ' 규정은 적용되지 않는다.';
   const overtime = f.size === 'standard'
    ? '연장·야간·휴일근로의 수당은 관계 법령에 따른다.' +
     (f.type === 'part' ? ' 소정근로시간을 넘는 근로는 근로자의 동의를 받아 시행하며 법령에 따른 가산수당을 지급한다.' : '')
@@ -127,8 +146,10 @@
     shift.restStart ? displayShift(shift,'restStart') + ' ~ ' + displayShift(shift,'restEnd') : '휴게 없음',
     hours(shiftTiming(shift).working)
    ])) +
-   '<h2>휴일·휴가</h2><p>' + esc(holiday + ' ' + leave) + '</p>' +
-   (f.extraLeave ? '<p>별도 약정\n' + esc(f.extraLeave) + '</p>' : '') +
+   '<h2>휴일·휴가</h2>' + table([
+    ['법정 휴일·휴가', holiday + '\n' + leave + '\n' + shortHours],
+    ['별도 약정 휴일·휴가', f.extraLeave || '별도 약정 없음']
+   ]) +
    '<h2>임금</h2><p>' + esc(units[f.unit] + ' · 세전 합계 ' + won(sum(lines))) + '</p>' +
    list(['지급 항목','금액','산정 기준'], lines.map(line => [line.name, won(line.amount), line.calculation || '정액'])) +
    table([['지급일',f.payDay],['지급 방법',f.method]]) + '<p>' + esc(overtime) + '</p>' +
@@ -162,6 +183,8 @@
   else for (const name of ['employer','representative','address','employerPhone','worker','workerAddress','workerPhone','workplace','duty']) {
    if (draft.fields[name] === draft.prefill?.[name]) draft.fields[name] = fresh.fields[name];
   }
+  draft.fields.partTerm ??= '';
+  draft.wageChecked ??= {date:draft.fields.start, signature:draft.source?.signature ?? null};
   draft.prefill = {...fresh.fields};
   const modal = document.createElement('dialog');
   modal.className = 'personnel personnel-dialog personnel-contract';
@@ -171,8 +194,11 @@
    '<form data-contract-form><p class="personnel-muted">서명 완료본과 교부 기록은 재직·계약에서 등록합니다.</p>' +
    '<fieldset class="personnel-panel"><legend>서식과 계약기간</legend><div class="personnel-grid">' +
    select('size','사업장 규모',sizes) + select('type','고용 형태',{'indefinite':'기간의 정함 없음','fixed':'기간제','part':'단시간'}) +
-   textField('start','근로 시작일','date','required') + '<div data-contract-end>' + textField('end','근로 종료일','date') + '</div>' +
-   textField('signed','계약 체결일','date','required') + '</div><p class="personnel-muted">상시 근로자 수는 법정 산정 기준으로 확인한 뒤 선택하세요. ' +
+   textField('start','근로 시작일','date','required') + '<div data-contract-part-term hidden>' +
+   select('partTerm','단시간 계약 기간',{indefinite:'기간의 정함 없음',fixed:'기간의 정함 있음'}) + '</div>' +
+   '<div data-contract-end>' + textField('end','근로 종료일','date') + '</div>' +
+   textField('signed','계약 체결일','date','required') + '</div><button type="button" data-contract-jump-wage hidden>급여 비교 보기</button>' +
+   '<p class="personnel-muted">상시 근로자 수는 법정 산정 기준으로 확인한 뒤 선택하세요. ' +
    '<a href="https://www.moel.go.kr/policy/policydata/view.do?bbs_seq=20250300356" target="_blank" rel="noopener noreferrer">고용노동부 표준 서식</a></p></fieldset>' +
    '<fieldset class="personnel-panel"><legend>병원·직원·업무</legend><div class="personnel-grid">' +
    textField('employer','병원명','text','required maxlength="100"') + textField('representative','대표자','text','required maxlength="80"') +
@@ -187,17 +213,18 @@
    '</div><button type="button" data-contract-copy-hours>선택한 빈 요일에 시간 복사</button>' +
    select('weeklyHoliday','주휴일',{...Object.fromEntries(['일','월','화','수','목','금','토'].map((d, i) => [i, d + '요일'])),
     agreement:'교대·별도 약정'}, '별도 지정 없음') +
-   '<label>추가 휴일·휴가 약정<textarea name="extraLeave" maxlength="700" rows="2"></textarea></label></fieldset>' +
+   '<label>별도 약정 휴일·휴가<textarea name="extraLeave" maxlength="700" rows="2"></textarea></label>' +
+   '<p class="personnel-muted">법정 휴일·휴가 문구는 미리보기에서 확인할 수 있습니다.</p></fieldset>' +
    '<fieldset class="personnel-panel"><legend>급여</legend><div class="personnel-grid">' +
    select('unit','임금 형태',units) + textField('payDay','지급일','text','required maxlength="120" placeholder="예: 매월 25일"') +
    textField('method','지급 방법','text','required maxlength="120" placeholder="예: 근로자 본인 계좌 이체"') + '</div>' +
    '<p data-contract-source role="status"></p><button type="button" data-contract-load-wage>적용일별 급여 기준 조회</button>' +
-   '<div data-contract-offer hidden></div><div data-contract-pay></div><div class="personnel-bar"><button type="button" data-contract-add-pay>급여 항목 추가</button>' +
+   '<div data-contract-form-offer><section data-contract-offer hidden></section></div><div data-contract-pay></div><div class="personnel-bar"><button type="button" data-contract-add-pay>급여 항목 추가</button>' +
    '<strong data-contract-total></strong></div></fieldset><label>기타 약정<textarea name="extra" maxlength="1500" rows="3"></textarea></label>' +
    '<div class="personnel-bar"><button class="primary" type="submit">미리보기</button></div></form>' +
    '<section data-contract-preview hidden><div class="personnel-bar"><button type="button" data-contract-edit>작성으로 돌아가기</button>' +
    '<button type="button" data-contract-print class="primary">인쇄 · PDF 저장</button></div>' +
-   '<p data-contract-schedule-review role="status" hidden></p>' +
+   '<div data-contract-preview-offer></div><p data-contract-schedule-review role="status" hidden></p>' +
    '<p class="personnel-muted">PDF 파일은 인쇄 창의 출력 대상에서 PDF로 저장을 선택하세요.</p><div data-contract-paper></div></section>';
   const find = selector => modal.querySelector(selector);
   const form = find('[data-contract-form]');
@@ -207,7 +234,11 @@
   const pay = find('[data-contract-pay]');
   const offer = find('[data-contract-offer]');
   const preview = find('[data-contract-preview]');
-  let pending = false, content = '', returnFocus = null;
+  const printButton = find('[data-contract-print]');
+  const lookupButton = find('[data-contract-load-wage]');
+  const jumpWage = find('[data-contract-jump-wage]');
+  const startField = fields.namedItem('start');
+  let pending = false, activeLookup = '', queuedLookup = '', comparison = null, content = '', returnFocus = null;
   for (const [name, value] of Object.entries(draft.fields)) fields.namedItem(name).value = value;
 
   function tell(message, focus = false) {
@@ -224,12 +255,17 @@
    }
   }
   function updateEnd() {
-   const fixed = fields.namedItem('type').value === 'fixed';
-   const show = fixed || fields.namedItem('type').value === 'part';
+   const type = fields.namedItem('type').value;
+   const partTerm = fields.namedItem('partTerm');
+   const short = type === 'part';
+   find('[data-contract-part-term]').hidden = !short;
+   partTerm.disabled = !short;
+   partTerm.required = short;
+   const show = hasEnd({type, partTerm:partTerm.value});
    find('[data-contract-end]').hidden = !show;
    fields.namedItem('end').disabled = !show;
-   fields.namedItem('end').required = fixed;
-   fields.namedItem('end').min = fields.namedItem('start').value;
+   fields.namedItem('end').required = show;
+   fields.namedItem('end').min = startField.value;
   }
   function remember() {
    if (!isCurrent()) return;
@@ -252,17 +288,13 @@
   }
   function describeWage() {
    const text = find('[data-contract-source]');
-   if (!draft.source) {
-    text.textContent = '근로 시작일의 급여 기준을 불러오거나 금액을 직접 입력할 수 있습니다.';
-    return;
-   }
-   text.textContent = draft.source.effective + ' 적용 기준을 불러왔습니다.' +
-    (wageChanged() ? ' 현재 근로 시작일의 적용 기준을 다시 조회할 수 있습니다.' : '');
-  }
-  function wageChanged() {
-   if (!draft.source) return false;
    const term = wageAt(person, draft.fields.start);
-   return !term || signature(term) !== draft.source.signature;
+   const source = draft.source ? '최근 반영한 급여 기준 적용일 ' + draft.source.effective + '.' :
+    '급여 항목을 직접 입력하거나 저장된 기준에서 선택해 반영할 수 있습니다.';
+   text.textContent = source + (draft.fields.start && wageChanged(term) ? ' 현재 시작일의 급여 기준을 확인해주세요.' : '');
+  }
+  function wageChanged(term) {
+   return draft.wageChecked.date !== draft.fields.start || draft.wageChecked.signature !== signature(term);
   }
   async function refresh(action) {
    if (pending || !isCurrent()) return;
@@ -285,15 +317,120 @@
     else tell('최신 인사카드를 조회하지 못했습니다. 같은 버튼에서 다시 시도할 수 있습니다.');
    } finally {
     pending = false;
+    activeLookup = '';
     modal.removeAttribute('aria-busy');
+    const next = queuedLookup;
+    queuedLookup = '';
+    if (next && startField.value === next && form.isConnected && !form.hidden && modal.open && isCurrent()) lookupWage();
    }
   }
   function deny() {
    form.remove();
    preview.remove();
    content = '';
+   comparison = null;
    onDraft(null);
    tell('이 직원의 근로계약서 작성 권한을 확인할 수 없습니다.', true);
+  }
+  function hideComparison() {
+   comparison = null;
+   offer.hidden = true;
+   jumpWage.hidden = true;
+   printButton.disabled = false;
+  }
+  function showComparison(term, focus = false) {
+   comparison = {term, date:startField.value, rows:[], choices:new Set()};
+   find(form.hidden ? '[data-contract-preview-offer]' : '[data-contract-form-offer]').append(offer);
+   offer.hidden = false;
+   jumpWage.hidden = form.hidden;
+   printButton.disabled = form.hidden;
+   renderComparison();
+   if (focus) offer.querySelector('h3').focus();
+  }
+  function renderComparison() {
+   const state = comparison;
+   if (!state) return;
+   const {term,date} = state;
+   const monthly = !!term && draft.fields.unit === 'month';
+   const rows = comparePay(draft.lines, term);
+   const rowText = line => line ? (line.amount === '' ? '금액 미입력' : won(line.amount)) +
+    (line.calculation ? ' · ' + line.calculation : '') : '—';
+   const rowKeys = rows.map((row, index) => JSON.stringify([index,row.before,row.after]));
+   state.rows = rows;
+   state.keys = rowKeys;
+   state.choices = new Set(rowKeys.filter(key => state.choices.has(key)));
+   const diff = rows.some(row => row.changed);
+   const canSelect = monthly && diff;
+   const summary = term ? term.effective + ' · 월급' : '해당 시작일에 적용할 기준 없음';
+   const prior = (draft.source?.effective || '직접 입력') + ' · ' + (units[draft.fields.unit] || '미선택');
+   offer.innerHTML = '<h3 tabindex="-1">급여 기준 비교</h3><p>근로 시작일 ' + esc(date) + '</p>' +
+    '<dl><div><dt>작성 중 급여 기준</dt><dd>' + esc(prior) + '</dd></div><div><dt>최신 적용 기준</dt><dd>' + esc(summary) + '</dd></div></dl>' +
+    (rows.length ? '<table><thead><tr><th scope="col">항목</th><th scope="col">작성 중</th><th scope="col">최신 기준</th>' +
+     (canSelect ? '<th scope="col">반영</th>' : '') + '</tr></thead><tbody>' + rows.map((row,index) => {
+      const name = row.before?.name || row.after?.name || '이름 미입력';
+      return '<tr><th scope="row">' + esc(name) + '</th><td>' + esc(rowText(row.before)) + '</td><td>' + esc(rowText(row.after)) + '</td>' +
+       (canSelect ? '<td>' + (row.changed ? '<input type="checkbox" aria-label="' + esc(name + (row.after ? ' 반영' : ' 제외')) +
+        '" data-contract-wage-choice="' + index + '"' + (state.choices.has(rowKeys[index]) ? ' checked' : '') + '>' : '—') + '</td>' : '') + '</tr>';
+     }).join('') + '</tbody></table>' : '') +
+    (term && !monthly ? '<p>저장된 기준은 월급입니다. 월급 기준 전체를 반영하면 임금 형태와 급여 항목이 함께 변경됩니다.</p>' : '') +
+    (canSelect && rows.some(row => row.changed && !row.after) ? '<p>최신 기준에 없는 항목을 선택하면 작성 중인 급여에서 제외합니다.</p>' : '') +
+    '<div class="personnel-bar"><button type="button" data-contract-wage-keep>작성한 급여 유지</button>' +
+    (canSelect ? '<button type="button" class="primary" data-contract-wage-apply>선택한 항목 반영</button>' :
+     term ? '<button type="button" class="primary" data-contract-wage-apply>' + (monthly ? '이 급여 기준 확인' : '월급 기준 전체 반영') + '</button>' : '') + '</div>';
+   const apply = offer.querySelector('[data-contract-wage-apply]');
+   const updateChoices = () => {
+    state.choices = new Set([...offer.querySelectorAll('[data-contract-wage-choice]:checked')].map(input=>rowKeys[Number(input.dataset.contractWageChoice)]));
+    if (canSelect) apply.disabled = !state.choices.size;
+   };
+   offer.onchange = updateChoices;
+   updateChoices();
+   offer.querySelector('[data-contract-wage-keep]').onclick = () => finishComparison(false);
+   if (apply) apply.onclick = () => finishComparison(true);
+  }
+  function finishComparison(apply) {
+   const state = comparison;
+   if (!state || state.date !== startField.value) return;
+   const wasPreview = form.hidden;
+   if (apply) {
+    const lines = draft.fields.unit === 'month' ? state.rows.flatMap((row,index) => {
+     const line = state.choices.has(state.keys[index]) ? row.after : row.before;
+     return line ? [line] : [];
+    }) : payLines(state.term);
+    fields.namedItem('unit').value = 'month';
+    draft.lines = lines.length ? lines : [payLine()];
+    draft.source = {effective:state.term.effective};
+    renderPay();
+   }
+   draft.wageChecked = {date:state.date, signature:signature(state.term)};
+   onDraft(draft);
+   hideComparison();
+   describeWage();
+   if (wasPreview && !hasValidPay(draft.lines.filter(isPayLine))) {
+    showForm();
+    return invalid('급여 항목과 금액을 확인해주세요.','[data-pay-field=name]');
+   }
+   if (wasPreview) {
+    review(false);
+    printButton.focus();
+   } else lookupButton.focus();
+   tell(apply ? '선택한 급여 기준을 반영했습니다.' : '작성한 급여를 유지했습니다.');
+  }
+  function lookupWage(focus = false) {
+   const date = startField.value;
+   if (!date || !startField.checkValidity()) {
+    if (focus) invalid('급여 기준을 조회할 근로 시작일을 입력해주세요.','[name=start]');
+    return;
+   }
+   if (pending) {
+    if (activeLookup !== date) queuedLookup = date;
+    return;
+   }
+   activeLookup = date;
+   void refresh(() => {
+    if (startField.value !== date || form.hidden) return;
+    describeWage();
+    showComparison(wageAt(person, date), focus && document.activeElement === lookupButton);
+   });
   }
   function invalid(message, selector) {
    tell(message);
@@ -304,6 +441,7 @@
    const f = draft.fields;
    if (!sizes[f.size]) return invalid('사업장 규모를 선택해주세요.','[name=size]');
    if (!forms[f.type]) return invalid('고용 형태를 선택해주세요.','[name=type]');
+   if (f.type === 'part' && !f.partTerm) return invalid('단시간 계약의 기간을 선택해주세요.','[name=partTerm]');
    for (const name of ['employer','representative','address','worker','workplace','duty','payDay','method']) {
     if (!f[name]) return invalid('필수 계약 항목을 입력해주세요.','[name=' + name + ']');
    }
@@ -320,17 +458,17 @@
     }
    }
    if (f.weeklyHoliday === 'agreement' && !f.extraLeave) {
-    return invalid('추가 휴일·휴가 약정에 주휴일 지정 기준을 적어주세요.','[name=extraLeave]');
+    return invalid('별도 약정 휴일·휴가에 주휴일 지정 기준을 적어주세요.','[name=extraLeave]');
    }
    const lines = draft.lines.filter(isPayLine);
-   if (!lines.length || !lines.every(line => line.name && line.amount !== '') || !sum(lines)) {
+   if (!hasValidPay(lines)) {
     return invalid('급여 항목과 금액을 확인해주세요.','[data-pay-field=name]');
    }
    return true;
   }
-  function review() {
+  function review(focus = true) {
    remember();
-   if (!form.reportValidity() || !validate()) return;
+   if (!form.reportValidity() || !validate()) return false;
    const reviewNote = find('[data-contract-schedule-review]');
    const working = draft.shifts.filter(s => s.work).map(shiftTiming);
    const notes = [];
@@ -340,7 +478,6 @@
    if (!draft.fields.weeklyHoliday && working.reduce((total,t) => total + t.working,0) >= 900) {
     notes.push('주휴일을 지정하거나 휴일 약정에 지정 기준을 적었는지 확인해주세요.');
    }
-   if (wageChanged()) notes.push('불러온 급여 기준과 현재 근로 시작일에 해당하는 최신 기준이 다릅니다. 작성한 금액을 확인해주세요.');
    reviewNote.textContent = notes.join(' ');
    reviewNote.hidden = !notes.length;
    content = sheet(draft);
@@ -348,7 +485,15 @@
    find('[data-contract-paper]').querySelector('h1').tabIndex = -1;
    form.hidden = true;
    preview.hidden = false;
-   find('[data-contract-paper] h1').focus();
+   if (focus) find('[data-contract-paper] h1').focus();
+   return true;
+  }
+  function showForm() {
+   preview.hidden = true;
+   form.hidden = false;
+   if (comparison) find('[data-contract-form-offer]').append(offer);
+   jumpWage.hidden = !comparison;
+   printButton.disabled = false;
   }
 
   shifts.forEach((row, index) => {
@@ -360,14 +505,19 @@
   updateEnd();
   describeWage();
   form.oninput = event => {
-   if (event.target.name === 'start' || event.target.name === 'type') updateEnd();
+   if (event.target.closest('[data-contract-offer]')) return;
+   if (['start','type','partTerm'].includes(event.target.name)) updateEnd();
    if (event.target.matches('[data-work-day]')) updateShiftFields();
    remember();
    if (event.target.name === 'start') {
-    offer.hidden = true;
+    hideComparison();
     describeWage();
    }
+   if (event.target.name === 'unit' || event.target.matches('[data-pay-field]')) renderComparison();
   };
+  startField.onchange = () => lookupWage();
+  lookupButton.onclick = () => lookupWage(true);
+  jumpWage.onclick = () => offer.querySelector('h3')?.focus();
   find('[data-contract-copy-hours]').onclick = () => {
    const source = draft.shifts.find(shift => shift.work && shift.start && shift.end);
    if (!source) return tell('선택한 요일 하나에 시작·종료 시각을 먼저 입력해주세요.');
@@ -383,6 +533,7 @@
   find('[data-contract-add-pay]').onclick = () => {
    draft.lines.push(payLine());
    renderPay();
+   renderComparison();
    pay.lastElementChild.querySelector('input').focus();
   };
   pay.onclick = event => {
@@ -392,54 +543,33 @@
    draft.lines.splice(index, 1);
    if (!draft.lines.length) draft.lines.push(payLine());
    renderPay();
+   renderComparison();
    pay.children[Math.min(index, pay.children.length - 1)].querySelector('input').focus();
-  };
-  find('[data-contract-load-wage]').onclick = () => {
-   const date = fields.namedItem('start').value;
-   if (!date) return invalid('급여 기준을 조회할 근로 시작일을 입력해주세요.','[name=start]');
-   void refresh(() => {
-    if (fields.namedItem('start').value !== date) return;
-    const term = wageAt(person, date);
-    describeWage();
-    if (!term) {
-     offer.hidden = true;
-     return tell('근로 시작일에 적용되는 급여 기준이 없습니다. 작성한 금액은 유지했습니다.');
-    }
-    const lines = payLines(term);
-    const apply = () => {
-     draft.lines = lines;
-     draft.source = {signature:signature(term), effective:term.effective};
-     fields.namedItem('unit').value = 'month';
-     const restore = offer.contains(document.activeElement);
-     offer.hidden = true;
-     renderPay();
-     describeWage();
-     tell('급여 기준 ' + lines.length + '개 항목을 불러왔습니다.');
-     if (restore) find('[data-contract-load-wage]').focus();
-    };
-    if (!draft.lines.some(isPayLine) || (JSON.stringify(draft.lines) === JSON.stringify(lines) && draft.fields.unit === 'month')) return apply();
-    offer.hidden = false;
-    offer.innerHTML = '<p>' + esc(term.effective) + ' 적용 · 월 ' + esc(won(sum(lines))) + '</p><ul>' +
-     lines.map(line => '<li>' + esc(line.name + ' · ' + won(line.amount) + (line.calculation ? ' · ' + line.calculation : '')) + '</li>').join('') +
-     '</ul><button type="button">조회한 기준으로 급여 항목 바꾸기</button>';
-    offer.querySelector('button').onclick = apply;
-   });
   };
   form.onsubmit = event => {
    event.preventDefault();
    remember();
    if (!validate()) return;
    returnFocus = event.submitter;
-   void refresh(review);
+   void refresh(() => {
+    if (!review()) return;
+    const term = wageAt(person, draft.fields.start);
+    if (wageChanged(term)) showComparison(term, true);
+    else hideComparison();
+   });
   };
   find('[data-contract-edit]').onclick = () => {
-   preview.hidden = true;
-   form.hidden = false;
+   showForm();
    (returnFocus || form.querySelector('[type=submit]')).focus();
   };
-  find('[data-contract-print]').onclick = () => {
+  printButton.onclick = () => {
    void refresh(() => {
     if (preview.hidden) return;
+    const term = wageAt(person, draft.fields.start);
+    if (wageChanged(term)) {
+     showComparison(term, true);
+     return;
+    }
     try { printSheet(content,'근로계약서 인쇄','근로계약서 - ' + draft.fields.worker + ' - ' + draft.fields.start); }
     catch { tell('인쇄 창을 열지 못했습니다. 다시 시도해주세요.'); }
    });
