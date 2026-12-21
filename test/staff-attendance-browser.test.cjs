@@ -3561,7 +3561,7 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
   assert.equal(await p.locator('[data-month-retry]').count(),0);
   assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
  });
- for(const [width,role] of [[390,'staff'],[1440,'owner']])test('checkout recovery keeps its confirmation separate from repeated clock read errors '+width,async t=>{
+ for(const [width,role] of [[390,'staff'],[1440,'owner']])test('checkout recovery keeps its confirmation and restores keyboard focus after a failed clock retry '+width,async t=>{
   const f=await fixture(t,width,role),p=f.p,workDate='2026-11-30';
   const start=workDate+'T12:00:00.000Z',end=workDate+'T23:00:00.000Z';
   await f.c.staffAttendance(new Request('https://test.invalid/saas/attendance?month=2026-11',{
@@ -3579,7 +3579,10 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
      if(clockReads===2)await new Promise((_,reject)=>{
       window.rejectClockRetry=()=>reject(Error('가상 내 출퇴근 재조회 실패'));
      });
-     if(clockReads===4)throw Object.assign(Error('가상 조회 권한 거부'),{status:403});
+     if(clockReads===3)await new Promise((_,reject)=>{
+      window.rejectAfterFocusMove=()=>reject(Error('가상 조회 중 초점 이동 후 실패'));
+     });
+     if(clockReads===5)throw Object.assign(Error('가상 조회 권한 거부'),{status:403});
     }
     const value=await original(path,opts);
     if(!lost&&opts.method==='POST'&&JSON.parse(opts.body).action==='clock.out'){
@@ -3598,13 +3601,23 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
   await error.filter({hasText:'가상 내 출퇴근 첫 조회 실패'}).waitFor();
   assert.equal(await confirmation.isVisible(),true);
   assert.doesNotMatch(await confirmation.innerText(),/조회 실패/);
-  await retry.click();await p.waitForFunction(()=>!!window.rejectClockRetry);
+  await retry.focus();await p.keyboard.press('Enter');
+  await p.waitForFunction(()=>!!window.rejectClockRetry);
   assert.equal(await confirmation.isVisible(),true);
   await p.evaluate(()=>rejectClockRetry());
   await error.filter({hasText:'가상 내 출퇴근 재조회 실패'}).waitFor();
   assert.equal(await confirmation.isVisible(),true);
   assert.equal(await p.locator('[data-clock]').isDisabled(),true);
-  await retry.click();
+  await p.waitForFunction(()=>document.activeElement?.matches('[data-clock-recheck]'));
+  await p.keyboard.press('Enter');
+  await p.waitForFunction(()=>!!window.rejectAfterFocusMove);
+  const month=p.locator('[data-month]');
+  await month.focus();
+  await p.evaluate(()=>rejectAfterFocusMove());
+  await error.filter({hasText:'가상 조회 중 초점 이동 후 실패'}).waitFor();
+  assert.equal(await month.evaluate(el=>el===document.activeElement),true);
+  assert.equal(await confirmation.isVisible(),true);
+  await retry.focus();await p.keyboard.press('Enter');
   await error.waitFor({state:'detached'});
   await p.waitForFunction(()=>!document.querySelector('[data-clock]').disabled);
   assert.equal(await confirmation.isVisible(),true);

@@ -190,7 +190,16 @@
     (clockMessage?'<p role="status" data-clock-status>'+esc(clockMessage)+'</p>':'')+
     (showRetry?'<div class="att-toolbar">'+(clockError&&!clockRecovery?'<p role="status" data-clock-error>내 출퇴근 조회 실패 · '+esc(clockError)+'</p>':'')+
      button(clockRecovery?'출근 상태 다시 확인':'내 출퇴근 다시 불러오기','data-clock-recheck '+(busy?'disabled':''))+'</div>':'');
-   panel.querySelector('[data-clock-recheck]')?.addEventListener('click',()=>{if(!busy&&!clockLoading)void load('clock');});
+   panel.querySelector('[data-clock-recheck]')?.addEventListener('click',async e=>{
+    if(busy||clockLoading)return;
+    const keyboardRetry=e.detail===0&&document.activeElement===e.currentTarget,k=epoch;
+    const read=load('clock'),ticket=clockSeq;
+    await read;
+    if(!keyboardRetry||!valid(k)||ticket!==clockSeq||!clockError||dialog||
+     ![document.body,document.documentElement].includes(document.activeElement))return;
+    const retryButton=root.querySelector('[data-clock-recheck]:not(:disabled)');
+    if(retryButton?.getClientRects().length)retryButton.focus({preventScroll:true});
+   });
    panel.querySelector('[data-clock]').onclick=()=>current?checkout(current):completed?void ownRecord():void clockIn();
    panel.querySelector('[data-clock-resume]')?.addEventListener('click',()=>void clockIn(selfToday));
    panel.querySelector('[data-clock-shift]')?.addEventListener('change',e=>{clockChoice=e.target.value;selectClock(clockChoice);renderClock();});
