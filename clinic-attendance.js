@@ -61,7 +61,7 @@
   function leave(resume){if(busy)return false;if(dialog?.dataset.dirty==='true')return g.ClinicDialog.gate(dialog,'작성한 근태 정보가 아직 저장되지 않았습니다.',()=>{priorReturn=pendingIssue=ownReturn=reassignReturn=weeklyReturn=historyReturn=null;personnelLink=null;allInbox=allInboxOrigin=null;close(true);resume?.();},{valid:()=>valid(epoch)});priorReturn=pendingIssue=ownReturn=reassignReturn=weeklyReturn=historyReturn=null;personnelLink=null;allInbox=allInboxOrigin=null;close();return true;}
   const pendingReads=new Map();
   function readAttendance(path){const key=epoch+'|'+path;if(pendingReads.has(key))return pendingReads.get(key);const request=Promise.resolve().then(()=>a.request(path));pendingReads.set(key,request);const cleanup=()=>{if(pendingReads.get(key)===request)pendingReads.delete(key);};request.then(cleanup,cleanup);return request;}
-  async function load(part='both',focusDate=''){
+  async function load(part='both',focusDate='',{waitForClock=false}={}){
    if(!a.ready())return;
    const queryMonth=month,queryUser=user;
    const monthPath=attendancePath(queryMonth,queryUser);
@@ -69,7 +69,8 @@
    const monthRead=part==='clock'?null:loadMonth(monthPath,queryUser,focusDate);
    const clockRead=part==='month'?null:loadClock(attendanceClockPath(clockMonth,knownUser));
    if(part==='clock')renderClock();else render();
-   await Promise.all([monthRead,clockRead]);
+   if(waitForClock)await clockRead;
+   else await Promise.all([monthRead,clockRead]);
   }
   const attendancePath=(ym,uid)=>'/attendance?month='+ym+(uid?'&userId='+encodeURIComponent(uid):'');
   const attendanceClockPath=(ym,uid)=>attendancePath(ym,uid)+'&settings=clock';
@@ -2633,14 +2634,15 @@
    try{
     const workDate=selfClock&&(selfClock.choices.length>1||selfDate!==selfClock.today)?selfDate:undefined;
     await send(base?{action:'clock.resume',id:base.id,revision:base.revision,workDate}:{action:'clock.in',workDate});
-    await load();
+    await load('both','',{waitForClock:true});
     if(valid(key)&&clockError){clockRecovery=true;clockStatus='출근은 저장됐습니다. 현재 상태를 다시 확인해주세요.';}
    }catch(e){
     if(!valid(key))return;
     const status=Number(e.status||e.statusCode||0);
     if(!status||status>=500||status===409){
      clockRecovery=true;clockStatus='출근 저장 상태를 확인하고 있습니다.';
-     await load();
+     pendingReads.clear();
+     await load('both','',{waitForClock:true});
     }else clockStatus=e.message||'출근을 기록하지 못했습니다.';
    }finally{busy=false;if(valid(epoch))render();}
   }
@@ -2706,13 +2708,14 @@
    async function read(){
     if(fetching)return;const checking=recovering;fetching=true;ready=false;d.refresh();retryArea.replaceChildren();
     try{
-     const latest=await a.request('/attendance?month='+r.work_date.slice(0,7)+'&userId='+encodeURIComponent(r.user_id));if(!valid(k)||dialog!==d)return;
-     const saved=latest.items.find(x=>x.id===r.id&&x.user_id===r.user_id);
+     const query=new URLSearchParams({settings:'checkout',date:r.work_date,recordId:r.id,userId:r.user_id});
+     const latest=await a.request('/attendance?'+query);if(!valid(k)||dialog!==d)return;
+     const saved=latest.record;
      const ended=segment?saved?.segments?.some(x=>x.id===segment.id&&x.outAt):
       !!saved?.out_at||saved?.segments?.some(x=>x.inAt===r.in_at&&x.outAt);
      if(checking&&ended){retry=null;return 'saved';}
-     if(!latest.open||latest.open.id!==r.id||activeSegment(latest.open)?.id!==segment?.id){d.querySelector('[data-rest-guide]').textContent='출퇴근 상태가 변경되었습니다. 창을 닫으면 최신 기록을 표시합니다.';d.querySelector('[data-clock-context]').textContent=ended?'이미 퇴근 처리된 기록입니다.':'현재 출근 기록을 다시 확인해주세요.';errorText.textContent=checking?'출퇴근 상태가 변경되었습니다. 최신 기록을 확인해주세요.':'';void load();return;}
-     current=latest.open;serverTime=latest.serverNow;observedAt=performance.now();const p=latest.plans.find(x=>x.user_id===r.user_id&&x.work_date===r.work_date);
+     if(saved?.out_at!==''||activeSegment(saved)?.id!==segment?.id){d.querySelector('[data-rest-guide]').textContent='출퇴근 상태가 변경되었습니다. 창을 닫으면 최신 기록을 표시합니다.';d.querySelector('[data-clock-context]').textContent=ended?'이미 퇴근 처리된 기록입니다.':'현재 출근 기록을 다시 확인해주세요.';errorText.textContent=checking?'출퇴근 상태가 변경되었습니다. 최신 기록을 확인해주세요.':'';void load();return;}
+     current=saved;serverTime=latest.serverNow;observedAt=performance.now();const p=latest.plan;
      const active=activeSegment(current),savedBreaks=(active?active.breaks:current.breaks)||[];
      const savedMinutes=active?active.breakMinutes:current.break_minutes;
      const plannedMinutes=p?.kind==='work'?p.break_minutes:null;

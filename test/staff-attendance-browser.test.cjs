@@ -1274,7 +1274,7 @@ for(const [width,role] of [[390,'staff'],[1440,'owner']])test('current month clo
   const original=adapter.request;
   window.currentMonthReads=[];
   adapter.request=async(path,options)=>{
-   if([monthQuery,clockQuery].includes(path))currentMonthReads.push(path);
+   if(path.startsWith('/attendance?'))currentMonthReads.push(path);
    if(path===monthQuery&&!window.releaseMonth)await new Promise(resolve=>window.releaseMonth=resolve);
    return original(path,options);
   };
@@ -1287,6 +1287,13 @@ for(const [width,role] of [[390,'staff'],[1440,'owner']])test('current month clo
  await clock.click();
  const dialog=p.getByRole('dialog'),rest=dialog.locator('[name=breakMinutes]');
  await p.waitForFunction(()=>document.querySelector('[name=breakMinutes]').value==='90');
+ const reads=await p.evaluate(()=>currentMonthReads.slice());
+ assert.equal(reads.length,3);
+ const checkout=new URL(reads[2],'https://test.invalid').searchParams;
+ assert.equal(checkout.get('settings'),'checkout');
+ assert.equal(checkout.get('date'),workDate);
+ assert.equal(checkout.get('userId'),role);
+ assert.equal(checkout.get('recordId'),f.sqlite.prepare('SELECT id FROM care_staff_attendance WHERE user_id=?').get(role).id);
  assert.match(await dialog.locator('[data-clock-context]').innerText(),/2026-11-30 근무표/);
  assert.equal(f.sqlite.prepare('SELECT out_at FROM care_staff_attendance WHERE user_id=?').get(role).out_at||'','');
  await rest.fill('75');
@@ -1301,6 +1308,29 @@ for(const [width,role] of [[390,'staff'],[1440,'owner']])test('current month clo
  assert.equal(saved.in_at,start);
  assert.equal(saved.out_at,end);
  assert.equal(saved.break_minutes,75);
+});
+for(const width of [390,1440])test('saved clock activates the checkout before the calendar refresh completes '+width,async t=>{
+ const f=await fixture(t,width),p=f.p;
+ await p.evaluate(()=>{
+  const original=adapter.request;
+  adapter.request=async(path,options)=>{
+   const result=await original(path,options);
+   if(path==='/attendance?month=2026-12')await new Promise(resolve=>window.releaseSavedCalendar=resolve);
+   return result;
+  };
+ });
+ await p.getByRole('button',{name:'출근 기록',exact:true}).click();
+ await p.waitForFunction(()=>!!window.releaseSavedCalendar&&!document.querySelector('[data-clock]').disabled);
+ assert.equal(await p.locator('[data-refresh]').isDisabled(),true);
+ assert.equal(f.sqlite.prepare('SELECT count(*) AS total FROM care_staff_attendance WHERE user_id=?').get('owner').total,1);
+ await p.getByRole('button',{name:'퇴근 기록',exact:true}).click();
+ const dialog=p.getByRole('dialog'),rest=dialog.locator('[name=breakMinutes]');
+ await p.waitForFunction(()=>!document.querySelector('[name=breakMinutes]').disabled);
+ await rest.fill('0');
+ await p.evaluate(()=>releaseSavedCalendar());
+ await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ assert.equal(await rest.inputValue(),'0');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
 });
 for(const width of [390,1440])test('polish active versus ended shift status preserves records and approval workflow '+width,async t=>{
  const f=await fixture(t,width),p=f.p;await f.post(schedule('2026-12-08'));await f.post({...record('2026-12-08'),outAt:'',breakMinutes:0});await f.post({...schedule('2026-12-08'),userId:'vet',kind:'holiday'});await f.post({...schedule(),userId:'owner'});await f.post({...record(),userId:'owner'});const before=statusSnapshot(f);await refreshDay(p,'2026-12-08');assert.equal(await summaryValue(p,'기록 확인 필요'),'0건');assert.equal(await summaryValue(p,'확인 대기'),'1건');assert.match(await p.locator('.att-summary').innerText(),/근무 중 1건/);const staff=p.locator('[data-day-details] article').filter({hasText:'시험 직원'});assert.match(await staff.innerText(),/근무 중/);assert.doesNotMatch(await staff.innerText(),/퇴근 미기록/);const holiday=p.locator('[data-day-details] article').filter({hasText:'시험 수의사'});assert.match(await holiday.innerText(),/휴무.*등록된 출퇴근 기록 없음/s);assert.doesNotMatch(await holiday.innerText(),/출근 미기록|퇴근 미기록|기록 확인 필요/);assert.equal(await p.locator('[data-review]').count(),0);assert.equal(statusSnapshot(f),before);
@@ -3385,7 +3415,7 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
   await p.evaluate(({failRead,loseResponse})=>{
    const original=adapter.request;let lost=false,readFailed=false;
    adapter.request=async(path,opts={})=>{
-    if(lost&&failRead&&!readFailed&&path.startsWith('/attendance?month=')){
+    if(lost&&failRead&&!readFailed&&path.includes('settings=clock')){
      readFailed=true;throw Error('가상 출근 상태 조회 실패');
     }
     const value=await original(path,opts);
@@ -3483,7 +3513,7 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
   await p.evaluate(failStatus=>{
    const original=adapter.request;let lost=false,failed=false;
    adapter.request=async(path,opts={})=>{
-    if(lost&&failStatus&&!failed&&path.startsWith('/attendance?month=')){failed=true;throw Error('가상 퇴근 조회 실패');}
+    if(lost&&failStatus&&!failed&&path.startsWith('/attendance?settings=checkout&')){failed=true;throw Error('가상 퇴근 조회 실패');}
     const value=await original(path,opts);
     if(!lost&&opts.method==='POST'&&JSON.parse(opts.body).action==='clock.out'){lost=true;throw Error('가상 퇴근 응답 끊김');}
     return value;
