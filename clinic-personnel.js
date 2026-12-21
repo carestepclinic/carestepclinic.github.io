@@ -35,7 +35,12 @@
      let r;
      try{r=await post({...payload,id,revision});}
      catch(error){
-      if(Number(error.status||error.statusCode)!==409)throw error;
+      const code=Number(error.status||error.statusCode);
+      if(delivery&&(code===401||code===403)){
+       if(valid(n)&&card?.card.id===id)denyContractDeliveryAccess();
+       return;
+      }
+      if(code!==409)throw error;
       if(delivery){
        result={deliveryConflict:await loadContractDeliveryHistory(n,id,payload.contractId)};
        return;
@@ -68,25 +73,36 @@
    await operation(async n=>{loaded=await loadContractDeliveryHistory(n,id,contractId);});
    return loaded;
   }
+  function denyContractDeliveryAccess(documents=[]){
+   card.manager=false;
+   card.deliveryAccessDenied=true;
+   card.card.staffRecords={};
+   card.card.documents=clone(documents);
+   message='근로계약서와 교부 기록의 조회 권한을 확인해주세요. 입력한 날짜와 방법은 유지됩니다.';
+   render();
+   root.querySelector('[data-delivery-access-retry]')?.focus({preventScroll:true});
+  }
   async function loadContractDeliveryHistory(n,id,contractId){
-   if(!valid(n)||tab!=='employment'||card?.card.id!==id||!manager())return;
+   if(!valid(n)||tab!=='employment'||card?.card.id!==id)return;
+   const recheck=card.deliveryAccessDenied&&!contractId&&list?.manager;
+   if(!manager()&&!recheck)return;
    const key=staffDraftKey(card.card);
    const current=()=>valid(n)&&tab==='employment'&&card?.card.id===id&&staffDraftKey(card.card)===key;
-   const deny=docs=>{
-    card.manager=false;
-    card.card.staffRecords={};
-    card.card.documents=clone(docs||[]);
-    message='근로계약서와 교부 기록의 조회 권한을 확인해주세요.';
-    render();
-   };
    let latest;
    try{latest=await a.request('/personnel?id='+encodeURIComponent(id));}
    catch(error){
-    if(current()&&[401,403].includes(Number(error.status||error.statusCode)))deny([]);
+    if(current()){
+     if([401,403].includes(Number(error.status||error.statusCode)))denyContractDeliveryAccess();
+     else if(recheck)tell('조회 권한을 확인하지 못했습니다. 다시 시도해주세요.');
+    }
     return;
    }
-   if(!current()||!latest.card||staffDraftKey(latest.card)!==key)return;
-   if(!latest.manager){deny(latest.card.documents);return;}
+   if(!current())return;
+   if(!latest.card||staffDraftKey(latest.card)!==key){
+    if(recheck)tell('최신 인사카드를 확인하지 못했습니다. 직원 명단에서 다시 열어주세요.');
+    return;
+   }
+   if(!latest.manager){denyContractDeliveryAccess(latest.card.documents||[]);return;}
    if(contractId){
     const contract=card.card.staffRecords?.contracts?.find(item=>item.id===contractId);
     const fresh=latest.card.staffRecords?.contracts?.find(item=>item.id===contractId);
@@ -99,6 +115,13 @@
     card.card.documents=clone(latest.card.documents||[]);
    }
    requestCache=null;
+   if(recheck){
+    card.manager=true;
+    delete card.deliveryAccessDenied;
+    message='조회 권한을 확인했습니다. 작성하던 교부 기록을 이어서 입력할 수 있습니다.';
+    render();
+    root.querySelector('[data-staff-person="contracts"] > summary')?.focus({preventScroll:true});
+   }
    return {revision:latest.revision};
   }
   async function refreshStaffRecords(n,id,{employment=false,departure=false}={}){
@@ -645,6 +668,14 @@
      body.querySelector('[data-pay-compare-return]').onclick=e=>openPayCompare(payCompareReturn.month,e.currentTarget,{returning:true});
     }
     const host=document.createElement('div');body.append(host);extra?.render(host,{person:p,revision:card.revision,manager:manager(),stored:card.stored,kind:tab,requestedMonth,showPayrollRoster,freshPayrollPerson,focusDelivery,focusPayrollReview,fromLedger,fromPayCompare,attendanceManager:list?.attendanceManager,accountActive:!p.userId||list?.members?.find(x=>x.id===p.userId)?.status==='active',staffEssentials:essentials,clinicName:a.clinicName?.()||''});}
+   if(tab==='employment'&&card.deliveryAccessDenied&&list?.manager){
+    const retry=document.createElement('button');
+    retry.type='button';
+    retry.dataset.deliveryAccessRetry='';
+    retry.textContent='교부 기록 조회 권한 다시 확인';
+    retry.onclick=()=>operation(n=>loadContractDeliveryHistory(n,p.id));
+    body.prepend(retry);
+   }
    if(manager()&&card.stored){
     if(tab==='employment'){
      if(payrollWorkOrigin?.id===p.id)mountPayrollWorkBasis(body,payrollWorkOrigin);

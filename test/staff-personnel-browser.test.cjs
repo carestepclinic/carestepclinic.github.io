@@ -2372,6 +2372,67 @@ for(const width of [390,1440])test('contract delivery conflict refreshes only it
  assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),2);
 });
 
+for(const width of [390,1440])test('contract delivery hides protected records when saving is denied and restores the draft after rechecking access '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 직원'}});
+ await f.post({action:'document.add',id,name:'가상 서명 계약서.pdf',employeeAccess:false,
+  dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 synthetic contract').toString('base64')});
+ const read=()=>f.api('GET',null,f.owner,'id='+id);
+ const signed=(await read()).card.documents[0];
+ await f.post({action:'contract.record',id,contract:{signedOn:'2026-11-02',start:'2026-11-03',end:'',documentId:signed.id}});
+ const record=(await read()).card.staffRecords.contracts[0];
+ const deliver=(date,method)=>f.post({action:'contract.deliver',id,contractId:record.id,date,method});
+ await deliver('2026-11-04','paper');
+ const saved=(await read()).card;
+ await p.reload();await card(p);
+ await p.locator('[data-tab=employment]').click();
+ const panel=p.locator('[data-staff-person=contracts]');
+ await panel.locator(':scope > summary').click();
+ const start=panel.locator('[data-staff-field=start]');
+ await start.fill('2027-02-01');
+ const row=panel.locator('[data-contract-record="'+record.id+'"]');
+ await row.getByText('실제 교부 기록',{exact:true}).click();
+ const date=row.locator('[data-staff-field^=delivery-]'),method=row.locator('[data-staff-field^=method-]');
+ const submit=row.getByRole('button',{name:'교부 기록 저장',exact:true});
+ const preview=p.getByRole('button',{name:'계약서 미리보기',exact:true});
+ const retry=p.getByRole('button',{name:'교부 기록 조회 권한 다시 확인',exact:true});
+ await date.fill('2026-11-05');await method.selectOption('electronic');
+ assert.equal(await preview.isVisible(),true);
+ assert.match(await row.locator('[data-contract-delivery-history]').innerText(),/2026-11-04 · 종이 교부/);
+ const session=sessions.get(new URL(p.url()).searchParams.get('id'));
+ await p.evaluate(()=>calls.length=0);
+ session.actor=f.staff;
+ const response=p.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/personnel'));
+ await submit.click();
+ assert.equal((await response).status(),403);
+ await retry.waitFor();
+ assert.deepEqual(await p.evaluate(()=>calls.map(([,method])=>method)),['POST']);
+ assert.equal(await p.locator('[data-contract-delivery-history]').count(),0);
+ assert.equal(await preview.count(),0);
+ assert.match(await p.locator('[data-personnel-status]').innerText(),/입력한 날짜와 방법은 유지됩니다/);
+ const denied=(await read()).card;
+ assert.deepEqual(denied.staffRecords.contracts,saved.staffRecords.contracts);
+ assert.deepEqual(denied.documents,saved.documents);
+ await assert.rejects(f.api('GET',null,f.staff,'id='+id+'&document='+signed.id),error=>error.statusCode===403);
+ const previousRetry=await retry.elementHandle();
+ await retry.click();
+ await p.waitForFunction(button=>!button.isConnected,previousRetry);
+ assert.equal(await row.count(),0);
+ await deliver('2026-11-05','electronic');
+ session.actor=f.owner;
+ await retry.click();
+ await date.waitFor();
+ assert.equal(await date.inputValue(),'2026-11-05');
+ assert.equal(await method.inputValue(),'electronic');
+ assert.equal(await start.inputValue(),'2027-02-01');
+ assert.equal(await preview.isVisible(),true);
+ assert.match(await row.locator('[data-contract-delivery-history]').innerText(),/2026-11-04 · 종이 교부/);
+ assert.match(await row.locator('[data-contract-delivery-history]').innerText(),/2026-11-05 · 전자문서 교부/);
+ assert.equal(await submit.isDisabled(),true);
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),1);
+ assert.equal((await read()).card.staffRecords.contracts[0].deliveries.length,2);
+});
+
 test('personnel adds contract delivery, wage ledger and exit document controls without replacing pending edits',async t=>{
  const f=await fixture(t,1440),p=f.p,id='account:staff';await card(p);await saved(p);
  await f.post({action:'document.add',id,name:'가상 계약.pdf',dataUrl:'data:application/pdf;base64,'+Buffer.from('%PDF-1.4 synthetic file').toString('base64'),employeeAccess:false});
