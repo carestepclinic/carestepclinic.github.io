@@ -3494,6 +3494,35 @@ for(const width of [390,1440])test('insurance follow-up copies saved evidence an
  assert.equal(stored[1].status,'completed');assert.equal(stored[1].completedOn,'2026-10-04');
 });
 
+for(const width of [390,1440])test('personnel directory opens the latest chosen employee while an earlier read is pending '+width,async t=>{
+ const f=await fixture(t,width),p=f.p;
+ await p.evaluate(()=>{
+  const original=adapter.request;
+  window.releaseFirstCard=null;window.selectedCardReads=[];
+  adapter.request=async(path,options)=>{
+   if(path.startsWith('/personnel?id='))selectedCardReads.push(path);
+   if(path==='/personnel?id=account%3Astaff'){
+    // Even an adapter which ignores cancellation may deliver the earlier response.
+    window.firstCardSignal=options.signal;
+    const result=await original(path);
+    await new Promise(resolve=>window.releaseFirstCard=resolve);
+    return result;
+   }
+   return original(path,options);
+  };
+ });
+ await p.locator('[data-person="account:staff"]').click();
+ await p.waitForFunction(()=>!!window.releaseFirstCard);
+ await p.locator('[data-person="account:owner"]').click();
+ await p.locator('[name=name]').waitFor();
+ assert.equal(await p.locator('[name=name]').inputValue(),(await f.api('GET',null,f.owner,'id=account%3Aowner')).card.name);
+ await p.locator('[name=phone]').fill('가상 작성 중인 연락처');
+ assert.equal(await p.evaluate(()=>firstCardSignal.aborted),true);
+ await p.evaluate(async()=>{releaseFirstCard();await new Promise(requestAnimationFrame);});
+ assert.equal(await p.locator('[name=phone]').inputValue(),'가상 작성 중인 연락처');
+ assert.deepEqual(await p.evaluate(()=>selectedCardReads),['/personnel?id=account%3Astaff','/personnel?id=account%3Aowner']);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
+});
 for(const width of [390,1440])test('personnel directory resumes each stored staff draft over fresh records '+width,async t=>{
  const f=await fixture(t,width),p=f.p,id='account:staff',other='account:vet';
  const latest=async personId=>(await f.api('GET',null,f.owner,'id='+personId)).card;
@@ -4380,6 +4409,11 @@ for(const [width,denial] of [[390,401],[1440,403]])test('denied roster refresh c
 test('a stale card response cannot reopen after a roster denial and successful retry',async t=>{
  const f=await fixture(t),p=f.p;
  const entry=p.locator('[data-person="account:staff"]'),refresh=p.locator('[data-refresh]');
+ // Simulate a transport that can still deliver a response after cancellation.
+ await p.evaluate(()=>{
+  const original=adapter.request;
+  adapter.request=(path,options)=>original(path,path==='/personnel?id=account%3Astaff'?{...options,signal:undefined}:options);
+ });
  let denyRoster,releaseCard,markCardStarted;
  const rosterWait=new Promise(resolve=>denyRoster=resolve),cardWait=new Promise(resolve=>releaseCard=resolve);
  const cardStarted=new Promise(resolve=>markCardStarted=resolve);

@@ -70,11 +70,12 @@
    if(error&&clockError&&sameRead)part='both';
    const reuseMonth=part==='both'&&sameRead;
    const monthRead=part==='clock'?null:loadMonth(monthPath,queryUser,focusDate);
-   const clockRead=part==='month'?null:loadClock(reuseMonth?monthPath:attendancePath(clockMonth,knownUser));
+   const clockRead=part==='month'?null:loadClock(reuseMonth?monthPath:attendanceClockPath(clockMonth,knownUser));
    if(part==='clock')renderClock();else render();
    await Promise.all([monthRead,clockRead]);
   }
   const attendancePath=(ym,uid)=>'/attendance?month='+ym+(uid?'&userId='+encodeURIComponent(uid):'');
+  const attendanceClockPath=(ym,uid)=>attendancePath(ym,uid)+'&settings=clock';
   async function loadMonth(path,queryUser,focusDate){
    const key=epoch,ticket=++seq;
    loading=true;error='';ownAfterDenial='';
@@ -112,12 +113,12 @@
     if(!current())return;
     let today=day(own.serverNow);
     if(own.month!==today.slice(0,7)){
-     own=await readAttendance(attendancePath(today.slice(0,7),own.userId));
+     own=await readAttendance(attendanceClockPath(today.slice(0,7),own.userId));
      if(!current())return;
      today=day(own.serverNow);
      if(own.month!==today.slice(0,7))throw Error('날짜가 변경됐습니다. 내 출퇴근 상태를 다시 확인해주세요.');
     }
-    selfClock={today,userId:own.userId,open:own.open,serverNow:own.serverNow,date:own.clock?.date??today,choices:own.clock?.choices||[],todayRecord:own.items.find(x=>x.user_id===own.userId&&x.work_date===today)||null};
+    selfClock={today,userId:own.userId,open:own.open,serverNow:own.serverNow,observedAt:performance.now(),date:own.clock?.date??today,choices:own.clock?.choices||[],todayRecord:Object.hasOwn(own,'todayRecord')?own.todayRecord:own.items.find(x=>x.user_id===own.userId&&x.work_date===today)||null};
     if(!selfClock.choices.some(x=>x.date===clockChoice))clockChoice='';
     selectClock((clockRecovery&&clockChoice)||selfClock.date||clockChoice);
     if(clockRecovery){
@@ -201,6 +202,10 @@
    const refresh=root.querySelector('[data-refresh]');
    if(refresh)refresh.disabled=loading||clockLoading||busy;
   }
+  function loadCalendar(){
+   const todayChanged=selfClock&&day(Date.parse(selfClock.serverNow)+performance.now()-selfClock.observedAt)!==selfClock.today;
+   return load(todayChanged&&!clockLoading?'both':'month');
+  }
   async function changeCalendarMonth(nextMonth,date=''){
    if(loading||busy||dialog||!/^\d{4}-(0[1-9]|1[0-2])$/.test(nextMonth))return;
    const today=day();
@@ -211,7 +216,7 @@
    calendarDates.set(month,selected);
    allInbox=null;month=nextMonth;
    selected=date||calendarDates.get(month)||(month===today.slice(0,7)?today:month+'-01');
-   await load();
+   await loadCalendar();
   }
   function render(){
    if(disposed)return;
@@ -298,7 +303,7 @@
     void load('month',selected);
    });
    root.querySelector('[data-roster-filter]')?.addEventListener('change',e=>{rosterFilter=e.target.value;render();});
-   root.querySelector('[data-user]')?.addEventListener('change',e=>{allInbox=null;user=e.target.value;void load();});
+   root.querySelector('[data-user]')?.addEventListener('change',e=>{allInbox=null;user=e.target.value;void loadCalendar();});
    root.querySelectorAll('[data-day]').forEach(b=>b.onclick=e=>{
     selected=b.dataset.day;
     render();

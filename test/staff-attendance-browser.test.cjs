@@ -752,10 +752,10 @@ test('checkout leaves a shorter shift and an explicit zero-minute schedule witho
  assert.equal(await p.locator('[data-break-start]').count(),0);
 });
 for(const width of [390,1440])test('checkout uses own plan despite staff filter and preserves actual rest '+width,async t=>{
- const f=await fixture(t,width),p=f.p;await f.post({...schedule('2026-12-08'),userId:'owner'});await f.post({action:'clock.in'});f.setClock('2026-12-08T10:00:00.000Z');await p.locator('[data-user]').selectOption('staff');await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);await p.locator('[data-clock]').click();await p.waitForFunction(()=>document.querySelector('[name=breakMinutes]').value==='60');await p.locator('[name=breakMinutes]').fill('45');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));await p.getByRole('button',{name:'내 기록 보기',exact:true}).waitFor();const row=(await f.api()).items[0];assert.equal(row.break_minutes,45);assert.equal(row.reviewed_revision,0);const before=await p.evaluate(()=>calls.filter(c=>c.o.method==='POST').length);await p.locator('[data-clock]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);assert.equal(await p.locator('[data-user]').inputValue(),'owner');assert.match(await p.locator('[data-day-details]').innerText(),/실제 휴게 45분/);assert.equal(await p.evaluate(()=>calls.filter(c=>c.o.method==='POST').length),before);
+ const f=await fixture(t,width),p=f.p;await f.post({...schedule('2026-12-08'),userId:'owner'});await f.post({action:'clock.in'});f.setClock('2026-12-08T10:00:00.000Z');await refreshDay(p,'2026-12-08');await p.locator('[data-user]').selectOption('staff');await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);await p.locator('[data-clock]').click();await p.waitForFunction(()=>document.querySelector('[name=breakMinutes]').value==='60');await p.locator('[name=breakMinutes]').fill('45');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));await p.getByRole('button',{name:'내 기록 보기',exact:true}).waitFor();const row=(await f.api()).items[0];assert.equal(row.break_minutes,45);assert.equal(row.reviewed_revision,0);const before=await p.evaluate(()=>calls.filter(c=>c.o.method==='POST').length);await p.locator('[data-clock]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);assert.equal(await p.locator('[data-user]').inputValue(),'owner');assert.match(await p.locator('[data-day-details]').innerText(),/실제 휴게 45분/);assert.equal(await p.evaluate(()=>calls.filter(c=>c.o.method==='POST').length),before);
 });
 test('historical month still offers own current completed record rather than duplicate clock-in',async t=>{
- const f=await fixture(t),p=f.p;await f.post({...record('2026-12-07'),userId:'owner'});f.setClock('2026-12-07T12:00:00.000Z');await p.locator('[data-month]').fill('2026-11');await p.locator('[data-month]').dispatchEvent('change');await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);assert.match(await p.locator('.att-clock').innerText(),/오늘 근무 완료/);await p.locator('[data-clock]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);assert.equal(await p.locator('[data-month]').inputValue(),'2026-12');assert.match(await p.locator('[data-day-details] h4').innerText(),/2026-12-07/);assert.equal(f.sqlite.prepare('SELECT count(*) n FROM care_staff_attendance').get().n,1);
+ const f=await fixture(t),p=f.p;await f.post({...record('2026-12-07'),userId:'owner'});f.setClock('2026-12-07T12:00:00.000Z');await p.locator('[data-month]').fill('2026-11');await p.locator('[data-month]').dispatchEvent('change');await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);await p.locator('[data-refresh]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);assert.match(await p.locator('.att-clock').innerText(),/오늘 근무 완료/);await p.locator('[data-clock]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);assert.equal(await p.locator('[data-month]').inputValue(),'2026-12');assert.match(await p.locator('[data-day-details] h4').innerText(),/2026-12-07/);assert.equal(f.sqlite.prepare('SELECT count(*) n FROM care_staff_attendance').get().n,1);
 });
 test('month-boundary open shift uses its original schedule when checking out',async t=>{
  const f=await fixture(t),p=f.p;await f.post({...schedule('2026-11-30'),userId:'owner',startAt:'2026-11-30T12:00:00.000Z',endAt:'2026-11-30T23:00:00.000Z',breakMinutes:90});f.setClock('2026-11-30T12:00:00.000Z');await f.post({action:'clock.in'});f.setClock('2026-11-30T23:00:00.000Z');await refreshDay(p);await p.locator('[data-clock]').click();await p.waitForFunction(()=>document.querySelector('[name=breakMinutes]').value==='90');await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));const rows=await f.api('GET',null,'month=2026-11');assert.equal(rows.items[0].work_date,'2026-11-30');assert.equal(rows.items[0].break_minutes,90);
@@ -1124,7 +1124,7 @@ test('own current month and selected month load concurrently while registered mo
  const f=await fixture(t),p=f.p;for(const date of ['2026-10-10','2026-12-10','2027-01-10','2027-02-10'])await f.post(schedule(date));await p.evaluate(()=>{window.readTrace=[];window.inflight=0;window.maxReads=0;const old=adapter.request;adapter.request=async(path,o={})=>{if(o.method==='POST')return old(path,o);const entry={path,start:performance.now()};readTrace.push(entry);maxReads=Math.max(maxReads,++inflight);try{await new Promise(r=>setTimeout(r,150));return await old(path,o);}finally{entry.end=performance.now();inflight--;}};});await p.locator('[data-prev]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);const month=await p.evaluate(()=>({trace:readTrace,max:maxReads}));assert.equal(month.trace.length,2);assert.equal(month.max,2);assert.ok(month.trace[1].start<month.trace[0].end);await p.evaluate(()=>{readTrace=[];maxReads=0;});await p.locator('[data-fill-holidays]').click();await planReady(p);const fill=await p.evaluate(()=>({trace:readTrace,max:maxReads}));assert.equal(fill.trace.length,5);assert.equal(fill.max,3);assert.equal(new Set(fill.trace.map(x=>x.path)).size,5);assert.equal(fill.trace[0].path,'/attendance?settings=schedule-months');assert.equal(scheduleRows(f).length,4);
 });
 test('same pending month read is shared, rejected read is retryable and server date controls own record',async t=>{
- const f=await fixture(t),p=f.p;await p.evaluate(()=>{window.readCount=0;window.blockReads=true;window.rejectRead=true;const old=adapter.request;adapter.request=async(path,o={})=>{if(path.startsWith('/attendance?month=')&&!o.method){readCount++;if(blockReads)await new Promise(r=>setTimeout(r,150));if(rejectRead){rejectRead=false;throw Error('조회 실패 시험');}}return old(path,o);};});await p.evaluate(()=>Promise.all([view.open(),view.open()]));assert.equal(await p.evaluate(()=>readCount),1);assert.match(await p.locator('.att-status').innerText(),/조회 실패 시험/);await p.locator('[data-refresh]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);assert.equal(await p.evaluate(()=>readCount),2);assert.doesNotMatch(await p.locator('.att-status').innerText(),/실패/);f.setClock('2027-01-02T01:00:00.000Z');await f.post({...record('2027-01-02'),userId:'owner',inAt:'2027-01-01T15:00:00.000Z',outAt:'2027-01-02T00:00:00.000Z'});await p.locator('[data-prev]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);assert.equal(await p.locator('[data-clock]').innerText(),'내 기록 보기');
+ const f=await fixture(t),p=f.p;await p.evaluate(()=>{window.readCount=0;window.blockReads=true;window.rejectRead=true;const old=adapter.request;adapter.request=async(path,o={})=>{if(path.startsWith('/attendance?month=')&&!o.method){readCount++;if(blockReads)await new Promise(r=>setTimeout(r,150));if(rejectRead){rejectRead=false;throw Error('조회 실패 시험');}}return old(path,o);};});await p.evaluate(()=>Promise.all([view.open(),view.open()]));assert.equal(await p.evaluate(()=>readCount),1);assert.match(await p.locator('.att-status').innerText(),/조회 실패 시험/);await p.locator('[data-refresh]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);assert.equal(await p.evaluate(()=>readCount),2);assert.doesNotMatch(await p.locator('.att-status').innerText(),/실패/);f.setClock('2027-01-02T01:00:00.000Z');await f.post({...record('2027-01-02'),userId:'owner',inAt:'2027-01-01T15:00:00.000Z',outAt:'2027-01-02T00:00:00.000Z'});await p.locator('[data-prev]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);await p.locator('[data-refresh]').click();await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);assert.equal(await p.locator('[data-clock]').innerText(),'내 기록 보기');
 });
 
 for(const width of [390,1440])test('unapplied holiday conflicts compare only the same date and keep independent changes '+width,async t=>{
@@ -1181,7 +1181,7 @@ for(const width of [390,1440])for(const failed of ['clock','month'])test('attend
  await f.post(record());await f.post(record('2026-12-06'));await f.post(record('2026-11-01'));
  await refreshDay(p);
  assert.equal(await summaryValue(p,'근태 기록'),'2건');
- const baseline=statusSnapshot(f),monthQuery='/attendance?month=2026-11',clockQuery='/attendance?month=2026-12&userId=owner';
+ const baseline=statusSnapshot(f),monthQuery='/attendance?month=2026-11',clockQuery='/attendance?month=2026-12&userId=owner&settings=clock';
  await p.evaluate(({blocked,monthQuery,clockQuery})=>{
   const request=adapter.request;window.partialReads=[];window.rejectAttendanceRead=null;
   adapter.request=(path,options)=>{
@@ -1190,7 +1190,7 @@ for(const width of [390,1440])for(const failed of ['clock','month'])test('attend
    return request(path,options);
   };
  },{blocked:failed==='clock'?clockQuery:monthQuery,monthQuery,clockQuery});
- await p.getByRole('button',{name:'이전 달',exact:true}).click();
+ await p.evaluate(()=>void view.open('2026-11-01'));
  await p.waitForFunction(()=>!!window.rejectAttendanceRead);
  const clock=p.locator('[data-clock]');
  if(failed==='clock'){
@@ -1216,6 +1216,27 @@ for(const width of [390,1440])for(const failed of ['clock','month'])test('attend
  if(failed==='clock')assert.equal(await p.evaluate(()=>document.querySelector('.att-calendar')===window.displayedMonth),true);
  assert.deepEqual(await p.evaluate(()=>window.partialReads),[monthQuery,clockQuery,failed==='clock'?clockQuery:monthQuery]);
  assert.equal(statusSnapshot(f),baseline);
+});
+for(const width of [390,1440])test('calendar filters leave the verified clock available; explicit refresh reads compact clock status '+width,async t=>{
+ const f=await fixture(t,width),p=f.p;
+ await refreshDay(p);
+ const before=statusSnapshot(f);
+ await p.evaluate(()=>calls.length=0);
+ await p.getByRole('button',{name:'이전 달',exact:true}).click();
+ await p.locator('[data-day="2026-11-01"]').waitFor();
+ assert.equal(await p.locator('[data-clock]').isEnabled(),true);
+ await p.locator('[data-user]').selectOption('staff');
+ await p.locator('[data-day="2026-11-01"]').waitFor();
+ await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ assert.deepEqual(await p.evaluate(()=>calls.map(x=>x.p)),[
+  '/attendance?month=2026-11','/attendance?month=2026-11&userId=staff'
+ ]);
+ await p.locator('[data-refresh]').click();
+ await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+ assert.deepEqual(await p.evaluate(()=>calls.slice(2).map(x=>x.p)),[
+  '/attendance?month=2026-11&userId=staff','/attendance?month=2026-12&userId=owner&settings=clock'
+ ]);
+ assert.equal(statusSnapshot(f),before);
 });
 for(const width of [390,1440])test('polish active versus ended shift status preserves records and approval workflow '+width,async t=>{
  const f=await fixture(t,width),p=f.p;await f.post(schedule('2026-12-08'));await f.post({...record('2026-12-08'),outAt:'',breakMinutes:0});await f.post({...schedule('2026-12-08'),userId:'vet',kind:'holiday'});await f.post({...schedule(),userId:'owner'});await f.post({...record(),userId:'owner'});const before=statusSnapshot(f);await refreshDay(p,'2026-12-08');assert.equal(await summaryValue(p,'기록 확인 필요'),'0건');assert.equal(await summaryValue(p,'확인 대기'),'1건');assert.match(await p.locator('.att-summary').innerText(),/근무 중 1건/);const staff=p.locator('[data-day-details] article').filter({hasText:'시험 직원'});assert.match(await staff.innerText(),/근무 중/);assert.doesNotMatch(await staff.innerText(),/퇴근 미기록/);const holiday=p.locator('[data-day-details] article').filter({hasText:'시험 수의사'});assert.match(await holiday.innerText(),/휴무.*등록된 출퇴근 기록 없음/s);assert.doesNotMatch(await holiday.innerText(),/출근 미기록|퇴근 미기록|기록 확인 필요/);assert.equal(await p.locator('[data-review]').count(),0);assert.equal(statusSnapshot(f),before);
