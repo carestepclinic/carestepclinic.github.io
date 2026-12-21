@@ -33,3 +33,27 @@
 .personnel-statement-totals p:last-child{background:#e2f1ed;color:#134f48}
 .personnel-statement-totals strong{font-variant-numeric:tabular-nums}
 @media(max-width:700px){.personnel-statement-records{grid-template-columns:1fr}.personnel-statement .personnel-statement-totals{grid-template-columns:1fr}.personnel-statement-header,.personnel-statement-correction{align-items:start}.personnel-statement-header button,.personnel-statement-correction button{max-width:100%}}
+
+/* Employment contracts */
+.personnel.personnel-contract{box-sizing:border-box;width:min(920px,calc(100vw - 28px));max-height:90dvh;margin:auto}
+.personnel-contract [hidden]{display:none!important}
+.personnel-contract h2{margin:0}
+.personnel-contract legend{font-weight:700}
+.personnel-contract .personnel-contract-shifts{display:grid;gap:6px;margin-bottom:10px}
+.personnel-contract [data-contract-shift]{display:grid;grid-template-columns:80px minmax(0,1fr);align-items:center;gap:10px;padding:8px;border-radius:8px;background:#f5f8f7}
+.personnel-contract [data-contract-shift]>label{display:flex;align-items:center;gap:4px}
+.personnel-contract .personnel-contract-times,.personnel-contract .personnel-contract-line{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;align-items:end}
+.personnel-contract .personnel-contract-line{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.4fr) auto;margin:8px 0}
+.personnel-contract input:disabled{background:#edf1f0;color:#526568}
+.personnel-contract [data-contract-paper]{margin-top:12px;padding:20px;border:1px solid #d3e0de;border-radius:8px}
+.personnel-contract [data-contract-paper] table+table{margin-top:5px}
+.personnel-contract [data-contract-offer]{padding:10px;margin-top:8px;border-radius:8px;background:#edf5f3}
+.personnel-contract [data-contract-offer] p{margin:0}
+.personnel-contract-print{position:fixed;left:-10000px;width:1px;height:1px;border:0}
+@media(max-width:580px){
+ .personnel.personnel-contract{padding:14px}
+ .personnel-contract [data-contract-shift]{grid-template-columns:1fr}
+ .personnel-contract .personnel-contract-times,.personnel-contract .personnel-contract-line{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .personnel-contract [data-contract-paper]{padding:10px}
+ .personnel-contract [data-contract-paper] table{font-size:9.5pt}
+}

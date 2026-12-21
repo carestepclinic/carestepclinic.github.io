@@ -37,7 +37,7 @@ async function carestepConsentSourceDocument(source){
  return {...source,...v,id:d.id,variantId:v.id,disease:d.disease,species:d.species,revision:d.revision,reviewedBy:d.reviewedBy,reviewedAt:d.reviewedAt,sourceKind:'prepared'};
 }
 window.CarestepPractice=PracticeTools.mount(document.getElementById('practiceRoot'),{
- hospital:()=>({name:hospital.name||saasMe?.clinic?.name||'',logo:hospital.logo||'',address:hospital.address||'',phone:hospital.phone||''}),
+ hospital:()=>({name:hospital.name||saasMe?.clinic?.name||'',logo:hospital.logo||'',address:hospital.address||'',phone:hospital.phone||'',director:hospital.director||''}),
  request:(path,options)=>saasRequest('/saas'+path,options),
  ready:()=>saasMode==='auth'&&!!saasMe,
  proWorkflow:saasProWorkflow,

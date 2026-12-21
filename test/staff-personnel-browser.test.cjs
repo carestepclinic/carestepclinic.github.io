@@ -1,9 +1,115 @@
 const {test,before,after}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http'),{pathToFileURL}=require('node:url'),{chromium}=require('playwright');
 const root=path.resolve(__dirname,'..'),apiRoot=process.env.TRAINING_WORKER_ROOT;let browser,server,url,base,serial=0;const sessions=new Map();
-before(async()=>{({fixture:base}=await import(pathToFileURL(path.join(apiRoot,'test/helpers/personnel-fixture.mjs')).href));server=http.createServer(async(req,res)=>{const u=new URL(req.url,'http://local');try{const m=u.pathname.match(/^\/test\/(\d+)\/(personnel|attendance)$/);if(m){const f=sessions.get(m[1]);let text='';for await(const c of req)text+=c;const b=text?JSON.parse(text):null,r=m[2]==='personnel'?await f.api(req.method,b,f.actor,u.search.slice(1)):await f.c.staffAttendance(new Request('https://test.invalid/saas/attendance'+u.search,{method:req.method,...(b?{body:JSON.stringify(b)}:{})}),f.env,f.actor);res.setHeader('Content-Type','application/json');res.end(JSON.stringify(r));return;}if(u.pathname==='/'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(`<!doctype html><html lang="ko"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:16px;font-family:Arial}*{box-sizing:border-box}</style><link rel="stylesheet" href="/clinic-personnel.css"><div id="root"></div><script src="/clinic-dialog.js"></script><script src="/clinic-payroll-estimate.js"></script><script src="/clinic-staff-essentials.js"></script><script src="/clinic-personnel-payroll.js"></script><script src="/clinic-personnel.js"></script><script src="/practice-tools.js"></script><script>let identity='a',failPost=false,failGet=false;let nav=null;const calls=[];const adapter={ready:()=>true,identity:()=>identity,can:()=>false,patient:()=>null,clinicName:()=> '가상 병원',navigate:(...v)=>{nav=v},request:async(p,o={})=>{calls.push([p,o.method]);if(failPost&&o.method==='POST'){failPost=false;throw Error('시험 저장 실패')}if(failGet&&(!o.method||o.method==='GET')){failGet=false;throw Error('시험 조회 실패')}const r=await fetch('/test/${u.searchParams.get('id')}'+p,o),d=await r.json();if(!r.ok)throw Object.assign(Error(d.error),{status:r.status});return d;}};const view=${u.searchParams.has('shell')?'PracticeTools':'ClinicPersonnel'}.mount(document.getElementById('root'),adapter);${u.searchParams.has('shell')?"view.prepareTab('personnel');":''}view.open();</script></html>`);return;}const f=path.join(root,u.pathname.slice(1));if(!f.startsWith(root)||!fs.existsSync(f)){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',f.endsWith('.css')?'text/css':'text/javascript');res.end(fs.readFileSync(f));}catch(e){res.writeHead(e.statusCode||500,{'Content-Type':'application/json'});res.end(JSON.stringify({error:e.message}));}});await new Promise(r=>server.listen(0,'127.0.0.1',r));url='http://127.0.0.1:'+server.address().port;browser=await chromium.launch({executablePath:process.env.HQ_TEST_BROWSER,headless:true});});
+before(async()=>{({fixture:base}=await import(pathToFileURL(path.join(apiRoot,'test/helpers/personnel-fixture.mjs')).href));server=http.createServer(async(req,res)=>{const u=new URL(req.url,'http://local');try{const m=u.pathname.match(/^\/test\/(\d+)\/(personnel|attendance)$/);if(m){const f=sessions.get(m[1]);let text='';for await(const c of req)text+=c;const b=text?JSON.parse(text):null,r=m[2]==='personnel'?await f.api(req.method,b,f.actor,u.search.slice(1)):await f.c.staffAttendance(new Request('https://test.invalid/saas/attendance'+u.search,{method:req.method,...(b?{body:JSON.stringify(b)}:{})}),f.env,f.actor);res.setHeader('Content-Type','application/json');res.end(JSON.stringify(r));return;}if(u.pathname==='/'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(`<!doctype html><html lang="ko"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:16px;font-family:Arial}*{box-sizing:border-box}</style><link rel="stylesheet" href="/clinic-personnel.css"><div id="root"></div><script src="/clinic-dialog.js"></script><script src="/clinic-payroll-estimate.js"></script><script src="/clinic-staff-essentials.js"></script><script src="/clinic-personnel-payroll.js"></script><script src="/clinic-employment-contract.js"></script><script src="/clinic-personnel.js"></script><script src="/practice-tools.js"></script><script>let identity='a',failPost=false,failGet=false;let nav=null;const calls=[];const adapter={ready:()=>true,identity:()=>identity,can:()=>false,patient:()=>null,clinicName:()=> '가상 병원',hospital:()=>({name:'가상 동물병원',address:'가상 사업장 주소',director:'가상 대표자',phone:'000-000-0000'}),navigate:(...v)=>{nav=v},request:async(p,o={})=>{calls.push([p,o.method]);if(failPost&&o.method==='POST'){failPost=false;throw Error('시험 저장 실패')}if(failGet&&(!o.method||o.method==='GET')){failGet=false;throw Error('시험 조회 실패')}const r=await fetch('/test/${u.searchParams.get('id')}'+p,o),d=await r.json();if(!r.ok)throw Object.assign(Error(d.error),{status:r.status});return d;}};const view=${u.searchParams.has('shell')?'PracticeTools':'ClinicPersonnel'}.mount(document.getElementById('root'),adapter);${u.searchParams.has('shell')?"view.prepareTab('personnel');":''}view.open();</script></html>`);return;}const f=path.join(root,u.pathname.slice(1));if(!f.startsWith(root)||!fs.existsSync(f)){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',f.endsWith('.css')?'text/css':'text/javascript');res.end(fs.readFileSync(f));}catch(e){res.writeHead(e.statusCode||500,{'Content-Type':'application/json'});res.end(JSON.stringify({error:e.message}));}});await new Promise(r=>server.listen(0,'127.0.0.1',r));url='http://127.0.0.1:'+server.address().port;browser=await chromium.launch({executablePath:process.env.HQ_TEST_BROWSER,headless:true});});
 after(async()=>{await browser?.close();await new Promise(r=>server.close(r));});
 async function fixture(t,width=1440,role='owner',shell=false){const f=base(t),id=String(++serial);f.actor=f[role];sessions.set(id,f);t.after(()=>sessions.delete(id));const p=await browser.newPage({viewport:{width,height:960}});p.setDefaultTimeout(6500);const errors=[];p.on('pageerror',e=>errors.push(e.message));await p.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());await p.goto(url+'/?id='+id+(shell?'&shell=1':''));await p.locator('[data-people]').waitFor();t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});return {...f,p};}
 async function card(p,id='account:staff'){await p.locator('[data-person="'+id+'"]').click();await p.locator('[name=name]').waitFor();}
+for(const width of [390,1440])test('standard employment contract uses saved wage lines and the same print sheet '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 직원',address:'가상 직원 주소',phone:'000-111-2222',job:'외래 진료 지원',contractStart:'2027-01-05'}});
+ for(const [effective,amount] of [['2026-11-01',2000000],['2027-01-01',2300000],['2027-02-01',2600000]]){
+  await f.post({action:'salary.term.save',id,term:{effective,reason:'가상 급여 기준',lines:[
+   {name:'기본급',amount,calculation:'월 정액'},{name:'식대',amount:200000,calculation:'월 식대'}
+  ]}});
+ }
+ await p.reload();
+ await card(p);
+ await p.locator('[name=phone]').fill('저장 전 직원 연락처');
+ await p.locator('[data-tab=employment]').click();
+ await p.locator('[data-open-employment-contract]').click();
+ const dialog=p.getByRole('dialog',{name:'근로계약서 작성'});
+ const field=name=>dialog.locator('[name="'+name+'"]');
+ await dialog.waitFor();
+ assert.equal(await field('employer').inputValue(),'가상 동물병원');
+ assert.equal(await field('representative').inputValue(),'가상 대표자');
+ assert.equal(await field('workerPhone').inputValue(),'000-111-2222');
+ assert.equal(await field('start').inputValue(),'2027-01-05');
+ assert.match(await dialog.locator('[data-contract-source]').innerText(),/2027-01-01/);
+ assert.deepEqual(await dialog.locator('[data-pay-field=amount]').evaluateAll(rows=>rows.map(row=>row.value)),['2300000','200000']);
+ await field('size').selectOption(width===390?'small':'standard');
+ await field('type').selectOption(width===390?'part':'fixed');
+ assert.equal(await field('end').isVisible(),true);
+ await field('end').fill('2027-06-30');
+ await field('payDay').fill('매월 25일');
+ await field('method').fill('근로자 본인 계좌 이체');
+ await field('extra').fill('가상 추가 약정 <원문>');
+ const monday=dialog.locator('[data-contract-shift="0"]');
+ await monday.getByRole('checkbox').check();
+ await monday.locator('[data-shift=start]').fill('22:00');
+ await monday.locator('[data-shift=end]').fill('05:00');
+ await monday.locator('[data-shift=restStart]').fill('02:00');
+ await monday.locator('[data-shift=restEnd]').fill('02:30');
+ await dialog.locator('[data-contract-shift="1"]').getByRole('checkbox').check();
+ await dialog.locator('[data-contract-copy-hours]').click();
+ await dialog.getByRole('button',{name:'미리보기',exact:true}).click();
+ const paper=dialog.locator('[data-contract-sheet]');
+ await paper.waitFor();
+ assert.match(await paper.innerText(),/기본급[\s\S]*2,300,000원[\s\S]*식대[\s\S]*200,000원/);
+ assert.match(await paper.innerText(),/다음 날 05:00[\s\S]*다음 날 02:00/);
+ assert.match(await paper.innerText(),/주 소정근로시간 13시간/);
+ assert.match(await paper.innerText(),/가상 추가 약정 <원문>/);
+ assert.match(await paper.innerText(),width===390?/상시 5인 미만[\s\S]*단시간|단시간[\s\S]*상시 5인 미만/:/기간제[\s\S]*상시 5인 이상/);
+ assert.equal(await paper.innerText().then(s=>s.includes('대체공휴일')),width===1440);
+ assert.equal(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
+ await p.evaluate(()=>{
+  const append=document.body.append.bind(document.body);
+  document.body.append=(...nodes)=>{
+   append(...nodes);
+   for(const node of nodes)if(node.matches?.('iframe.personnel-contract-print')){
+    node.contentWindow.print=()=>{window.printedContract=node.contentDocument.querySelector('[data-contract-sheet]').innerText;};
+   }
+  };
+ });
+ await dialog.getByRole('button',{name:'인쇄 · PDF 저장'}).click();
+ await p.waitForFunction(()=>!!window.printedContract);
+ assert.equal(await p.evaluate(()=>window.printedContract),await paper.innerText());
+ const printHtml=await p.locator('iframe.personnel-contract-print').contentFrame().locator('html').evaluate(node=>node.outerHTML);
+ const printPage=await browser.newPage({viewport:{width:960,height:1100}});
+ try{
+  await printPage.setContent('<!doctype html>'+printHtml);
+  const pdf=await printPage.pdf({preferCSSPageSize:true,printBackground:true});
+  assert.match(pdf.toString('latin1'),/^%PDF-/);
+  assert.match(pdf.toString('latin1'),/\/MediaBox\s*\[0 0 59[45](?:\.\d+)? 84[12](?:\.\d+)?\]/);
+ }finally{await printPage.close();}
+ await dialog.getByRole('button',{name:'작성으로 돌아가기'}).click();
+ await field('type').selectOption('indefinite');
+ assert.equal(await field('end').isVisible(),false);
+ await field('start').fill('2027-02-01');
+ await dialog.getByRole('button',{name:'적용일별 급여 기준 조회'}).click();
+ await dialog.getByRole('button',{name:'조회한 기준으로 급여 항목 바꾸기'}).waitFor();
+ assert.equal(await dialog.locator('[data-pay-field=amount]').first().inputValue(),'2300000');
+ await dialog.getByRole('button',{name:'조회한 기준으로 급여 항목 바꾸기'}).click();
+ assert.equal(await dialog.locator('[data-pay-field=amount]').first().inputValue(),'2600000');
+ await dialog.getByRole('button',{name:'닫기',exact:true}).click();
+ await p.locator('[data-open-employment-contract]').click();
+ await dialog.waitFor();
+ assert.equal(await field('extra').inputValue(),'가상 추가 약정 <원문>');
+ assert.equal(await field('start').inputValue(),'2027-02-01');
+ await dialog.getByRole('button',{name:'닫기',exact:true}).click();
+ await p.locator('[data-tab=basic]').click();
+ assert.equal(await p.locator('[name=phone]').inputValue(),'저장 전 직원 연락처');
+ assert.equal(await p.evaluate(()=>calls.filter(([,method])=>method==='POST').length),0);
+});
+
+test('standard employment contract preserves staff access limits and hides the form on revoked authorization',async t=>{
+ const f=await fixture(t),p=f.p,id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 직원',job:'진료 보조'}});
+ await p.reload();
+ await card(p);
+ await p.locator('[data-tab=employment]').click();
+ await p.locator('[data-open-employment-contract]').click();
+ const dialog=p.getByRole('dialog',{name:'근로계약서 작성'});
+ await dialog.waitFor();
+ await dialog.locator('[name=start]').fill('2027-01-01');
+ sessions.get(new URL(p.url()).searchParams.get('id')).actor=f.staff;
+ await dialog.getByRole('button',{name:'적용일별 급여 기준 조회'}).click();
+ await dialog.locator('[data-contract-status]').filter({hasText:'권한을 확인할 수 없습니다'}).waitFor();
+ assert.equal(await dialog.locator('form').count(),0);
+ await p.reload();
+ await card(p);
+ await p.locator('[data-tab=employment]').click();
+ assert.equal(await p.locator('[data-open-employment-contract]').count(),0);
+});
 for(const width of [390,1440])test('document upload receipt previews the saved file with the current search and other drafts intact '+width,async t=>{
  const f=await fixture(t,width),p=f.p,id='account:staff',filename='가상 보험증빙.pdf',content='%PDF-1.4 synthetic new evidence';
  await f.post({action:'save',id,person:{name:'가상 직원',phone:'저장된 연락처'}});
