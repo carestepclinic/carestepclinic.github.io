@@ -250,7 +250,9 @@
   const lookupButton = find('[data-contract-load-wage]');
   const jumpWage = find('[data-contract-jump-wage]');
   const startField = fields.namedItem('start');
-  let pending = false, activeLookup = '', queuedLookup = '', comparison = null, content = '', returnFocus = null;
+  let pending = false, activeLookup = '', queuedLookup = '', content = '', returnFocus = null;
+  let comparison = draft.wageComparison?.date === draft.fields.start ? draft.wageComparison : null;
+  draft.wageComparison = comparison;
   for (const [name, value] of Object.entries(draft.fields)) fields.namedItem(name).value = value;
 
   function tell(message, focus = false) {
@@ -348,11 +350,13 @@
    preview.remove();
    content = '';
    comparison = null;
+   draft.wageComparison = null;
    onDraft(null);
    tell('이 직원의 근로계약서 작성 권한을 확인할 수 없습니다.', true);
   }
   function hideComparison() {
    comparison = null;
+   draft.wageComparison = null;
    offer.hidden = true;
    jumpWage.hidden = true;
    printButton.disabled = false;
@@ -380,6 +384,7 @@
     const checked = draft.wageChecked;
     const previous = checked.date === date ? (checked.signature ? JSON.parse(checked.signature).at(-1) : []) : null;
     comparison = {term, latest, date, reviewed:showAll ? null : previous, choices:new Set(), changed:new Set(), removed:new Map()};
+    draft.wageComparison = comparison;
     if (previous) updateWageNotices(comparison, previous);
    }
    find(form.hidden ? '[data-contract-preview-offer]' : '[data-contract-form-offer]').append(offer);
@@ -652,7 +657,8 @@
   dialogs.add(modal);
   document.body.append(modal);
   modal.showModal();
-  fields.namedItem('size').focus();
+  if (comparison) showComparison(wageAt(person, draft.fields.start), true);
+  else fields.namedItem('size').focus();
  }
 
  g.ClinicEmploymentContract = {open};
