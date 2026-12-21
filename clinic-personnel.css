@@ -59,6 +59,8 @@
 .personnel-contract [data-contract-offer] td:nth-child(4){text-align:center}
 .personnel-contract [data-contract-offer] input[type=checkbox]{margin:0;vertical-align:middle}
 .personnel-contract .personnel-contract-wage-change{display:block;color:#924715;line-height:1.35;margin-top:2px}
+.personnel-contract [data-contract-wage-excluded]{margin-top:8px;padding:4px 8px;border:1px solid #bfd1d0;border-radius:7px;background:#fff;overflow-wrap:anywhere}
+.personnel-contract [data-contract-wage-excluded] ul{margin:0;padding-left:18px}
 .personnel-contract-print{position:fixed;left:-10000px;width:1px;height:1px;border:0}
 @media(max-width:580px){
  .personnel.personnel-contract{padding:14px}

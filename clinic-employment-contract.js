@@ -357,18 +357,30 @@
    jumpWage.hidden = true;
    printButton.disabled = false;
   }
+  function updateWageNotices(state, previous) {
+   const changed = changedPayKeys(previous, state.latest);
+   if (!changed.length) return;
+   state.changed = new Set(changed);
+   const before = keyedPay(previous), latest = keyedPay(state.latest);
+   for (const key of changed) {
+    if (latest.has(key)) state.removed.delete(key);
+    else state.removed.set(key, before.get(key).name);
+   }
+  }
   function showComparison(term, focus = false, showAll = false) {
    const date = startField.value;
    const latest = term ? payLines(term) : [];
    if (comparison?.date === date) {
-    for (const key of changedPayKeys(comparison.latest, latest)) comparison.changed.add(key);
+    const previous = comparison.latest;
+    if (comparison.term?.effective !== term?.effective) comparison.changed.clear();
     Object.assign(comparison, {term, latest});
+    updateWageNotices(comparison, previous);
     if (showAll) comparison.reviewed = null;
    } else {
     const checked = draft.wageChecked;
-    const reviewed = !showAll && checked.date === date ? (checked.signature ? JSON.parse(checked.signature).at(-1) : []) : null;
-    comparison = {term, latest, date, reviewed, choices:new Set(),
-     changed:new Set(reviewed ? changedPayKeys(reviewed, latest) : [])};
+    const previous = checked.date === date ? (checked.signature ? JSON.parse(checked.signature).at(-1) : []) : null;
+    comparison = {term, latest, date, reviewed:showAll ? null : previous, choices:new Set(), changed:new Set(), removed:new Map()};
+    if (previous) updateWageNotices(comparison, previous);
    }
    find(form.hidden ? '[data-contract-preview-offer]' : '[data-contract-form-offer]').append(offer);
    offer.hidden = false;
@@ -388,6 +400,9 @@
    const rowText = line => line ? (line.amount === '' ? '금액 미입력' : won(line.amount)) +
     (line.calculation ? ' · ' + line.calculation : '') : '—';
    const rowKeys = rows.map(row => JSON.stringify([row.key,row.before,row.after]));
+   const shownKeys = new Set(rows.map(row => row.key));
+   const excluded = [...state.removed].filter(([key]) => !shownKeys.has(key));
+   const showChange = row => state.changed.has(row.key) && !state.removed.has(row.key);
    state.rows = rows;
    state.keys = rowKeys;
    state.choices = new Set(rowKeys.filter(key => state.choices.has(key)));
@@ -396,12 +411,16 @@
    const prior = (draft.source?.effective || '직접 입력') + ' · ' + (units[draft.fields.unit] || '미선택');
    offer.innerHTML = '<h3 tabindex="-1">급여 기준 비교</h3><p>근로 시작일 ' + esc(date) + '</p>' +
     '<dl><div><dt>작성 중 급여 기준</dt><dd>' + esc(prior) + '</dd></div><div><dt>최신 적용 기준</dt><dd>' + esc(summary) + '</dd></div></dl>' +
-    (state.changed.size ? '<p role="status">최신 급여 기준이 변경된 항목을 확인해주세요.</p>' : '') +
+    (rows.some(showChange) ? '<p data-contract-wage-notice role="status">최신 급여 기준이 변경된 항목을 확인해주세요.</p>' : '') +
+    (excluded.length ? '<section data-contract-wage-excluded aria-label="반영 대상에서 빠진 급여 항목"><ul>' +
+     excluded.map(([,name]) => '<li><strong>' + esc(name) + '</strong><br>최신 급여 기준에서 빠져 반영 대상에서 제외됐습니다.</li>').join('') +
+     '</ul></section>' : '') +
     (rows.length ? '<table><thead><tr><th scope="col">항목</th><th scope="col">작성 중</th><th scope="col">최신 기준</th>' +
      (canSelect ? '<th scope="col">반영</th>' : '') + '</tr></thead><tbody>' + rows.map((row,index) => {
       const name = row.before?.name || row.after?.name || '이름 미입력';
-      return '<tr><th scope="row">' + esc(name) + (state.changed.has(row.key) ? '<small class="personnel-contract-wage-change">최신 기준 변경</small>' : '') +
-       '</th><td>' + esc(rowText(row.before)) + '</td><td>' + esc(rowText(row.after)) + '</td>' +
+      const latestText = state.removed.has(row.key) ? '최신 급여 기준에서 빠짐' : rowText(row.after);
+      return '<tr><th scope="row">' + esc(name) + (showChange(row) ? '<small data-contract-wage-change class="personnel-contract-wage-change">최신 기준 변경</small>' : '') +
+       '</th><td>' + esc(rowText(row.before)) + '</td><td>' + esc(latestText) + '</td>' +
        (canSelect ? '<td>' + (selectable(row) ? '<input type="checkbox" aria-label="' + esc(name + (row.after ? ' 반영' : ' 제외')) +
         '" data-contract-wage-choice="' + index + '"' + (state.choices.has(rowKeys[index]) ? ' checked' : '') + '>' : '—') + '</td>' : '') + '</tr>';
      }).join('') + '</tbody></table>' : '') +
@@ -411,9 +430,15 @@
     (canSelect ? '<button type="button" class="primary" data-contract-wage-apply>선택한 항목 반영</button>' :
      term ? '<button type="button" class="primary" data-contract-wage-apply>' + (monthly ? '이 급여 기준 확인' : '월급 기준 전체 반영') + '</button>' : '') + '</div>';
    const apply = offer.querySelector('[data-contract-wage-apply]');
-   const updateChoices = () => {
+   const updateChoices = event => {
     state.choices = new Set([...offer.querySelectorAll('[data-contract-wage-choice]:checked')].map(input=>rowKeys[Number(input.dataset.contractWageChoice)]));
     if (canSelect) apply.disabled = !state.choices.size;
+    const choice = event?.target;
+    if (choice?.matches('[data-contract-wage-choice]:checked')) {
+     state.changed.delete(rows[Number(choice.dataset.contractWageChoice)].key);
+     choice.closest('tr').querySelector('[data-contract-wage-change]')?.remove();
+     if (!rows.some(showChange)) offer.querySelector('[data-contract-wage-notice]')?.remove();
+    }
    };
    offer.onchange = updateChoices;
    updateChoices();
