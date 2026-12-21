@@ -9,6 +9,16 @@ test('today versus collapsed older documents uses last saved date',()=>{const r=
 test('lists only, signed excluded and no detail or write requests',async()=>{const calls=[];const {loader}=setup(async(p,o)=>{calls.push([p,o]);return {items:p.includes('/support/')?[c('c'),c('signed','signed')]:[h('h'),h('complete','complete')],next:null};});await loader.refresh();assert.equal(loader.snapshot().rows.length,2);assert.equal(calls.length,2);assert.ok(calls.some(x=>x[0].includes('status=draft')));assert.ok(calls.every(x=>!x[1].method&&!x[1].body));});
 test('empty filtered page still follows next cursor and deduplicates',async()=>{let n=0;const {loader}=setup(async()=>{n++;return n===1?{items:[],next:'one'}:n===2?{items:[h('a')],next:'two'}:{items:[h('a'),h('b')],next:''};},{allowed:k=>k==='healthcheck'});await loader.refresh();assert.equal(n,3);assert.deepEqual(loader.snapshot().rows.map(x=>x.id),['a','b']);});
 test('initial read bounded; more loads additional documents without a false total',async()=>{let n=0;const {loader}=setup(async()=>({items:[h(String(++n))],next:n<4?String(n):''}),{allowed:k=>k==='healthcheck'});await loader.refresh();assert.equal(n,3);assert.equal(loader.snapshot().sources.healthcheck.next,'3');await loader.more('healthcheck');assert.equal(loader.snapshot().rows.length,4);assert.equal(loader.snapshot().sources.healthcheck.next,'');});
+test('automatic today refresh shows the first page from each source and leaves older pages on demand',async()=>{
+ const calls=[];
+ const {loader}=setup(async p=>{calls.push(p);return p.includes('cursor=')?{items:[h('earlier')],next:''}:{items:p.includes('consents')?[c('consent')]:[h('recent')],next:'older'};});
+ await loader.refresh({ifStale:true});
+ assert.equal(calls.length,2);
+ assert.deepEqual(loader.snapshot().rows.map(row=>row.id),['recent','consent']);
+ await loader.more('healthcheck');
+ assert.equal(calls.length,3);
+ assert.deepEqual(loader.snapshot().rows.map(row=>row.id),['recent','earlier','consent']);
+});
 test('repeated cursors report error rather than infinite query',async()=>{const {loader}=setup(async()=>({items:[h('a')],next:'same'}),{allowed:k=>k==='healthcheck'});await loader.refresh();assert.ok(loader.snapshot().sources.healthcheck.error);assert.equal(loader.snapshot().rows.length,1);});
 test('one source failing does not hide other documents',async()=>{const {loader}=setup(async p=>{if(p.includes('/support/'))throw Error('offline');return {items:[h('a')],next:''};});await loader.refresh();assert.equal(loader.snapshot().rows.length,1);assert.ok(loader.snapshot().sources.consents.error);});
 test('completed on refresh disappears',async()=>{let complete=false;const {loader}=setup(async()=>({items:[h('a',complete?'complete':'inProgress')],next:''}),{allowed:k=>k==='healthcheck'});await loader.refresh();complete=true;await loader.refresh();assert.equal(loader.snapshot().rows.length,0);});

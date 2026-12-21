@@ -13,7 +13,8 @@
   const emptyNewQualification=q=>q.newRow&&!qualificationFields.some(field=>String(q[field]??'').trim());
   const editableValue=(person,field)=>field==='qualifications'?(person.qualifications||[]).filter(q=>!q.removed&&!emptyNewQualification(q)).map(({removed,newRow,...q})=>q):person[field];
   function comparable(p){const r={};for(const k of Object.keys(labels))if(k!=='profile'||!card?.card.userId)r[k]=editableValue(p,k);return JSON.stringify(r);}
-  const extra=g.ClinicPersonnelPayroll?.create({identity:a.identity,ready:a.ready,request:a.request,refresh:refreshExtra,navigateTab:extraNavigate,openAttendance,openPayrollWorkBasis,mountHrHistory,canOpenPayCompare,openPayCompare,openPayrollEmployee:(id,month)=>readCard(id,null,month)});
+  const makePayroll=()=>g.ClinicPersonnelPayroll?.create({identity:a.identity,ready:a.ready,request:a.request,refresh:refreshExtra,navigateTab:extraNavigate,openAttendance,openPayrollWorkBasis,mountHrHistory,canOpenPayCompare,openPayCompare,openPayrollEmployee:(id,month)=>readCard(id,null,month)});
+  let extra=makePayroll();
   const essentials=g.ClinicStaffEssentials?.create({
    openDocuments:openStaffDocuments,
    uploadContractDocument,
@@ -571,7 +572,7 @@
    }
   }
   function mountContractWriter(body,person){
-   if(!g.ClinicEmploymentContract)return;
+   if(!g.ClinicEmploymentContract&&!g.ClinicLazyModules)return;
    const entry=document.createElement('section');
    entry.className='personnel-panel';
    entry.innerHTML='<h3>근로계약서 작성</h3><button type="button" data-open-employment-contract>근로계약서 작성</button> '+
@@ -579,7 +580,7 @@
    body.append(entry);
    const trigger=entry.querySelector('button'),status=entry.querySelector('p'),key=staffDraftKey(person);
    const registrationButton=entry.querySelector('[data-contract-use-dates]');
-   const registrationDates=()=>g.ClinicEmploymentContract.registrationDates?.(contractDrafts.get(key));
+   const registrationDates=()=>g.ClinicEmploymentContract?.registrationDates?.(contractDrafts.get(key));
    const showRegistration=()=>{registrationButton.hidden=!registrationDates();};
    showRegistration();
    registrationButton.onclick=()=>{
@@ -597,7 +598,7 @@
     trigger.disabled=true;
     status.textContent='최신 인사카드를 확인하고 있습니다…';
     try{
-     const latest=await read();
+     const [latest]=await Promise.all([read(),g.ClinicEmploymentContract?null:g.ClinicLazyModules.ensure('personnel-contract').catch(()=>{throw Object.assign(Error('근로계약서 작성 화면을 열지 못했습니다.'),{contractModule:true});})]);
      if(!isCurrent()||!trigger.isConnected||dialogs.size)return;
      if(!latest.manager||!latest.stored||!latest.card||staffDraftKey(latest.card)!==key){
       contractDrafts.delete(key);
@@ -618,9 +619,36 @@
      if(!isCurrent()||!trigger.isConnected)return;
      const denied=[401,403,404].includes(Number(error.status||error.statusCode));
      if(denied){contractDrafts.delete(key);showRegistration();}
-     status.textContent=denied?'이 직원의 근로계약서 작성 권한을 확인할 수 없습니다.':'최신 인사카드를 조회하지 못했습니다. 같은 버튼에서 다시 시도할 수 있습니다.';
+     status.textContent=denied?'이 직원의 근로계약서 작성 권한을 확인할 수 없습니다.':error.contractModule?'근로계약서 작성 화면을 열지 못했습니다. 같은 버튼에서 다시 시도할 수 있습니다.':'최신 인사카드를 조회하지 못했습니다. 같은 버튼에서 다시 시도할 수 있습니다.';
     }finally{trigger.disabled=false;}
    };
+  }
+  function mountPayrollPanel(host,context){
+   if(extra){extra.render(host,context);return;}
+   if(!g.ClinicLazyModules)return;
+   const n=generation,activeCard=card;
+   const current=()=>host.isConnected&&valid(n)&&card===activeCard&&tab===context.kind&&manager()===context.manager;
+   const status=document.createElement('p');
+   status.setAttribute('role','status');
+   host.append(status);
+   async function load(){
+    host.querySelector('button')?.remove();
+    status.textContent='화면을 불러오는 중…';
+    try{
+     await g.ClinicLazyModules.ensure('personnel-payroll');
+     if(!current())return;
+     extra??=makePayroll();
+     if(!extra)throw Error('인사 업무를 불러오지 못했습니다.');
+     host.replaceChildren();
+     extra.render(host,context);
+    }catch{
+     if(!current())return;
+     status.textContent='화면을 불러오지 못했습니다.';
+     const retry=document.createElement('button');
+     retry.type='button';retry.textContent='다시 불러오기';retry.onclick=load;host.append(retry);
+    }
+   }
+   void load();
   }
   function renderCard(requestedMonth,showPayrollRoster=false,freshPayrollPerson=null,focusDelivery=false,focusPayrollReview=false,fromLedger=false){if(historyView?.panel.isConnected)historyView.position=historyPosition(historyView.panel);if(card.linkPending){renderLinkPending();return;}const p=card.card,groups=[['인사정보',[['basic','기본·인사정보'],['employment','재직·계약'],['qualifications','자격·면허'],['documents','문서']]],['근무·교육',[...(list?.attendanceManager!==false||p.userId===list?.selfId?[['attendance','근태·연차']]:[]),['training','교육 이수']]],['급여',[...(manager()?[['salary','급여 기준']]:[]),['payroll',manager()?'월별 급여·명세서':'내 임금명세서']]],...(manager()?[['변동·이력',[['hr','입퇴사·인사 변동'],['history','변경 이력']]]]:[])];root.innerHTML='<header class="personnel-bar"><div><button data-back>'+(ledgerReturn?'임금대장으로 돌아가기':registerBack?'근로자 명부로 돌아가기':'직원 목록으로')+'</button><h2>'+esc(p.name||'새 직원')+'</h2><span class="personnel-muted">'+(p.userId?'직원 계정 연결됨':'계정 없이 인사정보 등록 가능')+'</span></div><div><button data-print '+(!card.stored?'disabled':'')+'>인사카드 인쇄</button></div></header><nav class="personnel-tabs" aria-label="인사카드">'+groups.map(([label,items])=>'<div class="personnel-tab-group'+(items.some(([k])=>k===tab)?' is-current':'')+'" role="group" aria-label="'+label+'"><span class="personnel-tab-heading">'+label+'</span><div class="personnel-tab-items">'+items.map(([k,l])=>'<button type="button" data-tab="'+k+'" aria-pressed="'+(tab===k)+'">'+l+'</button>').join('')+'</div></div>').join('')+'</nav><p data-personnel-status role="status">'+esc(message)+'</p>'+(card.readPending?'<div class="personnel-panel" role="status">저장은 완료됐습니다. 최신 정보 조회만 다시 시도해주세요. <button type="button" data-card-retry>저장된 정보 다시 불러오기</button></div>':'')+(tab==='employment'&&card.profileReadPending&&manager()?'<button type="button" data-work-profile-retry>최신 근무 기준 다시 불러오기</button>':'')+'<form data-card-form><div data-card-body></div><footer class="personnel-bar" data-save-bar><span data-dirty></span><button class="primary" type="submit" data-save>변경사항 저장</button></footer></form>';
    root.querySelector('[data-back]').onclick=()=>{if(ledgerReturn){void returnToLedger();return;}const back=()=>{
@@ -667,7 +695,9 @@
      body.insertAdjacentHTML('beforeend','<button type="button" data-pay-compare-return>불러온 급여대장으로 돌아가기</button>');
      body.querySelector('[data-pay-compare-return]').onclick=e=>openPayCompare(payCompareReturn.month,e.currentTarget,{returning:true});
     }
-    const host=document.createElement('div');body.append(host);extra?.render(host,{person:p,revision:card.revision,manager:manager(),stored:card.stored,kind:tab,requestedMonth,showPayrollRoster,freshPayrollPerson,focusDelivery,focusPayrollReview,fromLedger,fromPayCompare,attendanceManager:list?.attendanceManager,accountActive:!p.userId||list?.members?.find(x=>x.id===p.userId)?.status==='active',staffEssentials:essentials,clinicName:a.clinicName?.()||''});}
+    const host=document.createElement('div');body.append(host);
+    mountPayrollPanel(host,{person:p,revision:card.revision,manager:manager(),stored:card.stored,kind:tab,requestedMonth,showPayrollRoster,freshPayrollPerson,focusDelivery,focusPayrollReview,fromLedger,fromPayCompare,attendanceManager:list?.attendanceManager,accountActive:!p.userId||list?.members?.find(x=>x.id===p.userId)?.status==='active',staffEssentials:essentials,clinicName:a.clinicName?.()||''});
+   }
    if(tab==='employment'&&card.deliveryAccessDenied&&list?.manager){
     const retry=document.createElement('button');
     retry.type='button';

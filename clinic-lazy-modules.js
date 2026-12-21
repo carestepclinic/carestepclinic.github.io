@@ -2,7 +2,28 @@
 (function(g){
  'use strict';
  const manifest=JSON.parse(document.getElementById('clinic-module-manifest')?.textContent||'{}');
- const loaded=new Set(),pending=new Map(),preloaded=new Set();
+ const loaded=new Set(),pending=new Map(),preloaded=new Set(),stylesPending=new Map(),stylesReady=new Set();
+ const styles=group=>[...document.querySelectorAll('link[data-clinic-style~="'+group+'"]')];
+ function loadStyle(link){
+  if(stylesReady.has(link))return Promise.resolve();
+  if(stylesPending.has(link))return stylesPending.get(link);
+  const task=new Promise((resolve,reject)=>{
+   const finish=error=>{
+    clearTimeout(timer);
+    link.onload=link.onerror=null;
+    if(error){link.removeAttribute('href');reject(error);}
+    else{stylesReady.add(link);resolve();}
+   };
+   const timer=setTimeout(()=>finish(Error('화면 스타일을 불러오는 시간이 초과되었습니다.')),20000);
+   link.onload=()=>finish();
+   link.onerror=()=>finish(Error('화면 스타일을 불러오지 못했습니다.'));
+   link.href=link.dataset.href;
+  });
+  stylesPending.set(link,task);
+  const clear=()=>stylesPending.delete(link);
+  task.then(clear,clear);
+  return task;
+ }
  function preload(group){
   for(const src of manifest[group]||[]){
    if(loaded.has(src)||preloaded.has(src))continue;
@@ -25,5 +46,9 @@
   pending.set(src,task);const clear=()=>{if(pending.get(src)===task)pending.delete(src);};task.then(clear,clear);return task;
  }
  // Fetch the selected screen's files together, but execute in dependency order.
- g.ClinicLazyModules={needs:group=>(manifest[group]||[]).some(src=>!loaded.has(src)),async ensure(group){preload(group);for(const src of manifest[group]||[])await load(src);}};
+ async function execute(group){preload(group);for(const src of manifest[group]||[])await load(src);}
+ g.ClinicLazyModules={
+  needs:group=>(manifest[group]||[]).some(src=>!loaded.has(src))||styles(group).some(link=>!stylesReady.has(link)),
+  async ensure(group){await Promise.all([execute(group),...styles(group).map(loadStyle)]);}
+ };
 })(window);

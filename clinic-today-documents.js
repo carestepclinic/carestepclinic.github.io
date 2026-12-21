@@ -37,7 +37,8 @@
   function refresh(options={}){
    if(!kinds.some(allowed)){clear();return Promise.resolve();}const key=a.identity();if(scope===key&&(pending||kinds.some(k=>sources[k].busy)))return pending||Promise.resolve();
    if(scope!==key){clear();scope=key;}if(options.ifStale&&lastAttempt&&Date.now()-lastAttempt<60000)return Promise.resolve();lastAttempt=Date.now();const n=++epoch;for(const k of kinds)if(!allowed(k))sources[k]=fresh();
-   const job=Promise.all(kinds.filter(allowed).map(k=>load(k,false,3,n,key))).finally(()=>{if(pending===job)pending=null;});pending=job;return job;
+   const automaticPages=k=>Math.max(1,Math.min(3,sources[k].seen.size));
+   const job=Promise.all(kinds.filter(allowed).map(k=>load(k,false,options.ifStale?automaticPages(k):3,n,key))).finally(()=>{if(pending===job)pending=null;});pending=job;return job;
   }
   function more(kind){if(!kinds.includes(kind)||scope!==a.identity()||!allowed(kind))return Promise.resolve();return load(kind,true,1,epoch,scope);}
   return {refresh,more,clear,snapshot};

@@ -9,9 +9,20 @@ test('ledger preferences share reads but management refresh supersedes old respo
  vm.runInContext(extract(ledger,'async function prefs(',' function read()'),c);const a=c.prefs({force:false}),b=c.prefs({force:false});assert.equal(reads,1);await c.prefs();release({revision:1});await Promise.all([a,b]);assert.equal(c.preferences.revision,2);await c.prefs({force:false});assert.equal(reads,2);
 });
 test('new ledger opens before optional preferences finish',async()=>{let opened=0,background=0;const c=vm.createContext({today:()=>'',doc:null,dirty:true,edit:()=>opened++,loadRecordPreferences:()=>{background++;return new Promise(()=>{})},root:{querySelector:()=>null}});vm.runInContext(extract(ledger,'async function newRecord(',' async function save('),c);await c.newRecord('2020-01-01');assert.equal(opened,1);assert.equal(background,1);assert.equal(c.doc.body.record.date,'2020-01-01');});
-test('reservation list does not wait for staff but still requires resources and bookings',async()=>{
- let opened=0,staff=0;const c=vm.createContext({mode:'bookings',seq:0,alive:()=>true,date:'2020-01-01',loadBookingMembers:()=>{staff++;return new Promise(()=>{})},request:async p=>p==='resources'?{items:[{id:'room'}]}:{items:[{id:'booking'}]},root:{querySelector:()=>null},local:()=> '2020-01-01T09:00',displayedBookingDate:'',lastChecked:'',savedReloadDate:'',syncMessage:'',staleBooking:false,resources:[],bookings:[],bookingsComplete:false,booking:null,panelOpen:false,listBookings:()=>opened++,bookingMemberStatus:()=>{}});
- vm.runInContext(extract(support,'async function load(append=',' function consentStage'),c);await c.load();assert.equal(opened,1);assert.equal(staff,1);assert.equal(c.resources[0].id,'room');assert.equal(c.bookings[0].id,'booking');
+test('a complete reservation refresh collects facilities and schedule without waiting for staff',async()=>{
+ let staff=0;
+ const published=[];
+ const c=vm.createContext({
+  loadBookingMembers:()=>{staff++;return new Promise(()=>{});},
+  readBookingCatalog:async()=>({items:[{id:'room'}]}),
+  readBookingPage:async()=>({items:[{id:'booking'}]})
+ });
+ vm.runInContext(extract(support,'function readBookingBoard(',' function checkedBookingOccupancy'),c);
+ const [facilities,schedule]=await c.readBookingBoard('2020-01-01',undefined,{onCatalog:page=>published.push(page)});
+ assert.equal(staff,1);
+ assert.equal(published[0],facilities);
+ assert.equal(facilities.items[0].id,'room');
+ assert.equal(schedule.items[0].id,'booking');
 });
 test('delayed staff completion is ignored after hospital view is disposed',async()=>{
  let release,alive=true,sync=0;const c=vm.createContext({bookingMembersPending:null,bookingMembersAt:0,bookingMembersError:'',members:[],Date,a:{request:()=>new Promise(r=>release=r)},alive:()=>alive,bookingMemberStatus:()=>{},syncBookingMembers:()=>{if(alive)sync++}});vm.runInContext(extract(support,'async function loadBookingMembers(',' async function load(append='),c);const p=c.loadBookingMembers();await Promise.resolve();alive=false;release({members:[{status:'active',userId:'old'}]});await p;assert.equal(c.members.length,0);assert.equal(sync,0);

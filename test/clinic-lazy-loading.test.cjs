@@ -12,6 +12,51 @@ async function fixture(t,width=1440){
  });t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});return {p,requests};
 }
 async function goTab(p,key){await p.evaluate(key=>go('practice',{practiceTab:key}),key);}
+test('today omits route assets and personnel opens before the contract and payroll tools',async t=>{
+ const {p,requests}=await fixture(t,390);
+ assert.ok(!requests.includes('/clinic-personnel.css'));
+ assert.ok(!requests.includes('/clinical-workspace.css'));
+ await p.evaluate(()=>{
+  saasMe.clinic.plan='ENTERPRISE';
+  const fallback=saasRequest;
+  saasRequest=(url,options)=>url==='/saas/personnel'?Promise.resolve({manager:true,revision:0,items:[],members:[]}):fallback(url,options);
+ });
+ await goTab(p,'personnel');
+ await p.getByRole('heading',{name:'직원 명단'}).waitFor();
+ assert.ok(requests.includes('/clinic-personnel.css'));
+ for(const url of ['/clinic-employment-contract.js','/clinic-personnel-payroll.js','/clinic-payroll-estimate.js'])assert.ok(!requests.includes(url),url);
+ await p.getByRole('button',{name:'직원 등록',exact:true}).click();
+ await p.locator('[data-tab=salary]').click();
+ await p.waitForFunction(()=>!!window.ClinicPersonnelPayroll&&!!document.querySelector('[data-card-body]'));
+ assert.ok(requests.includes('/clinic-personnel-payroll.js'));
+ assert.ok(!requests.includes('/clinic-employment-contract.js'));
+});
+test('first booking list shows a confirmed reservation before the facility list and retains a new draft',async t=>{
+ const {p,requests}=await fixture(t,390);
+ await p.evaluate(()=>{
+  const fallback=saasRequest;
+  saasRequest=(url,options)=>{
+   if(url.endsWith('/support/resources'))return new Promise(resolve=>{window.releaseBookingCatalog=()=>resolve({items:[{id:'room',name:'가상 수술실',kind:'surgery',active:true}]});});
+   if(url.includes('/support/bookings?')){
+    const day=new URLSearchParams(url.split('?')[1]).get('from')?.slice(0,10)||new Date(Date.now()+32400000).toISOString().slice(0,10);
+    return Promise.resolve({items:[{id:'booking',revision:1,status:'scheduled',startAt:day+'T10:00:00+09:00',endAt:day+'T11:00:00+09:00',body:{title:'가상 예약',patientName:'가상 환자',resourceIds:['room'],resources:[{id:'room',name:'가상 수술실'}]}}]});
+   }
+   return fallback(url,options);
+  };
+ });
+ await goTab(p,'bookings');
+ await p.locator('[data-booking=booking]').first().waitFor();
+ assert.match(await p.locator('[data-sync-message]').innerText(),/시설·장비 목록을 확인 중/);
+ assert.ok(!requests.includes('/surgery-consent-form.js'));
+ await p.locator('[data-act=new]').click();
+ await p.locator('[data-booking-form] [name=title]').fill('작성 중인 예약');
+ await p.evaluate(()=>releaseBookingCatalog());
+ await p.waitForFunction(()=>!document.querySelector('[data-sync-message]')?.textContent.includes('목록을 확인 중'));
+ assert.equal(await p.locator('[data-booking-form] [name=title]').inputValue(),'작성 중인 예약');
+ await p.locator('[data-resource-summary]').click();
+ assert.ok(await p.locator('[data-booking-form]').getByRole('checkbox',{name:'가상 수술실',exact:true}).isVisible());
+ assert.ok(await p.locator('[data-booking=booking]').first().isVisible());
+});
 for(const width of [390,1440])test('support modules load on demand and scaling stays in surgery through save and reload '+width,async t=>{
  const {p,requests}=await fixture(t,width);
  for(const file of ['clinic-support.js','surgery-ledger.js','clinic-purchases.js','surgery-consent-form.js','consent-pagination.js'])assert.ok(!requests.includes('/'+file));
