@@ -15,7 +15,7 @@ async function goTab(p,key){await p.evaluate(key=>go('practice',{practiceTab:key
 test('today omits route assets and personnel opens before the contract and payroll tools',async t=>{
  const {p,requests}=await fixture(t,390);
  assert.ok(!requests.includes('/clinic-personnel.css'));
- assert.ok(!requests.includes('/clinical-workspace.css'));
+ assert.ok(!requests.includes('/clinical-workspace.js'));
  await p.evaluate(()=>{
   saasMe.clinic.plan='ENTERPRISE';
   const fallback=saasRequest;
@@ -30,6 +30,51 @@ test('today omits route assets and personnel opens before the contract and payro
  await p.waitForFunction(()=>!!window.ClinicPersonnelPayroll&&!!document.querySelector('[data-card-body]'));
  assert.ok(requests.includes('/clinic-personnel-payroll.js'));
  assert.ok(!requests.includes('/clinic-employment-contract.js'));
+});
+test('authorized ward and attendance styles download after the shell and activate only on entry',async t=>{
+ const {p,requests}=await fixture(t,390);
+ await p.evaluate(()=>{saasMe.clinic.plan='ENTERPRISE';showApp({deferFullRender:true});});
+ await p.waitForFunction(()=>[...document.querySelectorAll('link[data-clinic-style="clinical"],link[data-clinic-style="attendance"]')].every(link=>link.sheet&&link.media==='not all'));
+ assert.ok(!requests.includes('/clinical-workspace.js'));
+ assert.ok(!requests.includes('/clinic-attendance.js'));
+ await goTab(p,'ward');
+ await p.locator('.cl-ward-overview').waitFor();
+ assert.equal(await p.locator('link[data-clinic-style="clinical"][media="not all"]').count(),0);
+ assert.equal(await p.locator('link[data-clinic-style="attendance"][media="not all"]').count(),1);
+ await goTab(p,'attendance');
+ await p.locator('[data-clock-pane]').waitFor();
+ assert.equal(await p.locator('link[data-clinic-style="attendance"][media="not all"]').count(),0);
+ assert.equal(requests.filter(x=>x==='/clinical-workspace.css').length,1);
+ assert.equal(requests.filter(x=>x==='/clinic-attendance.css').length,1);
+});
+test('own clock is ready while the month is pending and annual leave tools load only for a grant',async t=>{
+ const {p,requests}=await fixture(t,390);
+ await p.evaluate(()=>{
+  saasMe.clinic.plan='ENTERPRISE';
+  const fallback=saasRequest;
+  const members=[{id:'owner',name:'가상 직원',status:'active'}];
+  saasRequest=async(path,options)=>{
+   const url=new URL(path,location.origin);
+   if(url.pathname!=='/saas/attendance')return fallback(path,options);
+   const settings=url.searchParams.get('settings');
+   if(settings==='allowance')return {accounts:[],unallocated:[],profiles:[],members,manager:true,userId:'owner',revision:0};
+   const result={month:url.searchParams.get('month'),serverNow:new Date().toISOString(),items:[],plans:[],requests:[],stats:[],members,userId:'owner',manager:true,open:null,allowanceEnabled:true};
+   if(settings==='clock')return result;
+   return new Promise(resolve=>{window.finishAuditMonth=()=>resolve(result);});
+  };
+ });
+ await goTab(p,'attendance');
+ await p.waitForFunction(()=>window.finishAuditMonth&&document.querySelector('[data-clock]')?.disabled===false);
+ assert.equal(await p.locator('.att-calendar').count(),0);
+ assert.ok(!requests.includes('/clinic-staff-essentials.js'));
+ await p.evaluate(()=>finishAuditMonth());
+ await p.locator('.att-calendar').waitFor();
+ await p.locator('[data-allowance]').click();
+ await p.locator('[data-allowance-new]').click();
+ await p.getByText('연차 부여 예정과 산정 근거',{exact:true}).click();
+ await p.locator('[name=estimateWorker]').selectOption('owner');
+ assert.equal(requests.filter(x=>x==='/clinic-staff-essentials.js').length,1);
+ assert.equal(await p.locator('[data-estimate-use]').isDisabled(),true);
 });
 test('first booking list shows a confirmed reservation before the facility list and retains a new draft',async t=>{
  const {p,requests}=await fixture(t,390);

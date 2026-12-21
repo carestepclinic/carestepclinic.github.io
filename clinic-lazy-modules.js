@@ -4,9 +4,12 @@
  const manifest=JSON.parse(document.getElementById('clinic-module-manifest')?.textContent||'{}');
  const loaded=new Set(),pending=new Map(),preloaded=new Set(),stylesPending=new Map(),stylesReady=new Set();
  const styles=group=>[...document.querySelectorAll('link[data-clinic-style~="'+group+'"]')];
- function loadStyle(link){
+ function loadStyle(link,warm=false){
+  // A prepared stylesheet can download before navigation without affecting the current view.
+  if(!warm)link.removeAttribute('media');
   if(stylesReady.has(link))return Promise.resolve();
   if(stylesPending.has(link))return stylesPending.get(link);
+  if(warm)link.media='not all';
   const task=new Promise((resolve,reject)=>{
    const finish=error=>{
     clearTimeout(timer);
@@ -48,7 +51,8 @@
  // Fetch the selected screen's files together, but execute in dependency order.
  async function execute(group){preload(group);for(const src of manifest[group]||[])await load(src);}
  g.ClinicLazyModules={
-  needs:group=>(manifest[group]||[]).some(src=>!loaded.has(src))||styles(group).some(link=>!stylesReady.has(link)),
-  async ensure(group){await Promise.all([execute(group),...styles(group).map(loadStyle)]);}
+  needs:group=>(manifest[group]||[]).some(src=>!loaded.has(src))||styles(group).some(link=>!stylesReady.has(link)||link.media==='not all'),
+  warmStyles(group){return Promise.allSettled(styles(group).map(link=>loadStyle(link,true)));},
+  async ensure(group){await Promise.all([execute(group),...styles(group).map(link=>loadStyle(link))]);}
  };
 })(window);

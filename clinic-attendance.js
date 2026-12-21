@@ -554,8 +554,8 @@
     d.querySelector('[data-close]').textContent=returnLabel();
     d.onReturn=()=>returnPersonnel();
    }
-   const canEditList=()=>sourceFresh&&!reading&&!busy;
-   let activeGrant=null;
+   const canEditList=()=>sourceFresh&&!reading&&!busy&&!preparingGrant;
+   let activeGrant=null,preparingGrant=false;
    const grantKey=account=>JSON.stringify([year,account?.id||'']);
    const grantFields=()=>[...editor.querySelectorAll('[name]')];
    const grantValues=()=>Object.fromEntries(grantFields().map(input=>[input.name,input.type==='checkbox'?input.checked:input.value]));
@@ -654,6 +654,22 @@
    }
    async function openGrant(account){
     if(!canEditList()||!source?.manager)return;
+    if(!account&&!g.ClinicStaffEssentials?.leaveEstimate&&g.ClinicLazyModules){
+     preparingGrant=true;
+     syncListActions();
+     state.textContent='연차 부여 화면을 불러오는 중입니다.';
+     try{
+      await g.ClinicLazyModules.ensure('attendance-allowance');
+      if(!g.ClinicStaffEssentials?.leaveEstimate)throw Error('연차 산정 화면을 불러오지 못했습니다.');
+     }catch{
+      if(valid(k)&&dialog===d)state.textContent='연차 부여 화면을 불러오지 못했습니다. 같은 버튼에서 다시 시도해주세요.';
+      return;
+     }finally{
+      preparingGrant=false;
+      if(valid(k)&&dialog===d)syncListActions();
+     }
+     if(!valid(k)||dialog!==d||editing||!canEditList()||!source?.manager)return;
+    }
     if(!allowanceDrafts.has(grantKey(account))){edit(account);return;}
     await read();
     if(!valid(k)||dialog!==d||!canEditList()||!source?.manager)return;
