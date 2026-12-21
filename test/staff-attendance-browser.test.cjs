@@ -3561,6 +3561,66 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
   assert.equal(await p.locator('[data-month-retry]').count(),0);
   assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
  });
+ for(const [width,role] of [[390,'staff'],[1440,'owner']])test('checkout recovery keeps its confirmation separate from repeated clock read errors '+width,async t=>{
+  const f=await fixture(t,width,role),p=f.p,workDate='2026-11-30';
+  const start=workDate+'T12:00:00.000Z',end=workDate+'T23:00:00.000Z';
+  await f.c.staffAttendance(new Request('https://test.invalid/saas/attendance?month=2026-11',{
+   method:'POST',body:JSON.stringify({...schedule(workDate),userId:role,startAt:start,endAt:end,breakMinutes:90,requestKey:'checkout-notice-plan'})
+  }),f.env,f.owner);
+  f.setClock(start);await f.post({action:'clock.in'});f.setClock(end);
+  await refreshDay(p,'2026-12-01');
+  await p.evaluate(()=>{
+   const original=adapter.request;
+   let lost=false,clockReads=0;
+   adapter.request=async(path,opts={})=>{
+    if(lost&&path.includes('settings=clock')){
+     clockReads++;
+     if(clockReads===1)throw Error('가상 내 출퇴근 첫 조회 실패');
+     if(clockReads===2)await new Promise((_,reject)=>{
+      window.rejectClockRetry=()=>reject(Error('가상 내 출퇴근 재조회 실패'));
+     });
+     if(clockReads===4)throw Object.assign(Error('가상 조회 권한 거부'),{status:403});
+    }
+    const value=await original(path,opts);
+    if(!lost&&opts.method==='POST'&&JSON.parse(opts.body).action==='clock.out'){
+     lost=true;throw Error('가상 퇴근 응답 끊김');
+    }
+    return value;
+   };
+  });
+  await p.getByRole('button',{name:'퇴근 기록',exact:true}).click();
+  const dialog=p.getByRole('dialog'),rest=dialog.locator('[name=breakMinutes]');
+  await p.waitForFunction(()=>document.querySelector('[name=breakMinutes]').value==='90');
+  await rest.fill('45');await dialog.locator('[type=submit]').click();
+  await dialog.waitFor({state:'detached'});
+  const confirmation=p.locator('[data-clock-status]').filter({hasText:'퇴근 기록이 저장된 것을 확인했습니다.'});
+  const error=p.locator('[data-clock-error]'),retry=p.getByRole('button',{name:'내 출퇴근 다시 불러오기'});
+  await error.filter({hasText:'가상 내 출퇴근 첫 조회 실패'}).waitFor();
+  assert.equal(await confirmation.isVisible(),true);
+  assert.doesNotMatch(await confirmation.innerText(),/조회 실패/);
+  await retry.click();await p.waitForFunction(()=>!!window.rejectClockRetry);
+  assert.equal(await confirmation.isVisible(),true);
+  await p.evaluate(()=>rejectClockRetry());
+  await error.filter({hasText:'가상 내 출퇴근 재조회 실패'}).waitFor();
+  assert.equal(await confirmation.isVisible(),true);
+  assert.equal(await p.locator('[data-clock]').isDisabled(),true);
+  await retry.click();
+  await error.waitFor({state:'detached'});
+  await p.waitForFunction(()=>!document.querySelector('[data-clock]').disabled);
+  assert.equal(await confirmation.isVisible(),true);
+  assert.equal(await retry.count(),0);
+  const row=f.sqlite.prepare('SELECT * FROM care_staff_attendance WHERE user_id=?').get(role);
+  assert.equal(row.work_date,workDate);
+  assert.equal(row.original_in,start);
+  assert.equal(row.original_out,end);
+  assert.equal(row.break_minutes,45);
+  assert.equal(row.reviewed_revision,0);
+  assert.equal(await p.evaluate(()=>calls.filter(call=>call.o.method==='POST').length),1);
+  await p.locator('[data-refresh]').click();
+  await error.filter({hasText:'가상 조회 권한 거부'}).waitFor();
+  assert.equal(await confirmation.count(),0);
+  assert.equal(await p.locator('[data-clock]').isDisabled(),true);
+ });
  test('checkout recovery keeps entered rest and the request key when the first write never arrived',async t=>{
   const f=await fixture(t,390),p=f.p,workDate='2026-12-08';
   await f.post({...schedule(workDate),userId:'owner'});

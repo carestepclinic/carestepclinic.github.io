@@ -13,7 +13,7 @@
  function mount(root,a){
   root.classList.add('att');let scope='',epoch=0,seq=0,data=null,month=day().slice(0,7),selected=day(),user='',rosterFilter='',inboxOpen=false,priorInboxOpen=false,loading=false,dialog=null,busy=false,disposed=false,error='',retry=null,selfToday=null,selfDate='',selfClock=null,clockChoice='';
   let priorReturn=null,pendingIssue=null,ownReturn=null,reassignReturn=null,weeklyReturn=null,historyReturn=null,processedIssue=null,clockRecovery=false,clockStatus='';
-  let dataUser='',clockSeq=0,clockLoading=false,clockError='',ownAfterDenial='';
+  let dataUser='',clockSeq=0,clockLoading=false,clockError='',checkoutConfirmed=false,ownAfterDenial='';
   let allInbox=null,allInboxOrigin=null;
   const calendarDates=new Map(),leavePanelStates=new Map(),pendingLeaveViews=new Set(),settlementFiltersByScope=new Map(),settlementDrafts=new Map(),allowanceDrafts=new Map();let leavePanelView=null,processedLeave=null;
   const historyFilters=new Map();
@@ -42,7 +42,7 @@
    return {kind:'empty',label:'기록 없음'};
   }
   function visibleStats(t){const opened=data.items.filter(r=>r.user_id===t.userId&&!r.out_at),running=opened.filter(r=>attendanceStatus(r,plan(r.user_id,r.work_date),r.work_date).kind==='running').length;return {...t,running,pending:Math.max(0,t.pending-opened.length),needsCheck:t.missing+opened.length-running};}
-  function dispose(){allInbox=allInboxOrigin=null;rosterReceipt=null;priorReturn=pendingIssue=ownReturn=reassignReturn=weeklyReturn=historyReturn=processedIssue=null;personnelLink=null;disposed=true;epoch++;seq++;pendingReads.clear();calendarDates.clear();settlementFiltersByScope.clear();settlementDrafts.clear();allowanceDrafts.clear();historyFilters.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;dialog?.remove();dialog=null;data=null;retry=null;root.replaceChildren();}
+  function dispose(){allInbox=allInboxOrigin=null;rosterReceipt=null;priorReturn=pendingIssue=ownReturn=reassignReturn=weeklyReturn=historyReturn=processedIssue=null;personnelLink=null;disposed=true;epoch++;seq++;pendingReads.clear();calendarDates.clear();settlementFiltersByScope.clear();settlementDrafts.clear();allowanceDrafts.clear();historyFilters.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;dialog?.remove();dialog=null;data=null;retry=null;checkoutConfirmed=false;root.replaceChildren();}
   function close(force=false){if(busy&&!force)return false;if(dialog){dialog.remove();dialog=null;}return true;}
   function restoreDialogFocus(d){
    if(![document.body,document.documentElement].includes(document.activeElement))return;
@@ -117,6 +117,7 @@
      if(own.month!==today.slice(0,7))throw Error('날짜가 변경됐습니다. 내 출퇴근 상태를 다시 확인해주세요.');
     }
     selfClock={today,userId:own.userId,open:own.open,serverNow:own.serverNow,observedAt:performance.now(),date:own.clock?.date??today,choices:own.clock?.choices||[],todayRecord:Object.hasOwn(own,'todayRecord')?own.todayRecord:own.items.find(x=>x.user_id===own.userId&&x.work_date===today)||null};
+    if(own.open)checkoutConfirmed=false;
     if(!selfClock.choices.some(x=>x.date===clockChoice))clockChoice='';
     selectClock((clockRecovery&&clockChoice)||selfClock.date||clockChoice);
     if(clockRecovery){
@@ -129,7 +130,7 @@
     }
    }catch(e){
     if(current()){
-     if([401,403].includes(e.status||e.statusCode)){selfClock=selfToday=null;selfDate=clockChoice='';}
+     if([401,403].includes(e.status||e.statusCode)){selfClock=selfToday=null;selfDate=clockChoice='';checkoutConfirmed=false;}
      clockError=e.message||'내 출퇴근을 불러오지 못했습니다.';
      if(clockRecovery)clockStatus='출근 상태를 확인하지 못했습니다. 다시 확인해주세요.';
     }
@@ -140,7 +141,7 @@
   async function open(targetDate,targetUser,options={}){
    if(scope!==a.identity()){
     epoch++;allInbox=allInboxOrigin=null;priorReturn=pendingIssue=ownReturn=reassignReturn=weeklyReturn=historyReturn=processedIssue=null;pendingReads.clear();scope=a.identity();data=null;dataUser=ownAfterDenial='';
-    selfToday=null;selfDate='';selfClock=null;clockChoice='';clockRecovery=false;clockStatus='';clockError='';clockLoading=false;
+    selfToday=null;selfDate='';selfClock=null;clockChoice='';clockRecovery=false;clockStatus='';clockError='';clockLoading=checkoutConfirmed=false;
     retry=null;rosterReceipt=null;user='';rosterFilter='';inboxOpen=false;priorInboxOpen=false;calendarDates.clear();settlementFiltersByScope.clear();settlementDrafts.clear();allowanceDrafts.clear();historyFilters.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;month=day().slice(0,7);selected=day();close(true);
    }
    disposed=false;if(dialog)return;
@@ -173,7 +174,8 @@
   function renderClock(){
    const panel=root.querySelector('[data-clock-pane]');if(!panel)return;
    const current=selfClock?.open,completed=!current&&!!selfToday?.out_at,needsChoice=!current&&selfClock?.choices.length>1;
-   const disabled=clockBlocked(),clockMessage=clockStatus||(clockError?'내 출퇴근 조회 실패 · '+clockError:'');
+   const disabled=clockBlocked(),clockMessage=checkoutConfirmed?'퇴근 기록이 저장된 것을 확인했습니다.':clockStatus;
+   const showRetry=!clockLoading&&(clockRecovery||clockError);
    const inAt=current&&(activeSegment(current)?.inAt||current.in_at);
    let status='출근 버튼을 누른 시각이 기록됩니다.';
    if(clockLoading)status='내 출퇴근을 확인하고 있습니다.';
@@ -185,7 +187,9 @@
     (needsChoice?'<label>연결할 근무표<select data-clock-shift '+(disabled?'disabled':'')+'><option value="">근무표 선택</option>'+selfClock.choices.map(x=>'<option value="'+esc(x.date)+'" '+(x.date===selfDate?'selected':'')+'>'+esc(x.date+' · '+leaveRange(x.date,x.startAt,x.endAt))+'</option>').join('')+'</select></label>':'')+'</div>'+
     button(current?'퇴근 기록':completed?'내 기록 보기':'출근 기록','data-clock '+(disabled||needsChoice&&!selfDate?'disabled':''),'att-primary')+
     (completed?button('다시 출근','data-clock-resume '+(disabled?'disabled':'')):'')+'</section>'+
-    (clockMessage?'<div class="att-toolbar"><p role="status" data-clock-status>'+esc(clockMessage)+'</p>'+((clockRecovery||clockError)&&!clockLoading?button(clockRecovery?'출근 상태 다시 확인':'내 출퇴근 다시 불러오기','data-clock-recheck '+(busy?'disabled':'')):'')+'</div>':'');
+    (clockMessage?'<p role="status" data-clock-status>'+esc(clockMessage)+'</p>':'')+
+    (showRetry?'<div class="att-toolbar">'+(clockError&&!clockRecovery?'<p role="status" data-clock-error>내 출퇴근 조회 실패 · '+esc(clockError)+'</p>':'')+
+     button(clockRecovery?'출근 상태 다시 확인':'내 출퇴근 다시 불러오기','data-clock-recheck '+(busy?'disabled':''))+'</div>':'');
    panel.querySelector('[data-clock-recheck]')?.addEventListener('click',()=>{if(!busy&&!clockLoading)void load('clock');});
    panel.querySelector('[data-clock]').onclick=()=>current?checkout(current):completed?void ownRecord():void clockIn();
    panel.querySelector('[data-clock-resume]')?.addEventListener('click',()=>void clockIn(selfToday));
@@ -2630,7 +2634,7 @@
   async function clockIn(base=null){
    if(clockBlocked())return;
    const key=epoch;
-   busy=true;clockStatus='';render();
+   busy=true;clockStatus='';checkoutConfirmed=false;render();
    try{
     const workDate=selfClock&&(selfClock.choices.length>1||selfDate!==selfClock.today)?selfDate:undefined;
     await send(base?{action:'clock.resume',id:base.id,revision:base.revision,workDate}:{action:'clock.in',workDate});
@@ -2704,10 +2708,8 @@
    async function finishRecovered(){
     if(!valid(k))return;
     pendingReads.clear();
-    const refresh=load('both','',{waitForClock:true});
-    clockStatus='퇴근 기록이 저장된 것을 확인했습니다.';
-    renderClock();
-    await refresh;
+    checkoutConfirmed=true;
+    await load('both','',{waitForClock:true});
     if(valid(k)&&!dialog&&!busy)restoreDialogFocus(d);
    }
    async function read(){
