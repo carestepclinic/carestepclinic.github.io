@@ -1,11 +1,18 @@
 const {test,before,after}=require('node:test'),assert=require('node:assert/strict'),path=require('node:path');
 const {chromium}=require('playwright');let browser;before(async()=>{browser=await chromium.launch({headless:true,...(process.env.HQ_TEST_BROWSER?{executablePath:process.env.HQ_TEST_BROWSER}:{})});});after(async()=>browser?.close());
-async function fixture(t,{width=1440,closed=false,historyError=false,long=false,medical=true,configured=false,onePage=false,pending=false,recordState='recovery'}={}){
+async function fixture(t,{width=1440,closed=false,historyError=false,long=false,medical=true,configured=false,onePage=false,pending=false,recordState='recovery',holdGraphs=false}={}){
  const p=await browser.newPage({viewport:{width,height:900}});t.after(()=>p.close());const errors=[];p.on('pageerror',e=>errors.push(e.message));
  await p.route('http://localhost/**',r=>r.fulfill({contentType:'text/html',body:'<html lang="ko"><meta charset="utf-8"><body style="margin:12px;font-family:sans-serif"><main id="root"></main></body></html>'}));await p.goto('http://localhost/');
  await p.addStyleTag({path:path.resolve(__dirname,'../anesthesia-record.css')});await p.addStyleTag({path:path.resolve(__dirname,'../clinical-care-ui.css')});
  await p.addStyleTag({content:'@font-face{font-family:Pretendard;src:url(data:font/woff2;base64,'+require("node:fs").readFileSync(path.resolve(__dirname,"../pretendard-variable-1.3.9.woff2")).toString("base64")+') format("woff2");font-weight:100 900}body{font-family:Pretendard,sans-serif}'});await p.evaluate(()=>document.fonts.ready);
  for(const f of ['clinical-compact.js','anesthesia-efficiency.js','anesthesia-dashboard.js','anesthesia-record.js'])await p.addScriptTag({path:path.resolve(__dirname,'..',f)});
+ if(holdGraphs)await p.evaluate(()=>{
+  const nativeRequest=window.requestAnimationFrame.bind(window),nativeCancel=window.cancelAnimationFrame.bind(window);
+  const frames=new Map();let next=0;
+  window.requestAnimationFrame=fn=>{const id=--next;frames.set(id,fn);return id;};
+  window.cancelAnimationFrame=id=>frames.delete(id);
+  window.releaseGraphFrames=()=>{window.requestAnimationFrame=nativeRequest;window.cancelAnimationFrame=nativeCancel;for(const fn of frames.values())nativeRequest(fn);frames.clear();};
+ });
  await p.evaluate(({closed,historyError,long,medical,configured,onePage,pending,recordState})=>{
   const base=Date.parse('2026-10-20T03:25:00Z'),date=m=>new Date(base+m*60000).toISOString();
   const row=(id,m,body)=>({id,revision:m+50,kind:'anesthesia.entry',recorded_at:date(m),body:{recordId:id,observedAt:date(m),recorder:{id:'staff',name:'합성 수행자'},...body}});
@@ -18,8 +25,27 @@ async function fixture(t,{width=1440,closed=false,historyError=false,long=false,
    api:async url=>{window.requested.push(url);if(url==='/workflows')return {items:configured?[{body:{kind:'anesthesia-template',measurementOrder:['systolic','temperature'],reviewMinutes:5}}]:[]};if(url.includes('?before=')){if(window.failHistory)throw Error('연결 실패');return {events:[{id:'plan',kind:'calculation',revision:2,recorded_at:date(-10),body:{calculator:'anesthesia',summary:'Propofol · 합성 계획 1 mL'}}],hasMoreEvents:false};}return {events:window.fixtureEvents,hasMore:false};},presets:async()=>({items:[]}),reload(){},
    modal:(title,html,submit)=>{const d=document.createElement('section');d.className='test-dialog';d.innerHTML='<h2>'+title+'</h2><form>'+html+'<button type="submit">저장</button><p role="status"></p></form>';document.body.append(d);const f=d.querySelector('form');f.onsubmit=async e=>{e.preventDefault();try{await submit(f);d.remove();}catch(err){f.querySelector('[role=status]').textContent=err.message;}};return d;},
    save:async(kind,data)=>{if(window.holdSave)await new Promise(resolve=>window.releaseSave=resolve);if(window.failSave)throw Error('Synthetic offline');window.saved.push({kind,data});}});
- },{closed,historyError,long,medical,configured,onePage,pending,recordState});await p.locator('.ar-medication').waitFor({state:'attached'});await p.waitForFunction(()=>document.getElementById('root').textContent.includes('Propofol')||document.querySelector('.ar-medication [role=alert]'));return {p,errors};
+ },{closed,historyError,long,medical,configured,onePage,pending,recordState});await p.locator('.ar-medication').waitFor({state:'attached'});await p.waitForFunction(()=>document.getElementById('root').textContent.includes('Propofol')||document.querySelector('.ar-medication [role=alert]'));if(!holdGraphs)await p.locator('[data-ar-overview]').waitFor({state:'attached'});return {p,errors};
 }
+test('measurement input is ready before the graphs and keeps its value and focus when they appear',async t=>{
+ const {p,errors}=await fixture(t,{width:390,onePage:true,holdGraphs:true});
+ assert.ok(await p.locator('.ad-entry').evaluate(el=>el.nextElementSibling?.classList.contains('ad-monitor')));
+ const draft=p.locator('[data-ae-inline] [name=heartRate]');
+ assert.ok(await draft.isEnabled());
+ assert.equal(await p.locator('[data-ar-overview]').count(),0);
+ assert.equal(await p.locator('[data-ad-overview-area]').getAttribute('aria-busy'),'true');
+ await p.locator('[data-ad-series=spo2]').uncheck();
+ await draft.fill('126');
+ await p.evaluate(()=>{window.originalGraphDraft=document.querySelector('[data-ae-inline] [name=heartRate]');window.releaseGraphFrames();});
+ await p.locator('[data-ar-overview]').waitFor();
+ assert.equal(await p.locator('[data-ar-overview] [data-series=spo2]').isVisible(),false);
+ assert.equal(await draft.inputValue(),'126');
+ assert.ok(await p.evaluate(()=>document.activeElement===window.originalGraphDraft));
+ await p.locator('[data-ar-overview] [data-series=heartRate] [data-ar-point=measure3]').press('Enter');
+ assert.equal(await p.locator('.test-dialog [name=heartRate]').inputValue(),'104');
+ assert.equal(await p.evaluate(()=>window.saved.length),0);
+ assert.deepEqual(errors,[]);
+});
 for(const width of [320,390,820,1440])test(`dashboard keeps controls reachable and input draft through tab changes ${width}`,async t=>{
  const {p,errors}=await fixture(t,{width});const dash=p.locator('.ar-dashboard');assert.ok(await dash.isVisible());assert.equal(await p.locator('.ad-entry-tabs button').count(),3);assert.equal(await p.locator('[data-ar=induction]').isVisible(),false);
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));assert.equal(await p.locator('[data-ar-overview]').count(),1);assert.ok(await p.locator('[data-ae-inline]').isVisible());

@@ -118,7 +118,9 @@ for(const allowed of [true,false])test('direct ward restore '+(allowed?'starts r
   assert.ok(wardFiles().includes('/clinical-workspace.js'));
   assert.equal(await p.evaluate(()=>document.readyState),'loading');
   assert.equal(await p.locator('#appView').isVisible(),false);
-  assert.equal(await p.locator('script[src^="clinical-workspace.js?"]').count(),0);
+  await p.waitForFunction(()=>!!window.ClinicalWorkspace?.mount);
+  assert.equal(await p.locator('script[src^="clinical-workspace.js?"]').count(),1);
+  assert.equal(await p.locator('.cl-ward-overview').count(),0);
   await p.waitForFunction(()=>wardRestoreReads.includes('/saas/practice/clinical/rooms'));
   assert.deepEqual(await p.evaluate(()=>wardRestoreReads.filter(path=>path.startsWith('/saas/practice/clinical/')).sort()),['/saas/practice/clinical/cases','/saas/practice/clinical/rooms']);
  }
@@ -177,6 +179,28 @@ for(const allowed of [true,false])test('direct ward restore '+(allowed?'starts r
   assert.deepEqual(await p.evaluate(()=>wardRestoreReads.filter(path=>path.startsWith('/saas/practice/clinical/'))),[]);
  }
  assert.deepEqual(errors,[]);
+});
+test('ZIP is fetched on export, retries safely and leaves the current draft intact',async t=>{
+ const {p,requests}=await fixture(t,390);
+ assert.equal(await p.evaluate(()=>typeof window.JSZip),'undefined');
+ assert.ok(!requests.includes('/jszip-3.10.1.min.js'));
+ let failOnce=true;
+ await p.route('**/jszip-3.10.1.min.js?*',route=>{
+  if(failOnce){failOnce=false;return route.abort();}
+  return route.continue();
+ });
+ await p.evaluate(()=>{document.getElementById('caseExtra').value='합성 작성 중 메모';});
+ await p.evaluate(()=>exportPilotReport());
+ assert.equal(requests.filter(url=>url==='/jszip-3.10.1.min.js').length,1);
+ assert.equal(await p.locator('#caseExtra').inputValue(),'합성 작성 중 메모');
+ assert.equal(await p.evaluate(()=>typeof window.JSZip),'undefined');
+ const [download]=await Promise.all([p.waitForEvent('download'),p.evaluate(()=>Promise.all([exportPilotReport(),exportPilotReport()]))]);
+ assert.match(download.suggestedFilename(),/CARESTEP_Pilot_Report\.zip$/);
+ const Zip=require('../jszip-3.10.1.min.js');
+ const archive=await Zip.loadAsync(fs.readFileSync(await download.path()));
+ assert.ok(archive.file('00_PILOT_SUMMARY.txt'));
+ assert.equal(requests.filter(url=>url==='/jszip-3.10.1.min.js').length,2);
+ assert.equal(await p.locator('#caseExtra').inputValue(),'합성 작성 중 메모');
 });
 test('education and medication preview load only for their own views and preserve a draft',async t=>{
  const {p,requests}=await fixture(t,390);

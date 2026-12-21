@@ -59,7 +59,12 @@
  async function execute(group){preload(group);for(const src of manifest[group]||[])await load(src);}
  g.ClinicLazyModules={
   needs:group=>(manifest[group]||[]).some(src=>!loaded.has(src))||styles(group).some(link=>!stylesReady.has(link)||link.media==='not all'),
-  prepare(group,{priority='low'}={}){preload(group,priority);return Promise.allSettled(styles(group).map(link=>loadStyle(link,true,priority)));},
+  prepare(group,{priority='low',executeScripts=false}={}){
+   preload(group,priority);
+   const work=styles(group).map(link=>loadStyle(link,true,priority));
+   if(executeScripts)work.push(execute(group));
+   return Promise.allSettled(work);
+  },
   warmStyles(group){return Promise.allSettled(styles(group).map(link=>loadStyle(link,true)));},
   async ensure(group){await Promise.all([execute(group),...styles(group).map(link=>loadStyle(link))]);}
  };

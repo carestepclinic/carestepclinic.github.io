@@ -1,6 +1,6 @@
 /* Optional output tools must never block login or clinical editing. */
 (function(g){'use strict';
- const definitions={pdf:{name:'html2pdf',url:'https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js',label:'PDF·이미지'},qr:{name:'QRCode',url:'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js',label:'QR'}};
+ const definitions={zip:{name:'JSZip',url:'jszip-3.10.1.min.js?v=3.10.1',label:'ZIP'},pdf:{name:'html2pdf',url:'https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js',label:'PDF·이미지'},qr:{name:'QRCode',url:'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js',label:'QR'}};
  const pending=new Map();
  function ensure(kind){
   const spec=definitions[kind];if(!spec)return Promise.reject(Error('지원하지 않는 출력 기능입니다.'));

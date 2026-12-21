@@ -879,6 +879,7 @@
 @media screen and (max-width:1100px) {
  .clinic-calm #practiceRoot .cs-anesthesia-workspace>.ar-dashboard {display:flex;flex-direction:column;gap:12px}
  .clinic-calm #practiceRoot .cs-anesthesia-workspace>.ar-dashboard>:is(.ad-monitor,.ad-entry) {width:100%;box-sizing:border-box;position:static}
+ .clinic-calm #practiceRoot .cs-anesthesia-workspace>.ar-dashboard[data-readonly=false]>.ad-entry {order:-1}
 }
 
 /* Workflow refinement: scoped to application screens, never exported documents. */

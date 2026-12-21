@@ -43,11 +43,20 @@
   const print=query('.ar-print-menu');if(print)actions?.append(print);query('.ar-secondary')?.remove();
   const setup=query('.ar-summary');if(setup){setup.querySelector('summary').textContent='환자·수술 기본정보 및 설정';sheet.append(setup);}
   const dashboard=document.createElement('div');dashboard.className='ar-dashboard';dashboard.dataset.readonly=String(!a.writable);dashboard.innerHTML='<div class="ad-values" aria-label="최근 측정값"></div><details class="ad-monitor" aria-label="모니터링" '+((view.chartExpanded??true)?'open':'')+'><summary>모니터링</summary><div class="ad-monitor-body"></div></details><aside class="ad-entry" aria-label="기록 입력"><nav class="ad-entry-tabs" aria-label="기록 종류">'+[['measurement','측정'],['medication','투약'],['procedure','처치·설정']].map(([k,l])=>a.btn('entry-tab',l,'data-key="'+k+'" aria-pressed="'+(tab===k)+'"')).join('')+'</nav><div class="ad-quick"></div><section data-ad-panel="measurement"></section><section data-ad-panel="medication"></section><section data-ad-panel="procedure"></section></aside>';
+  if(a.onePage&&a.writable&&innerWidth<=1100)dashboard.insertBefore(dashboard.querySelector('.ad-entry'),dashboard.querySelector('.ad-monitor'));
   timing.after(dashboard);const pending=query('.ar-pending-medications');if(pending)timing.after(pending);const times=timing.querySelector(':scope>div');if(times){times.classList.add('ad-time-line');const more=document.createElement('details');more.className='ad-time-edit';more.innerHTML='<summary>시각 추가</summary>';for(const cell of times.children){const b=cell.querySelector('[data-ar=add-time]');if(b){b.textContent='시각 입력';cell.classList.add('ad-time-pending');cell.title='시각 미기록';}}const next=timing.querySelector('.ar-stage-action [data-key]')?.dataset.key;for(const cell of times.children){if(cell.dataset.timing===next){cell.classList.add('ad-time-current');cell.setAttribute('aria-current','step');}const marker=cell.dataset.timing,recorded=rows.some(r=>!r.voided&&r.type==='marker'&&r.marker===marker);cell.classList.toggle('cs-time-recorded',recorded);cell.classList.toggle('cs-time-aux',marker==='extubation');if(recorded){const icon=document.createElement('span');icon.className='cs-time-check';icon.textContent='✓';icon.setAttribute('aria-label','기록됨');cell.prepend(icon);}const index=[...times.children].indexOf(cell);if(cell.classList.contains('ad-time-pending')&&[...times.children].slice(index+1).some(el=>el.querySelector('[data-ar=edit-time],time'))){cell.classList.add('ad-time-missing');cell.title='후속 시각 기록 있음 · 누락 시각 확인';}}if(more.children.length>1)timing.append(more);}const chart=dashboard.querySelector('.ad-monitor');chart.addEventListener('toggle',()=>{if(chart.isConnected)view.chartExpanded=chart.open;});const panel=k=>dashboard.querySelector('[data-ad-panel="'+k+'"]'),monitor=dashboard.querySelector('.ad-monitor-body');
   const valueKeys=[...Object.keys(series),'temperature'];if(!a.writable)dashboard.querySelector('.ad-values').innerHTML=valueKeys.map(k=>{const d=k==='temperature'?{label:'체온',unit:'°C',color:'#334155'}:series[k],record=rows.filter(r=>r.type==='measurement'&&r.values?.[k]!=null).at(-1),review=Number(a.item.body.anesthesiaSheet?.reviewMinutes||view.reviewMinutes),stale=a.item.status!=='closed'&&record&&review>0&&(Date.now()-Date.parse(record.observedAt))/60000>=review;return '<div class="'+(stale?'ad-stale':'')+'"><span style="color:'+d.color+'">'+d.label+'</span><strong>'+(record?record.values[k]:'—')+' <small>'+d.unit+'</small></strong><small>'+(record?clock(record.observedAt)+(stale?' · 재확인':''):'미측정')+'</small></div>';}).join('');
   if(a.writable)dashboard.querySelector('.ad-values').remove();
   const viewSettings=document.createElement('details');viewSettings.className='ad-view-settings';viewSettings.innerHTML='<summary>보기 설정</summary>';viewSettings.open=!!view.chartSettingsOpen;viewSettings.addEventListener('toggle',()=>{if(viewSettings.isConnected)view.chartSettingsOpen=viewSettings.open;});monitor.append(viewSettings);const nav=query('.ar-display');if(nav){nav.querySelector('[data-key=summary]').textContent='통합 그래프';nav.querySelector('[data-key=graphs]').textContent='항목별 그래프';monitor.prepend(nav);}
-  const overview=document.createElement('section');overview.className='ad-overview';overview.hidden=a.display!=='summary';overview.innerHTML='<div class="ad-legend">'+Object.entries(series).map(([k,d])=>'<label style="--series-color:'+d.color+'"><input type="checkbox" data-ad-series="'+k+'" '+(keys.includes(k)?'checked':'')+'><span>'+d.label+' <small>'+d.unit+'</small></span></label>').join('')+'</div><p class="ad-period">'+local(a.start)+' ~ '+(local(a.start).slice(0,10)===local(a.start+a.minutes*60000).slice(0,10)?clock(a.start+a.minutes*60000):local(a.start+a.minutes*60000))+'</p>'+(a.display==='summary'?'<p class="ad-axis-note">공통 숫자축 · 단위는 범례 참조</p>'+overviewGraph(rows,a.start,a.minutes,Object.keys(series),root.clientWidth<=820):'');monitor.append(overview);if(a.display==='summary'){const temperature=document.createElement('section');temperature.className='ad-temperature-trend';temperature.innerHTML=trendPanels(rows,a.start,a.minutes,['temperature']);monitor.append(temperature);}
+  const overview=document.createElement('section');overview.className='ad-overview';overview.hidden=a.display!=='summary';overview.innerHTML='<div class="ad-legend">'+Object.entries(series).map(([k,d])=>'<label style="--series-color:'+d.color+'"><input type="checkbox" data-ad-series="'+k+'" '+(keys.includes(k)?'checked':'')+'><span>'+d.label+' <small>'+d.unit+'</small></span></label>').join('')+'</div><p class="ad-period">'+local(a.start)+' ~ '+(local(a.start).slice(0,10)===local(a.start+a.minutes*60000).slice(0,10)?clock(a.start+a.minutes*60000):local(a.start+a.minutes*60000))+'</p>';
+  monitor.append(overview);
+  let overviewArea,temperature;
+  if(a.display==='summary'){
+   overview.insertAdjacentHTML('beforeend','<p class="ad-axis-note">공통 숫자축 · 단위는 범례 참조</p><div data-ad-overview-area></div>');
+   overviewArea=overview.querySelector('[data-ad-overview-area]');
+   temperature=document.createElement('section');temperature.className='ad-temperature-trend';monitor.append(temperature);
+   if(a.deferGraphs){overviewArea.setAttribute('aria-busy','true');overviewArea.innerHTML='<p class="ad-empty" role="status">그래프 준비 중…</p>';}
+  }
   const range=query('.ar-range');if(range){range.open=true;viewSettings.append(range);}
   const graphs=query('.ar-detail-graphs');if(graphs)monitor.append(graphs);
   const table=query('[data-ar-lazy=table]')?.closest('details');if(table){table.hidden=a.display!=='table';monitor.append(table);}
@@ -62,7 +71,16 @@
   const quick=query('.ae-quick-entry');if(quick){if(view.quickEntry?.kind==='drug'){const prepared=panel('medication').querySelector('.ae-prepared');prepared?prepared.after(quick):panel('medication').prepend(quick);}else if(view.quickEntry?.kind==='setting'||view.quickEntry?.kind==='infusion'){settings?.after(quick);}else dashboard.querySelector('.ad-quick').append(quick);}
   dashboard.querySelectorAll('[data-ad-panel]').forEach(el=>el.hidden=el.dataset.adPanel!==tab);
   dashboard.querySelectorAll('[data-ar=entry-tab]').forEach(b=>b.addEventListener('click',e=>{e.stopImmediatePropagation();view.entryTab=b.dataset.key;dashboard.querySelectorAll('[data-ad-panel]').forEach(el=>el.hidden=el.dataset.adPanel!==view.entryTab);dashboard.querySelectorAll('[data-ar=entry-tab]').forEach(el=>el.setAttribute('aria-pressed',String(el===b)));}));
-  const updateSeries=()=>{const visible=view.overviewKeys||keys;overview.querySelectorAll('[data-series]').forEach(el=>{el.style.display=visible.includes(el.dataset.series)?'':'none';});};updateSeries();overview.querySelectorAll('[data-ad-series]').forEach(el=>el.onchange=()=>{view.overviewKeys=[...overview.querySelectorAll('[data-ad-series]:checked')].map(e=>e.dataset.adSeries);updateSeries();});
+  const updateSeries=()=>{const visible=view.overviewKeys||keys;overview.querySelectorAll('[data-series]').forEach(el=>{el.style.display=visible.includes(el.dataset.series)?'':'none';});};
+  overview.querySelectorAll('[data-ad-series]').forEach(el=>el.onchange=()=>{view.overviewKeys=[...overview.querySelectorAll('[data-ad-series]:checked')].map(e=>e.dataset.adSeries);updateSeries();});
+  function paintOverview(){
+   if(!overviewArea)return;
+   overviewArea.innerHTML=overviewGraph(rows,a.start,a.minutes,Object.keys(series),innerWidth<=820||root.clientWidth<=820);
+   overviewArea.removeAttribute('aria-busy');
+   temperature.innerHTML=trendPanels(rows,a.start,a.minutes,['temperature']);
+   updateSeries();
+  }
+  if(!a.deferGraphs)paintOverview();
   // Point editing and keyboard handling are attached by AnesthesiaRecord to each graph.
   // Configuration and history follow the working area; input widgets are never duplicated.
   if(setup)sheet.append(setup);
@@ -149,6 +167,7 @@
    if(list&&controls){list.textContent='기록 목록으로';controls.prepend(list);listControls.set(root,{id:a.item.id,button:list});}
   }
   const status=sheet.querySelector(':scope>p[role=status]');if(status){if(/^기록 \d+건$/.test(status.textContent.trim()))status.remove();else header?.firstElementChild?.append(status);}header?.setAttribute('aria-label','현재 마취 환자');
+  if(a.deferGraphs)return paintOverview;
  }
  const api={series,overviewGraph,trendPanels,recordPhase,arrange};if(typeof module==='object'&&module.exports)module.exports=api;else g.AnesthesiaDashboard=api;
 })(typeof window==='undefined'?globalThis:window);
