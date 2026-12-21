@@ -20,7 +20,7 @@ function restoreFixture(){
   persistSaasSessionToken:token=>calls.push(['token',token]),showApp:()=>calls.push(['app']),
   markClinicSessionVerified:()=>{},saasCanView:()=>true,carestepSafeCall:(label,fn)=>fn(),
   go:(...args)=>calls.push(['go',...args]),saasStartSessionServices:async()=>{}});
- vm.runInContext(source('function saasBootstrapRetryable(' ,'function saasCancelRestoreAndLogin('),c);
+ vm.runInContext(source('function clinicSavedNavigationKey(' ,'function saasCancelRestoreAndLogin('),c);
  return {c,calls,clock};
 }
 test('bootstrap waits for screen modules and restores the permitted last route once',async()=>{
@@ -50,4 +50,28 @@ test('a fast transient response is retried once and does not expose the applicat
  };
  await c.saasBootstrap();
  assert.deepEqual(calls.filter(([name])=>name==='session'||name==='app'),[['session',6000],['session',4500],['app']]);
+});
+
+test('ward restore preparation requires the verified user and clinic, view, and permission',()=>{
+ const {c,calls}=restoreFixture(),storage=new Map(),me={clinic:{id:'hospital'},user:{id:'staff'}};
+ c.SAAS_LAST_VIEW_SESSION_KEY='view';
+ c.sessionStorage={getItem:key=>storage.get(key)};
+ c.clinicPermissionKeys=config=>config?.keys||[];
+ c.window.ClinicLazyModules={prepare:group=>calls.push(group)};
+ storage.set('view','practice');
+ const key=c.clinicSavedNavigationKey(me);
+ storage.set(key,JSON.stringify({view:'practice',route:{practiceTab:'ward'}}));
+ c.prepareWardRestore(me);
+ me.permissions={keys:['clinical.ward.read']};
+ c.prepareWardRestore({...me,clinic:{id:'other'}});
+ c.prepareWardRestore({...me,user:{id:'other'}});
+ storage.set('view','dashboard');
+ c.prepareWardRestore(me);
+ storage.set('view','practice');
+ storage.set(key,'invalid');
+ c.prepareWardRestore(me);
+ assert.deepEqual(calls,[]);
+ storage.set(key,JSON.stringify({view:'practice',route:{practiceTab:'ward'}}));
+ c.prepareWardRestore(me);
+ assert.deepEqual(calls,['clinical']);
 });

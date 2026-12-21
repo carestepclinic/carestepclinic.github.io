@@ -1129,6 +1129,8 @@ body:has(#builder.active-view) #r61-patient-context{position:relative;top:auto}
 <link rel="stylesheet" href="clinic-today-purchases.css?v=20261117-inline-times">
 <link rel="stylesheet" href="clinic-navigation.css?v=20261215-pro-notice">
 <link rel="stylesheet" href="clinic-settings.css?v=20261108-permissions-wide"><script src="clinic-read-deadline.js?v=20261121-loading"></script><script src="clinic-capabilities.js?v=20261218-mobile"></script>
+<script id="clinic-module-manifest" type="application/json">{"personnel":["clinic-staff-essentials.js?v=20261221-contract-delivery-conflict","clinic-personnel.js?v=20261221-progressive-loading"],"attendance":["clinic-attendance.js?v=20261221-clock-entry"],"dental":["dental-record.js?v=20261205-dental-reference","dental-workflow.js?v=20261203-continuity"],"neuro":["neuro-record.js?v=20261203-continuity"],"ophthalmic":["ophthalmic-record.js?v=20261203-continuity"],"chronic":["ophthalmic-record.js?v=20261203-continuity","chronic-choices.js?v=20261112-record-choices-2","chronic-record.js?v=20261203-record-noop"],"calc":["prescription-review-core.js?v=20261127-calculator-reads","practice-prescription-safety.js?v=20261127-calculator-reads","practice-acid-base.js?v=20261026tb1","practice-calcium-transfusion.js?v=20261031-calc-cleanup-2","practice-potassium-mix.js?v=20261031-calc-cleanup-2","practice-cri-presets.js?v=20261031-calc-clarity-1","practice-nutrition-foods.js?v=20261031-prunus","practice-nutrition.js?v=20261031-food1","practice-calculator-workspace.js?v=20261218-menu-changes","practice-calcium-guided.js?v=20261026ca1","practice-fluid-plan.js?v=20261031-calc-cleanup-2"],"healthcheck":["healthcheck-record.js?v=20261203-continuity"],"consents":["consent-pagination.js?v=20261121-consent-navigation","surgery-consent-form.js?v=20261219-consent-editing","consent-ink.js?v=20261128-consent-ink","consent-source-search.js?v=20261218-surgical-search","clinic-support.js?v=20261221-progressive-loading"],"bookings":["clinic-support.js?v=20261221-progressive-loading"],"ledger":["surgery-ledger.js?v=20261218-mobile-continuity"],"purchases":["clinic-purchases.js?v=20261203-receive-current"],"clinical":["prescription-review-core.js?v=20261127-calculator-reads","anesthesia-efficiency.js?v=20261115-anesthesia-ward-usability","anesthesia-dashboard.js?v=20261120-team-controls","anesthesia-record.js?v=20261119-weight-button","clinical-compact.js?v=20261031-care-consistency-1","clinical-efficiency.js?v=20261201-ward-recurring","ward-fluid-care.js?v=20261031-prunus","clinical-workspace.js?v=20261221-progressive-loading","practice-prescription-safety.js?v=20261127-calculator-reads"],"visitdraft":["clinic-note-dictation.js?v=3","clinic-pro-workflows.js?v=20261218-mobile-continuity"],"paycompare":["clinic-pro-payroll.js?v=20261217-payroll-name-reconfirm","clinic-pro-workflows.js?v=20261218-mobile-continuity"],"demo":["clinic-demo.js?v=20261121-consent-title"],"calc-emergency":["practice-emergency.js?v=20261031-calc-cleanup-2"],"calc-anesthesia":["practice-anesthesia-cri.js?v=20261128-calculator-flow"],"calc-cardiac":["practice-cardiac.js?v=20261128-calculator-flow"],"personnel-contract":["clinic-employment-contract.js?v=20261221-signed-contract-flow"],"personnel-payroll":["clinic-payroll-estimate.js?v=20261210-deductions","clinic-personnel-payroll.js?v=20261215-pay-statement"],"attendance-allowance":["clinic-staff-essentials.js?v=20261221-contract-delivery-conflict"]}</script>
+<script src="clinic-lazy-modules.js?v=20261221-ward-restore"></script>
 <style id="clinic-onboarding-start">
 #onboarding{font-size:14px;line-height:1.6}
 #onboarding :is(button,input,select){font:inherit}
@@ -4172,6 +4174,22 @@ async function saasBootstrapMeOnce(timeoutMs=15000){
   catch(e){if(e?.name==='AbortError')throw Object.assign(new Error('CARESTEP 서버 응답이 지연되고 있습니다.'),{transient:true});throw e;}
   finally{clearTimeout(timer);}
 }
+function clinicSavedNavigationKey(me){
+ return 'carestep.navigation.route:'+JSON.stringify([me?.clinic?.id||'',me?.user?.id||'']);
+}
+function clinicSavedNavigation(me){
+ try{return JSON.parse(sessionStorage.getItem(clinicSavedNavigationKey(me))||'null');}catch{return null;}
+}
+function prepareWardRestore(me){
+ if(!me?.clinic?.id||!me?.user?.id)return;
+ let view;
+ try{view=sessionStorage.getItem(SAAS_LAST_VIEW_SESSION_KEY);}catch{return;}
+ if(view!=='practice')return;
+ const saved=clinicSavedNavigation(me);
+ if(saved?.view==='practice'&&saved.route?.practiceTab==='ward'&&clinicPermissionKeys(me.permissions,me.role).includes('clinical.ward.read')){
+  void window.ClinicLazyModules?.prepare('clinical');
+ }
+}
 function saasBootstrapRetryable(e){return !!(e?.transient||!e?.status||e.status===429||Number(e.status)>=500);}
 function clinicStartupReady(){
  return typeof document!=='undefined'&&document.readyState==='loading'?new Promise(resolve=>document.addEventListener('DOMContentLoaded',resolve,{once:true})):Promise.resolve();
@@ -4199,6 +4217,8 @@ async function saasBootstrapRun(){
   }
   if(saasToken!==restoreToken)return;timing.authMs=Math.round(performance.now()-started);
   if(!d){timing.state='failed';const e=lastError||new Error('로그인 상태를 확인하지 못했습니다.');if(e?.status===401||e?.status===403){saasToken='';saasMe=null;persistSaasSessionToken('');showLogin();saasSetAuthStatus('로그인 연결이 만료되었습니다. 다시 로그인해주세요.','error');return;}showSessionRestore('로그인 정보는 그대로 유지되어 있습니다. 네트워크 또는 서버 연결이 일시적으로 지연되고 있습니다. 다시 연결을 눌러주세요.',true);return;}
+  // Fetch static files during startup. Navigation and patient reads still wait for full initialization.
+  carestepSafeCall('prepare_ward_restore',()=>prepareWardRestore(d.me));
   await clinicStartupReady();if(saasToken!==restoreToken)return;
   saasMe=d.me;saasSessionMeta=d.session||null;saasMode='auth';persistSaasSessionToken(saasToken);markClinicSessionVerified();const resumeView=saasStoredLastView(),resumeRoute=window.ClinicNavigation?.resume(resumeView)||{};const viewStarted=performance.now();showApp({deferFullRender:true});if(saasCanView(resumeView))carestepSafeCall('resume_view',()=>go(resumeView,{historyMode:'replace',...resumeRoute}));
 
@@ -11704,7 +11724,7 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 
 
 
-<script src="clinic-navigation.js?v=20261218-mobile"></script>
+<script src="clinic-navigation.js?v=20261221-ward-restore"></script>
 
 
 
@@ -11712,8 +11732,6 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 <script src="clinical-assist.js?v=20261103-clinical-assist"></script>
 
 
-<script id="clinic-module-manifest" type="application/json">{"personnel":["clinic-staff-essentials.js?v=20261221-contract-delivery-conflict","clinic-personnel.js?v=20261221-progressive-loading"],"attendance":["clinic-attendance.js?v=20261221-clock-entry"],"dental":["dental-record.js?v=20261205-dental-reference","dental-workflow.js?v=20261203-continuity"],"neuro":["neuro-record.js?v=20261203-continuity"],"ophthalmic":["ophthalmic-record.js?v=20261203-continuity"],"chronic":["ophthalmic-record.js?v=20261203-continuity","chronic-choices.js?v=20261112-record-choices-2","chronic-record.js?v=20261203-record-noop"],"calc":["prescription-review-core.js?v=20261127-calculator-reads","practice-prescription-safety.js?v=20261127-calculator-reads","practice-acid-base.js?v=20261026tb1","practice-calcium-transfusion.js?v=20261031-calc-cleanup-2","practice-potassium-mix.js?v=20261031-calc-cleanup-2","practice-cri-presets.js?v=20261031-calc-clarity-1","practice-nutrition-foods.js?v=20261031-prunus","practice-nutrition.js?v=20261031-food1","practice-calculator-workspace.js?v=20261218-menu-changes","practice-calcium-guided.js?v=20261026ca1","practice-fluid-plan.js?v=20261031-calc-cleanup-2"],"healthcheck":["healthcheck-record.js?v=20261203-continuity"],"consents":["consent-pagination.js?v=20261121-consent-navigation","surgery-consent-form.js?v=20261219-consent-editing","consent-ink.js?v=20261128-consent-ink","consent-source-search.js?v=20261218-surgical-search","clinic-support.js?v=20261221-progressive-loading"],"bookings":["clinic-support.js?v=20261221-progressive-loading"],"ledger":["surgery-ledger.js?v=20261218-mobile-continuity"],"purchases":["clinic-purchases.js?v=20261203-receive-current"],"clinical":["prescription-review-core.js?v=20261127-calculator-reads","anesthesia-efficiency.js?v=20261115-anesthesia-ward-usability","anesthesia-dashboard.js?v=20261120-team-controls","anesthesia-record.js?v=20261119-weight-button","clinical-compact.js?v=20261031-care-consistency-1","clinical-efficiency.js?v=20261201-ward-recurring","ward-fluid-care.js?v=20261031-prunus","clinical-workspace.js?v=20261221-progressive-loading","practice-prescription-safety.js?v=20261127-calculator-reads"],"visitdraft":["clinic-note-dictation.js?v=3","clinic-pro-workflows.js?v=20261218-mobile-continuity"],"paycompare":["clinic-pro-payroll.js?v=20261217-payroll-name-reconfirm","clinic-pro-workflows.js?v=20261218-mobile-continuity"],"demo":["clinic-demo.js?v=20261121-consent-title"],"calc-emergency":["practice-emergency.js?v=20261031-calc-cleanup-2"],"calc-anesthesia":["practice-anesthesia-cri.js?v=20261128-calculator-flow"],"calc-cardiac":["practice-cardiac.js?v=20261128-calculator-flow"],"personnel-contract":["clinic-employment-contract.js?v=20261221-signed-contract-flow"],"personnel-payroll":["clinic-payroll-estimate.js?v=20261210-deductions","clinic-personnel-payroll.js?v=20261215-pay-statement"],"attendance-allowance":["clinic-staff-essentials.js?v=20261221-contract-delivery-conflict"]}</script>
-<script src="clinic-lazy-modules.js?v=20261221-clock-entry"></script>
 <script src="clinic-inpatients.js?v=20261212-ward-discharge-assignment"></script>
 <script src="clinic-workflow-state.js?v=20261128-workflow-colors"></script>
 <script src="clinic-record-start.js?v=20261215-patient-registration"></script>

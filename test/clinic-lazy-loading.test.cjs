@@ -47,6 +47,71 @@ test('authorized ward and attendance styles download after the shell and activat
  assert.equal(requests.filter(x=>x==='/clinical-workspace.css').length,1);
  assert.equal(requests.filter(x=>x==='/clinic-attendance.css').length,1);
 });
+for(const allowed of [true,false])test('direct ward restore '+(allowed?'fetches files after verification and before startup completes':'does not fetch ward files without read permission'),async t=>{
+ const p=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+ p.setDefaultTimeout(10000);
+ const errors=[];
+ p.on('pageerror',e=>errors.push(e.message));
+ let finishStartup;
+ const startup=new Promise(resolve=>finishStartup=resolve);
+ t.after(async()=>{finishStartup();await p.close();});
+ const requests=[];
+ p.on('request',r=>requests.push(new URL(r.url()).pathname));
+ await p.route('**/*',async r=>{
+  const target=new URL(r.request().url());
+  if(target.origin!==url)return r.abort();
+  if(target.pathname==='/practice-clinic.js')await startup;
+  return r.continue();
+ });
+ await p.addInitScript(allowed=>{
+  sessionStorage.setItem('carestep_saas_session_v63','synthetic-ward-restore');
+  sessionStorage.setItem('carestep_last_view_v902','practice');
+  sessionStorage.setItem('carestep.navigation.route:'+JSON.stringify(['clinic','staff']),JSON.stringify({view:'practice',route:{practiceTab:'ward'}}));
+  const fetch=window.fetch,reads=window.wardRestoreReads=[];
+  window.fetch=async (input,options)=>{
+   const path=new URL(input,location.href).pathname;
+   if(!path.startsWith('/saas/'))return fetch(input,options);
+   reads.push(path);
+   if(path==='/saas/me'){
+    await new Promise(resolve=>window.finishWardAuth=resolve);
+    const me={clinic:{id:'clinic',name:'합성 병원',plan:'ENTERPRISE'},user:{id:'staff'},role:'staff',permissions:allowed?{mode:'all'}:{mode:'custom',keys:['clinical.scope','operations.read']}};
+    return Response.json({me,session:{id:'test'}});
+   }
+   if(path==='/saas/practice/clinical/members')await new Promise(resolve=>window.finishWardMembers=resolve);
+   return Response.json({ok:true,items:[],members:[],patients:[],runs:[]});
+  };
+ },allowed);
+ await p.goto(url,{waitUntil:'commit'});
+ await p.waitForFunction(()=>!!window.finishWardAuth);
+ const wardFiles=()=>requests.filter(x=>/^\/(?:clinical-workspace|ward-fluid-care)\.(?:js|css)$/.test(x));
+ assert.deepEqual(wardFiles(),[]);
+ assert.equal(await p.locator('#appView').isVisible(),false);
+ await p.evaluate(()=>finishWardAuth());
+ if(allowed){
+  await p.waitForFunction(()=>document.querySelector('link[rel=preload][href^="clinical-workspace.js?"]'));
+  await p.waitForFunction(()=>document.querySelector('link[data-href^="clinical-workspace.css?"]')?.sheet);
+  assert.ok(wardFiles().includes('/clinical-workspace.js'));
+  assert.equal(await p.evaluate(()=>document.readyState),'loading');
+  assert.equal(await p.locator('#appView').isVisible(),false);
+  assert.equal(await p.locator('script[src^="clinical-workspace.js?"]').count(),0);
+  assert.deepEqual(await p.evaluate(()=>wardRestoreReads.filter(path=>path.startsWith('/saas/practice/clinical/'))),[]);
+ }
+ finishStartup();
+ await p.locator('#appView').waitFor();
+ if(allowed){
+  await p.locator('.cl-ward-overview').waitFor();
+  await p.waitForFunction(()=>!!window.finishWardMembers);
+  assert.equal(wardFiles().filter(x=>x==='/clinical-workspace.js').length,1);
+  assert.equal(wardFiles().filter(x=>x==='/clinical-workspace.css').length,1);
+  assert.ok(await p.evaluate(()=>wardRestoreReads.includes('/saas/practice/clinical/cases')));
+  await p.evaluate(()=>finishWardMembers());
+ }else{
+  assert.deepEqual(wardFiles(),[]);
+  assert.equal(await p.locator('.cl-ward-overview').count(),0);
+  assert.deepEqual(await p.evaluate(()=>wardRestoreReads.filter(path=>path.startsWith('/saas/practice/clinical/'))),[]);
+ }
+ assert.deepEqual(errors,[]);
+});
 test('own clock is ready while the month is pending and annual leave tools load only for a grant',async t=>{
  const {p,requests}=await fixture(t,390);
  await p.evaluate(()=>{

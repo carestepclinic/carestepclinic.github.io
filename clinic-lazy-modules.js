@@ -27,10 +27,11 @@
   task.then(clear,clear);
   return task;
  }
- function preload(group){
+ function preload(group,early=false){
   for(const src of manifest[group]||[]){
    if(loaded.has(src)||preloaded.has(src))continue;
    const link=document.createElement('link');link.rel='preload';link.as='script';link.href=src;
+   if(early)link.fetchPriority='low';
    preloaded.add(src);document.head.append(link);
   }
  }
@@ -52,6 +53,7 @@
  async function execute(group){preload(group);for(const src of manifest[group]||[])await load(src);}
  g.ClinicLazyModules={
   needs:group=>(manifest[group]||[]).some(src=>!loaded.has(src))||styles(group).some(link=>!stylesReady.has(link)||link.media==='not all'),
+  prepare(group){preload(group,true);return this.warmStyles(group);},
   warmStyles(group){return Promise.allSettled(styles(group).map(link=>loadStyle(link,true)));},
   async ensure(group){await Promise.all([execute(group),...styles(group).map(link=>loadStyle(link))]);}
  };
