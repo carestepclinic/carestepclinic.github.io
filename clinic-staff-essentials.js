@@ -27,7 +27,8 @@
  const certificateLabels={service:'재직 기간',job:'업무',position:'직책',salary:'임금'};
  const issuedCertificateFacts=c=>Object.entries(c.facts||{}).filter(([key])=>Object.hasOwn(certificateLabels,key)).map(([key,value])=>[certificateLabels[key],value]);
  const select=(title,key,options,current)=>'<label>'+title+'<select data-staff-field="'+key+'">'+Object.entries(options).map(([id,label])=>'<option value="'+id+'" '+(current===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label>';
- const contractFields=['signedOn','start','end','documentId'];
+ const contractDateFields=['signedOn','start','end'];
+ const contractFields=[...contractDateFields,'documentId'];
  const deliveryWays={paper:'종이',electronic:'전자문서',portal:'직원 본인 공개'};
  const statusLabel={active:'재직',leave:'휴직',retired:'퇴직'};
  const payLabel={unpaid:'지급 전',paid:'지급 완료',balance:'정산 차액 있음',review:'지급 내역 확인 필요'};
@@ -307,11 +308,19 @@
     state.exitDrafts??=new Map();
     if(resume){state.open=true;state.exitLeft=resume.left;}
    }
-   if(kind==='contracts')state.openDeliveries??=new Set();
+   if(kind==='contracts'){
+    state.openDeliveries??=new Set();
+    state.importedContractDates??=new Set();
+    state.deliveryReadFailures??=new Set();
+   }
    if(kind==='contracts'&&resume){
     state.open=true;
-    if(resume.contractDates)for(const name of ['signedOn','start','end']){
-     if(!Object.hasOwn(state.input,name)){state.input[name]=resume.contractDates[name];state.changed=true;}
+    if(resume.contractDates)for(const name of contractDateFields){
+     if(!Object.hasOwn(state.input,name)||state.importedContractDates.has(name)){
+      state.input[name]=resume.contractDates[name];
+      state.importedContractDates.add(name);
+      state.changed=true;
+     }
     }
     if(p.documents?.some(d=>d.id===resume.documentId&&!d.archived)){state.input.documentId=resume.documentId;state.changed=true;}
    }
@@ -353,6 +362,9 @@
     return (a.current()||p).staffRecords?.contracts?.findLast(contract=>
      contract.signedOn===values.signedOn&&contract.start===values.start&&(contract.end||'')===values.end&&contract.documentId===values.documentId);
    }
+   function contractById(id){
+    return (a.current()||p).staffRecords?.contracts?.find(contract=>contract.id===id);
+   }
    function showContract(contract,delivery=false){
     if(!contract||!panel.open)return false;
     const row=[...body.querySelectorAll('[data-contract-record]')].find(el=>el.dataset.contractRecord===contract.id);
@@ -362,7 +374,9 @@
      const details=row.querySelector('details');
      details.open=true;state.openDeliveries.add(contract.id);
      const date=details.querySelector('input[type=date]'),method=details.querySelector('select');
-     target=!date.value?date:!method.value?method:date;
+     const history=row.querySelector('[data-contract-delivery-history]');
+     target=state.deliveryReadFailures.has(contract.id)?details.querySelector('[data-staff-action^="contract-delivery-retry:"]')||row:
+      !date.value&&!method.value&&history?history:!date.value?date:!method.value?method:date;
     }
     target.scrollIntoView({block:'nearest'});
     target.focus({preventScroll:true});
@@ -371,8 +385,21 @@
    const showMatchingContract=()=>showContract(matchingContract(collect()));
    function savedContract(){
     if(!state.contractResult||receipt.has(key))return null;
-    const contract=matchingContract(state.contractResult.contract);
-    return contract&&!contract.deliveries?.length?contract:null;
+    return matchingContract(state.contractResult.contract)||null;
+   }
+   async function openDelivery(contract){
+    if(!contract||!panel.isConnected||a.busy()||state.loadingDelivery)return;
+    const id=contract.id;
+    state.deliveryReadFailures.delete(id);
+    state.loadingDelivery=id;
+    state.openDeliveries.add(id);
+    paint();
+    const loaded=await a.readContractDeliveries(p.id);
+    state.loadingDelivery='';
+    if(!panel.isConnected)return;
+    if(!loaded)state.deliveryReadFailures.add(id);
+    paint();
+    showContract(contractById(id),true);
    }
    function syncContractSave(values){
     const save=body.querySelector('[data-staff-action=contract]');
@@ -407,10 +434,12 @@
     const methodIssue=!['paper','electronic'].includes(method.value)?'교부 방법을 선택해주세요.':'';
     const duplicate=!dateIssue&&!methodIssue&&contract.deliveries?.some(x=>x.date===date.value&&x.method===method.value);
     const issue=dateIssue||methodIssue||(duplicate?'같은 날짜와 방법의 교부 기록이 이미 있습니다.':'');
+    const waiting=state.loadingDelivery===contract.id||state.deliveryReadFailures.has(contract.id);
     if(notice.textContent!==issue)notice.textContent=issue;
-    notice.hidden=!issue;
+    notice.hidden=waiting||!issue;
     date.setAttribute('aria-invalid',String(!!date.value&&!!dateIssue));
-    save.disabled=!!issue||receipt.has(key);
+    date.disabled=method.disabled=waiting;
+    save.disabled=waiting||!!issue||receipt.has(key);
     return !save.disabled;
    }
    function syncDepartureSave(values){
@@ -479,12 +508,19 @@
        const saved=result&&c.deliveries?.some(x=>x.date===result.date&&x.method===result.method);
        const notice=!result?'':saved?'<p data-delivery-result role="status">교부 기록을 저장했습니다.</p>':
         '<p data-delivery-result role="status">저장은 완료됐습니다. 최신 교부 기록을 확인해주세요.</p>'+btn('저장된 내역 다시 불러오기','refresh');
+       const loading=state.loadingDelivery===c.id;
+       const failed=state.deliveryReadFailures.has(c.id);
+       const readNotice=loading?'<p role="status" data-delivery-read-status>최신 교부 기록을 불러오고 있습니다…</p>':
+        failed?'<p role="status" data-delivery-read-status>최신 교부 기록을 조회하지 못했습니다. 작성 내용은 유지됩니다.</p>'+
+         btn('교부 기록 다시 불러오기','contract-delivery-retry:'+c.id):'';
+       const history=c.deliveries?.length?'<div data-contract-delivery-history tabindex="-1">'+
+        c.deliveries.map(x=>'<p>'+esc(x.date)+' · '+(x.method==='paper'?'종이':'전자문서')+' 교부</p>').join('')+'</div>':'';
        return '<article class="personnel-panel" data-contract-record="'+esc(c.id)+'" tabindex="-1"><strong>'+esc(c.signedOn)+' 체결 · '+esc(c.start)+' ~ '+esc(c.end||'종료일 미정')+'</strong>'+(current.profile?.left?'<small> · 보존 기한 '+esc(keepThrough(current.profile.left))+'</small>':'')+'<p>'+esc(linkedDocument?.name||'연결 문서')+'</p>'+
        (linkedDocument&&a.previewDocument?btn('계약서 미리보기','contract-preview:'+esc(c.id))+' ':'')+
        (linkedDocument&&a.downloadDocument?btn('계약서 다운로드','contract-download:'+esc(c.id))+' ':'')+
        btn('갱신 작성','contract-renew:'+encodeURIComponent(c.id))+
-       notice+(c.deliveries||[]).map(x=>'<p>'+esc(x.date)+' · '+(x.method==='paper'?'종이':'전자문서')+' 교부</p>').join('')+
-       '<details '+(state.openDeliveries.has(c.id)?'open':'')+'><summary>실제 교부 기록</summary>'+field('교부일','delivery-'+c.id,v('delivery-'+c.id),'date','max="'+day()+'"')+
+       notice+history+
+       '<details '+(state.openDeliveries.has(c.id)?'open':'')+'><summary>실제 교부 기록</summary>'+readNotice+field('교부일','delivery-'+c.id,v('delivery-'+c.id),'date','max="'+day()+'"')+
        '<label>교부 방법<select data-staff-field="method-'+esc(c.id)+'"><option value="">선택</option><option value="paper" '+(v('method-'+c.id)==='paper'?'selected':'')+'>종이</option><option value="electronic" '+(v('method-'+c.id)==='electronic'?'selected':'')+'>전자문서</option></select></label>'+
        '<p data-delivery-validation role="status" hidden></p>'+btn('교부 기록 저장','deliver:'+c.id)+'</details></article>';
       }).join('');
@@ -713,12 +749,17 @@
      const rows=[...body.querySelectorAll('[data-contract-record]')],delivery=state.deliveryResult;
      for(const row of rows){
       const details=row.querySelector('details'),id=row.dataset.contractRecord;
+      details.querySelector('summary').onclick=event=>{
+       if(details.open)return;
+       event.preventDefault();
+       void openDelivery(contractById(id));
+      };
       details.ontoggle=()=>{
        if(!details.isConnected)return;
        if(details.open)state.openDeliveries.add(id);
        else state.openDeliveries.delete(id);
       };
-      const contract=(a.current()||p).staffRecords?.contracts?.find(item=>item.id===id);
+      const contract=contractById(id);
       const sync=()=>syncContractDelivery(row,contract);
       details.addEventListener('input',sync);
       details.addEventListener('change',sync);
@@ -750,7 +791,11 @@
      }else input.oninput=()=>{
       if(departure){const values=collect();retainDeparture(values);syncDepartureSave(values);}
       else if(kind==='exit'&&exit?.left){state.exitDrafts.set(exit.left,collect());state.changed=true;syncExitSave();}
-      else {if(kind==='contracts')state.input[field]=input.value;else state.input=collect();state.changed=true;}
+      else {
+       if(kind==='contracts'){state.input[field]=input.value;state.importedContractDates.delete(field);}
+       else state.input=collect();
+       state.changed=true;
+      }
       if(kind==='contracts'&&contractFields.includes(field))syncContractSave(collect());
       if(kind==='certificate')syncCertificate(state.input);
      };
@@ -889,8 +934,10 @@
      paint();return;
     }
     if(kind==='contracts'&&action==='contract-saved-delivery'){
-     showContract(savedContract(),true);
-     return;
+     return openDelivery(savedContract());
+    }
+    if(kind==='contracts'&&action.startsWith('contract-delivery-retry:')){
+     return openDelivery(contractById(action.slice('contract-delivery-retry:'.length)));
     }
     let payload;
     if(kind==='contracts'&&action.startsWith('contract-renew:')){
@@ -956,6 +1003,7 @@
       const savedFields=deliveryId?['delivery-'+deliveryId,'method-'+deliveryId]:contractFields;
       for(const field of savedFields)delete state.input[field];
       if(recordingContract){
+       state.importedContractDates.clear();
        state.contractResult={contract:payload.contract,renewal:!!state.contractRenewal};
        state.contractRenewal=null;
       }else if(deliveryId&&deliveryId===savedContract()?.id){

@@ -19,6 +19,7 @@
    uploadContractDocument,
    contractDocumentPending:id=>documentRefresh.get(id),
    retryContractDocument,
+   readContractDeliveries,
    downloadDocument:downloadPersonnelDocument,
    previewDocument:previewPersonnelDocument,
    openLedgerPayroll,
@@ -49,6 +50,36 @@
     return ok;
    }
   });
+  async function readContractDeliveries(id){
+   if(tab!=='employment'||card?.card.id!==id||!manager()||busy||loading||extra?.busy()||!valid(generation))return false;
+   let ok=false;
+   const key=staffDraftKey(card.card);
+   await operation(async n=>{
+    const current=()=>valid(n)&&tab==='employment'&&card?.card.id===id&&staffDraftKey(card.card)===key;
+    const deny=docs=>{
+     card.manager=false;
+     card.card.staffRecords={};
+     card.card.documents=clone(docs||[]);
+     message='근로계약서와 교부 기록의 조회 권한을 확인해주세요.';
+     render();
+    };
+    let latest;
+    try{latest=await a.request('/personnel?id='+encodeURIComponent(id));}
+    catch(error){
+     if(current()&&[401,403].includes(Number(error.status||error.statusCode)))deny([]);
+     return;
+    }
+    if(!current()||!latest.card||staffDraftKey(latest.card)!==key)return;
+    if(!latest.manager){deny(latest.card.documents);return;}
+    if(latest.revision!==card.revision)card.draftRevision??=card.revision;
+    card.revision=latest.revision;
+    card.card.staffRecords=clone(latest.card.staffRecords||{});
+    card.card.documents=clone(latest.card.documents||[]);
+    requestCache=null;
+    ok=true;
+   });
+   return ok;
+  }
   async function refreshStaffRecords(n,id,{employment=false,departure=false}={}){
    const latest=await a.request('/personnel?id='+encodeURIComponent(id));
    if(!valid(n)||card?.card.id!==id)return false;
