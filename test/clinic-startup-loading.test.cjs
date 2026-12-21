@@ -57,6 +57,7 @@ test('ward restore preparation requires the verified user and clinic, view, and 
  c.SAAS_LAST_VIEW_SESSION_KEY='view';
  c.sessionStorage={getItem:key=>storage.get(key)};
  c.clinicPermissionKeys=config=>config?.keys||[];
+ c.saasMode='auth';c.saasMe=null;c.clinicPermissionRequirements=()=>['clinical.calculate'];
  c.window.ClinicLazyModules={prepare:group=>calls.push(group)};
  storage.set('view','practice');
  const key=c.clinicSavedNavigationKey(me);
@@ -74,4 +75,36 @@ test('ward restore preparation requires the verified user and clinic, view, and 
  storage.set(key,JSON.stringify({view:'practice',route:{practiceTab:'ward'}}));
  c.prepareWardRestore(me);
  assert.deepEqual(calls,['clinical']);
+});
+
+test('verified ward reads are one use, stop on identity or writes, and retain endpoint permissions',async()=>{
+ const {c,calls}=restoreFixture(),storage=new Map();
+ const me={role:'staff',clinic:{id:'hospital'},user:{id:'staff'},permissions:{keys:['clinical.ward.read']}};
+ const session={id:'session'},signals=[];
+ Object.assign(c,{AbortController,clearTimeout,saasMode:'auth',saasMe:null,saasSessionMeta:session,clinicalLoadRevision:0,SAAS_LAST_VIEW_SESSION_KEY:'view',
+  sessionStorage:{getItem:key=>storage.get(key)},clinicPermissionKeys:config=>config.keys,
+  clinicPermissionRequirements:()=>['clinical.calculate'],saasPermission:()=>true,
+  saasRequest:async (path,{signal})=>{signals.push(signal);calls.push(path);return {path};}});
+ storage.set('view','practice');
+ storage.set(c.clinicSavedNavigationKey(me),JSON.stringify({view:'practice',route:{practiceTab:'ward'}}));
+ assert.equal(c.prepareWardRestore(me,session),undefined);
+ assert.deepEqual(calls,[]);
+ me.permissions.keys.push('clinical.calculate');
+ const changed=c.prepareWardRestore(me,session);
+ c.saasMe={...me,user:{id:'different'}};
+ assert.equal(changed.take(),null);
+ assert.ok(signals[0].aborted);
+ c.saasMe=null;
+ const stale=c.prepareWardRestore(me,session);
+ c.saasMe=me;c.clinicalLoadRevision++;
+ assert.equal(stale.take(),null);
+ assert.ok(signals[2].aborted);
+ c.saasMe=null;
+ const ready=c.prepareWardRestore(me,session);
+ c.saasMe=me;
+ const reads=ready.take();
+ assert.equal(ready.take(),null);
+ assert.equal((await reads.cases).path,'/saas/practice/clinical/cases');
+ assert.equal((await reads.rooms).path,'/saas/practice/clinical/rooms');
+ assert.equal(signals[4].aborted,false);
 });

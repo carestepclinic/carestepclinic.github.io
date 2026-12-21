@@ -27,8 +27,14 @@ test('a complete reservation refresh collects facilities and schedule without wa
 test('delayed staff completion is ignored after hospital view is disposed',async()=>{
  let release,alive=true,sync=0;const c=vm.createContext({bookingMembersPending:null,bookingMembersAt:0,bookingMembersError:'',members:[],Date,a:{request:()=>new Promise(r=>release=r)},alive:()=>alive,bookingMemberStatus:()=>{},syncBookingMembers:()=>{if(alive)sync++}});vm.runInContext(extract(support,'async function loadBookingMembers(',' async function load(append='),c);const p=c.loadBookingMembers();await Promise.resolve();alive=false;release({members:[{status:'active',userId:'old'}]});await p;assert.equal(c.members.length,0);assert.equal(sync,0);
 });
-test('heavy clinical code is on-demand in dependency order and shared list controls remain eager',()=>{
+test('clinical overview, treatment and anesthesia assets load in their own groups',()=>{
  const html=fs.readFileSync(require.resolve('../index.html'),'utf8'),manifest=JSON.parse(html.match(/<script id="clinic-module-manifest"[^>]*>([^<]+)<\/script>/)[1]);
- for(const file of ['clinical-workspace.js','anesthesia-record.js','practice-prescription-safety.js']){assert.ok(manifest.clinical.some(x=>x.startsWith(file+'?')));assert.equal(manifest.calc.some(x=>x.startsWith(file+'?')),file==='practice-prescription-safety.js');assert.equal(new RegExp('<script src="'+file.replaceAll('.','\\.')).test(html),false);}
- assert.ok(manifest.clinical.findIndex(x=>x.startsWith('clinical-workspace.js'))<manifest.clinical.findIndex(x=>x.startsWith('practice-prescription-safety.js')));assert.match(html,/<script src="record-list-layout.js/);
+ const expected={clinical:'clinical-workspace.js','ward-treatment':'clinical-efficiency.js','ward-fluids':'ward-fluid-care.js','anesthesia-editor':'anesthesia-record.js',calc:'practice-prescription-safety.js'};
+ for(const [group,file] of Object.entries(expected)){
+  assert.ok(manifest[group].some(x=>x.startsWith(file+'?')));
+  assert.equal(manifest.clinical.some(x=>x.startsWith(file+'?')),group==='clinical');
+  assert.ok(!html.includes('<script src="'+file));
+ }
+ assert.equal(manifest.clinical[0],manifest['anesthesia-editor'][0]);
+ assert.match(html,/<script src="record-list-layout.js/);
 });

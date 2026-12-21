@@ -5,7 +5,7 @@ async function fixture(t,{width=1440,medical=true,closed=false,weight=5}={}){
  const p=await browser.newPage({viewport:{width,height:960}}),errors=[];p.setDefaultTimeout(7000);p.on('pageerror',e=>errors.push(e.message));
  await p.route('http://localhost/**',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body style="margin:12px;font-family:system-ui"><main id="root"></main></body></html>'}));await p.goto('http://localhost/');await p.unroute('http://localhost/**');await p.route('**/*',r=>r.abort());
  for(const f of ['clinical-workspace.css','anesthesia-record.css','clinical-care-ui.css'])await p.addStyleTag({content:fs.readFileSync(path.join(root,f),'utf8')});
- for(const f of ['clinical-compact.js','anesthesia-efficiency.js','anesthesia-dashboard.js','anesthesia-record.js','clinical-workspace.js'])await p.addScriptTag({content:fs.readFileSync(path.join(root,f),'utf8')});
+ for(const f of ['clinic-inpatients.js','clinical-compact.js','anesthesia-efficiency.js','anesthesia-dashboard.js','anesthesia-record.js','clinical-workspace.js'])await p.addScriptTag({content:fs.readFileSync(path.join(root,f),'utf8')});
  await p.evaluate(async({medical,closed,weight})=>{
   window.calls=[];window.calculations=[];window.failSave=false;const stamp=new Date().toISOString();
   window.item={id:'weight-case',revision:1,kind:'surgery',status:closed?'closed':'active',created_at:stamp,patient_id:'synthetic',patient:{id:'synthetic',name:'합성 마취 환자',guardianName:'합성 보호자'},body:{species:'dog',weight,title:'합성 수술',anesthesiaSheet:{},tasks:[],orders:[],infusions:[]}};

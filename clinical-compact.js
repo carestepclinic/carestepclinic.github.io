@@ -44,5 +44,9 @@
   }
   return {row,bar,group,vitals,notice,bind,hasDraft:()=>[...selections.values()].some(s=>Object.keys(s.rows).length)||[...drafts.values()].some(d=>d.temperature||d.heartRate||d.respiratoryRate||d.note),clear:()=>{drafts.clear();selections.clear();messages.clear();keys.clear();}};
  }
- const api={compactForm,createWard,age,ageText,updateTimes,fieldError};if(typeof module==='object'&&module.exports)module.exports=api;else g.ClinicalCompact=api;
+ function sexLabel(p={}){const sex=p.sex,neutered=p.neutered;if(!['male','female'].includes(sex))return neutered==='yes'?'성별 미확인 · 중성화':neutered==='no'?'성별 미확인 · 미중성화':'미확인';const label=sex==='male'?'수컷':'암컷';return neutered==='yes'?'중성화 '+label:neutered==='no'?'미중성화 '+label:label+' · 중성화 미확인';}
+ function validBirthDate(value){return /^(?:19|20)\d{2}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;}
+ function ageAt(birthDate,day){if(!validBirthDate(birthDate)||!validBirthDate(day)||birthDate>day)return '';const [y,m,d]=day.split('-').map(Number),[by,bm,bd]=birthDate.split('-').map(Number);const months=(y-by)*12+m-bm-(d<bd?1:0);if(months<1)return '1개월 미만';return [months>=12?Math.floor(months/12)+'세':'',months%12?months%12+'개월':''].filter(Boolean).join(' ');}
+ function relativeTime(at,current=Date.now()){const n=Date.parse(at);if(!Number.isFinite(n))return '시각 미지정';const d=new Date(n+32400000),today=new Date(current+32400000).toISOString().slice(0,10),date=d.toISOString().slice(0,10),clock=d.toISOString().slice(11,16),minutes=Math.round((n-current)/60000);return (date===today?'':date+' ')+clock+(date===today?' · '+(minutes===0?'지금':Math.abs(minutes)+'분 '+(minutes<0?'지남':'후')):'');}
+ const api={ageAt,sexLabel,validBirthDate,relativeTime,compactForm,createWard,age,ageText,updateTimes,fieldError};if(typeof module==='object'&&module.exports)module.exports=api;else g.ClinicalCompact=api;
 })(typeof window==='undefined'?globalThis:window);

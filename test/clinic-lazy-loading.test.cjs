@@ -47,7 +47,7 @@ test('authorized ward and attendance styles download after the shell and activat
  assert.equal(requests.filter(x=>x==='/clinical-workspace.css').length,1);
  assert.equal(requests.filter(x=>x==='/clinic-attendance.css').length,1);
 });
-for(const allowed of [true,false])test('direct ward restore '+(allowed?'fetches files after verification and before startup completes':'does not fetch ward files without read permission'),async t=>{
+for(const allowed of [true,false])test('direct ward restore '+(allowed?'starts reads and board files after verification and loads editors on demand':'does not fetch ward files without read permission'),async t=>{
  const p=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
  p.setDefaultTimeout(10000);
  const errors=[];
@@ -78,6 +78,10 @@ for(const allowed of [true,false])test('direct ward restore '+(allowed?'fetches 
     return Response.json({me,session:{id:'test'}});
    }
    if(path==='/saas/practice/clinical/members')await new Promise(resolve=>window.finishWardMembers=resolve);
+   const item={id:'cc_first',kind:'admission',status:'active',revision:1,room_id:'room',patient:{name:'가상 입원 환자',sex:'male',neutered:'yes'},body:{species:'dog',weight:5,tasks:[],orders:[]}};
+   if(path.endsWith('/clinical/cases'))return Response.json({items:[item],canManage:true});
+   if(path.endsWith('/clinical/rooms'))return Response.json({items:[{id:'room',kind:'dog',name:'가상 입원실',patientCase:item}]});
+   if(path.endsWith('/clinical/cases/cc_first'))return Response.json({item,events:[],canRecord:true,canManage:true});
    return Response.json({ok:true,items:[],members:[],patients:[],runs:[]});
   };
  },allowed);
@@ -86,6 +90,7 @@ for(const allowed of [true,false])test('direct ward restore '+(allowed?'fetches 
  const wardFiles=()=>requests.filter(x=>/^\/(?:clinical-workspace|ward-fluid-care)\.(?:js|css)$/.test(x));
  assert.deepEqual(wardFiles(),[]);
  assert.equal(await p.locator('#appView').isVisible(),false);
+ assert.deepEqual(await p.evaluate(()=>wardRestoreReads),['/saas/me']);
  await p.evaluate(()=>finishWardAuth());
  if(allowed){
   await p.waitForFunction(()=>document.querySelector('link[rel=preload][href^="clinical-workspace.js?"]'));
@@ -94,7 +99,8 @@ for(const allowed of [true,false])test('direct ward restore '+(allowed?'fetches 
   assert.equal(await p.evaluate(()=>document.readyState),'loading');
   assert.equal(await p.locator('#appView').isVisible(),false);
   assert.equal(await p.locator('script[src^="clinical-workspace.js?"]').count(),0);
-  assert.deepEqual(await p.evaluate(()=>wardRestoreReads.filter(path=>path.startsWith('/saas/practice/clinical/'))),[]);
+  await p.waitForFunction(()=>wardRestoreReads.includes('/saas/practice/clinical/rooms'));
+  assert.deepEqual(await p.evaluate(()=>wardRestoreReads.filter(path=>path.startsWith('/saas/practice/clinical/')).sort()),['/saas/practice/clinical/cases','/saas/practice/clinical/rooms']);
  }
  finishStartup();
  await p.locator('#appView').waitFor();
@@ -103,8 +109,24 @@ for(const allowed of [true,false])test('direct ward restore '+(allowed?'fetches 
   await p.waitForFunction(()=>!!window.finishWardMembers);
   assert.equal(wardFiles().filter(x=>x==='/clinical-workspace.js').length,1);
   assert.equal(wardFiles().filter(x=>x==='/clinical-workspace.css').length,1);
-  assert.ok(await p.evaluate(()=>wardRestoreReads.includes('/saas/practice/clinical/cases')));
+  const reads=await p.evaluate(()=>wardRestoreReads);
+  assert.equal(reads.filter(path=>path.endsWith('/clinical/cases')).length,1);
+  assert.equal(reads.filter(path=>path.endsWith('/clinical/rooms')).length,1);
+  assert.match(await p.locator('.cl-ward-overview').innerText(),/가상 입원 환자.*중성화 수컷/s);
+  for(const file of ['/anesthesia-record.js','/anesthesia-record.css','/clinical-efficiency.js','/ward-fluid-care.js'])assert.ok(!requests.includes(file),file);
   await p.evaluate(()=>finishWardMembers());
+  await p.locator('.cl-room.occupied').click();
+  await p.locator('.cl-ward-patient').waitFor();
+  await p.waitForFunction(()=>!!window.ClinicalEfficiency?.create);
+  assert.equal(requests.filter(path=>path==='/clinical-efficiency.js').length,1);
+  assert.ok(!requests.includes('/ward-fluid-care.js'));
+  await p.locator('[data-cl-action=ward-tab][data-id=fluids]').click();
+  await p.locator('[data-wf-host]').waitFor();
+  assert.equal(requests.filter(path=>path==='/ward-fluid-care.js').length,1);
+  assert.ok(!requests.includes('/anesthesia-record.js'));
+  await goTab(p,'surgery');
+  await p.waitForFunction(()=>!!window.AnesthesiaRecord?.mount);
+  assert.equal(requests.filter(path=>path==='/anesthesia-record.js').length,1);
  }else{
   assert.deepEqual(wardFiles(),[]);
   assert.equal(await p.locator('.cl-ward-overview').count(),0);
