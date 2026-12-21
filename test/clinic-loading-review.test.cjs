@@ -38,3 +38,11 @@ test('clinical overview, treatment and anesthesia assets load in their own group
  assert.equal(manifest.clinical[0],manifest['anesthesia-editor'][0]);
  assert.match(html,/<script src="record-list-layout.js/);
 });
+
+test('an opened clinic can use current clinical files with its previous compact controls',()=>{
+ const context=vm.createContext({ClinicalCompact:{}});
+ for(const file of ['anesthesia-record.js','clinical-workspace.js'])vm.runInContext(fs.readFileSync(require.resolve('../'+file),'utf8'),context);
+ const patient={patient:{birthDate:'2020-01-01',sex:'male',neutered:'yes'},body:{}};
+ assert.equal(context.AnesthesiaRecord.ageAt('2020-01-01','2026-01-02'),'6세');
+ assert.equal(context.ClinicalWorkspace.wardPatientSummary(patient,Date.parse('2026-01-02T00:00:00Z')),'6세 · 중성화 수컷');
+});

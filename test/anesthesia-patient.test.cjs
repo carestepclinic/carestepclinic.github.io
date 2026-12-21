@@ -27,7 +27,7 @@ for(const width of [390,1440])test('registered patient auto fills calendar and s
  const p=await browser.newPage({viewport:{width,height:900}});t.after(()=>p.close());const errors=[];p.on('pageerror',e=>errors.push(e.message));
  await p.setContent('<meta charset="utf-8"><main id="root"></main>');await p.addStyleTag({path:path.resolve(__dirname,'../anesthesia-record.css')});
  await p.addStyleTag({content:'.cl-form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}label{display:flex;flex-direction:column}input,select{min-width:0;max-width:100%}body{font-family:Arial,sans-serif}'});
- for(const file of ['clinical-compact.js','anesthesia-record.js'])await p.addScriptTag({path:path.resolve(__dirname,'..',file)});
+ await p.addScriptTag({path:path.resolve(__dirname,'../anesthesia-record.js')});
  await p.evaluate(({item,rows})=>{
   window.saved=[];window.printed='';window.open=()=>({document:{open(){},write(s){window.printed=s},close(){}}});
   AnesthesiaRecord.mount(document.querySelector('#root'),{item,view:{},medical:true,canRecord:true,valid:()=>true,api:async()=>({events:rows.map((r,i)=>({id:'e'+i,revision:i+2,kind:'anesthesia.entry',body:r})),hasMore:false}),

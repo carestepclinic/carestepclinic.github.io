@@ -13,7 +13,9 @@
  const btn=(act,text,extra='')=>`<button type="button" data-ar="${act}" ${extra}>${esc(text)}</button>`;
 
  const sexOptions=['미확인','미중성화 수컷','미중성화 암컷','중성화 수컷','중성화 암컷','수컷 · 중성화 미확인','암컷 · 중성화 미확인','성별 미확인 · 중성화','성별 미확인 · 미중성화'];
- const {ageAt,sexLabel,validBirthDate}=typeof module==='object'?require('./clinical-compact.js'):g.ClinicalCompact;
+ function sexLabel(p={}){const sex=p.sex,neutered=p.neutered;if(!['male','female'].includes(sex))return neutered==='yes'?'성별 미확인 · 중성화':neutered==='no'?'성별 미확인 · 미중성화':'미확인';const label=sex==='male'?'수컷':'암컷';return neutered==='yes'?'중성화 '+label:neutered==='no'?'미중성화 '+label:label+' · 중성화 미확인';}
+ function validBirthDate(value){return /^(?:19|20)\d{2}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;}
+ function ageAt(birthDate,day){if(!validBirthDate(birthDate)||!validBirthDate(day)||birthDate>day)return '';const [y,m,d]=day.split('-').map(Number),[by,bm,bd]=birthDate.split('-').map(Number);const months=(y-by)*12+m-bm-(d<bd?1:0);if(months<1)return '1개월 미만';return [months>=12?Math.floor(months/12)+'세':'',months%12?months%12+'개월':''].filter(Boolean).join(' ');}
  function patientDemographics(item,rows=[],now=Date.now()){
   const sheet=item.body?.anesthesiaSheet||{},p={...item.patient,...item.body?.patientDemographics},modern=Object.hasOwn(sheet,'birthDate');
   const active=rows.filter(r=>!r.voided&&Number.isFinite(Date.parse(r.observedAt))).slice().sort((a,b)=>Date.parse(a.observedAt)-Date.parse(b.observedAt));
