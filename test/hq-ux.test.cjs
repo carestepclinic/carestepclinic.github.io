@@ -278,7 +278,7 @@ test('onboarding reasons open the matching clinic tab and return to the same rea
   await link.click();
   await p.locator('#hqClinicPane-'+pane).waitFor();
   assert.equal(await p.locator('#hqClinicTab-'+pane).getAttribute('aria-selected'),'true');
-  await p.getByRole('button',{name:'병원 개통·설정 · 돌아가기',exact:true}).click();
+  await p.getByRole('button',{name:'병원 개통 준비 · 돌아가기',exact:true}).click();
   assert.equal(await p.locator('#onboardingSearch').inputValue(),'병원 A');
   await p.waitForFunction(text=>document.activeElement.textContent===text,label);
  }
@@ -373,7 +373,7 @@ test('hospital links focus the detail and return to the source filter and scroll
  await p.locator('.hq-contract-summary').waitFor();
  assert.equal(await p.evaluate(()=>document.activeElement===document.querySelector('.detail-title h2')),true);
  assert.ok(await p.locator('#clinicDetail').evaluate(el=>el.getBoundingClientRect().top<150));
- await p.getByRole('button',{name:'요금제 · 구독 · 돌아가기',exact:true}).click();
+ await p.getByRole('button',{name:'구독·결제 · 돌아가기',exact:true}).click();
  await p.locator('#subscriptionTable [data-sub-clinic="A"]').waitFor();
  await p.waitForFunction(()=>document.activeElement?.dataset.subClinic==='A');
  assert.equal(await p.locator('#hqSubscriptionSearch').inputValue(),'병원 A');
@@ -471,8 +471,8 @@ test('compact header opens an accessible mobile menu and restores content focus 
  await p.keyboard.press('Escape');assert.equal(await p.locator('#nav').isVisible(),false);
  assert.equal(await p.evaluate(()=>document.activeElement.id),'hqMenuToggle');
  await p.locator('#hqMenuToggle').click();await p.locator('[data-hq-nav-toggle=clinic]').click();await p.locator('#nav [data-view="onboarding"]').click();
- assert.equal(await p.locator('#nav').isVisible(),false);assert.equal(await p.locator('#hqCurrentView').innerText(),'병원 개통·설정');
- assert.equal(await p.evaluate(()=>document.activeElement.textContent),'병원 개통·설정');
+ assert.equal(await p.locator('#nav').isVisible(),false);assert.equal(await p.locator('#hqCurrentView').innerText(),'병원 개통 준비');
+ assert.equal(await p.evaluate(()=>document.activeElement.textContent),'병원 개통 준비');
  await p.locator('#hqToolsToggle').click();assert.equal(await p.locator('#hqQuickClinicSearch').isVisible(),true);
  assert.equal(await p.locator('#refresh').innerText(),'현재 화면 새로고침');
  await p.keyboard.press('Escape');assert.equal(await p.locator('#hqQuickClinicSearch').isVisible(),false);
@@ -1228,7 +1228,7 @@ test('next-step buttons open the selected hospital pane and return to the source
  await p.locator('.hq-contract-summary').waitFor();
  assert.match(await p.locator('.detail-title h2').innerText(),/A$/);
  assert.equal(await p.locator('#hqClinicTab-subscription').getAttribute('aria-selected'),'true');
- await p.getByRole('button',{name:'병원 사용·정착 현황 · 돌아가기',exact:true}).click();
+ await p.getByRole('button',{name:'병원 이용 현황 · 돌아가기',exact:true}).click();
  await p.locator('[data-cs-action-clinic="A"]').waitFor();
  assert.equal(await p.locator('#customerSuccessSearch').inputValue(),'구독');
  assert.equal(await p.locator('#customerSuccessStatus').inputValue(),'risk');
@@ -1237,7 +1237,7 @@ test('next-step buttons open the selected hospital pane and return to the source
   await p.locator('[data-cs-action-clinic="'+id+'"]').click();
   await p.locator('#hqClinicTab-'+pane+'[aria-selected="true"]').waitFor();
   assert.match(await p.locator('.detail-title h2').innerText(),new RegExp(id+'$'));
-  await p.getByRole('button',{name:'병원 사용·정착 현황 · 돌아가기',exact:true}).click();
+  await p.getByRole('button',{name:'병원 이용 현황 · 돌아가기',exact:true}).click();
   await p.locator('[data-cs-action-clinic="'+id+'"]').waitFor();
  }
  assert.equal(await p.evaluate(()=>writes.length),0);
@@ -1377,6 +1377,7 @@ test('message and monthly tables reveal secondary metrics and keep hospital navi
  });
  await p.locator('#messagingBillingTable .hq-row-toggle').waitFor();
  assert.equal(await p.locator('#messagingBillingTable th').count(),5);
+ await p.locator('#usageBilling').getByRole('button',{name:'월간 성과',exact:true}).click();await p.locator('#hqMonthlyReportTable .hq-row-toggle').waitFor();
  assert.equal(await p.locator('#hqMonthlyReportTable th').count(),5);
  assert.equal(await p.locator('#hqMonthlyReportTable .hq-compact-detail-row').isVisible(),false);
  await p.locator('#hqMonthlyReportTable .hq-row-toggle').click();
@@ -1520,4 +1521,91 @@ test('discard confirmation resumes the selected plan once and cancel keeps its d
 test('content confirmation is invalidated when target status or HQ selection changes',async t=>{
  const p=await contentFixture(t);await contentPage(p);await p.locator('[data-content-status="sample-live"]').click();await p.evaluate(()=>contents.find(x=>x.contentId==='sample-live').status='archived');await p.locator('[data-hq-confirm-accept]').click();await p.locator('.hq-confirm').waitFor({state:'detached'});assert.deepEqual(await p.evaluate(()=>writes),[]);
  await p.evaluate(()=>{contents.find(x=>x.contentId==='sample-live').status='published';renderContent();});await p.locator('[data-content-status="sample-live"]').click();await p.evaluate(()=>selectedClinic='another-hospital');await p.locator('.hq-confirm').waitFor({state:'detached'});assert.deepEqual(await p.evaluate(()=>writes),[]);
+});
+
+test('billing is a single menu and saved payment addresses still open the payment tab',async t=>{
+ const p=await fixture(t);
+ const nav=p.locator('#nav [data-view="billing"]');
+ await p.locator('[data-hq-nav-toggle="billing"]').click();
+ assert.equal(await p.locator('#nav').getByRole('button',{name:'결제내역',exact:true}).count(),0);
+ await nav.click();
+ await p.locator('#hqSubscriptionSearch').fill('시험 병원');
+ await p.locator('#hqTabpayments').click();
+ assert.equal(await p.locator('#hqTabpayments').getAttribute('aria-selected'),'true');
+ assert.equal(await nav.getAttribute('aria-current'),'page');
+ await nav.click();
+ assert.equal(await p.locator('#hqTabsubscriptions').getAttribute('aria-selected'),'true');
+ assert.equal(await p.locator('#hqSubscriptionSearch').inputValue(),'시험 병원');
+ await p.evaluate(()=>{location.hash='#billing/payments';});
+ await p.waitForFunction(()=>document.getElementById('hqTabpayments').getAttribute('aria-selected')==='true');
+ assert.equal(await nav.getAttribute('aria-current'),'page');
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
+});
+
+test('monthly performance opens from adoption and settlement with one month and no unrelated calls',async t=>{
+ const p=await fixture(t);
+ await p.evaluate(()=>{
+  window.reportReads=[];window.denyPerformance=false;
+  req=(path,options)=>{
+   reportReads.push(path);
+   if(path==='/hq/customer-success')return Promise.resolve({clinics:[]});
+   if(path.startsWith('/hq/reports/monthly')){
+    if(denyPerformance)return Promise.reject(Object.assign(Error('조회 권한이 없습니다.'),{status:403}));
+    return Promise.resolve({month:'2035-02',totals:{packageGenerations:3},rows:[{clinicId:'A',clinicName:'시험 성과 병원'}]});
+   }
+   return baseReq(path,options);
+  };
+  showView('customerSuccess');
+ });
+ assert.deepEqual(await p.locator('[data-hq-nav-group="clinic"] .hq-nav-items [data-view]').evaluateAll(nodes=>nodes.map(node=>node.dataset.view)),['approval','onboarding','clinics','customerSuccess','voice','partners']);
+ await p.locator('#customerSuccess [data-cs-quick="risk"]').click();
+ await p.locator('#customerSuccessSearch').fill('검색어 유지');
+ await p.evaluate(()=>{document.getElementById('billingMonth').value='2035-02';reportReads=[];});
+ await p.locator('#customerSuccess').getByRole('button',{name:'월간 성과',exact:true}).click();
+ const report=p.locator('#monthlyPerformance');
+ await report.getByRole('button',{name:'시험 성과 병원',exact:true}).waitFor();
+ assert.equal(await p.locator('#hqPerformanceMonth').inputValue(),'2035-02');
+ assert.equal(await p.locator('#nav [data-view="customerSuccess"]').getAttribute('aria-current'),'page');
+ assert.deepEqual(await p.evaluate(()=>reportReads),['/hq/reports/monthly?month=2035-02']);
+ await p.locator('#hqPerformanceMonth').fill('2035-03');
+ await p.waitForFunction(()=>reportReads.includes('/hq/reports/monthly?month=2035-03'));
+ await report.getByRole('button',{name:'시험 성과 병원',exact:true}).waitFor();
+ await p.evaluate(()=>{denyPerformance=true;});
+ await p.locator('#refresh').click();
+ await report.getByText('조회 권한이 없습니다.',{exact:false}).waitFor();
+ assert.equal(await report.getByRole('button',{name:'시험 성과 병원',exact:true}).count(),0);
+ assert.equal(await p.locator('#hqReportPackages').innerText(),'—');
+ await report.getByRole('button',{name:'이용 현황',exact:true}).click();
+ assert.equal(await p.locator('#customerSuccessSearch').inputValue(),'검색어 유지');
+ assert.equal(await p.locator('#customerSuccess [data-cs-quick="risk"]').getAttribute('aria-pressed'),'true');
+ await p.evaluate(()=>{denyPerformance=false;reportReads=[];location.hash='#usageBilling';});
+ await p.locator('#usageBilling').waitFor();
+ assert.equal(await p.locator('#billingMonth').inputValue(),'2035-03');
+ assert.equal((await p.evaluate(()=>reportReads)).some(path=>path.startsWith('/hq/reports/monthly')),false);
+ await p.locator('#usageBilling').getByRole('button',{name:'월간 성과',exact:true}).click();
+ await report.getByRole('button',{name:'시험 성과 병원',exact:true}).waitFor();
+ assert.equal(await p.locator('#hqPerformanceMonth').inputValue(),'2035-03');
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
+});
+
+test('the sender page opens inside integrations and keeps its search across the old route',async t=>{
+ const p=await fixture(t);
+ await p.evaluate(()=>{
+  req=(path,options)=>path.startsWith('/hq/messaging/sender-onboarding')?Promise.resolve({requests:[{clinicId:'A',clinicName:'시험 발신번호',status:'pending',senderNumber:'000-0000-0000'}]}):path==='/hq/integrations/messaging'?Promise.resolve({platform:{},jobs:{}}):baseReq(path,options);
+ });
+ await p.locator('[data-hq-nav-toggle="system"]').click();
+ assert.equal(await p.locator('#nav [data-view="senders"]').count(),0);
+ const integration=p.locator('#nav [data-view="integrations"]');
+ await integration.click();
+ await p.locator('#openSenderManagement').click();
+ await p.locator('#senders .hq-sender-table').waitFor();
+ assert.equal(await integration.getAttribute('aria-current'),'page');
+ await p.locator('#senderSearch').fill('시험 발신번호');
+ await p.locator('#senderStatusFilter').selectOption('pending');
+ await p.locator('#senders').getByRole('button',{name:'외부 연동',exact:true}).click();
+ await p.evaluate(()=>{location.hash='#senders';});
+ await p.locator('#senders').waitFor();
+ assert.equal(await p.locator('#senderSearch').inputValue(),'시험 발신번호');
+ assert.equal(await p.locator('#senderStatusFilter').inputValue(),'pending');
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
 });

@@ -7,9 +7,10 @@
   let currentView='dashboard',billingPane='subscriptions',sectionAnchor='',restoring=false,reviewOpen=false,closeReview=null;
   const sectionTargets={};
   function syncMenuSelection(){
-    const shortcut=currentView==='billing'&&billingPane==='payments'?'payments':currentView==='aiCost'?'cost':currentView==='storage'?'storage':sectionAnchor;
+    const menuView=({monthlyPerformance:'customerSuccess',senders:'integrations'})[currentView]||currentView;
+    const shortcut=currentView==='aiCost'?'cost':currentView==='storage'?'storage':sectionAnchor;
     document.querySelectorAll('#nav [data-view],#nav [data-hq-shortcut]').forEach(b=>{
-      const on=b.dataset.hqShortcut ? b.dataset.hqShortcut===shortcut : !shortcut&&b.dataset.view===currentView;
+      const on=b.dataset.hqShortcut ? b.dataset.hqShortcut===shortcut : !shortcut&&b.dataset.view===menuView;
       b.classList.toggle('active',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
     });
   }
@@ -21,7 +22,7 @@
   let linkedClinic='',subscriptionReviewPending=false;
   const clinicPanes=new Map();
   let clinicFocusRequested='';
-  const filterIds=['hqAuditFrom','hqAuditTo','hqAuditClinic','hqAuditAction','hqAuditActor','clinicSearch','clinicStatus','clinicApproval','journeySearch','journeyScope','journeyStatusFilter','billingMonth','hqSubscriptionSearch','crmHqPeriod','voiceType','voiceStatus','hqVoiceSearch','contentSearch','contentStatus','contentCategory','contentDueOnly','contentSpecies','contentSort','surveyHqPeriod','hqSurveyScope','hqSubscriptionStatus','customerSuccessSearch','customerSuccessStatus','customerSuccessPlan','customerSuccessSignal','onboardingSearch','onboardingStatusFilter','hqScope-onboarding','hqScope-customerSuccess'];
+  const filterIds=['hqAuditFrom','hqAuditTo','hqAuditClinic','hqAuditAction','hqAuditActor','clinicSearch','clinicStatus','clinicApproval','journeySearch','journeyScope','journeyStatusFilter','billingMonth','hqSubscriptionSearch','crmHqPeriod','voiceType','voiceStatus','hqVoiceSearch','contentSearch','contentStatus','contentCategory','contentDueOnly','contentSpecies','contentSort','surveyHqPeriod','hqSurveyScope','hqSubscriptionStatus','customerSuccessSearch','customerSuccessStatus','customerSuccessPlan','customerSuccessSignal','onboardingSearch','onboardingStatusFilter','hqScope-onboarding','hqScope-customerSuccess','senderSearch','senderStatusFilter','senderAutoFilter'];
   const safeNumber=n=>n!==null&&n!==undefined&&n!==''&&Number.isFinite(Number(n));
   const won=n=>safeNumber(n)?`${Number(n).toLocaleString('ko-KR')}원`:'금액 확인 필요';
   const hqReadScope=()=>JSON.stringify([endpoint(),hqSessionToken(),key()]);
@@ -433,7 +434,7 @@
     syncMenuSelection();if(push){writeRoute();if(currentView==='billing'&&byId('loginOverlay').classList.contains('hidden'))void reloadView('billing');}return true;
   }
   function viewLoader(view,force=true){
-    return ({aiCost:()=>window.CarestepHqCost?.load(),storage:()=>window.CarestepHqStorage?.open(),partners:()=>window.CarestepHqPartners?.open(),consentLibrary:()=>window.CarestepConsentLibrary?.open(),protocols:()=>window.CarestepHqProtocols?.open({reuse:!force}),training:()=>window.CarestepTraining?.open({reuse:!force}),dashboard:()=>loadOverview({reuse:!force}),approval:loadApproval,clinics:()=>loadClinics({forceCatalog:force}),onboarding:()=>loadOnboardingPortfolio({reuse:!force}),customerSuccess:()=>loadCustomerSuccess({reuse:!force}),billing:()=>loadBilling({forceCatalog:force}),usageBilling:loadUsageBilling,
+    return ({aiCost:()=>window.CarestepHqCost?.load(),storage:()=>window.CarestepHqStorage?.open(),partners:()=>window.CarestepHqPartners?.open(),consentLibrary:()=>window.CarestepConsentLibrary?.open(),protocols:()=>window.CarestepHqProtocols?.open({reuse:!force}),training:()=>window.CarestepTraining?.open({reuse:!force}),dashboard:()=>loadOverview({reuse:!force}),approval:loadApproval,clinics:()=>loadClinics({forceCatalog:force}),onboarding:()=>loadOnboardingPortfolio({reuse:!force}),customerSuccess:()=>loadCustomerSuccess({reuse:!force}),billing:()=>loadBilling({forceCatalog:force}),usageBilling:loadUsageBilling,monthlyPerformance:loadMonthlyPerformance,
       integrations:async()=>{if(await loadMessagingIntegration()===false)throw Error(byId('msgQueueSummary')?.textContent||'외부 연동 상태를 불러오지 못했습니다.');},senders:()=>Promise.all([loadSenderOnboarding(),loadMessagingIntegration()]),
       journeys:loadPatientJourneysHQ,surveys:()=>loadGuardianSurveyHQ({reuse:!force}),crm:()=>loadFollowupCrmHQ({reuse:!force}),content:()=>loadContent({reuse:!force}),voice:()=>loadVoice({reuse:!force}),production:loadProductionLaunch,audit:loadAudit})[view];
   }
@@ -446,7 +447,7 @@
     const key=JSON.stringify([endpoint(),hqSessionToken(),view,billingPane,selectedClinic,...filterIds.map(id=>byId(id)?.value)]);
     if(pendingViews.has(key))return pendingViews.get(key);
     const work=(async()=>{try{
-      if(['training','protocols','consentLibrary','production','audit','dashboard','billing','usageBilling','clinics','onboarding','customerSuccess','surveys','crm','voice','content'].includes(view)){await loader();return;}
+      if(['training','protocols','consentLibrary','production','audit','dashboard','billing','usageBilling','monthlyPerformance','clinics','onboarding','customerSuccess','surveys','crm','voice','content'].includes(view)){await loader();return;}
       await region(view,loader,()=>{},()=>reloadView(view));
     }finally{if(currentView===view)restoreClinicReturn(view);}})();
     pendingViews.set(key,work);try{return await work;}finally{if(pendingViews.get(key)===work)pendingViews.delete(key);}
@@ -470,6 +471,7 @@
     if(closeCompactMenu()){const heading=target.querySelector('h1');if(heading){heading.tabIndex=-1;heading.focus({preventScroll:true});}}
     byId('refresh').title=byId('hqCurrentView').textContent+' 새로고침';byId('refresh').hidden=['content','training','protocols','consentLibrary','integrations','onboarding','customerSuccess','senders'].includes(view);
     syncHqNavForView(view);if(view==='billing')setBillingPane(billingPane,{push:false,check:false});
+    if(view==='monthlyPerformance')byId('hqPerformanceMonth').value=byId('billingMonth').value;
     if(push)writeRoute();saveState();
     window.scrollTo({top:viewPositions.get(view)||0,behavior:'instant'});
     syncMenuSelection();if(sectionAnchor)scrollToMenuSection();
@@ -724,11 +726,21 @@
   savePlan=card=>reviewedSave('plan:'+card.dataset.plan,()=>originalSavePlan(card));
   saveSubscription=saved=>reviewedSave('subscription',editor=>originalSaveSubscription(editor.savedSubscription||saved));
   showView=view=>navigate(view);
+  byId('nav').querySelector('[data-view="billing"]').onclick=function openBillingMenu(){
+    if(!allowLeave(openBillingMenu))return;
+    billingPane='subscriptions';navigate('billing',{check:false});
+  };
+  function openRelatedView(view){
+    if(!allowLeave(()=>openRelatedView(view)))return;
+    if(!navigate(view,{check:false}))return;
+    const heading=byId(view).querySelector('h1');heading.tabIndex=-1;heading.focus({preventScroll:true});
+  }
+  document.querySelectorAll('[data-hq-related-view]').forEach(button=>button.onclick=()=>openRelatedView(button.dataset.hqRelatedView));
+  byId('openSenderManagement').onclick=()=>openRelatedView('senders');
   document.querySelectorAll('[data-hq-shortcut]').forEach(button=>button.onclick=()=>{
     const key=button.dataset.hqShortcut,open=()=>{
       if(!byId('loginOverlay').classList.contains('hidden'))return;
-      if(key==='payments'){billingPane='payments';navigate('billing',{check:false});}
-      else navigate(key==='cost'?'aiCost':'storage',{check:false});
+      navigate(key==='cost'?'aiCost':'storage',{check:false});
     };
     if(allowLeave(open))open();
   });
@@ -854,9 +866,30 @@
         const old=editors.get('rates');if(old){old.root.querySelector('.hq-editor-toolbar')?.remove();editors.delete('rates');}
         root.querySelectorAll('input,textarea').forEach(x=>x.disabled=false);
         registerEditor('rates',root,[...root.querySelectorAll('input,textarea')],byId('saveMessagingRates'),'외부 메시지 원가 단가 변경','저장 후 원가 추정에 사용합니다. 기존에 확정한 결제금액은 변경하지 않습니다.');
-      },retry),
-      region('hqMonthlyReportTable',async()=>{try{return await req('/hq/reports/monthly'+q);}catch(e){clearCounts(['hqReportPackages','hqReportFollowups','hqReportRisks','hqReportTouchpoints','hqReportSatisfaction']);throw e;}},data=>{monthlyOperationsReports=data;renderMonthlyOperationsReportsHQ();},retry)
+      },retry)
     ]);
+  };
+  const performanceCounts=['hqReportPackages','hqReportFollowups','hqReportRisks','hqReportTouchpoints','hqReportSatisfaction'];
+  function clearMonthlyPerformance(){
+    monthlyOperationsReports=null;clearCounts(performanceCounts);byId('hqMonthlyReportTable').replaceChildren();
+  }
+  async function loadMonthlyPerformance(){
+    const month=byId('billingMonth').value;
+    const query=month?'?month='+encodeURIComponent(month):'';
+    const panel='hqMonthlyReportTable';
+    clearMonthlyPerformance();
+    return region(panel,async()=>{
+      const data=await req('/hq/reports/monthly'+query);
+      if(!Array.isArray(data?.rows))throw Error('월간 성과 조회 결과를 확인할 수 없습니다.');
+      return data;
+    },data=>{
+      monthlyOperationsReports=data;
+      if(!month&&data.month){byId('billingMonth').value=data.month;byId('hqPerformanceMonth').value=byId('billingMonth').value;saveState();}
+      renderMonthlyOperationsReportsHQ();
+    },()=>reloadView('monthlyPerformance'));
+  }
+  byId('hqPerformanceMonth').onchange=()=>{
+    byId('billingMonth').value=byId('hqPerformanceMonth').value;saveState();void reloadView('monthlyPerformance');
   };
   const originalRatesSave=saveMessagingRates;
   saveMessagingRates=()=>reviewedSave('rates',()=>originalRatesSave());
@@ -1595,7 +1628,7 @@
   function syncAuthenticationPresentation(){
     const locked=!loginOverlay.classList.contains('hidden');document.body.classList.toggle('hq-auth-locked',locked);shell.inert=locked;
     byId('hqHeaderTools').inert=locked;byId('hqMenuToggle').disabled=locked;byId('hqToolsToggle').disabled=locked;
-    if(locked){linkedClinic='';voiceDrafts.clear();voiceOwner='';voiceCursor=null;voiceLoading=false;readEpoch++;closeReview?.();for(const editor of editors.values()){if(editor.editing)cancelEdit(editor);editor.owner=null;}hqDeploymentState=null;hqDeploymentSequence++;clearTimeout(auditTimer);auditActionsAvailable=[];auditCursors=[''];auditIndex=0;auditAsOf='';auditNext='';auditPending=false;auditError=false;auditControls();audit=[];byId('auditList').replaceChildren();byId('hqAuditSummary').textContent='HQ 연결 후 기록을 확인할 수 있습니다.';if(byId('hqDeploymentCard'))renderHqDeploymentStatus();clinicListSequence++;clinicDetailSequence++;hqActionLoadSequence++;plans=[];planCatalog=null;planPending=null;clinicListSnapshot=null;byId('clinicListPager')?.remove();overviewReads.clear();listReads.clear();viewPositions.clear();pendingViews.clear();for(const id of ['contentTable','voiceTable','crmHqClinicTable','crmHqJourneyTable','surveyHqClinicTable','surveyHqJourneyTable'])byId(id)?.replaceChildren();hideHqQuickResults();document.body.classList.remove('hq-menu-open');byId('hqNavBackdrop').hidden=true;}
+    if(locked){linkedClinic='';voiceDrafts.clear();voiceOwner='';voiceCursor=null;voiceLoading=false;readEpoch++;closeReview?.();for(const editor of editors.values()){if(editor.editing)cancelEdit(editor);editor.owner=null;}hqDeploymentState=null;hqDeploymentSequence++;clearTimeout(auditTimer);auditActionsAvailable=[];auditCursors=[''];auditIndex=0;auditAsOf='';auditNext='';auditPending=false;auditError=false;auditControls();audit=[];byId('auditList').replaceChildren();byId('hqAuditSummary').textContent='HQ 연결 후 기록을 확인할 수 있습니다.';if(byId('hqDeploymentCard'))renderHqDeploymentStatus();clinicListSequence++;clinicDetailSequence++;hqActionLoadSequence++;plans=[];planCatalog=null;planPending=null;clinicListSnapshot=null;byId('clinicListPager')?.remove();clearMonthlyPerformance();overviewReads.clear();listReads.clear();viewPositions.clear();pendingViews.clear();for(const id of ['contentTable','voiceTable','crmHqClinicTable','crmHqJourneyTable','surveyHqClinicTable','surveyHqJourneyTable'])byId(id)?.replaceChildren();hideHqQuickResults();document.body.classList.remove('hq-menu-open');byId('hqNavBackdrop').hidden=true;}
   }
   new MutationObserver(syncAuthenticationPresentation).observe(loginOverlay,{attributes:true,attributeFilter:['class']});syncAuthenticationPresentation();
 
