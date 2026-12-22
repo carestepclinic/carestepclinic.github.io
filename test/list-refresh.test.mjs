@@ -50,7 +50,7 @@ async function fixture(t,width=1440){
     const second={...connection,id:'connection-2',name:'두 번째 HOME 보호자',phoneHint:'***4321',role:'primary'};
     const links=(grouped?[connection,second]:[connection]).filter(row=>(role==='all'||role===row.role)&&
      (!query||[row.name,row.patientName,row.guardianName,row.phoneHint].some(value=>value.includes(query))));
-    const matched=links.length>0,totalPages=matched&&state.paginated?2:1;
+    const matched=links.length>0&&!state.noMatches,totalPages=matched&&state.paginated?2:1;
     const members=grouped?[{id:'p1',patientName:p.name,guardians:links}]:[{name,phoneHint:'***1234',patients:links}];
     return {ok:true,members:matched?members:[],
      pagination:{page:Math.min(requestedPage,totalPages),total:matched?(state.paginated?21:1):0,totalPages,connections:matched?(state.paginated?22:links.length):0},
@@ -259,4 +259,53 @@ test('retry announces where the list moved when the requested page no longer exi
  assert.equal(await page.evaluate(()=>document.activeElement.hasAttribute('data-directory-status')),true);
  assert.equal(await results(page).getByRole('button',{name:'합성 환자 기록 열기'}).isEnabled(),true);
  assert.equal(await retry.isVisible(),false);
+});
+
+test('refresh restores the visible page while a different failed page keeps its retry button',async t=>{
+ const page=await fixture(t,390);
+ await page.evaluate(()=>{homeTest.paginated=true;homeTest.failPage=2;});
+ await enter(page);
+ const next=panel(page).getByRole('button',{name:'다음',exact:true});
+ const retry=panel(page).getByRole('button',{name:'2쪽 다시 불러오기'});
+ const record=results(page).getByRole('button',{name:'합성 환자 기록 열기'});
+ await next.click();await retry.waitFor();
+ assert.equal(await record.isDisabled(),true);
+
+ const requestedPages=()=>page.evaluate(()=>homeTest.calls.filter(x=>x.path.includes('/home-access/directory?'))
+  .map(x=>new URL(x.path,'https://fixture.invalid').searchParams.get('page')));
+ await panel(page).getByRole('button',{name:'목록 새로고침',exact:true}).click();
+ await page.waitForFunction(()=>!document.querySelector('[data-directory-patient]')?.disabled);
+ assert.deepEqual(await requestedPages(),['1','2','1']);
+ assert.equal(await retry.isEnabled(),true);
+ await panel(page).locator('[data-directory-pages]').getByText('1 / 2쪽').waitFor();
+
+ await retry.click();
+ await status(page).getByText(/2쪽을 불러오지 못했습니다/).waitFor();
+ assert.deepEqual(await requestedPages(),['1','2','1','2']);
+
+ await page.evaluate(()=>{homeTest.failPage=0;});
+ await retry.click();
+ await panel(page).locator('[data-directory-pages]').getByText('2 / 2쪽').waitFor();
+ assert.equal(await record.isEnabled(),true);
+ assert.equal(await retry.isVisible(),false);
+});
+
+test('retry with no remaining matches focuses the empty list without a misleading page notice',async t=>{
+ const page=await fixture(t);
+ await page.evaluate(()=>{homeTest.paginated=true;homeTest.failPage=2;});
+ await enter(page);
+ const search=panel(page).getByLabel('환자·보호자 검색');
+ await search.fill('합성');await search.press('Enter');
+ await panel(page).getByText('검색 결과 21명 · “합성”',{exact:true}).waitFor();
+ await panel(page).getByRole('button',{name:'다음',exact:true}).click();
+ const retry=panel(page).getByRole('button',{name:'2쪽 다시 불러오기'});
+ await retry.waitFor();
+ await page.evaluate(()=>{homeTest.noMatches=true;homeTest.failPage=0;});
+ await retry.press('Enter');
+ await results(page).getByText('검색 조건에 맞는 연결이 없습니다.',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>document.activeElement?.hasAttribute('data-directory-empty')),true);
+ assert.equal(await status(page).innerText(),'');
+ assert.equal(await panel(page).locator('[data-directory-pages]').innerText(),'');
+ assert.equal(await retry.isVisible(),false);
+ assert.equal(await search.inputValue(),'합성');
 });

@@ -182,6 +182,12 @@
     '마리</p><ul class="home-directory-patients">'+links+'</ul></div></article>';
   }).join('');
  }
+ function directoryRetryPage(page){
+  directoryFailedPage=page;
+  const button=directoryPart('[data-directory-retry]');
+  button.hidden=page===null;
+  if(page!==null)button.textContent=page+'쪽 다시 불러오기';
+ }
  async function loadDirectory(page=1,{restore=null,trigger=null}={}){
   if(!directoryVisible())return;
   let filters;
@@ -195,8 +201,9 @@
   const out=directoryPart('[data-directory-results]'),pages=directoryPart('[data-directory-pages]');
   const refresh=directoryPart('[data-directory-refresh]'),retry=directoryPart('[data-directory-retry]');
   const key=JSON.stringify([filters.q,filters.role,filters.view]),retain=directoryKey===key&&out.childElementCount>0;
+  const failedPageToKeep=trigger===refresh&&retain&&directoryFailedPage!==page?directoryFailedPage:null;
   if(!retain)clearDirectoryResults();
-  if(trigger!==retry)retry.hidden=true;
+  if(trigger!==retry&&failedPageToKeep===null)retry.hidden=true;
   for(const button of out.querySelectorAll('[data-directory-patient]'))button.disabled=true;
   for(const button of pages.querySelectorAll('button'))button.disabled=true;
   refresh.disabled=true;retry.disabled=true;out.setAttribute('aria-busy','true');
@@ -205,17 +212,17 @@
    const data=await api('/saas/home-access/directory?'+new URLSearchParams(filters),{signal:controller.signal});
    if(!current())return;
    const rows=directoryRows(data,filters.view),pg=data.pagination,targets=[];
-   directoryPage=pg.page;directoryKey=key;directoryFailedPage=null;
+   const moveToResults=keepFocus();
+   directoryPage=pg.page;directoryKey=key;
+   directoryRetryPage(failedPageToKeep);
    directoryCounts({guardians:data.summary.guardians,patients:data.summary.patients});
    const result=directoryPart('[data-directory-result-count]');
    const total=pg.total.toLocaleString('ko-KR');
    result.textContent='검색 결과 '+(filters.view==='guardian'?total+'명':total+'마리 · 연결 '+pg.connections.toLocaleString('ko-KR')+'건')+(filters.q?' · “'+filters.q+'”':'');
    const pageMoved=pg.page<page;
-   directoryStatus(pageMoved?page+'쪽에 표시할 항목이 없어 '+pg.page+'쪽을 열었습니다.':'');
-   const moveToResults=keepFocus();
-   retry.hidden=true;
+   directoryStatus(pageMoved&&pg.total>0?page+'쪽에 표시할 항목이 없어 '+pg.page+'쪽을 열었습니다.':'');
    out.innerHTML=rows.length?directoryCards(rows,filters,targets):
-    '<p class="home-access-clinic-empty">'+(filters.q||filters.role!=='all'?'검색 조건에 맞는 연결이 없습니다.':'현재 HOME에 연결된 보호자와 환자가 없습니다.')+'</p>';
+    '<p class="home-access-clinic-empty" data-directory-empty tabindex="-1">'+(filters.q||filters.role!=='all'?'검색 조건에 맞는 연결이 없습니다.':'현재 HOME에 연결된 보호자와 환자가 없습니다.')+'</p>';
    pages.replaceChildren();
    if(pg.totalPages>1){
     pages.innerHTML='<button class="btn btn-secondary" type="button" data-directory-prev>이전</button>'+
@@ -249,7 +256,8 @@
     focusButton.scrollIntoView({block:'nearest'});
     focusButton.focus({preventScroll:true});
    }else if(moveToResults){
-    const nextFocus=pageMoved?directoryPart('[data-directory-status]'):result;
+    const empty=out.querySelector('[data-directory-empty]');
+    const nextFocus=empty||(pageMoved?directoryPart('[data-directory-status]'):result);
     nextFocus.focus();
    }
    directoryReturn=null;
@@ -263,11 +271,10 @@
     directoryStatus('HOME 연결 목록을 조회할 수 없습니다. 로그인 상태와 조회 권한을 확인해 주세요.',true);
     if(moveToStatus)directoryPart('[data-directory-status]').focus();
    }else{
-    directoryFailedPage=page;
-    directoryStatus(page+'쪽을 불러오지 못했습니다.'+(retain?' 이전 목록을 표시합니다.':''),true);
-    retry.textContent=page+'쪽 다시 불러오기';
-    retry.hidden=false;retry.disabled=false;
-    if(keepFocus())retry.focus();
+    directoryRetryPage(failedPageToKeep??page);
+    directoryStatus(page+'쪽을 불러오지 못했습니다.'+(retain?' '+directoryPage+'쪽의 이전 목록을 표시합니다.':''),true);
+    retry.disabled=false;
+    if(keepFocus())(failedPageToKeep===null?retry:directoryPart('[data-directory-status]')).focus();
    }
   }finally{
    if(current()){out.removeAttribute('aria-busy');refresh.disabled=false;retry.disabled=false;}
@@ -298,7 +305,11 @@
    form.reset();directoryAppliedQuery='';
    applyFilters();form.querySelector('[name=q]').focus();
   };
-  directoryPart('[data-directory-refresh]').onclick=()=>{void loadDirectory(directoryFailedPage??directoryPage);void refreshDirectoryPending();};
+  directoryPart('[data-directory-refresh]').onclick=e=>{
+   const page=directoryKey?directoryPage:(directoryFailedPage??directoryPage);
+   void loadDirectory(page,{trigger:e.currentTarget});
+   void refreshDirectoryPending();
+  };
   directoryPart('[data-directory-retry]').onclick=e=>{if(directoryFailedPage!==null)void loadDirectory(directoryFailedPage,{trigger:e.currentTarget});};
   directoryPart('[data-directory-pending-retry]').onclick=()=>void refreshDirectoryPending();
   directoryPart('[data-directory-approval]').onclick=()=>open({clinicWide:true});
