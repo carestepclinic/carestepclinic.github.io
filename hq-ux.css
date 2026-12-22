@@ -634,3 +634,7 @@ button,input,select,textarea{font-family:inherit}
 .storage-stale{color:#875018;background:#fff7e7;border-radius:8px;padding:10px}
 
 .hq-nav-items a.active{background:#e8f3f0;color:#126f68;border-radius:10px;font-weight:700}
+
+.hq-subscription-end{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 16px}
+.hq-subscription-end .btn{min-height:40px}
+.onboarding-reasons .hq-onboarding-action{color:var(--blue);white-space:normal;text-align:left}

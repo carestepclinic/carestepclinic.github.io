@@ -160,6 +160,131 @@ test('subscription list and detail show the active cutoff, trial fallback and in
  assert.equal(await p.evaluate(()=>writes.length),0);
 });
 
+
+test('PILOT shortcut keeps its draft across same hospital tabs and refreshes the saved comparison',async t=>{
+ const p=await subscriptionFixture(t,1440);
+ const pilot=p.locator('#subPilotEnd'),note=p.locator('#subNote');
+ await p.locator('#hqEffectiveSubscriptionEnd').getByRole('button',{name:'PILOT 기간 연장'}).click();
+ assert.equal(await pilot.evaluate(el=>document.activeElement===el),true);
+ await pilot.fill('2035-04-30');
+ await note.fill('첫 초안');
+ await p.locator('#hqClinicTab-connection').click();
+ assert.equal(await p.locator('#hqClinicPane-connection').isVisible(),true);
+ assert.equal(await p.getByText('변경 취소하고 이동',{exact:true}).count(),0);
+ await p.locator('#hqClinicTab-subscription').click();
+ assert.equal(await pilot.inputValue(),'2035-04-30');
+ assert.equal(await note.inputValue(),'첫 초안');
+ await p.evaluate(()=>{
+  const read=req;
+  window.holdContract=true;
+  req=async(path,options)=>{
+   if(holdContract&&path==='/hq/clinics/A'&&!options?.method){
+    await new Promise(resolve=>window.finishContractRead=resolve);
+   }
+   return read(path,options);
+  };
+  savedContract.currentPeriodEnd='2035-03-15';
+  savedContract.billingCycle='monthly';
+ });
+ await p.locator('#refresh').click();
+ await p.waitForFunction(()=>typeof finishContractRead==='function');
+ await note.fill('조회 중에 계속 작성한 초안');
+ await note.evaluate(el=>el.setSelectionRange(2,4));
+ await p.evaluate(()=>{holdContract=false;finishContractRead();});
+ await p.waitForFunction(()=>document.querySelector('#hqEffectiveSubscriptionEnd')?.textContent.includes('2035. 3. 15.'));
+ assert.equal(await note.inputValue(),'조회 중에 계속 작성한 초안');
+ assert.deepEqual(await note.evaluate(el=>[document.activeElement===el,el.selectionStart,el.selectionEnd]),[true,2,4]);
+ assert.equal(await pilot.inputValue(),'2035-04-30');
+ assert.equal(await p.locator('#subCycle').inputValue(),'monthly');
+
+ await p.evaluate(()=>{savedContract.trialEndsAt='2035-03-21';});
+ await p.locator('#saveSub').click();
+ const review=p.locator('.hq-review');
+ await review.waitFor();
+ assert.match(await review.getByRole('row').filter({hasText:'사용 종료일'}).innerText(),/최신 저장값 변경[\s\S]*2035-03-15[\s\S]*2035-04-30/);
+ assert.match(await review.getByRole('row').filter({hasText:'체험 종료일'}).innerText(),/최신 저장값 변경[\s\S]*2035-03-21[\s\S]*2035-04-30/);
+ assert.doesNotMatch(await review.innerText(),/연 결제|월 결제/);
+ assert.equal(await p.evaluate(()=>writes.length),0);
+ await p.locator('[data-review-save]').click();
+ await p.waitForFunction(()=>writes.length===1&&!CarestepHqUX.isSaving());
+ const {body}=await p.evaluate(()=>writes[0]);
+ assert.equal(body.billingCycle,'monthly');
+ assert.equal(body.note,'조회 중에 계속 작성한 초안');
+ assert.equal(body.currentPeriodEnd,'2035-04-30');
+ assert.equal(body.trialEndsAt,'2035-04-30');
+});
+
+test('clinic refresh retains the draft on a connection error and clears it when access is refused',async t=>{
+ const p=await subscriptionFixture(t,1440);
+ await p.locator('#hqExtendPilot').click();
+ await p.locator('#subPilotEnd').fill('2035-04-30');
+ await p.evaluate(()=>{
+  const read=req;window.clinicReadProblem=503;
+  req=async(path,options)=>{
+   if(path==='/hq/clinics/A'&&!options?.method&&clinicReadProblem){
+    throw Object.assign(Error('시험 상세 조회 실패'),{status:clinicReadProblem});
+   }
+   return read(path,options);
+  };
+ });
+ await p.locator('#refresh').click();
+ await p.getByText(/조회하지 못했습니다.*시험 상세 조회 실패/).waitFor();
+ assert.equal(await p.locator('#subPilotEnd').inputValue(),'2035-04-30');
+ await p.locator('#saveSub').click();
+ assert.equal(await p.locator('.hq-review').count(),0);
+ assert.equal(await p.evaluate(()=>writes.length),0);
+ await p.evaluate(()=>clinicReadProblem=403);
+ await p.locator('#refresh').click();
+ await p.locator('#hqEffectiveSubscriptionEnd').waitFor({state:'detached'});
+ assert.equal(await p.locator('#subPilotEnd').count(),0);
+ assert.equal(await p.evaluate(()=>writes.length),0);
+});
+
+test('quick search opens the chosen clinic even beyond the initial list page',async t=>{
+ const p=await fixture(t);
+ await p.evaluate(()=>{
+  window.quickClinicReads=[];
+  const row=(id,name)=>({id,name,status:'active',approvalStatus:'approved',plan:'BASIC'});
+  const first=Array.from({length:50},(_,i)=>row('page-one-'+i,'시험 병원 '+i));
+  const target=row('page-two','가상 목록 밖 병원');
+  req=async(path,opts)=>{
+   quickClinicReads.push(path);
+   if(path.startsWith('/hq/clinics?')){
+    const q=new URL(path,'https://fixture.invalid').searchParams.get('q');
+    return q?{clinics:[target],total:1}:{clinics:first,total:51,pagination:{hasMore:true,nextOffset:50}};
+   }
+   if(path==='/hq/clinics/page-two'){const data=detail('page-two');data.clinic.name=target.name;return data;}
+   return baseReq(path,opts);
+  };
+ });
+ await p.locator('#hqQuickClinicSearch').fill('가상 목록 밖 병원');
+ await p.locator('[data-quick-clinic="page-two"]').click();
+ await p.locator('#clinicDetail h2').getByText('가상 목록 밖 병원',{exact:true}).waitFor();
+ await p.waitForFunction(()=>document.querySelectorAll('#clinicList .clinic-item').length===50);
+ assert.equal(await p.evaluate(()=>quickClinicReads.filter(path=>path==='/hq/clinics/page-two').length),1);
+ assert.equal(await p.evaluate(()=>writes.length),0);
+});
+
+test('onboarding reasons open the matching clinic tab and return to the same reason',async t=>{
+ const p=await fixture(t,390);await onboardingPage(p);
+ await p.evaluate(()=>{
+  onboardData.clinics[0].steps=[{key:'profile',label:'병원 정보',done:false},{key:'team',label:'직원 계정',done:false}];
+  renderOnboardingPortfolio();
+ });
+ const row=p.locator('[data-onboarding-clinic="A"]');
+ await p.locator('#onboardingSearch').fill('병원 A');
+ for(const [label,pane] of [['직원 계정 확인 필요','members'],['병원 정보 확인 필요','operation']]){
+  const link=row.getByRole('button',{name:label,exact:true});
+  await link.click();
+  await p.locator('#hqClinicPane-'+pane).waitFor();
+  assert.equal(await p.locator('#hqClinicTab-'+pane).getAttribute('aria-selected'),'true');
+  await p.getByRole('button',{name:'병원 개통·설정 · 돌아가기',exact:true}).click();
+  assert.equal(await p.locator('#onboardingSearch').inputValue(),'병원 A');
+  await p.waitForFunction(text=>document.activeElement.textContent===text,label);
+ }
+ assert.equal(await p.evaluate(()=>writes.length),0);
+});
+
 async function billing(page){await page.evaluate(()=>showView('billing'));await page.locator('.plan-card').first().waitFor({state:'attached'});await page.evaluate(()=>loadPaymentAutomation());await page.waitForFunction(()=>document.getElementById('hqPaymentProvider').textContent==='정상');}
 
 for(const width of [390,1440])test('unified plan saves reviewed price and allowances once, preserves exceptions '+width,async t=>{
