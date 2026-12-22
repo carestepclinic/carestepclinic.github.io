@@ -1109,7 +1109,7 @@ body:has(#builder.active-view) #r61-patient-context{position:relative;top:auto}
 @media print{.builder-case-context,.builder-edit-return{display:none!important}}
 </style>
 <link rel="stylesheet" href="carestep-workflow.css?v=flow-20261017">
-  <link rel="stylesheet" href="home-access-clinic.css?v=20261223-home-directory">
+  <link rel="stylesheet" href="home-access-clinic.css?v=20261223-home-directory-grouped">
 <link rel="stylesheet" href="carestep-ui.css?v=deployment-check-20261019a" data-document-print-style>
 <link rel="stylesheet" href="clinic-organization.css?v=20261122-today-compact">
 <style>
@@ -1440,19 +1440,32 @@ body:has(#builder.active-view) #r61-patient-context{position:relative;top:auto}
             <div><h3 id="clinicHomeDirectoryTitle">HOME 가입 현황</h3><p>우리 병원에서 HOME에 연결된 관리 대상 환자 기준입니다.</p></div>
             <button class="btn btn-secondary" type="button" data-directory-approval hidden>QR · 연결 승인</button>
           </header>
-          <dl data-directory-summary class="clinic-home-metrics">
-            <div><dt>연결 보호자</dt><dd data-home-count="guardians">—</dd></div>
-            <div><dt>연결 환자</dt><dd data-home-count="patients">—</dd></div>
-            <div><dt>연결 승인 대기</dt><dd data-home-count="pending">—</dd></div>
-          </dl>
-          <form data-directory-form class="home-directory-filters">
-            <label>환자·보호자 검색<input class="input" name="q" type="search" maxlength="80" autocomplete="off" placeholder="환자명, 보호자명, 전화 뒤 4자리"></label>
-            <label>목록 보기<select class="input" name="view"><option value="guardian">보호자별</option><option value="patient">환자별 연결</option></select></label>
+          <section aria-labelledby="clinicHomeDirectoryTotals">
+            <h4 class="clinic-home-section-title" id="clinicHomeDirectoryTotals">병원 전체 연결 현황</h4>
+            <dl data-directory-summary class="clinic-home-metrics">
+              <div><dt>연결 보호자</dt><dd data-home-count="guardians">—</dd></div>
+              <div><dt>연결 환자</dt><dd data-home-count="patients">—</dd></div>
+              <div><dt>연결 승인 대기</dt><dd data-home-count="pending" tabindex="-1">—</dd><button class="btn btn-secondary clinic-home-compact" type="button" data-directory-pending-retry hidden>승인 대기 다시 조회</button></div>
+            </dl>
+          </section>
+          <div class="clinic-home-list-head">
+            <div class="clinic-home-view-switch" role="group" aria-label="목록 보기">
+              <button class="btn btn-secondary" type="button" data-directory-view="guardian" aria-pressed="true">보호자별</button>
+              <button class="btn btn-secondary" type="button" data-directory-view="patient-grouped" aria-pressed="false">환자별</button>
+            </div>
+            <button class="btn btn-secondary" type="button" data-directory-refresh>목록 새로고침</button>
+          </div>
+          <form data-directory-form class="clinic-home-filters">
+            <label>환자·보호자 검색<input class="input" name="q" type="search" maxlength="80" autocomplete="off" placeholder="이름 또는 전화 뒤 4자리"></label>
             <label>보호자 구분<select class="input" name="role"><option value="all">전체</option><option value="primary">대표 보호자</option><option value="family">가족 보호자</option></select></label>
-            <button class="btn btn-primary" type="submit">검색</button>
-            <button class="btn btn-secondary" type="button" data-directory-refresh>새로고침</button>
+            <div class="clinic-home-filter-actions"><button class="btn btn-primary" type="submit">검색</button><button class="btn btn-secondary" type="button" data-directory-reset>조건 지우기</button></div>
           </form>
-          <p data-directory-status class="care-refresh-status" role="status"></p>
+          <p data-directory-draft class="care-refresh-status" aria-live="polite" hidden>검색을 누르면 입력한 검색어를 적용합니다.</p>
+          <p data-directory-result-count class="clinic-home-result-count" role="status" tabindex="-1"></p>
+          <div class="clinic-home-read-status">
+            <p data-directory-status class="care-refresh-status" role="status" tabindex="-1"></p>
+            <button class="btn btn-secondary" type="button" data-directory-retry hidden>페이지 다시 불러오기</button>
+          </div>
           <div data-directory-results aria-label="HOME 연결 목록"></div>
           <nav data-directory-pages class="home-access-clinic-actions" aria-label="HOME 연결 목록 페이지"></nav>
         </section>
@@ -11763,7 +11776,7 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 <script src="r65-clinic.js?v=20261031-state-labels"></script>
 <script src="r83-clinic.js?v=20261031-practical-terms"></script>
 <script src="clinic-read-flow.js?v=20261218-mobile"></script>
-<script src="home-access-clinic.js?v=20261223-home-directory"></script>
+<script src="home-access-clinic.js?v=20261223-home-directory-grouped"></script>
 <script src="clinic-care.js?v=20261218-mobile"></script>
 <script src="clinic-account-reads.js?v=20261031-account"></script>
 <script src="clinic-organization.js?v=20261223-home-directory"></script>

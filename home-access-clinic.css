@@ -24,7 +24,21 @@
 .clinic-home-metrics>div{min-width:0;background:#eef6f3;border:1px solid #d5e6df;border-radius:10px;padding:12px}
 .clinic-home-metrics dt{font-size:13px;color:#45665d}
 .clinic-home-metrics dd{margin:4px 0 0;color:#174940;font-size:22px;font-weight:750;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.clinic-home-directory .home-directory-filters{margin:16px 0 8px}
+.clinic-home-section-title{margin:0 0 8px;color:#163832;font-size:15px}
+.clinic-home-directory [hidden]{display:none!important}
+.clinic-home-directory .clinic-home-unavailable{color:#9f2e3a;font-size:14px}
+.clinic-home-directory .clinic-home-compact{margin-top:5px;padding:5px 8px;min-height:36px;font-size:12px}
+.clinic-home-list-head,.clinic-home-card-head,.clinic-home-read-status{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.clinic-home-list-head{margin:16px 0 8px}
+.clinic-home-view-switch,.clinic-home-filter-actions{display:flex;gap:6px}
+.clinic-home-view-switch button[aria-pressed=true]{background:#176b67;color:#fff;border-color:#176b67}
+.clinic-home-filters{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap;margin:0 0 8px}
+.clinic-home-filters label{display:grid;gap:4px;font-size:14px;flex:1 1 132px;min-width:0}
+.clinic-home-filters label:first-child{flex:3 1 250px}
+.clinic-home-filters :is(input,select){width:100%;min-height:44px;box-sizing:border-box}
+.clinic-home-result-count{margin:10px 0 4px;font-weight:700;color:#214a43;overflow-wrap:anywhere}
+.clinic-home-directory :is([data-directory-status],[data-directory-result-count]):empty{display:none}
+.clinic-home-directory [data-directory-draft]{margin:4px 0;color:#45665d}
 .clinic-home-directory [data-directory-status]{margin:8px 0;color:#45665d}
 .clinic-home-directory [data-directory-status].home-access-clinic-error{color:#9f2e3a}
 .clinic-home-directory .home-directory-card{margin:8px 0;padding:14px;border-color:#d5e6df;border-radius:10px}
@@ -43,7 +57,9 @@
 @media(max-width:640px){
  .clinic-home-metrics>div{padding:9px 7px}
  .clinic-home-metrics dd{font-size:18px}
- .clinic-home-directory .home-directory-filters{gap:8px}
+ .clinic-home-filters label:first-child{flex:1 1 100%}
+ .clinic-home-filters :is(input,select){font-size:16px}
+ .clinic-home-list-head .btn,.clinic-home-filter-actions .btn{padding-left:9px;padding-right:9px;white-space:nowrap}
  .clinic-home-directory .home-directory-patients>li{align-items:stretch;flex-direction:column}
  .clinic-home-directory .home-directory-patients .btn{align-self:flex-start}
 }

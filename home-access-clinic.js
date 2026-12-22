@@ -25,30 +25,31 @@
 
 
  // Directory filters are retained in memory within the same clinic and login.
- let directoryOwner='',directoryRead=null,directoryPage=1,directoryKey='';
- let directoryPending=0,directoryDenied=false,directoryReturn=null;
+ let directoryOwner='',directoryRead=null,directoryPage=1,directoryKey='',directoryFailedPage=null;
+ let directoryView='guardian',directoryAppliedQuery='',directoryPending=0,directoryDenied=false,directoryReturn=null;
 
  function directoryScope(){
   if(typeof saasMode==='undefined'||saasMode!=='auth'||!saasToken||!saasMe?.clinic?.id||!saasMe?.user?.id)return '';
   return saasPermission('patients.read',true)&&saasHasFeature('carestepHome')?scope():'';
  }
  function directoryPart(selector){return $('clinicHomeDirectoryPanel').querySelector(selector);}
- function directoryQuery(form,page=1){
-  const q=form.querySelector('[name=q]').value.trim().replace(/\s+/g,' ');
-  const role=form.querySelector('[name=role]').value,view=form.querySelector('[name=view]').value;
+ function directorySearchText(form){return form.querySelector('[name=q]').value.trim().replace(/\s+/g,' ');}
+ function directoryQuery(form,page=1,q=directoryAppliedQuery,view=directoryView){
+  const role=form.querySelector('[name=role]').value;
   if(q.length>80)throw Error('검색어는 80자 이내로 입력해주세요.');
-  if(!['all','primary','family'].includes(role)||!['patient','guardian'].includes(view))throw Error('목록 조건을 확인해주세요.');
+  if(!['all','primary','family'].includes(role)||!['patient-grouped','guardian'].includes(view))throw Error('목록 조건을 확인해주세요.');
   return {q,role,view,page,pageSize:20};
  }
- function directoryRows(data){
-  const pg=data?.pagination,stats=data?.summary;
+ function directoryRows(data,view){
+  const pg=data?.pagination,stats=data?.summary,byPatient=view==='patient-grouped';
   const count=n=>Number.isSafeInteger(n)&&n>=0;
   if(data?.ok!==true||!Array.isArray(data.members)||!pg||!stats||
      ![pg.page,pg.totalPages,pg.total,stats.guardians,stats.patients,stats.connections].every(count)||
-     pg.page<1||pg.page>pg.totalPages)throw Error('HOME 연결 목록 응답을 확인하지 못했습니다.');
-  for(const item of data.members){
-   const rows=Array.isArray(item?.patients)?item.patients:[item];
-   if(!rows.length||rows.some(r=>!r?.patientId||!r.guardianId||!['primary','family'].includes(r.role)))throw Error('환자 연결 정보를 확인하지 못했습니다.');
+     pg.page<1||pg.page>pg.totalPages||byPatient&&(!count(pg.connections)||pg.connections<pg.total))throw Error('HOME 연결 목록 응답을 확인하지 못했습니다.');
+  for(const group of data.members){
+   const rows=byPatient?group?.guardians:group?.patients;
+   if(!Array.isArray(rows)||!rows.length||rows.some(r=>!r?.patientId||!r.guardianId||!['primary','family'].includes(r.role)))throw Error('환자 연결 정보를 확인하지 못했습니다.');
+   if(byPatient&&(!group.id||rows.some(r=>r.patientId!==group.id||r.guardianId!==rows[0].guardianId)))throw Error('환자 연결 정보를 확인하지 못했습니다.');
   }
   return data.members;
  }
@@ -61,10 +62,17 @@
   status.classList.toggle('home-access-clinic-error',error);
  }
  function directoryCounts(values={}){
-  for(const key of Object.keys(values)){
-   const value=values[key],unit=({guardians:'명',patients:'마리',pending:'건'})[key];
+  for(const [key,value] of Object.entries(values)){
+   const unit=({guardians:'명',patients:'마리',pending:'건'})[key];
    directoryPart('[data-home-count='+key+']').textContent=Number.isSafeInteger(value)&&value>=0?value.toLocaleString('ko-KR')+unit:'—';
   }
+ }
+ function directoryRenderFilters(){
+  const form=directoryPart('form'),inputText=directorySearchText(form);
+  directoryPart('[data-directory-draft]').hidden=inputText===directoryAppliedQuery;
+  directoryPart('[data-directory-reset]').disabled=!inputText&&!directoryAppliedQuery&&form.querySelector('[name=role]').value==='all';
+  for(const button of $('clinicHomeDirectoryPanel').querySelectorAll('[data-directory-view]'))
+   button.setAttribute('aria-pressed',String(button.dataset.directoryView===directoryView));
  }
  function cancelDirectoryRead(){
   directoryRead?.abort();
@@ -74,18 +82,30 @@
  }
  function clearDirectoryResults(){
   directoryKey='';
+  directoryPart('[data-directory-result-count]').textContent='';
   for(const selector of ['[data-directory-results]','[data-directory-pages]']){
    const node=directoryPart(selector);
    node.inert=false;
    node.replaceChildren();
   }
  }
+ function clearDirectoryPending(){
+  directoryPending++;
+  const retry=directoryPart('[data-directory-pending-retry]');
+  retry.hidden=true;retry.removeAttribute('aria-disabled');
+  directoryPart('[data-home-count=pending]').classList.remove('clinic-home-unavailable');
+  directoryCounts({pending:null});
+ }
  function resetDirectory(){
   cancelDirectoryRead();
   clearDirectoryResults();
-  directoryPending++;directoryDenied=false;directoryPage=1;directoryReturn=null;
+  clearDirectoryPending();
+  directoryDenied=false;directoryPage=1;directoryReturn=null;directoryFailedPage=null;
+  directoryView='guardian';directoryAppliedQuery='';
   directoryPart('form').reset();
-  directoryCounts({guardians:null,patients:null,pending:null});
+  directoryRenderFilters();
+  directoryPart('[data-directory-retry]').hidden=true;
+  directoryCounts({guardians:null,patients:null});
   directoryStatus('');
  }
  function syncDirectoryScope(){
@@ -99,51 +119,70 @@
   return !!owner;
  }
  function leaveDirectory(){
-  cancelDirectoryRead();clearDirectoryResults();directoryPending++;
-  directoryCounts({guardians:null,patients:null,pending:null});
+  cancelDirectoryRead();clearDirectoryResults();clearDirectoryPending();
+  directoryFailedPage=null;
+  directoryPart('[data-directory-retry]').hidden=true;
+  directoryCounts({guardians:null,patients:null});
   $('clinicHomeDirectoryPanel').hidden=true;
   $('patientCrmPanel').hidden=false;
   $('clinicPatientListView').setAttribute('aria-pressed','true');
   $('clinicHomeDirectoryOpen0').setAttribute('aria-pressed','false');
  }
  async function refreshDirectoryPending(){
+  if(!directoryVisible()||directoryDenied)return;
+  const result=directoryPart('[data-home-count=pending]'),retry=directoryPart('[data-directory-pending-retry]');
+  if(retry.getAttribute('aria-disabled')==='true')return;
   const ticket=++directoryPending;
+  retry.setAttribute('aria-disabled','true');
   const data=await refreshSummary();
-  if(ticket===directoryPending&&directoryVisible()&&!directoryDenied)directoryCounts({pending:data?.pending});
+  if(ticket!==directoryPending||!directoryVisible()||directoryDenied)return;
+  const success=data?.ok===true&&Number.isSafeInteger(data.pending)&&data.pending>=0;
+  retry.removeAttribute('aria-disabled');
+  if(success&&document.activeElement===retry)result.focus({preventScroll:true});
+  retry.hidden=success;
+  result.classList.toggle('clinic-home-unavailable',!success);
+  if(success)directoryCounts({pending:data.pending});else result.textContent='조회 실패';
  }
  function showDirectory(section){
   const available=syncDirectoryScope();
   if(section!=='home'||!available){leaveDirectory();return false;}
+  if(directoryVisible())return true;
   $('patientCrmPanel').hidden=true;
   $('clinicHomeDirectoryPanel').hidden=false;
   $('clinicPatientListView').setAttribute('aria-pressed','false');
   $('clinicHomeDirectoryOpen0').setAttribute('aria-pressed','true');
-  void loadDirectory(directoryPage,directoryReturn);
+  void loadDirectory(directoryPage,{restore:directoryReturn});
   void refreshDirectoryPending();
   return true;
  }
  function directoryPhone(value){return /^\*{3}\d{4}$/.test(value||'')?value:'번호 미등록';}
  const directoryDate=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'});
- function directoryCards(rows,view,targets){
-  const patientFirst=view==='patient';
-  return rows.map(item=>{
-   const patients=Array.isArray(item.patients)?item.patients:[item];
-   const name=esc(item.name||'이름 미등록'),phone=esc(directoryPhone(item.phoneHint));
-   const title=patientFirst?esc(item.patientName||'환자명 미등록'):name;
-   const subtitle=patientFirst?'HOME 보호자 '+name+' · '+phone:phone+' · 연결 환자 '+patients.length+'마리';
-   const links=patients.map(row=>{
-    const index=targets.push(row)-1,patient=esc(row.patientName||'환자명 미등록'),at=Date.parse(row.linkedAt);
-    const role=row.role==='primary'?'대표 보호자':'가족 보호자';
-    return '<li><div class="clinic-home-patient-info">' +
-     (patientFirst?'':'<strong>'+patient+'</strong>')+'<span class="home-access-clinic-pill">'+role+'</span>'+
-     '<small>병원 등록 보호자 '+esc(row.guardianName||'이름 미등록')+
-     (Number.isFinite(at)?' · 연결일 '+esc(directoryDate.format(at)):'')+'</small></div>'+
-     '<button class="btn btn-secondary" type="button" aria-label="'+patient+' 기록 열기" data-directory-patient="'+index+'">환자 기록 열기</button></li>';
-   }).join('');
-   return '<article class="home-directory-card"><div><h4>'+title+'</h4><p>'+subtitle+'</p><ul class="home-directory-patients">'+links+'</ul></div></article>';
+ function directoryPatientButton(row,targets){
+  const index=targets.push(row)-1;
+  return '<button class="btn btn-secondary" type="button" aria-label="'+esc(row.patientName||'환자')+' 기록 열기" data-directory-patient="'+index+'">환자 기록 열기</button>';
+ }
+ function directoryConnection(row,title,detail,button=''){
+  const at=Date.parse(row.linkedAt),role=row.role==='primary'?'대표 보호자':'가족 보호자';
+  return '<li><div class="clinic-home-patient-info"><strong>'+esc(title)+'</strong><span class="home-access-clinic-pill">'+role+'</span>'+
+   '<small>'+esc(detail)+(Number.isFinite(at)?' · 연결일 '+esc(directoryDate.format(at)):'')+'</small></div>'+button+'</li>';
+ }
+ function directoryCards(rows,filters,targets){
+  if(filters.view==='patient-grouped')return rows.map(({patientName,guardians})=>{
+   const recordedGuardian='병원 등록 보호자 '+(guardians[0].guardianName||'이름 미등록');
+   const links=guardians.map(row=>directoryConnection(row,row.name||'이름 미등록',directoryPhone(row.phoneHint))).join('');
+   return '<article class="home-directory-card"><div><div class="clinic-home-card-head"><div><h4>'+esc(patientName||'환자명 미등록')+
+    '</h4><p>'+esc(recordedGuardian)+' · 보호자 연결 '+guardians.length+'건</p></div>'+directoryPatientButton(guardians[0],targets)+
+    '</div><ul class="home-directory-patients">'+links+'</ul></div></article>';
+  }).join('');
+  return rows.map(({name,phoneHint,patients})=>{
+   const label=filters.q||filters.role!=='all'?'검색에 포함된 환자 ':'연결 환자 ';
+   const links=patients.map(row=>directoryConnection(row,row.patientName||'환자명 미등록',
+    '병원 등록 보호자 '+(row.guardianName||'이름 미등록'),directoryPatientButton(row,targets))).join('');
+   return '<article class="home-directory-card"><div><h4>'+esc(name||'이름 미등록')+'</h4><p>'+esc(directoryPhone(phoneHint))+' · '+label+patients.length+
+    '마리</p><ul class="home-directory-patients">'+links+'</ul></div></article>';
   }).join('');
  }
- async function loadDirectory(page=1,restore=null){
+ async function loadDirectory(page=1,{restore=null,trigger=null}={}){
   if(!directoryVisible())return;
   let filters;
   try{filters=directoryQuery(directoryPart('form'),page);}catch(error){directoryStatus(error.message,true);return;}
@@ -152,21 +191,27 @@
   const owner=directoryOwner,controller=new AbortController();
   directoryRead=controller;
   const current=()=>directoryRead===controller&&directoryVisible()&&directoryOwner===owner;
+  const keepFocus=()=>trigger&&(document.activeElement===trigger||document.activeElement===document.body);
   const out=directoryPart('[data-directory-results]'),pages=directoryPart('[data-directory-pages]');
-  const key=JSON.stringify(filters),retain=directoryKey===key&&out.childElementCount>0;
+  const refresh=directoryPart('[data-directory-refresh]'),retry=directoryPart('[data-directory-retry]');
+  const key=JSON.stringify([filters.q,filters.role,filters.view]),retain=directoryKey===key&&out.childElementCount>0;
   if(!retain)clearDirectoryResults();
-  const refresh=directoryPart('[data-directory-refresh]');
-  out.inert=true;pages.inert=true;refresh.disabled=true;out.setAttribute('aria-busy','true');
+  if(trigger!==retry)retry.hidden=true;
+  out.inert=true;pages.inert=true;refresh.disabled=true;retry.disabled=true;out.setAttribute('aria-busy','true');
   directoryStatus(retain?'이전 목록을 표시하며 최신 연결을 확인하고 있습니다.':'HOME 연결 목록을 불러오는 중입니다.');
   try{
    const data=await api('/saas/home-access/directory?'+new URLSearchParams(filters),{signal:controller.signal});
    if(!current())return;
-   const rows=directoryRows(data),pg=data.pagination,targets=[];
-   directoryPage=pg.page;directoryKey=JSON.stringify({...filters,page:pg.page});
+   const rows=directoryRows(data,filters.view),pg=data.pagination,targets=[];
+   directoryPage=pg.page;directoryKey=key;directoryFailedPage=null;
    directoryCounts({guardians:data.summary.guardians,patients:data.summary.patients});
-   const unit=filters.view==='guardian'?'명':'건';
-   directoryStatus('검색 결과 '+pg.total.toLocaleString('ko-KR')+unit+(pg.totalPages>1?' · '+pg.page+' / '+pg.totalPages+'쪽':''));
-   out.innerHTML=rows.length?directoryCards(rows,filters.view,targets):
+   const result=directoryPart('[data-directory-result-count]');
+   const total=pg.total.toLocaleString('ko-KR');
+   result.textContent='검색 결과 '+(filters.view==='guardian'?total+'명':total+'마리 · 연결 '+pg.connections.toLocaleString('ko-KR')+'건')+(filters.q?' · “'+filters.q+'”':'');
+   directoryStatus('');
+   const moveToResults=keepFocus();
+   retry.hidden=true;
+   out.innerHTML=rows.length?directoryCards(rows,filters,targets):
     '<p class="home-access-clinic-empty">'+(filters.q||filters.role!=='all'?'검색 조건에 맞는 연결이 없습니다.':'현재 HOME에 연결된 보호자와 환자가 없습니다.')+'</p>';
    pages.replaceChildren();
    if(pg.totalPages>1){
@@ -174,12 +219,12 @@
      '<span>'+pg.page+' / '+pg.totalPages+'쪽</span><button class="btn btn-secondary" type="button" data-directory-next>다음</button>';
     const prev=pages.querySelector('[data-directory-prev]'),next=pages.querySelector('[data-directory-next]');
     prev.disabled=pg.page<=1;next.disabled=pg.page>=pg.totalPages;
-    prev.onclick=()=>loadDirectory(pg.page-1);next.onclick=()=>loadDirectory(pg.page+1);
+    prev.onclick=()=>loadDirectory(pg.page-1,{trigger:prev});next.onclick=()=>loadDirectory(pg.page+1,{trigger:next});
    }
    const buttons=[...out.querySelectorAll('[data-directory-patient]')];
    const focusButton=restore&&buttons.find(b=>{
     const row=targets[Number(b.dataset.directoryPatient)];
-    return row.patientId===restore.patientId&&row.id===restore.id;
+    return row.patientId===restore.patientId&&(filters.view==='patient-grouped'||row.id===restore.id);
    });
    out.inert=false;pages.inert=false;
    for(const button of buttons)button.onclick=async()=>{
@@ -201,30 +246,56 @@
    if(focusButton){
     focusButton.scrollIntoView({block:'nearest'});
     focusButton.focus({preventScroll:true});
-   }
+   }else if(moveToResults){result.focus();}
    directoryReturn=null;
   }catch(error){
    if(!current())return;
    if([401,403].includes(Number(error.status||error.statusCode))){
-    directoryDenied=true;directoryPending++;
-    clearDirectoryResults();directoryCounts({guardians:null,patients:null,pending:null});
+    directoryDenied=true;directoryFailedPage=null;
+    clearDirectoryPending();clearDirectoryResults();directoryCounts({guardians:null,patients:null});
+    const moveToStatus=keepFocus();
+    retry.hidden=true;
     directoryStatus('HOME 연결 목록을 조회할 수 없습니다. 로그인 상태와 조회 권한을 확인해 주세요.',true);
-   }else directoryStatus(retain?'최신 목록을 불러오지 못했습니다. 이전 결과를 표시합니다. 새로고침해 주세요.':'HOME 연결 목록을 불러오지 못했습니다. 새로고침해 주세요.',true);
+    if(moveToStatus)directoryPart('[data-directory-status]').focus();
+   }else{
+    directoryFailedPage=page;
+    directoryStatus(page+'쪽을 불러오지 못했습니다.'+(retain?' 이전 목록을 표시합니다.':''),true);
+    retry.textContent=page+'쪽 다시 불러오기';
+    retry.hidden=false;retry.disabled=false;
+    if(keepFocus())retry.focus();
+   }
   }finally{
-   if(current()){out.removeAttribute('aria-busy');refresh.disabled=false;}
+   if(current()){out.removeAttribute('aria-busy');refresh.disabled=false;retry.disabled=false;}
   }
  }
  function mountDirectory(){
   $('clinicPatientListView').onclick=()=>{showDirectory('patients');window.crmOpen?.();};
   $('clinicHomeDirectoryOpen0').onclick=()=>showDirectory('home');
   const form=directoryPart('form');
-  form.onsubmit=e=>{e.preventDefault();void loadDirectory(1);};
-  for(const select of form.querySelectorAll('select'))select.onchange=()=>{directoryPage=1;void loadDirectory(1);};
-  form.querySelector('[name=q]').oninput=()=>{
-   cancelDirectoryRead();clearDirectoryResults();directoryPage=1;directoryReturn=null;
-   directoryStatus('검색을 누르면 입력한 조건으로 조회합니다.');
+  const applyFilters=()=>{
+   directoryPage=1;directoryReturn=null;directoryFailedPage=null;
+   directoryRenderFilters();
+   void loadDirectory(1);
   };
-  directoryPart('[data-directory-refresh]').onclick=()=>{void loadDirectory(directoryPage);void refreshDirectoryPending();};
+  form.onsubmit=e=>{
+   e.preventDefault();
+   directoryAppliedQuery=directorySearchText(form);
+   applyFilters();
+  };
+  form.querySelector('[name=role]').onchange=applyFilters;
+  form.querySelector('[name=q]').oninput=directoryRenderFilters;
+  for(const button of $('clinicHomeDirectoryPanel').querySelectorAll('[data-directory-view]'))button.onclick=()=>{
+   if(directoryView===button.dataset.directoryView)return;
+   directoryView=button.dataset.directoryView;
+   applyFilters();
+  };
+  directoryPart('[data-directory-reset]').onclick=()=>{
+   form.reset();directoryAppliedQuery='';
+   applyFilters();form.querySelector('[name=q]').focus();
+  };
+  directoryPart('[data-directory-refresh]').onclick=()=>{void loadDirectory(directoryFailedPage??directoryPage);void refreshDirectoryPending();};
+  directoryPart('[data-directory-retry]').onclick=e=>{if(directoryFailedPage!==null)void loadDirectory(directoryFailedPage,{trigger:e.currentTarget});};
+  directoryPart('[data-directory-pending-retry]').onclick=()=>void refreshDirectoryPending();
   directoryPart('[data-directory-approval]').onclick=()=>open({clinicWide:true});
   const dashboard=document.querySelector('#dashboard');
   if(dashboard&&!$('clinicHomeDirectoryOpen1')){
