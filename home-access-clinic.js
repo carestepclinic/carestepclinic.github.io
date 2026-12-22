@@ -197,11 +197,20 @@
   const owner=directoryOwner,controller=new AbortController();
   directoryRead=controller;
   const current=()=>directoryRead===controller&&directoryVisible()&&directoryOwner===owner;
-  const keepFocus=()=>trigger&&(document.activeElement===trigger||document.activeElement===document.body);
   const out=directoryPart('[data-directory-results]'),pages=directoryPart('[data-directory-pages]');
   const refresh=directoryPart('[data-directory-refresh]'),retry=directoryPart('[data-directory-retry]');
+  const refreshing=trigger===refresh;
+  let focusMoved=false,returnToRefresh=false;
+  const noteFocusMove=event=>{
+   if(event.type==='blur'||(event.target!==refresh&&event.target!==document.body))focusMoved=true;
+  };
+  const keepFocus=()=>trigger&&!focusMoved&&(document.activeElement===trigger||document.activeElement===document.body);
+  if(refreshing){
+   document.addEventListener('focusin',noteFocusMove,{signal:controller.signal});
+   window.addEventListener('blur',noteFocusMove,{signal:controller.signal});
+  }
   const key=JSON.stringify([filters.q,filters.role,filters.view]),retain=directoryKey===key&&out.childElementCount>0;
-  const failedPageToKeep=trigger===refresh&&retain&&directoryFailedPage!==page?directoryFailedPage:null;
+  const failedPageToKeep=refreshing&&retain&&directoryFailedPage!==page?directoryFailedPage:null;
   if(!retain)clearDirectoryResults();
   if(trigger!==retry&&failedPageToKeep===null)retry.hidden=true;
   for(const button of out.querySelectorAll('[data-directory-patient]'))button.disabled=true;
@@ -212,15 +221,21 @@
    const data=await api('/saas/home-access/directory?'+new URLSearchParams(filters),{signal:controller.signal});
    if(!current())return;
    const rows=directoryRows(data,filters.view),pg=data.pagination,targets=[];
-   const moveToResults=keepFocus();
+   const moveFocus=keepFocus();
+   const failedPageGone=failedPageToKeep!==null&&(pg.total===0||failedPageToKeep>pg.totalPages);
    directoryPage=pg.page;directoryKey=key;
-   directoryRetryPage(failedPageToKeep);
+   directoryRetryPage(failedPageGone?null:failedPageToKeep);
    directoryCounts({guardians:data.summary.guardians,patients:data.summary.patients});
    const result=directoryPart('[data-directory-result-count]');
    const total=pg.total.toLocaleString('ko-KR');
    result.textContent='검색 결과 '+(filters.view==='guardian'?total+'명':total+'마리 · 연결 '+pg.connections.toLocaleString('ko-KR')+'건')+(filters.q?' · “'+filters.q+'”':'');
    const pageMoved=pg.page<page;
-   directoryStatus(pageMoved&&pg.total>0?page+'쪽에 표시할 항목이 없어 '+pg.page+'쪽을 열었습니다.':'');
+   let pageNotice='';
+   if(pg.total>0){
+    if(failedPageGone)pageNotice=failedPageToKeep+'쪽에 표시할 항목이 없어 현재 '+pg.page+'쪽을 표시합니다.';
+    else if(pageMoved)pageNotice=page+'쪽에 표시할 항목이 없어 '+pg.page+'쪽을 열었습니다.';
+   }
+   directoryStatus(pageNotice);
    out.innerHTML=rows.length?directoryCards(rows,filters,targets):
     '<p class="home-access-clinic-empty" data-directory-empty tabindex="-1">'+(filters.q||filters.role!=='all'?'검색 조건에 맞는 연결이 없습니다.':'현재 HOME에 연결된 보호자와 환자가 없습니다.')+'</p>';
    pages.replaceChildren();
@@ -255,10 +270,11 @@
    if(focusButton){
     focusButton.scrollIntoView({block:'nearest'});
     focusButton.focus({preventScroll:true});
-   }else if(moveToResults){
+   }else if(moveFocus){
     const empty=out.querySelector('[data-directory-empty]');
-    const nextFocus=empty||(pageMoved?directoryPart('[data-directory-status]'):result);
-    nextFocus.focus();
+    if(empty)empty.focus();
+    else if(refreshing)returnToRefresh=true;
+    else (pageMoved?directoryPart('[data-directory-status]'):result).focus();
    }
    directoryReturn=null;
   }catch(error){
@@ -269,15 +285,28 @@
     const moveToStatus=keepFocus();
     retry.hidden=true;
     directoryStatus('HOME 연결 목록을 조회할 수 없습니다. 로그인 상태와 조회 권한을 확인해 주세요.',true);
-    if(moveToStatus)directoryPart('[data-directory-status]').focus();
+    if(moveToStatus){
+     if(refreshing)returnToRefresh=true;
+     else directoryPart('[data-directory-status]').focus();
+    }
    }else{
     directoryRetryPage(failedPageToKeep??page);
     directoryStatus(page+'쪽을 불러오지 못했습니다.'+(retain?' '+directoryPage+'쪽의 이전 목록을 표시합니다.':''),true);
     retry.disabled=false;
-    if(keepFocus())(failedPageToKeep===null?retry:directoryPart('[data-directory-status]')).focus();
+    if(keepFocus()){
+     if(refreshing)returnToRefresh=true;
+     else retry.focus();
+    }
    }
   }finally{
-   if(current()){out.removeAttribute('aria-busy');refresh.disabled=false;retry.disabled=false;}
+   if(refreshing){
+    document.removeEventListener('focusin',noteFocusMove);
+    window.removeEventListener('blur',noteFocusMove);
+   }
+   if(current()){
+    out.removeAttribute('aria-busy');refresh.disabled=false;retry.disabled=false;
+    if(returnToRefresh&&keepFocus())refresh.focus({preventScroll:true});
+   }
   }
  }
  function mountDirectory(){

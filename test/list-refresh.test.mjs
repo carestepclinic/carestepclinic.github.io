@@ -273,8 +273,10 @@ test('refresh restores the visible page while a different failed page keeps its 
 
  const requestedPages=()=>page.evaluate(()=>homeTest.calls.filter(x=>x.path.includes('/home-access/directory?'))
   .map(x=>new URL(x.path,'https://fixture.invalid').searchParams.get('page')));
- await panel(page).getByRole('button',{name:'목록 새로고침',exact:true}).click();
+ const refresh=panel(page).getByRole('button',{name:'목록 새로고침',exact:true});
+ await refresh.press('Enter');
  await page.waitForFunction(()=>!document.querySelector('[data-directory-patient]')?.disabled);
+ assert.equal(await refresh.evaluate(el=>document.activeElement===el),true);
  assert.deepEqual(await requestedPages(),['1','2','1']);
  assert.equal(await retry.isEnabled(),true);
  await panel(page).locator('[data-directory-pages]').getByText('1 / 2쪽').waitFor();
@@ -308,4 +310,48 @@ test('retry with no remaining matches focuses the empty list without a misleadin
  assert.equal(await panel(page).locator('[data-directory-pages]').innerText(),'');
  assert.equal(await retry.isVisible(),false);
  assert.equal(await search.inputValue(),'합성');
+});
+
+test('current page refresh restores its button on failure and retires a confirmed missing retry page',async t=>{
+ const page=await fixture(t,390);
+ await page.evaluate(()=>{homeTest.paginated=true;homeTest.failPage=2;});
+ await enter(page);
+ await panel(page).getByRole('button',{name:'다음',exact:true}).press('Enter');
+ const refresh=panel(page).getByRole('button',{name:'목록 새로고침',exact:true});
+ const retry=panel(page).getByRole('button',{name:'2쪽 다시 불러오기',exact:true});
+ await retry.waitFor();
+
+ await page.evaluate(()=>{homeTest.failPage=1;});
+ await refresh.press('Enter');
+ await status(page).getByText(/1쪽을 불러오지 못했습니다/).waitFor();
+ assert.equal(await refresh.evaluate(el=>document.activeElement===el),true);
+ assert.equal(await retry.isEnabled(),true);
+
+ await page.evaluate(()=>{homeTest.failPage=0;homeTest.paginated=false;});
+ await refresh.press('Enter');
+ await status(page).getByText('2쪽에 표시할 항목이 없어 현재 1쪽을 표시합니다.',{exact:true}).waitFor();
+ assert.equal(await retry.isVisible(),false);
+ assert.equal(await refresh.evaluate(el=>document.activeElement===el),true);
+ assert.equal(await results(page).getByRole('button',{name:'합성 환자 기록 열기'}).isEnabled(),true);
+});
+
+test('refresh respects focus moved during the request and prioritizes the empty notice on zero results',async t=>{
+ const page=await fixture(t);await enter(page);
+ const refresh=panel(page).getByRole('button',{name:'목록 새로고침',exact:true});
+ const search=panel(page).getByLabel('환자·보호자 검색');
+ await page.evaluate(()=>{homeTest.mode='pending';});
+ await refresh.press('Enter');await untilMode(page);
+ await search.focus();
+ await search.fill('작성 중인 검색어');
+ await search.evaluate(el=>el.blur());
+ await page.evaluate(()=>{homeTest.mode='ok';homeTest.finish();delete homeTest.finish;});
+ await page.waitForFunction(()=>!document.querySelector('[data-directory-refresh]').disabled);
+ assert.equal(await page.evaluate(()=>document.activeElement===document.body),true);
+ assert.equal(await search.inputValue(),'작성 중인 검색어');
+
+ await page.evaluate(()=>{homeTest.noMatches=true;});
+ await refresh.press('Enter');
+ await results(page).getByText('현재 HOME에 연결된 보호자와 환자가 없습니다.',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>document.activeElement?.hasAttribute('data-directory-empty')),true);
+ assert.equal(await search.inputValue(),'작성 중인 검색어');
 });
