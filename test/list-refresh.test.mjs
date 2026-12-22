@@ -1,14 +1,162 @@
-import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import {readFileSync} from 'node:fs';
-const code=readFileSync(new URL('../home-access-clinic.js',import.meta.url),'utf8');
-function fixture(){
- const node=()=>({children:[],dataset:{},style:{},textContent:'',inert:false,replaceChildren(){this.children=[];this.textContent='';},setAttribute(){},querySelectorAll(){return [];},getBoundingClientRect(){return {height:200};},get childElementCount(){return this.children.length;},set innerHTML(v){this.textContent=v;this.children=[{html:v}];}});
- const out=node(),summary=node(),pages=node(),meta=node(),query={q:{value:''},role:{value:'all'},view:{value:'guardian'}},button={disabled:false},form={querySelector(s){return query[s.match(/name=(\w+)/)[1]];},querySelectorAll(){return [button];}},d={open:true,scrollTop:180,querySelector(s){return {'form':form,'[data-directory-results]':out,'[data-directory-summary]':summary,'[data-directory-pages]':pages,'[data-directory-status]':meta}[s];}};
- let scope='a',request=async()=>data('첫 보호자');
- const c=vm.createContext({directoryRevision:0,directoryState:null,directoryRenderedKey:'',scope:()=>scope,$:()=>d,api:()=>request(),esc:String,URLSearchParams,requestAnimationFrame:f=>f()});
- vm.runInContext(code.slice(code.indexOf(' function directoryQuery('),code.indexOf(' function ensureDirectory('))+code.slice(code.indexOf(' async function loadDirectory('),code.indexOf(' function openDirectory(')),c);
- return {c,out,summary,pages,meta,query,d,scope:v=>scope=v,request:v=>request=v,load:()=>c.loadDirectory(1)};
+import test,{before,after} from 'node:test';import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';import path from 'node:path';
+import http from 'node:http';import {createRequire} from 'node:module';import {fileURLToPath} from 'node:url';
+
+const {chromium}=createRequire(import.meta.url)('playwright');
+const root=fileURLToPath(new URL('..',import.meta.url));
+let browser,origin,server;
+before(async()=>{
+ server=http.createServer((req,res)=>{
+  const file=path.resolve(root,'.'+new URL(req.url,'http://local').pathname);
+  if(!file.startsWith(root.endsWith(path.sep)?root:root+path.sep)){res.writeHead(404).end();return;}
+  try{
+   const types={'.js':'text/javascript','.css':'text/css','.html':'text/html','.json':'application/json'};
+   res.setHeader('Content-Type',types[path.extname(file)]||'application/octet-stream');
+   res.end(readFileSync(file));
+  }catch{res.writeHead(404).end();}
+ }).listen(0,'127.0.0.1');
+ await new Promise(resolve=>server.once('listening',resolve));
+ origin='http://127.0.0.1:'+server.address().port;
+ browser=await chromium.launch({headless:true,executablePath:process.env.HQ_TEST_BROWSER});
+});
+after(async()=>{await browser?.close();await new Promise(resolve=>server.close(resolve));});
+
+async function fixture(t,width=1440){
+ const page=await browser.newPage({viewport:{width,height:900}}),errors=[];
+ page.on('pageerror',error=>errors.push(error.message));
+ t.after(async()=>{await page.close();assert.deepEqual(errors,[]);});
+ await page.route('**/*',route=>route.request().url().startsWith(origin)?route.continue():route.abort());
+ await page.goto(origin+'/index.html');
+ await page.evaluate(()=>{
+  saasMode='auth';saasToken='fixture-directory-token';
+  saasSessionMeta={id:'fixture-session'};
+  saasMe={role:'owner',clinic:{id:'clinic-a'},user:{id:'owner'}};
+  window.homeTest={name:'합성 HOME 보호자',mode:'ok',calls:[],guardianId:'g1'};
+  const p={id:'p1',guardianId:'g1',name:'합성 환자',species:'dog',active:true};
+  saasRequest=async(path,options={})=>{
+   const state=homeTest;state.calls.push({path,method:options.method||'GET'});
+   if(path==='/saas/home-access/summary')return {ok:true,pending:2};
+   if(path.startsWith('/saas/home-access/directory?')){
+    if(state.mode==='pending'||state.mode==='late')await new Promise(resolve=>{state.finish=resolve;});
+    if(state.mode==='offline')throw Error('synthetic offline');
+    if(state.mode==='forbidden')throw Object.assign(Error('synthetic forbidden'),{status:403});
+    const params=new URL(path,'https://fixture.invalid').searchParams, name=state.name;
+    const connection={id:'connection-1',patientId:'p1',guardianId:'g1',name,phoneHint:'***1234',role:'family',linkedAt:'2026-12-21T00:00:00Z',guardianName:'합성 등록 보호자',patientName:'합성 환자'};
+    const matched=params.get('role')!=='primary'&&params.get('q')!=='결과 없는 검색';
+    return {ok:true,members:matched?(params.get('view')==='guardian'?[{name,phoneHint:'***1234',patients:[connection]}]:[connection]):[],
+     pagination:{page:1,total:matched?1:0,totalPages:1},summary:{guardians:3,patients:2,connections:4}};
+   }
+   if(path==='/saas/patients/p1/workspace')return {ok:true,patient:p,guardian:{id:state.guardianId,name:'합성 등록 보호자',patients:[p]},timeline:[],home:{status:'linked'},preventive:[],followups:[],journeys:[],consultations:[]};
+   if(path.startsWith('/saas/patient-directory')){
+    if(state.delayPatients)await new Promise(resolve=>{state.finishPatients=resolve;});
+    return {ok:true,patients:[p],guardians:[],metrics:{guardians:1,patients:1,homeLinked:1},pagination:{page:1,total:1,totalPages:1}};
+   }
+   return {ok:true,items:[],members:[],templates:[],runs:[]};
+  };
+  showApp();go('patients');window.dispatchEvent(new Event('r61-auth-ready'));
+ });
+ await page.locator('#clinicHomeDirectoryOpen0').waitFor();
+ return page;
 }
-const data=name=>({ok:true,members:[{name,patientId:'p',guardianId:'g',role:'primary'}],pagination:{page:1,total:1,totalPages:1},summary:{guardians:1,patients:1,connections:1}});
-test('directory retains same-filter rows while refreshing and unlocks only the fresh rows',async()=>{const f=fixture();await f.load();f.d.scrollTop=180;const row=f.out.children[0];let done;f.request(()=>new Promise(r=>done=r));const p=f.load();assert.equal(f.out.children[0],row);assert.equal(f.out.inert,true);assert.match(f.meta.textContent,/이전 결과/);done(data('새 보호자'));await p;assert.match(f.out.textContent,/새 보호자/);assert.equal(f.out.inert,false);assert.equal(f.d.scrollTop,180);});
-test('directory failure labels old results and keeps navigation locked',async()=>{const f=fixture();await f.load();f.request(async()=>{throw Error('offline');});await f.load();assert.match(f.out.textContent,/첫 보호자/);assert.match(f.meta.textContent,/이전 결과/);assert.equal(f.out.inert,true);});
-test('directory never retains another query or clinic rows and ignores late responses',async()=>{for(const change of [f=>f.query.q.value='다른 검색',f=>f.scope('b')]){const f=fixture();await f.load();let done;f.request(()=>new Promise(r=>done=r));change(f);const p=f.load();assert.equal(f.out.children.length,0);f.scope('c');done(data('늦은 응답'));await p;assert.doesNotMatch(f.out.textContent,/늦은 응답/);}});
+const panel=page=>page.locator('#clinicHomeDirectoryPanel');
+const results=page=>panel(page).locator('[data-directory-results]');
+const status=page=>panel(page).locator('[data-directory-status]');
+async function enter(page){
+ await page.locator('#clinicHomeDirectoryOpen0').click();
+ await results(page).getByRole('button',{name:'합성 환자 기록 열기'}).waitFor();
+}
+const untilMode=page=>page.waitForFunction(()=>typeof homeTest.finish==='function');
+
+test('patient management shows clinic totals, filters approved connections and returns from the verified record',async t=>{
+ const page=await fixture(t);
+ assert.equal(await page.evaluate(()=>homeTest.calls.filter(x=>x.path.includes('/home-access/directory')).length),0);
+ await page.evaluate(()=>{homeTest.delayPatients=true;});
+ await page.locator('#patientCrmSearch').fill('환자 목록 검색 유지');
+ await page.waitForFunction(()=>typeof homeTest.finishPatients==='function');
+ await enter(page);
+ const cards=panel(page).locator('[data-directory-summary]');
+ await cards.getByText('2건',{exact:true}).waitFor();
+ assert.match(await cards.innerText(),/연결 보호자\s*3명/);
+ assert.match(await cards.innerText(),/연결 환자\s*2마리/);
+ assert.match(await results(page).innerText(),/\*\*\*1234/);
+ const view=panel(page).getByLabel('목록 보기');
+ await view.selectOption('patient');
+ await results(page).getByRole('heading',{name:'합성 환자',exact:true}).waitFor();
+ const role=panel(page).getByLabel('보호자 구분');
+ await role.selectOption('primary');
+ await results(page).getByText('검색 조건에 맞는 연결이 없습니다.').waitFor();
+ await role.selectOption('family');
+ const search=panel(page).getByLabel('환자·보호자 검색');
+ await search.fill('합성');
+ await panel(page).getByRole('button',{name:'검색',exact:true}).click();
+ await results(page).getByRole('button',{name:'합성 환자 기록 열기'}).click();
+ await page.locator('#patientCrmPanel').waitFor();
+ await page.locator('#crmPatientWorkspace').getByRole('heading',{name:'합성 환자',exact:true}).waitFor();
+ await page.waitForFunction(()=>document.activeElement?.id==='patientCrmDetail');
+ await page.evaluate(()=>{homeTest.delayPatients=false;homeTest.finishPatients();});
+ await page.waitForFunction(()=>document.getElementById('patientCrmList').getAttribute('aria-busy')==='false');
+ assert.equal(await page.locator('#crmPatientWorkspace').getByRole('heading',{name:'합성 환자',exact:true}).isVisible(),true);
+ assert.equal(await page.locator('#patientCrmSearch').inputValue(),'환자 목록 검색 유지');
+ await enter(page);
+ assert.equal(await view.inputValue(),'patient');
+ assert.equal(await role.inputValue(),'family');
+ assert.equal(await search.inputValue(),'합성');
+ await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-directory-patient'));
+ assert.ok(await page.evaluate(()=>homeTest.calls.every(x=>x.method==='GET')));
+});
+
+test('mobile refresh labels old results, restores fresh navigation and clears data on permission denial',async t=>{
+ const page=await fixture(t,390);await enter(page);
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+ await page.evaluate(()=>{homeTest.mode='pending';});
+ const refresh=panel(page).getByRole('button',{name:'새로고침'});
+ await refresh.click();await untilMode(page);
+ assert.match(await results(page).innerText(),/합성 HOME 보호자/);
+ assert.equal(await results(page).evaluate(el=>el.inert),true);
+ assert.match(await status(page).innerText(),/이전 목록/);
+ await page.evaluate(()=>{homeTest.mode='offline';homeTest.finish();delete homeTest.finish;});
+ await status(page).getByText(/이전 결과/).waitFor();
+ assert.equal(await results(page).evaluate(el=>el.inert),true);
+ await page.evaluate(()=>{homeTest.mode='ok';homeTest.name='새 보호자';});
+ await refresh.click();await results(page).getByRole('heading',{name:'새 보호자'}).waitFor();
+ assert.equal(await results(page).evaluate(el=>el.inert),false);
+ await page.evaluate(()=>{homeTest.mode='forbidden';});
+ await refresh.click();await status(page).getByText(/조회할 수 없습니다/).waitFor();
+ assert.equal(await results(page).locator('article').count(),0);
+ assert.equal(await panel(page).locator('[data-home-count=guardians]').innerText(),'—');
+ assert.equal(await panel(page).locator('[data-home-count=pending]').innerText(),'—');
+});
+
+test('old responses are discarded when a filter or clinic changes',async t=>{
+ const page=await fixture(t,390);await enter(page);
+ await page.evaluate(()=>{homeTest.mode='late';});
+ await panel(page).getByRole('button',{name:'새로고침'}).click();await untilMode(page);
+ const search=panel(page).getByLabel('환자·보호자 검색');
+ await search.fill('결과 없는 검색');
+ assert.equal(await results(page).locator('article').count(),0);
+ await page.evaluate(()=>{const end=homeTest.finish;delete homeTest.finish;homeTest.mode='ok';end();});
+ await panel(page).getByRole('button',{name:'검색',exact:true}).click();
+ await results(page).getByText('검색 조건에 맞는 연결이 없습니다.').waitFor();
+ await page.evaluate(()=>{homeTest.mode='late';});
+ await panel(page).getByRole('button',{name:'새로고침'}).click();await untilMode(page);
+ await page.evaluate(()=>{
+  saasToken='other-fixture-token';saasMe={...saasMe,role:'staff',clinic:{id:'clinic-b'},permissions:{mode:'custom',keys:[]}};
+  window.dispatchEvent(new Event('r61-auth-ready'));
+  homeTest.name='이전 병원 응답';homeTest.finish();
+ });
+ await page.locator('#clinicHomeDirectoryPanel').waitFor({state:'hidden'});
+ assert.equal(await page.locator('#clinicHomeDirectoryOpen0').isVisible(),false);
+ assert.equal(await search.inputValue(),'');
+ assert.equal(await results(page).locator('article').count(),0);
+});
+
+test('a patient link that fails verification keeps the HOME view open',async t=>{
+ const page=await fixture(t);
+ await enter(page);
+ await page.evaluate(()=>{homeTest.guardianId='different';});
+ await results(page).getByRole('button',{name:'합성 환자 기록 열기'}).click();
+ await status(page).getByText(/환자 기록을 열지 못했습니다/).waitFor();
+ assert.equal(await panel(page).isVisible(),true);
+ assert.equal(await page.locator('#patientCrmPanel').isVisible(),false);
+ assert.equal(await results(page).getByRole('button',{name:'합성 환자 기록 열기'}).isEnabled(),true);
+});

@@ -238,7 +238,7 @@
    if(active){move(document.querySelector('.care-global-search'));move(document.querySelector('.care-notification-wrap'));move($('clinicInstall'));move($('screenHelpBar'));}
    else for(const [node,marker] of placements)if(marker.parentNode&&node.parentNode!==marker.parentNode)marker.after(node);
    for(const id of ['patientCrmNewPatient','patientCrmNewGuardian','patientCrmRefresh']){const node=$(id);if(node&&node.parentNode!==groups.register)groups.register.append(node);}
-   for(const id of ['clinicHomeAccessOpen','clinicHomeDirectoryOpen0']){const node=$(id);if(node&&node.parentNode!==groups.home)groups.home.append(node);}
+   for(const id of ['clinicHomeAccessOpen']){const node=$(id);if(node&&node.parentNode!==groups.home)groups.home.append(node);}
    groups.home.hidden=!groups.home.children.length;
   }
   const schedule=()=>{if(!queued){queued=true;queueMicrotask(sync);}};

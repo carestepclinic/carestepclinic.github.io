@@ -1109,7 +1109,7 @@ body:has(#builder.active-view) #r61-patient-context{position:relative;top:auto}
 @media print{.builder-case-context,.builder-edit-return{display:none!important}}
 </style>
 <link rel="stylesheet" href="carestep-workflow.css?v=flow-20261017">
-  <link rel="stylesheet" href="home-access-clinic.css?v=readable-20261017">
+  <link rel="stylesheet" href="home-access-clinic.css?v=20261223-home-directory">
 <link rel="stylesheet" href="carestep-ui.css?v=deployment-check-20261019a" data-document-print-style>
 <link rel="stylesheet" href="clinic-organization.css?v=20261122-today-compact">
 <style>
@@ -1419,6 +1419,11 @@ body:has(#builder.active-view) #r61-patient-context{position:relative;top:auto}
       </section>
 
       <section id="patients" class="view">
+        <nav id="clinicPatientViews" class="clinic-patient-views" aria-label="환자 관리 화면" hidden>
+          <button id="clinicPatientListView" class="btn btn-secondary" type="button" aria-pressed="true" aria-controls="patientCrmPanel">환자 목록</button>
+          <button id="clinicHomeDirectoryOpen0" class="btn btn-secondary" type="button" aria-pressed="false" aria-controls="clinicHomeDirectoryPanel">HOME 가입 현황</button>
+        </nav>
+        <div id="patientCrmPanel">
         <div class="patient-crm-head">
           <div><p class="eyebrow"></p><p>환자를 선택해 건강기록·자료·복약을 확인하세요.</p></div>
           <div class="patient-crm-actions"><button id="patientCrmRefresh" class="btn btn-secondary" type="button">새로고침</button><button id="patientCrmNewGuardian" class="btn btn-secondary" type="button">+ 보호자 등록</button><button id="patientCrmNewPatient" class="btn btn-primary" type="button">+ 환자 등록</button></div>
@@ -1427,8 +1432,30 @@ body:has(#builder.active-view) #r61-patient-context{position:relative;top:auto}
         <div class="patient-crm-kpis"><div class="patient-crm-kpi"><span>등록 보호자</span><b id="crmGuardianCount">—</b></div><div class="patient-crm-kpi"><span>등록 환자</span><b id="crmPatientCount">—</b></div><div class="patient-crm-kpi"><span>CARESTEP HOME 연결</span><b id="crmHomeCount">—</b></div></div>
         <div class="patient-crm-layout">
           <div class="panel patient-crm-list-panel"><div class="patient-search-toolbar"><div class="patient-crm-search"><input id="patientCrmSearch" class="input" type="search" autocomplete="off" placeholder="환자·보호자·전화 뒤 4자리·eFriends 번호·품종·생년월일"><button id="patientCrmSearchClear" class="btn btn-ghost" type="button">지우기</button></div><select id="patientCrmActive" class="input" aria-label="환자 상태"><option value="active">관리 대상 환자</option><option value="inactive">관리 제외 환자</option><option value="all">전체 환자</option></select><select id="patientCrmSort" class="input" aria-label="정렬"><option value="recent">최근 진료순</option><option value="name">가나다순</option></select></div><div id="patientCrmRecent" class="patient-search-recent"></div><div id="patientCrmResultMeta" class="patient-crm-result-meta">환자를 불러오는 중입니다.</div><div class="clinic-patient-columns" aria-hidden="true"><span>환자명</span><span>품종·나이</span><span>보호자</span><span>최근 진료</span><span>HOME 상태</span></div><div id="patientCrmList" class="patient-crm-list" aria-label="환자 검색 결과"></div><div id="patientCrmPagination" class="patient-search-pagination"></div></div>
-          <div id="patientCrmDetail" class="panel patient-crm-detail"><div class="patient-crm-empty"><div><b>보호자를 선택하세요</b><span>왼쪽 목록에서 보호자를 선택하면 연결된 환자와 기본 정보를 확인할 수 있습니다.</span></div></div></div>
+          <div id="patientCrmDetail" class="panel patient-crm-detail" tabindex="-1"><div class="patient-crm-empty"><div><b>보호자를 선택하세요</b><span>왼쪽 목록에서 보호자를 선택하면 연결된 환자와 기본 정보를 확인할 수 있습니다.</span></div></div></div>
         </div>
+        </div>
+        <section id="clinicHomeDirectoryPanel" class="clinic-home-directory" aria-labelledby="clinicHomeDirectoryTitle" hidden>
+          <header class="clinic-home-directory-head">
+            <div><h3 id="clinicHomeDirectoryTitle">HOME 가입 현황</h3><p>우리 병원에서 HOME에 연결된 관리 대상 환자 기준입니다.</p></div>
+            <button class="btn btn-secondary" type="button" data-directory-approval hidden>QR · 연결 승인</button>
+          </header>
+          <dl data-directory-summary class="clinic-home-metrics">
+            <div><dt>연결 보호자</dt><dd data-home-count="guardians">—</dd></div>
+            <div><dt>연결 환자</dt><dd data-home-count="patients">—</dd></div>
+            <div><dt>연결 승인 대기</dt><dd data-home-count="pending">—</dd></div>
+          </dl>
+          <form data-directory-form class="home-directory-filters">
+            <label>환자·보호자 검색<input class="input" name="q" type="search" maxlength="80" autocomplete="off" placeholder="환자명, 보호자명, 전화 뒤 4자리"></label>
+            <label>목록 보기<select class="input" name="view"><option value="guardian">보호자별</option><option value="patient">환자별 연결</option></select></label>
+            <label>보호자 구분<select class="input" name="role"><option value="all">전체</option><option value="primary">대표 보호자</option><option value="family">가족 보호자</option></select></label>
+            <button class="btn btn-primary" type="submit">검색</button>
+            <button class="btn btn-secondary" type="button" data-directory-refresh>새로고침</button>
+          </form>
+          <p data-directory-status class="care-refresh-status" role="status"></p>
+          <div data-directory-results aria-label="HOME 연결 목록"></div>
+          <nav data-directory-pages class="home-access-clinic-actions" aria-label="HOME 연결 목록 페이지"></nav>
+        </section>
       </section>
 
       <section id="library" class="view">
@@ -6276,7 +6303,7 @@ function showApp({deferFullRender=false}={}){
   if(!deferFullRender)renderAll();carestepSafeCall('permissions',()=>applySaasPermissions());carestepSafeCall('account_render',()=>renderSaasAccount());carestepSafeCall('history_init',()=>carestepInitHistory(carestepActiveView()));
   setTimeout(()=>{if(carestepActiveView()!=='dashboard')void refreshDailyWorkflowIndicators(false);},0);
 }
-function showLogin(){window.ClinicDemo?.stop();globalThis.resourceClinicUI?.clear();resetClinicalLoad();window.CarestepTodayWard?.clear();window.CarestepTodayDocuments?.clear();window.clearTodayChecklist?.();window.ClinicOrganization?.resetToday();window.CarestepTodayPurchases?.clear();document.getElementById('practiceTodayRoot')?.replaceChildren();window.CarestepPractice?.clear();globalThis.CarestepTraining?.clear();window.ClinicReliability?.clearPrivate();r19GoogleStatusScope=''; clearFollowupScopedDetails();carestepResetHistoryForLogin(); $('sessionRestoreView')?.classList.add('hidden'); $('appView').classList.add('hidden'); $('loginView').classList.remove('hidden'); }
+function showLogin(){window.ClinicDemo?.stop();window.ClinicHomeDirectory?.clear();globalThis.resourceClinicUI?.clear();resetClinicalLoad();window.CarestepTodayWard?.clear();window.CarestepTodayDocuments?.clear();window.clearTodayChecklist?.();window.ClinicOrganization?.resetToday();window.CarestepTodayPurchases?.clear();document.getElementById('practiceTodayRoot')?.replaceChildren();window.CarestepPractice?.clear();globalThis.CarestepTraining?.clear();window.ClinicReliability?.clearPrivate();r19GoogleStatusScope=''; clearFollowupScopedDetails();carestepResetHistoryForLogin(); $('sessionRestoreView')?.classList.add('hidden'); $('appView').classList.add('hidden'); $('loginView').classList.remove('hidden'); }
 
 /* v9.0.2 HOTFIX 25 · IN-APP BROWSER BACK NAVIGATION
    CARESTEP behaves like a single-page app, so browser Back should move through CARESTEP views
@@ -6395,7 +6422,10 @@ function go(view,options={}){
   renderScreenHelp(view);
   refreshCentralContentViews();
   if(view==='dashboard'){if(previousView!=='dashboard')window.ClinicOrganization?.resetToday();void window.carestepPracticeToday?.();setTimeout(()=>refreshClinicActionCenter(false),0);}
-  if(view==='patients'&&typeof window.crmOpen==='function')setTimeout(()=>window.crmOpen(),0);
+  if(view==='patients'){
+    const home=window.ClinicHomeDirectory?.show(options.patientSection==='home'?'home':'patients');
+    if(!home&&typeof window.crmOpen==='function')setTimeout(()=>window.crmOpen(),0);
+  }else if(previousView==='patients')window.ClinicHomeDirectory?.leave();
   if(view==='training'){
     const scope=clinicReadScope(),fromPersonnel=options.trainingPerson&&previousView==='practice'&&window.CarestepPractice?.route()==='personnel';
     void openClinicViewFiles('training','training','직원교육',()=>{
@@ -11716,7 +11746,7 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 </script>
 <script src="clinic-reliability.js?v=20261112-recheck"></script>
 <script src="patient-breeds.js?v=9.5.3"></script>
-<script src="patient-crm.js?v=20261215-registration-design"></script>
+<script src="patient-crm.js?v=20261223-home-directory"></script>
 <script src="patient-timeline.js?v=20261129-simple-actions"></script>
 <script src="date-input-guard.js?v=20261030-datetime"></script>
 <!-- CARESTEP v9.0.2 Hotfix 26 · Multi-output individual download -->
@@ -11733,10 +11763,10 @@ carestepSafeCall('boot_care_operations_refresh',()=>startCareOperationsAutoRefre
 <script src="r65-clinic.js?v=20261031-state-labels"></script>
 <script src="r83-clinic.js?v=20261031-practical-terms"></script>
 <script src="clinic-read-flow.js?v=20261218-mobile"></script>
-<script src="home-access-clinic.js?v=20261129-output-loading"></script>
+<script src="home-access-clinic.js?v=20261223-home-directory"></script>
 <script src="clinic-care.js?v=20261218-mobile"></script>
 <script src="clinic-account-reads.js?v=20261031-account"></script>
-<script src="clinic-organization.js?v=20261128-workflow-colors"></script>
+<script src="clinic-organization.js?v=20261223-home-directory"></script>
 <script src="practice-intake.js?v=20261105-selection"></script>
 <script src="practice-reference.js?v=20261025reuse1"></script>
 <script src="practice-calculators.js?v=20261026tb1"></script>

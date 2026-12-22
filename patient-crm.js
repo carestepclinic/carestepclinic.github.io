@@ -3,7 +3,7 @@
   'use strict';
   if(!window.CarestepStabilization?.asset('crm','bundle-r19')){const notice=document.createElement('div');notice.setAttribute('role','alert');notice.textContent='화면과 프로그램 버전이 다릅니다. 새로고침 후 다시 확인해주세요.';(document.body||document.documentElement).prepend(notice);return;}
   const $crm=id=>document.getElementById(id);
-  const crmState={rows:[],patients:[],selectedGuardian:null,selectedPatientId:'',query:'',active:'active',sort:'recent',page:1,pageSize:30,pagination:{page:1,total:0,totalPages:1},loading:false,error:'',loaded:false,listLoadedAt:'',hint:'',workspace:null,workspaceLoading:false,dialogScrollY:0,listReturn:null,lastWorkedId:'',dirty:false,metrics:{guardians:0,patients:0,activePatients:0,inactivePatients:0,homeLinked:0},demoGuardians:[]};
+  const crmState={rows:[],patients:[],selectedGuardian:null,selectedPatientId:'',query:'',active:'active',sort:'recent',page:1,pageSize:30,pagination:{page:1,total:0,totalPages:1},loading:false,error:'',loaded:false,listLoadedAt:'',hint:'',workspace:null,workspaceLoading:false,workspaceFromHome:false,dialogScrollY:0,listReturn:null,lastWorkedId:'',dirty:false,metrics:{guardians:0,patients:0,activePatients:0,inactivePatients:0,homeLinked:0},demoGuardians:[]};
   let crmLoadRevision=0,crmPending=null,crmGuardianRevision=0,crmGuardianPending=null,crmGuardianAbort=null,crmWorkspaceRevision=0,crmScope=crmScopeKey(),crmRegistration=null;
   const crmEntryContinuations=new WeakMap();
   function crmScopeKey(){if(typeof saasMode!=='undefined'&&saasMode==='demo')return 'demo';if(typeof saasMode==='undefined'||saasMode!=='auth'||typeof saasMe==='undefined')return '';const clinic=crmCanonicalId(saasMe?.clinic?.id),user=crmCanonicalId(saasMe?.user?.id);return clinic&&user?JSON.stringify([clinic,user]):'';}
@@ -16,7 +16,7 @@
       crmScope=scope;$crm('crmSavedRefreshNotice')?.remove();if(scope)setTimeout(()=>window.dispatchEvent(new Event('r61-auth-ready')),0);activeCrmPatient=null;crmLoadRevision++;crmGuardianRevision++;crmWorkspaceRevision++;
       crmSearchAbort?.abort();crmGuardianAbort?.abort();crmSearchAbort=null;crmGuardianAbort=null;
       crmPending=null;crmGuardianPending=null;crmSearchCache.clear();crmState.listReturn=null;crmState.lastWorkedId='';
-      Object.assign(crmState,{rows:[],patients:[],selectedGuardian:null,selectedPatientId:'',workspace:null,workspaceLoading:false,loading:false,loaded:false,listLoadedAt:'',error:'',hint:'',page:1,pagination:{page:1,total:0,totalPages:1}});
+      Object.assign(crmState,{rows:[],patients:[],selectedGuardian:null,selectedPatientId:'',workspace:null,workspaceLoading:false,workspaceFromHome:false,loading:false,loaded:false,listLoadedAt:'',error:'',hint:'',page:1,pagination:{page:1,total:0,totalPages:1}});
     }
     return scope;
   }
@@ -43,7 +43,7 @@
   function crmClearPatientSelection(){
     window.invalidatePatientOutputs?.();
     crmWorkspaceRevision++;crmGuardianRevision++;crmGuardianAbort?.abort();crmGuardianAbort=null;crmGuardianPending=null;activeCrmPatient=null;
-    Object.assign(crmState,{selectedGuardian:null,selectedPatientId:'',workspace:null,workspaceLoading:false,workspaceError:false,dirty:false});
+    Object.assign(crmState,{selectedGuardian:null,selectedPatientId:'',workspace:null,workspaceLoading:false,workspaceFromHome:false,workspaceError:false,dirty:false});
     crmRenderList();crmRenderDetail();crmPaintBuilderSelection();
   }
 
@@ -119,7 +119,7 @@
         crmSearchCache.set(requestKey,{at:Date.now(),data:d});
         crmState.rows=d.guardians;crmState.patients=d.patients;crmState.pagination=d.pagination;crmState.page=d.pagination.page||1;crmState.metrics=d.metrics;
         crmState.loaded=true;crmState.listLoadedAt=new Date().toISOString();crmState.loading=false;crmRenderMetrics();crmRenderRecent();crmRenderList();
-        if(crmState.selectedGuardian){const still=crmState.rows.find(x=>x.id===crmState.selectedGuardian.id);if(still)void crmSelectGuardian(still.id,false);else{crmState.selectedGuardian=null;crmState.selectedPatientId='';crmState.workspace=null;crmState.workspaceLoading=false;crmWorkspaceRevision++;crmRenderDetail();}}
+        if(crmState.selectedGuardian&&!crmState.workspaceFromHome){const still=crmState.rows.find(x=>x.id===crmState.selectedGuardian.id);if(still)void crmSelectGuardian(still.id,false);else{crmState.selectedGuardian=null;crmState.selectedPatientId='';crmState.workspace=null;crmState.workspaceLoading=false;crmWorkspaceRevision++;crmRenderDetail();}}
         if(showToast&&typeof toast==='function')toast('보호자·환자 목록을 새로 불러왔습니다.');
       }catch(e){
         if(revision!==crmLoadRevision||!crmScopeCurrent(scope)||e?.name==='AbortError')return;
@@ -155,6 +155,7 @@
   async function crmSelectGuardian(id,paint=true){
     if(crmRefreshDraft()&&!confirm('저장하지 않은 내용이 있습니다. 변경사항을 버리고 다른 보호자로 이동할까요?'))return;
     const scope=crmSyncScope();if(!scope||!crmAuthReady(false))return;
+    crmState.workspaceFromHome=false;
     const key=scope+':'+id;
     if(crmGuardianPending?.key===key){crmGuardianPending.paint=crmGuardianPending.paint||paint;return crmGuardianPending.promise;}
     const revision=++crmGuardianRevision;crmGuardianAbort?.abort();
@@ -468,7 +469,49 @@
   function crmOpenPicker(){go('patients');setTimeout(()=>{$crm('patientCrmSearch')?.focus();},50);}
   function crmOpen(){crmRenderMetrics();crmRenderRecent();crmRenderDetail();Promise.resolve(crmLoad(false)).then(crmRestoreListPosition); }
   function crmFindCurrentRecent(patientId,guardianId,scope){if(!crmScopeCurrent(scope))return null;const rows=Array.isArray(crmState.patients)?crmState.patients:[];const matches=rows.filter(x=>crmCanonicalId(x.id)===patientId&&crmCanonicalId(x.guardianId||x.guardian_id)===guardianId);return matches.length===1?matches[0]:null;}
-async function crmOpenPatientRecord(guardianId,patientId){patientId=crmCanonicalId(patientId);guardianId=crmCanonicalId(guardianId);if(!patientId||!guardianId)return false;if(crmState.dirty&&!confirm('저장하지 않은 변경을 버리고 이동할까요?'))return false;const scope=crmSyncScope();if(!scope||!crmAuthReady(false))return false;const revision=++crmWorkspaceRevision;crmGuardianRevision++;crmGuardianAbort?.abort();go('patients');crmState.selectedPatientId=patientId;crmState.selectedGuardian=null;crmState.workspace=null;crmState.workspaceLoading=true;crmRenderDetail();try{const d=await crmApi('/saas/patients/'+encodeURIComponent(patientId)+'/workspace',{method:'GET'});if(revision!==crmWorkspaceRevision||!crmScopeCurrent(scope))return false;if(!d||d.ok!==true||crmCanonicalId(d.patient?.id)!==patientId||crmCanonicalId(d.guardian?.id)!==guardianId)throw Error('PATIENT_RELATION_UNCONFIRMED');const p=d.patient,g=d.guardian;if(p.isActive===false||p.isActive===0||p.status==='inactive'){toast('관리 제외 환자입니다. 현재 병원 검색에서 상태를 확인하거나 최근 기록을 삭제해주세요.');return false;}crmState.selectedPatientId=p.id;crmState.selectedGuardian={...g,patients:[p]};crmState.workspace=d;crmState.dirty=false;crmRememberPatient(p,g);crmRenderList();return true;}catch{if(revision===crmWorkspaceRevision&&crmScopeCurrent(scope)){const match=crmFindCurrentRecent(patientId,guardianId,scope);toast(match?'현재 목록에서 같은 환자를 찾았지만 상세 연결이 확인되지 않았습니다. 자동으로 다시 조회하지 않습니다.':'현재 병원 목록에서도 환자를 찾지 못했습니다. 최근 기록의 삭제 버튼으로 제거해주세요.');}return false;}finally{if(revision===crmWorkspaceRevision&&crmScopeCurrent(scope)){crmState.workspaceLoading=false;crmRenderDetail();}}}
+  async function crmOpenPatientRecord(guardianId,patientId,{fromDirectory}={}){
+    patientId=crmCanonicalId(patientId);guardianId=crmCanonicalId(guardianId);
+    if(!patientId||!guardianId||fromDirectory&&!fromDirectory())return false;
+    if(crmState.dirty&&!confirm('저장하지 않은 변경을 버리고 이동할까요?'))return false;
+    const scope=crmSyncScope();
+    if(!scope||!crmAuthReady(false))return false;
+    const revision=fromDirectory?crmWorkspaceRevision:++crmWorkspaceRevision;
+    const valid=()=>revision===crmWorkspaceRevision&&crmScopeCurrent(scope)&&(!fromDirectory||fromDirectory());
+    if(!fromDirectory){
+      crmGuardianRevision++;crmGuardianAbort?.abort();
+      crmState.workspaceFromHome=false;
+      go('patients');
+      crmState.selectedPatientId=patientId;crmState.selectedGuardian=null;
+      crmState.workspace=null;crmState.workspaceLoading=true;crmRenderDetail();
+    }
+    try{
+      const d=await crmApi('/saas/patients/'+encodeURIComponent(patientId)+'/workspace',{method:'GET'});
+      if(!valid())return false;
+      if(!d||d.ok!==true||crmCanonicalId(d.patient?.id)!==patientId||crmCanonicalId(d.guardian?.id)!==guardianId)throw Error('PATIENT_RELATION_UNCONFIRMED');
+      const p=d.patient,g=d.guardian;
+      if((fromDirectory&&p.active===false)||p.isActive===false||p.isActive===0||p.status==='inactive'){
+        if(!fromDirectory)toast('관리 제외 환자입니다. 현재 병원 검색에서 상태를 확인하거나 최근 기록을 삭제해주세요.');
+        return false;
+      }
+      if(fromDirectory){
+        crmWorkspaceRevision++;crmGuardianRevision++;crmGuardianAbort?.abort();
+        crmState.workspaceFromHome=true;
+        window.ClinicHomeDirectory.show('patients');
+      }
+      crmState.selectedPatientId=p.id;crmState.selectedGuardian={...g,patients:[p]};
+      crmState.workspace=d;crmState.dirty=false;crmRememberPatient(p,g);crmRenderList();
+      if(fromDirectory){crmState.workspaceLoading=false;crmRenderDetail();}
+      return true;
+    }catch{
+      if(!fromDirectory&&valid()){
+        const match=crmFindCurrentRecent(patientId,guardianId,scope);
+        toast(match?'현재 목록에서 같은 환자를 찾았지만 상세 연결이 확인되지 않았습니다. 자동으로 다시 조회하지 않습니다.':'현재 병원 목록에서도 환자를 찾지 못했습니다. 최근 기록의 삭제 버튼으로 제거해주세요.');
+      }
+      return false;
+    }finally{
+      if(!fromDirectory&&valid()){crmState.workspaceLoading=false;crmRenderDetail();}
+    }
+  }
   async function crmQuickRecordFor(guardianId,patientId,type='weight'){
     if(!await crmOpenPatientRecord(guardianId,patientId))return false;
     return crmOpenConfirmedQuick(guardianId,patientId,type);
