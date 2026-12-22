@@ -85,7 +85,6 @@
   directoryPart('[data-directory-result-count]').textContent='';
   for(const selector of ['[data-directory-results]','[data-directory-pages]']){
    const node=directoryPart(selector);
-   node.inert=false;
    node.replaceChildren();
   }
  }
@@ -169,9 +168,10 @@
  function directoryCards(rows,filters,targets){
   if(filters.view==='patient-grouped')return rows.map(({patientName,guardians})=>{
    const recordedGuardian='병원 등록 보호자 '+(guardians[0].guardianName||'이름 미등록');
+   const count=filters.q||filters.role!=='all'?'조건에 맞는 보호자 '+guardians.length+'명':'보호자 연결 '+guardians.length+'건';
    const links=guardians.map(row=>directoryConnection(row,row.name||'이름 미등록',directoryPhone(row.phoneHint))).join('');
    return '<article class="home-directory-card"><div><div class="clinic-home-card-head"><div><h4>'+esc(patientName||'환자명 미등록')+
-    '</h4><p>'+esc(recordedGuardian)+' · 보호자 연결 '+guardians.length+'건</p></div>'+directoryPatientButton(guardians[0],targets)+
+    '</h4><p>'+esc(recordedGuardian)+' · '+count+'</p></div>'+directoryPatientButton(guardians[0],targets)+
     '</div><ul class="home-directory-patients">'+links+'</ul></div></article>';
   }).join('');
   return rows.map(({name,phoneHint,patients})=>{
@@ -197,7 +197,9 @@
   const key=JSON.stringify([filters.q,filters.role,filters.view]),retain=directoryKey===key&&out.childElementCount>0;
   if(!retain)clearDirectoryResults();
   if(trigger!==retry)retry.hidden=true;
-  out.inert=true;pages.inert=true;refresh.disabled=true;retry.disabled=true;out.setAttribute('aria-busy','true');
+  for(const button of out.querySelectorAll('[data-directory-patient]'))button.disabled=true;
+  for(const button of pages.querySelectorAll('button'))button.disabled=true;
+  refresh.disabled=true;retry.disabled=true;out.setAttribute('aria-busy','true');
   directoryStatus(retain?'이전 목록을 표시하며 최신 연결을 확인하고 있습니다.':'HOME 연결 목록을 불러오는 중입니다.');
   try{
    const data=await api('/saas/home-access/directory?'+new URLSearchParams(filters),{signal:controller.signal});
@@ -208,7 +210,8 @@
    const result=directoryPart('[data-directory-result-count]');
    const total=pg.total.toLocaleString('ko-KR');
    result.textContent='검색 결과 '+(filters.view==='guardian'?total+'명':total+'마리 · 연결 '+pg.connections.toLocaleString('ko-KR')+'건')+(filters.q?' · “'+filters.q+'”':'');
-   directoryStatus('');
+   const pageMoved=pg.page<page;
+   directoryStatus(pageMoved?page+'쪽에 표시할 항목이 없어 '+pg.page+'쪽을 열었습니다.':'');
    const moveToResults=keepFocus();
    retry.hidden=true;
    out.innerHTML=rows.length?directoryCards(rows,filters,targets):
@@ -226,7 +229,6 @@
     const row=targets[Number(b.dataset.directoryPatient)];
     return row.patientId===restore.patientId&&(filters.view==='patient-grouped'||row.id===restore.id);
    });
-   out.inert=false;pages.inert=false;
    for(const button of buttons)button.onclick=async()=>{
     if(!current()||buttons.some(b=>b.disabled))return;
     const row=targets[Number(button.dataset.directoryPatient)];
@@ -246,7 +248,10 @@
    if(focusButton){
     focusButton.scrollIntoView({block:'nearest'});
     focusButton.focus({preventScroll:true});
-   }else if(moveToResults){result.focus();}
+   }else if(moveToResults){
+    const nextFocus=pageMoved?directoryPart('[data-directory-status]'):result;
+    nextFocus.focus();
+   }
    directoryReturn=null;
   }catch(error){
    if(!current())return;
