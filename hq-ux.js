@@ -96,9 +96,11 @@
     saveState();
   }
   function snapshot(editor) {
+    const dates=editor.key==='subscription'?hqSubscriptionDates():null;
+    const endValues=dates?{subPeriodEnd:dates.currentPeriodEnd.slice(0,10),subTrialEnd:dates.trialEndsAt.slice(0,10)}:{};
     return editor.fields.map((el,index)=>({key:el.id||el.dataset.feature||el.className||String(index),
       label:el.dataset.hqLabel||[...(el.closest('label')?.childNodes||[])].filter(n=>n.nodeType===3).map(n=>n.textContent).join('').trim()||el.getAttribute('aria-label')||el.placeholder||el.id||'설정',
-      value:el.type==='checkbox'?!!el.checked:el.value}));
+      value:el.type==='checkbox'?!!el.checked:endValues[el.id]??el.value}));
   }
   function dirty(editor){return editor.editing&&changes(editor.baseline,snapshot(editor)).length>0;}
   function hasDirty(){return [...editors.values()].some(dirty)||!!globalThis.CarestepResourceDrafts?.hasDirty();}
@@ -121,7 +123,19 @@
     }
     return String(value);
   }
+  function updateSubscriptionDateInputs(editor){
+    const usePilotEnd=editor.editing&&hqUsesPilotEnd(),pilot=byId('subPilotEnd');
+    const period=byId('subPeriodEnd'),trial=byId('subTrialEnd');
+    const source=byId('subStatus').value==='trialing'?(trial.value||period.value):period.value;
+    pilot.dataset.sourceDate=source;
+    if(pilot.dataset.edited!=='true')pilot.value=source;
+    pilot.closest('label').hidden=!usePilotEnd;
+    pilot.disabled=!usePilotEnd||!!activeSave;
+    for(const field of [period,trial])field.closest('label').hidden=usePilotEnd;
+    return usePilotEnd;
+  }
   function updateEditor(editor){
+    const usePilotEnd=editor.key==='subscription'&&updateSubscriptionDateInputs(editor);
     const changed=dirty(editor);
     editor.root.dataset.editing=String(editor.editing);
     if(editor.key==='subscription'&&editor.editing){const details=editor.root.querySelector('.hq-contract-settings');if(details)details.open=true;}
@@ -135,6 +149,7 @@
         if(['subPlan','subFounding'].includes(el.id))locked=el.dataset.catalogPending==='true';
         if(['subCycle','subPrice'].includes(el.id))locked=!!byId('subFounding')?.checked;
         if(el.id==='subExtraMessageBudget')locked=byId('subPlan')?.value==='PILOT';
+        if(['subPeriodEnd','subTrialEnd'].includes(el.id))locked=usePilotEnd;
       }
       el.disabled=!!activeSave||!editor.editing||locked;
       if(el.type!=='checkbox'){
@@ -147,6 +162,7 @@
     if(editor.root.matches('.plan-card')){updatePlanPrice(editor.root);for(const key of ['ai','storage','members','packages']){const box=editor.root.querySelector('[data-plan-quantity='+key+']');if(box)box.hidden=key==='ai'||key==='storage'?editor.root.querySelector('.'+key+'Mode').value!=='limited':editor.root.querySelector('.'+key+'Unlimited').checked;}}
   }
   function cancelEdit(editor){
+    if(editor.key==='subscription')delete byId('subPilotEnd').dataset.edited;
     editor.fields.forEach((el,i)=>{if(el.type==='checkbox')el.checked=editor.baseline[i].value;else el.value=editor.baseline[i].value;});
     editor.editing=false;updateEditor(editor);
   }
@@ -189,6 +205,8 @@
   async function reviewedSave(key,save){
     const editor=editors.get(key);
     if(!editor||!editorIsCurrent(editor)||activeSave||reviewOpen)return false;
+    const pilot=editor.key==='subscription'?byId('subPilotEnd'):null;
+    if(pilot&&!pilot.disabled&&pilot.dataset.edited==='true'&&!pilot.reportValidity())return false;
     if(editor.fields.some(x=>x.type==='number'&&!x.disabled&&!x.checkValidity())){editor.fields.find(x=>x.type==='number'&&!x.disabled&&!x.checkValidity()).reportValidity();return false;}
     if(!await review(editor)||!editorIsCurrent(editor))return false;
     activeSave=key;for(const e of editors.values())if(e.root.isConnected)updateEditor(e);
@@ -227,8 +245,13 @@
       const extra=byId('subExtraMessageBudget');if(extra)section.append(extra.closest('.notice'));
     }
     editors.delete('subscription');
-    registerEditor('subscription',section,fields,byId('saveSub'),`${root.querySelector('h2')?.textContent||'선택 병원'} 구독 변경`,
+    const editor=registerEditor('subscription',section,fields,byId('saveSub'),`${root.querySelector('h2')?.textContent||'선택 병원'} 구독 변경`,
       '이 병원의 구독 설정에 저장 즉시 반영됩니다. 결제주기·가격·기간을 확인해주세요. 구독을 중지하거나 해지하면 병원 세션과 유료 기능이 제한됩니다.');
+    const pilot=byId('subPilotEnd');
+    pilot.addEventListener('input',()=>{
+      pilot.dataset.edited=String(pilot.value!==pilot.dataset.sourceDate);
+      updateEditor(editor);
+    });
     const features=root.querySelector('.entitlement');
     if(features){const details=document.createElement('details');details.className='hq-feature-details';const summary=document.createElement('summary');summary.textContent='현재 계약의 포함 기능 보기';features.before(details);details.append(summary,features);}
     const comparison=root.querySelector('.hq-contract-summary');
@@ -459,7 +482,7 @@
       if(row.cells.length!==10)continue;
       const label=document.createElement('small');label.className='hq-contract-plan-label';label.textContent=row.cells[4].textContent+' · '+row.cells[6].textContent;row.cells[7].prepend(label);
     }
-    compactHqTable(table,['병원','판매 채널','청구 주체','가입 승인','플랜','구독 상태','결제주기','적용 금액','문자 안내','사용 기간'],[0,5,7,9],'계약 상세');
+    compactHqTable(table,['병원','판매 채널','청구 주체','가입 승인','플랜','구독 상태','결제주기','적용 금액','문자 안내','실제 적용 종료일'],[0,5,7,9],'계약 상세');
   }
   function setupCompactHeader(){
     const menu=byId('hqMenuToggle'),close=byId('hqMenuClose'),nav=byId('nav'),backdrop=byId('hqNavBackdrop'),tools=byId('hqHeaderTools'),toolsToggle=byId('hqToolsToggle'),main=document.querySelector('main');
@@ -632,7 +655,7 @@
   }
   const originalSavePlan=savePlan,originalSaveSubscription=saveSubscription;
   savePlan=card=>reviewedSave('plan:'+card.dataset.plan,()=>originalSavePlan(card));
-  saveSubscription=()=>reviewedSave('subscription',()=>originalSaveSubscription());
+  saveSubscription=saved=>reviewedSave('subscription',()=>originalSaveSubscription(saved));
   showView=view=>navigate(view);
   document.querySelectorAll('[data-hq-shortcut]').forEach(button=>button.onclick=()=>{
     const key=button.dataset.hqShortcut,open=()=>{

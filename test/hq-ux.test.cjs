@@ -47,6 +47,119 @@ async function fixture(t,width=1280){
   });
   return page;
 }
+
+async function subscriptionFixture(t,width,status='active',planCode='PILOT'){
+ const p=await fixture(t,width);
+ await p.evaluate(async({status,planCode})=>{
+  const original=detail;
+  window.savedContract={
+   planCode,status,billingCycle:'annual',priceOverrideKrw:0,foundingApplied:false,startsAt:'2034-12-01T14:30:00.000Z',
+   currentPeriodStart:'2035-01-01T05:30:00.000Z',currentPeriodEnd:'2035-01-31T06:15:00.000Z',
+   trialEndsAt:'2035-02-20T07:45:00.000Z',cancelAtPeriodEnd:true,note:'기존 메모',
+   messagesMonthlyOverride:17,messagingOverageEnabled:false,messagingOveragePriceKrw:89
+  };
+  detail=id=>{
+   const d=original(id);d.clinic.plan=savedContract.planCode;d.subscription={...savedContract};
+   d.entitlements.plan=syntheticPlans.find(x=>x.planCode===savedContract.planCode);
+   return d;
+  };
+  req=async(path,options)=>{
+   if(path==='/hq/subscriptions')return {subscriptions:[{clinicId:'A',clinicName:'시험 병원 A',...savedContract}]};
+   const result=await baseReq(path,options);
+   if(path==='/hq/clinics/A/subscription'&&options?.method==='PATCH')Object.assign(savedContract,JSON.parse(options.body));
+   return result;
+  };
+  selectedClinic='A';showView('clinics');await loadClinics();
+ },{status,planCode});
+ await p.locator('#hqEffectiveSubscriptionEnd').waitFor();
+ await p.waitForFunction(()=>document.getElementById('subPlan').dataset.catalogPending==='false');
+ return p;
+}
+
+for(const [status,width,oldDate,basis] of [['active',1440,'2035-01-31','사용 종료일'],['trialing',390,'2035-02-20','체험 종료일']]){
+ test('PILOT extension uses the effective date and updates both deadlines once · '+status,async t=>{
+  const p=await subscriptionFixture(t,width,status);
+  const end=p.locator('#hqEffectiveSubscriptionEnd');
+  assert.ok((await end.innerText()).includes(basis));
+  const editor=p.locator('.hq-subscription-editor'),pilot=p.locator('#subPilotEnd');
+  await editor.getByRole('button',{name:'수정',exact:true}).click();
+  assert.equal(await pilot.inputValue(),oldDate);
+  assert.equal(await p.locator('#subPeriodEnd').isVisible(),false);
+  assert.equal(await p.locator('#subTrialEnd').isVisible(),false);
+  await pilot.fill('2035-04-30');
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await p.locator('#saveSub').click();
+  const review=p.locator('.hq-review');
+  assert.match(await review.innerText(),/사용 종료일.*2035-01-31.*2035-04-30/s);
+  assert.match(await review.innerText(),/체험 종료일.*2035-02-20.*2035-04-30/s);
+  assert.equal(await p.evaluate(()=>writes.length),0);
+  await p.locator('[data-review-save]').click();
+  await p.waitForFunction(()=>writes.length===1&&document.querySelector('#hqEffectiveSubscriptionEnd')?.textContent.includes('2035. 4. 30.'));
+  const [{path,body}]=await p.evaluate(()=>writes);
+  assert.equal(path,'/hq/clinics/A/subscription');
+  assert.deepEqual(body,{
+   planCode:'PILOT',status,billingCycle:'annual',priceOverrideKrw:0,foundingApplied:false,
+   currentPeriodStart:'2035-01-01T05:30:00.000Z',currentPeriodEnd:'2035-04-30',trialEndsAt:'2035-04-30',
+   startsAt:'2034-12-01T14:30:00.000Z',cancelAtPeriodEnd:true,note:'기존 메모',
+   messagesMonthlyOverride:17,messagingOverageEnabled:false,messagingOveragePriceKrw:89
+  });
+ });
+}
+
+test('PILOT deadline cancellation and unrelated edits preserve both saved dates',async t=>{
+ const p=await subscriptionFixture(t,390);
+ const editor=p.locator('.hq-subscription-editor'),pilot=p.locator('#subPilotEnd');
+ await editor.getByRole('button',{name:'수정',exact:true}).click();
+ await pilot.fill('');
+ await p.locator('#saveSub').click();
+ assert.equal(await p.locator('.hq-review').count(),0);
+ assert.equal(await p.evaluate(()=>writes.length),0);
+ await pilot.fill('2035-04-30');
+ await editor.getByRole('button',{name:'수정 취소',exact:true}).click();
+ await editor.getByRole('button',{name:'수정',exact:true}).click();
+ assert.equal(await pilot.inputValue(),'2035-01-31');
+ const status=p.locator('#subStatus');
+ await status.selectOption('trialing');
+ assert.equal(await pilot.inputValue(),'2035-02-20');
+ await status.selectOption('active');
+ assert.equal(await pilot.inputValue(),'2035-01-31');
+ assert.equal(await p.locator('#saveSub').isEnabled(),false);
+ await p.locator('#subNote').fill('메모만 수정');
+ await p.locator('#saveSub').click();
+ assert.equal(await p.locator('.hq-review tbody tr').count(),1);
+ assert.match(await p.locator('.hq-review tbody tr').innerText(),/구독 메모/);
+ await p.locator('[data-review-save]').click();
+ await p.waitForFunction(()=>writes.length===1);
+ const {body}=await p.evaluate(()=>writes[0]);
+ assert.equal(body.currentPeriodEnd,'2035-01-31T06:15:00.000Z');
+ assert.equal(body.trialEndsAt,'2035-02-20T07:45:00.000Z');
+ assert.equal(body.currentPeriodStart,'2035-01-01T05:30:00.000Z');
+});
+
+test('subscription list and detail show the active cutoff, trial fallback and inactive statuses',async t=>{
+ const p=await subscriptionFixture(t,1440,'trialing','BASIC');
+ await p.evaluate(async()=>{savedContract.trialEndsAt='';await loadClinicDetail('A');});
+ const end=p.locator('#hqEffectiveSubscriptionEnd');
+ assert.match(await end.innerText(),/2035\. 1\. 31\.[\s\S]*사용 종료일 · 체험 종료일 미설정/);
+ await p.locator('.hq-subscription-editor').getByRole('button',{name:'수정',exact:true}).click();
+ assert.equal(await p.locator('#subPilotEnd').isVisible(),false);
+ assert.equal(await p.locator('#subPeriodEnd').isVisible(),true);
+ assert.equal(await p.locator('#subTrialEnd').isVisible(),true);
+ await p.locator('.hq-subscription-editor').getByRole('button',{name:'수정 취소',exact:true}).click();
+ await p.evaluate(()=>showView('billing'));
+ const table=p.locator('#subscriptionTable');
+ assert.match(await table.innerText(),/실제 적용 종료일/);
+ assert.match(await table.innerText(),/2035\. 1\. 31\.[\s\S]*사용 종료일 · 체험 종료일 미설정/);
+ await table.locator('[data-sub-clinic="A"]').click();
+ await p.evaluate(async()=>{savedContract.status='past_due';savedContract.paymentGraceEndsAt='2035-02-01T10:00:00Z';await loadClinicDetail('A');});
+ assert.match(await end.innerText(),/2035\. 2\. 1\.[\s\S]*결제 유예 종료일/);
+ for(const status of ['paused','canceled']){
+  await p.evaluate(async next=>{savedContract.status=next;await loadClinicDetail('A');},status);
+  assert.match(await end.innerText(),/적용되는 종료일 없음/);
+ }
+ assert.equal(await p.evaluate(()=>writes.length),0);
+});
+
 async function billing(page){await page.evaluate(()=>showView('billing'));await page.locator('.plan-card').first().waitFor({state:'attached'});await page.evaluate(()=>loadPaymentAutomation());await page.waitForFunction(()=>document.getElementById('hqPaymentProvider').textContent==='정상');}
 
 for(const width of [390,1440])test('unified plan saves reviewed price and allowances once, preserves exceptions '+width,async t=>{
