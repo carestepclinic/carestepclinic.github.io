@@ -110,7 +110,76 @@ test('audit loading, failed and empty results have distinct messages and readabl
 test('successful saved changes invalidate material cache through the request wrapper',async t=>{
  const p=await setup(t,1440,true);await p.evaluate(()=>CarestepHqOperations.loadMaterials(true));await p.evaluate(()=>{reads=[];});
  await p.evaluate(()=>req('/hq/production-launch',{method:'PUT',body:'{}'}));
- await p.evaluate(()=>CarestepHqOperations.loadMaterials());assert.equal((await p.evaluate(()=>reads)).filter(x=>x.startsWith('/hq/material-work?')).length,4);
+ await p.evaluate(()=>CarestepHqOperations.loadMaterials());
+ const workReads=(await p.evaluate(()=>reads)).filter(x=>x.startsWith('/hq/material-work?')||x.includes('consent-explanations?view=catalog'));
+ assert.equal(workReads.length,4);
+});
+
+test('previous consent drafts enter history only when their own source has a current published explanation',async t=>{
+ const p=await setup(t);
+ await p.evaluate(async()=>{
+  const counts=[2,2,2,3,2,3,2,3],catalog=[];
+  const row=(id,sourceContentId,status,sourceCurrent,disease=id)=>({
+   id,sourceContentId,status,sourceCurrent,disease,variantId:'one',species:'cat',title:disease,procedure:'합성 처치',
+   revision:2,reviewProgress:{pending:status==='draft'?1:0},gaps:1,createdAt:'2026-12-19T00:00:00Z'
+  });
+  counts.forEach((count,i)=>{
+   for(let j=0;j<count;j++)catalog.push(row('old-'+i+'-'+j,'source-'+i,'draft',false));
+   catalog.push(row('published-'+i,'source-'+i,'published',true));
+  });
+  catalog.push({...catalog[0],variantId:'two'});
+  catalog.push(row('pending-other-source','another-source','draft',false,'published-0'));
+  catalog.push(row('pending-withdrawn','withdrawn-source','draft',false));
+  catalog.push(row('withdrawn','withdrawn-source','retired',true));
+  catalog.push(row('pending-current','source-0','draft',true));
+  catalog.push(row('pending-older-publication','stale-source','draft',false));
+  catalog.push(row('older-publication','stale-source','published',false));
+  window.consentRows=catalog;
+  const original=req;
+  req=async(path,opt)=>{
+   if(path.endsWith('consent-explanations?view=catalog'))return {items:consentRows.map(x=>({...x,sourceCurrent:null}))};
+   if(path.endsWith('consent-explanations?view=source-status')){
+    if(window.consentStatusFails)throw Error('합성 근거 조회 실패');
+    return {items:consentRows.map(({id,variantId,revision,sourceCurrent})=>({id,variantId,revision,sourceCurrent}))};
+   }
+   if(path.endsWith('consent-explanations/old-0-0')){
+    const fields=Object.fromEntries(['diagnosis','necessity','method','risks','precautions'].map(key=>[key,{text:'당시 저장된 설명',evidence:[]}]));
+    return {document:{...consentRows[0],sources:[],variants:[{id:'one',title:'당시 처치',procedure:'처치',fields,patientChecks:[],gaps:[],gapResolutions:[]}]}};
+   }
+   return original(path,opt);
+  };
+  await CarestepHqOperations.loadMaterials(true);
+ });
+ await p.locator('[data-work-tab=review]').click();
+ assert.equal(await p.locator('[data-work-tab=review]').innerText(),'검토 대기 4');
+ assert.equal(await p.locator('[data-work-kind=consentLibrary] .hq-work-item').count(),4);
+ await p.evaluate(async()=>{consentStatusFails=true;await CarestepHqOperations.loadMaterials(true);});
+ assert.equal(await p.locator('[data-work-tab=review]').innerText(),'검토 대기 4');
+ assert.match(await p.locator('[data-work-kind=consentLibrary]').innerText(),/이전 결과 유지/);
+ await p.evaluate(()=>{consentStatusFails=false;showView('consentLibrary');});
+ await p.waitForFunction(()=>document.querySelector('option[value=history]').textContent.includes('19건'));
+ const status=p.locator('[data-ce-filter]'),entries=p.locator('[data-ce-list] [data-ce-open]');
+ await status.selectOption('draft');
+ assert.deepEqual((await entries.evaluateAll(rows=>rows.map(b=>b.dataset.ceOpen))).sort(),[
+  'pending-current','pending-older-publication','pending-other-source','pending-withdrawn'
+ ]);
+ await status.selectOption('remaining');
+ assert.equal(await entries.count(),4);
+ await status.selectOption('history');
+ assert.equal(await entries.count(),19);
+ assert.equal(await p.getByRole('button',{name:'이력 보기',exact:true}).count(),19);
+ await p.locator('[data-ce-open=old-0-0]').click();
+ await p.getByText('이전 초안 이력입니다. 동일한 원본의 최신 설명이 공개 중입니다.').waitFor();
+ await p.getByText('당시 저장된 설명').first().waitFor();
+ assert.equal(await p.locator('[data-ce-save],[data-ce-publish]').count(),0);
+ await p.getByRole('button',{name:'목록으로',exact:true}).click();
+ await p.evaluate(()=>{consentRows.find(x=>x.id==='published-0').sourceCurrent=false;return CarestepConsentLibrary.open();});
+ await p.waitForFunction(()=>document.querySelector('option[value=history]').textContent.includes('17건'));
+ await status.selectOption('draft');
+ assert.equal(await entries.count(),6);
+ await p.evaluate(async()=>{showView('dashboard');await CarestepHqOperations.loadMaterials(true);});
+ await p.waitForFunction(()=>document.querySelector('[data-work-tab=review]').textContent==='검토 대기 6');
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
 });
 
 test('lock during material refresh clears cached data and ignores late responses',async t=>{
