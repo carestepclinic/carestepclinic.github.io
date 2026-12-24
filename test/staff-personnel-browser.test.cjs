@@ -2735,6 +2735,119 @@ for(const width of [320,390,1440])test('wage ledger shows one readable row per e
  assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
 });
 
+for(const width of [390,1440])test('wage ledger preserves the open employee detail after an authorized staff list refresh '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-11',id='account:staff';
+ await f.post({action:'save',id,person:{name:'가상 새로고침 확인 직원'}});
+ await p.reload();
+ await p.locator('[data-people]').waitFor();
+ const panel=p.locator('[data-staff-export=ledger]'),field=panel.locator('[data-staff-field=ledgerMonth]');
+ await panel.locator(':scope > summary').click();
+ await field.fill(month);
+ const row=panel.locator('[data-ledger-employee="'+id+'"]'),detail=row.locator('[data-ledger-details-toggle]');
+ await detail.press('Enter');
+ const footer=panel.locator('[data-ledger-detail-payroll="'+id+'"]');
+ await footer.waitFor();
+ const query=url=>url.pathname.endsWith('/personnel')&&url.searchParams.get('wageLedger')==='1'&&url.searchParams.get('month')===month;
+ let started,release;
+ const requested=new Promise(resolve=>{started=resolve;}),pending=new Promise(resolve=>{release=resolve;});
+ t.after(release);
+ await p.route(query,async route=>{started();await pending;await route.continue();},{times:1});
+ await p.locator('[data-refresh]').press('Enter');
+ await requested;
+ assert.equal(await detail.getAttribute('aria-expanded'),'true');
+ assert.equal(await footer.isDisabled(),true);
+ release();
+ await panel.locator('[data-staff-export-state]').filter({hasText:month+' 확정본'}).waitFor();
+ assert.equal(await field.inputValue(),month);
+ assert.equal(await detail.getAttribute('aria-expanded'),'true');
+ assert.equal(await footer.isEnabled(),true);
+ await p.route(query,route=>route.fulfill({status:403,json:{error:'가상 임금대장 권한 거부'}}),{times:1});
+ await p.locator('[data-refresh]').press('Enter');
+ await panel.getByText('임금대장 조회 권한을 확인해주세요.',{exact:true}).waitFor();
+ assert.equal(await row.count(),0);
+ assert.equal(await footer.count(),0);
+ assert.equal(await panel.locator('[data-staff-action=print]').isDisabled(),true);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
+});
+
+for(const width of [390,1440])test('wage ledger detail footer opens the same employee month and restores the draft and shortcut focus '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-11',draftMonth='2026-10',id='account:vet';
+ await f.post({action:'save',id,person:{name:'가상 상세 직원'}});
+ const prep=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+ await f.post({action:'payroll.finalize',id,month,payrollRevision:prep.revision,sourceToken:prep.preparation.token,
+  confirmed:true,reason:'가상 확인',draft:{employer:'가상 병원',payDate:month+'-25',earnings:[{name:'기본급',amount:3100000,calculation:'가상 금액 근거'}],deductions:[]}});
+ await p.reload();
+ await p.locator('[data-people]').waitFor();
+ await draftForCycle(p,draftMonth);
+ await p.locator('[data-extra=note]').fill('유지할 가상 초안');
+ const writes=await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length);
+ const panel=p.locator('[data-staff-export=ledger]'),field=panel.locator('[data-staff-field=ledgerMonth]');
+ await panel.locator(':scope > summary').click();
+ await field.fill(month);
+ const summary=panel.locator('[data-ledger-payroll="'+id+'"]');
+ const toggle=summary.locator('xpath=ancestor::tr').locator('[data-ledger-details-toggle]');
+ await toggle.press('Enter');
+ const footer=panel.locator('[data-ledger-detail-payroll="'+id+'"]');
+ assert.equal(await footer.getAttribute('aria-label'),await summary.getAttribute('aria-label'));
+ await p.evaluate(()=>failGet=true);
+ await footer.press('Enter');
+ const details=panel.locator('#'+await toggle.getAttribute('aria-controls'));
+ await details.getByText('급여 자료를 불러오지 못했습니다.',{exact:true}).waitFor();
+ assert.equal(await summary.isEnabled(),true);
+ await footer.press('Enter');
+ await p.locator('[data-slip-print]').waitFor();
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),month);
+ const back=p.getByRole('button',{name:'임금대장으로 돌아가기',exact:true});
+ await back.press('Enter');
+ await back.waitFor({state:'hidden'});
+ await footer.waitFor();
+ await p.waitForFunction(id=>document.activeElement.dataset.ledgerDetailPayroll===id,id);
+ assert.equal(await field.inputValue(),month);
+ assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),draftMonth);
+ assert.equal(await p.locator('[data-extra=note]').inputValue(),'유지할 가상 초안');
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),writes);
+});
+
+for(const width of [390,1440])test('wage ledger print locks duplicate requests from preparation until the dialog closes '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-11';
+ const panel=p.locator('[data-staff-export=ledger]'),field=panel.locator('[data-staff-field=ledgerMonth]');
+ await panel.locator(':scope > summary').click();
+ await field.fill(month);
+ await panel.locator('caption strong').filter({hasText:month}).waitFor();
+ const print=panel.locator('[data-staff-action=print]'),csv=panel.locator('[data-staff-action=download]');
+ const frames=p.locator('iframe[title="사업장 임금대장 · '+month+'"]');
+ await p.clock.install();
+ await p.evaluate(()=>{
+  window.ledgerPrintCount=0;
+  const create=document.createElement.bind(document);
+  document.createElement=(tag,...args)=>{
+   const el=create(tag,...args);
+   if(tag==='iframe')queueMicrotask(()=>{el.contentWindow.print=()=>{window.ledgerPrintCount++;};});
+   return el;
+  };
+ });
+ await print.evaluate(el=>{el.click();el.dispatchEvent(new MouseEvent('click',{bubbles:true}));});
+ assert.equal(await print.innerText(),'인쇄 준비 중…');
+ assert.equal(await print.isDisabled(),true);
+ assert.equal(await csv.isEnabled(),true);
+ assert.equal(await frames.count(),1);
+ await p.clock.runFor(200);
+ assert.equal(await p.evaluate(()=>window.ledgerPrintCount),1);
+ assert.equal(await print.innerText(),'인쇄 중…');
+ await print.evaluate(el=>el.dispatchEvent(new MouseEvent('click',{bubbles:true})));
+ assert.equal(await frames.count(),1);
+ await frames.evaluate(el=>el.contentWindow.dispatchEvent(new Event('afterprint')));
+ assert.equal(await frames.count(),0);
+ assert.equal(await print.isEnabled(),true);
+ assert.equal(await print.innerText(),'인쇄·PDF');
+ await print.evaluate(el=>el.click());
+ await p.clock.runFor(200);
+ assert.equal(await p.evaluate(()=>window.ledgerPrintCount),2);
+ await frames.evaluate(el=>el.contentWindow.dispatchEvent(new Event('afterprint')));
+ assert.equal(await print.isEnabled(),true);
+});
+
 test('business wage ledger prints separate A4 staff sections with item amounts and payment information',async t=>{
  const f=await fixture(t),p=f.p,month='2026-11';
  for(const [id,name,amount] of [['account:staff','가상 직원 가',2400000],['account:vet','가상 직원 나',3100000]]){
