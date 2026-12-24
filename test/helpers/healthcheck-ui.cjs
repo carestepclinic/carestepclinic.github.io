@@ -11,6 +11,7 @@ async function setup(width=1440){
  window.calls=[];window.stored=null;window.editable=true;window.failure=0;window.identity='hospital:user';window.reportDate='';window.photoRefs=false;window.photoBytes={};window.failAt=0;window.aiHold=false;window.releaseAI=null;window.previous=null;window.workflows=[];window.contextRows=[];
  window.patient={id:'patient-1',name:'가상 환자',species:'cat',weight:4,guardianName:'가상 보호자',chartNumber:'TEST-1',breed:'시험 품종',birthDate:'2020-01-01',sex:'female',neutered:'yes'};
  const request=async(url,o={})=>{const b=o.body?JSON.parse(o.body):null;calls.push({url,b});
+ if(window.holdHealthcheckSave&&url.endsWith('/events')&&b?.kind==='healthcheck.chart')await new Promise(resolve=>{window.releaseHealthcheckSave=resolve;});
  if(window.trimOverviewReply&&url.endsWith('/events')&&b?.kind==='healthcheck.chart')b.data.overview=b.data.overview.trim();
  if(url.endsWith('/members'))return {members:[{display_name:'시험 수의사'}]};if(url.includes('/chronic-context?'))return {items:contextRows};if(url.endsWith('/workflows')){if(b){workflows.push({id:'wf-'+(workflows.length+1),revision:1,body:structuredClone(b.body)});return {ok:true};}return {items:structuredClone(workflows)};}
  if(url.includes('/patient-directory'))return {patients:[patient]};

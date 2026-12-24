@@ -11,6 +11,18 @@ async function go(p){
 }
 function fixture(){const d={...H.blank(),veterinarian:'가상 수의사',summary:'[항목 A]\n기존 소견\n두 번째 줄',management:'[항목 A]\n기존 계획',followup:'[항목 A]\n기존 재검',labs:[H.row({name:'CREA',value:'1.4',unit:'직접 단위',reference:'직접 참고범위',confirmed:true})]};d.managementIssues=H.managementCandidates(d).map(x=>({...x,status:'followup',confirmed:true,basis:H.managementBasis(d)}));return d;}
 async function open(width,t,d){const {p,errors}=await setup(width);t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});await start(p);await p.evaluate(async d=>{stored.body.healthcheckChart=d;await view.openRecord('record-1');},d);await go(p);return p;}
+async function holdAutosave(p,trimOverviewReply=false){
+ await p.evaluate(trim=>{
+  window.holdHealthcheckSave=true;window.trimOverviewReply=trim;
+  window.panelBeforeSave=document.querySelector('[data-panel]');
+ },trimOverviewReply);
+ await p.clock.runFor(16000);
+ await p.waitForFunction(()=>typeof window.releaseHealthcheckSave==='function');
+}
+async function finishAutosave(p){
+ await p.evaluate(()=>{window.holdHealthcheckSave=false;window.releaseHealthcheckSave();});
+ await p.waitForFunction(()=>stored.revision>1&&document.querySelector('[data-save-state]').textContent.includes('저장 완료'));
+}
 test('fallback candidates survive one confirmation and do not duplicate linked exams or override titled prose',()=>{
  const d={...H.blank(),exams:{skin:'가상 피부 소견',oral:'가상 구강 소견'},labs:[H.row({name:'CREA',value:'8',reference:'1-2',confirmed:true})]};
  const first=H.managementCandidates(d)[0];d.managementIssues=[{...first,status:'care',confirmed:true,basis:H.managementBasis(d)}];const rest=H.managementCandidates(d);
@@ -72,6 +84,38 @@ test('a missing linked heading shows the existing plan before an explicit append
  assert.equal(await p.locator('[data-prose=management]').inputValue(),d.management+'\n\n[항목 A]\n추가할 가상 관리계획');
 });
 for(const width of [390,1440]){
+ test('keeps the comparison opened during an autosave and restores its keyboard focus '+width,async t=>{
+  const d=fixture();
+  d.summary+='\n\n[항목 B]\n기존 소견 B';
+  d.managementIssues=H.managementCandidates({...d,managementIssues:[]}).map(x=>({...x,status:'followup'}));
+  const p=await open(width,t,d),first=p.locator('[data-management-card="0"]'),second=p.locator('[data-management-card="1"]');
+  await p.clock.install();
+  await first.locator('[data-management-field=finding]').fill('강조 소견 A');
+  await second.locator('[data-management-field=finding]').fill('강조 소견 B');
+  const firstToggle=first.getByText('종합소견·계획에 반영',{exact:true}),secondToggle=second.getByText('종합소견·계획에 반영',{exact:true});
+  const firstPick=first.locator('[data-management-prose-pick=summary]'),secondPick=second.locator('[data-management-prose-pick=summary]');
+  await firstToggle.click();await firstPick.check();
+  await p.locator('[data-optional-field=overview] > summary').click();
+  await p.locator('[data-prose=overview]').fill('  작성 중인 핵심 요약  ');
+  await holdAutosave(p,true);
+  await firstToggle.click();
+  await secondToggle.focus();await secondToggle.press('Enter');
+  await secondPick.waitFor();
+  assert.equal(await secondToggle.evaluate(e=>e===document.activeElement),true);
+  await finishAutosave(p);
+  assert.equal(await p.evaluate(()=>panelBeforeSave===document.querySelector('[data-panel]')),false);
+  assert.equal(await first.locator('.hc-management-prose-sync').getAttribute('open'),null);
+  await secondPick.waitFor();
+  assert.equal(await secondToggle.evaluate(e=>e===document.activeElement),true);
+  assert.equal(await secondPick.isChecked(),false);
+  assert.equal(await p.locator('[data-prose=overview]').inputValue(),'작성 중인 핵심 요약');
+  assert.equal(await p.locator('[data-prose=management]').inputValue(),d.management);
+  assert.equal(await p.locator('[data-review]').isChecked(),false);
+  assert.deepEqual(await p.evaluate(()=>stored.body.healthcheckChart.labs),d.labs);
+  await firstToggle.click();
+  assert.equal(await firstPick.isChecked(),true);
+ });
+
  test('restores the focused overview and its caret after an autosave with an open comparison '+width,async t=>{
   const d=fixture(),p=await open(width,t,d),card=p.locator('[data-management-card]').first();
   await p.clock.install();
@@ -345,6 +389,25 @@ for(const width of [390,1440]){
   assert.equal(await p.locator('[data-management-suggestion]').count(),0);await p.locator('[data-action=save]').click();await p.waitForFunction(()=>stored.body.healthcheckChart.managementIssues.length===2);const saved=await p.evaluate(()=>stored.body.healthcheckChart);assert.deepEqual(saved.exams,d.exams);assert.equal(H.managementConfirmed(saved).length,2);
  });
 }
+test('keeps focus moved during an autosave that retains the editor',async t=>{
+ const d=fixture(),p=await open(1440,t,d),card=p.locator('[data-management-card]').first();
+ await p.clock.install();
+ if(await card.getAttribute('open')===null)await card.locator('summary').first().click();
+ await card.locator('[data-management-field=finding]').fill('강조한 가상 소견');
+ const toggle=card.getByText('종합소견·계획에 반영',{exact:true}),choice=card.locator('[data-management-prose-pick=summary]');
+ await toggle.click();await choice.check();
+ await p.locator('[data-optional-field=overview] > summary').click();
+ await p.locator('[data-prose=overview]').fill('작성 중인 가상 핵심 요약');
+ await holdAutosave(p);
+ const mainSummary=card.locator(':scope > summary');
+ await mainSummary.focus();
+ await finishAutosave(p);
+ assert.equal(await p.evaluate(()=>panelBeforeSave===document.querySelector('[data-panel]')),true);
+ assert.equal(await mainSummary.evaluate(e=>e===document.activeElement),true);
+ assert.equal(await choice.isChecked(),true);
+ assert.equal(await p.locator('[data-prose=overview]').inputValue(),'작성 중인 가상 핵심 요약');
+ assert.equal(await p.locator('[data-review]').isChecked(),false);
+});
 test('a normalized save restores the selection range in the same management card field',async t=>{
  const d=fixture();
  d.summary+='\n\n[항목 B]\n기존 소견 B';
