@@ -5191,7 +5191,7 @@ for(const width of [390,1440])for(const matchingDates of [false,true])test('wage
  const roster=await f.api('GET',null,f.owner,'wageLedger=1&month='+month);
  for(const [userId,date] of [['staff',first],['vet',second]]){
   const id='account:'+userId,number=roster.items.find(item=>item.id===id).employeeNumber;
-  const distinction=matchingDates?'직원번호 '+number:'입사일 '+date;
+  const distinction=matchingDates?'직원번호 '+number:'현재 입사일 '+date;
   const payroll=panel.locator('[data-ledger-payroll="'+id+'"]');
   const row=payroll.locator('xpath=ancestor::tr');
   await row.getByText(distinction,{exact:true}).waitFor();
@@ -5203,6 +5203,88 @@ for(const width of [390,1440])for(const matchingDates of [false,true])test('wage
   await detail.press('Enter');
  }
  assert.equal(await panel.locator('[data-ledger-distinction]').count(),2);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
+});
+
+for(const width of [390,1440])test('wage ledger same-month refresh preserves the latest expanded details and detail focus '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-11';
+ await p.locator('[data-people]').waitFor();
+ const panel=p.locator('[data-staff-export=ledger]'),monthField=panel.locator('[data-staff-field=ledgerMonth]');
+ await panel.locator(':scope > summary').click();
+ await monthField.fill(month);
+ await panel.locator('caption strong').filter({hasText:month}).waitFor();
+ const csv=panel.locator('[data-staff-action=download]');
+ const read=panel.locator('[data-staff-action=read]');
+ const toggle=id=>panel.locator('[data-ledger-employee="account:'+id+'"] [data-ledger-details-toggle]');
+ const staff=toggle('staff'),vet=toggle('vet');
+ const byMonth=url=>url.pathname.endsWith('/personnel')&&url.searchParams.get('wageLedger')==='1'&&url.searchParams.get('month')===month;
+ async function pauseRefresh(){
+  let started,release;
+  const request=new Promise(resolve=>{started=resolve;}),pending=new Promise(resolve=>{release=resolve;});
+  t.after(release);
+  await p.route(byMonth,async route=>{started();await pending;await route.continue();},{times:1});
+  await read.press('Enter');
+  await request;
+  assert.equal(await csv.isDisabled(),true);
+  return release;
+ }
+ await staff.press('Enter');
+ let release=await pauseRefresh();
+ assert.equal(await staff.getAttribute('aria-expanded'),'true');
+ await vet.press('Enter');
+ release();
+ await p.waitForFunction(()=>!document.querySelector('[data-staff-export=ledger] [data-staff-action=download]').disabled);
+ assert.equal(await staff.getAttribute('aria-expanded'),'true');
+ assert.equal(await vet.getAttribute('aria-expanded'),'true');
+ assert.equal(await vet.evaluate(el=>el===document.activeElement),true);
+ release=await pauseRefresh();
+ await staff.press('Enter');
+ await monthField.focus();
+ release();
+ await p.waitForFunction(()=>!document.querySelector('[data-staff-export=ledger] [data-staff-action=download]').disabled);
+ assert.equal(await staff.getAttribute('aria-expanded'),'false');
+ assert.equal(await vet.getAttribute('aria-expanded'),'true');
+ assert.equal(await monthField.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
+});
+
+for(const width of [390,1440])test('wage ledger separates current and finalized hire dates '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-11',name='가상 동명 직원';
+ const staff='account:staff',vet='account:vet';
+ const oldDate='2023-02-10',staffDate='2024-04-12',vetDate='2025-06-20';
+ const read=id=>f.api('GET',null,f.owner,'id='+id);
+ const readPay=id=>f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+ async function setHireDate(id,date){
+  const current=await read(id);
+  await remoteProfile(f,id.split(':')[1],{joined:date},current.profileRevision);
+ }
+ async function finalize(id){
+  const prep=await readPay(id);
+  await f.post({action:'payroll.finalize',id,month,payrollRevision:prep.revision,sourceToken:prep.preparation.token,confirmed:true,reason:'가상 확인',
+   draft:{employer:'가상 병원',payDate:month+'-25',earnings:[{name:'기본급',amount:2400000,calculation:'가상 산출 근거'}],deductions:[]}});
+ }
+ for(const id of [staff,vet])await f.post({action:'save',id,person:{name,job:'진료 지원'}});
+ await setHireDate(staff,oldDate);
+ await finalize(staff);
+ await finalize(vet);
+ await setHireDate(staff,staffDate);
+ await setHireDate(vet,vetDate);
+ await p.reload();
+ await p.locator('[data-people]').waitFor();
+ const panel=p.locator('[data-staff-export=ledger]');
+ await panel.locator(':scope > summary').click();
+ await panel.locator('[data-staff-field=ledgerMonth]').fill(month);
+ await panel.locator('caption strong').filter({hasText:month}).waitFor();
+ for(const [id,date,original] of [[staff,staffDate,oldDate],[vet,vetDate,'—']]){
+  const row=panel.locator('[data-ledger-employee="'+id+'"]');
+  await row.getByText('현재 입사일 '+date,{exact:true}).waitFor();
+  assert.match(await row.locator('[data-ledger-payroll]').getAttribute('aria-label'),new RegExp('현재 입사일 '+date));
+  const details=row.locator('[data-ledger-details-toggle]');
+  await details.press('Enter');
+  const section=panel.locator('#'+await details.getAttribute('aria-controls'));
+  const hireDate=section.locator('dl div').filter({has:p.getByText('확정 당시 입사일',{exact:true})});
+  assert.equal(await hireDate.locator('dd').innerText(),original);
+ }
  assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
 });
 
@@ -5573,6 +5655,9 @@ for(const width of [390,1440])test('wage ledger keeps same-month rows read-only 
  const resultStatus=panel.locator('[data-staff-export-state]'),read=panel.locator('[data-staff-action=read]');
  const row=panel.locator('[data-ledger-payroll="account:staff"]');
  await rows.getByText(name,{exact:true}).waitFor();
+ const details=row.locator('xpath=ancestor::tr').locator('[data-ledger-details-toggle]');
+ await details.press('Enter');
+ await panel.getByText('월급 기준',{exact:true}).waitFor();
  const query=url=>url.pathname.endsWith('/personnel')&&url.searchParams.get('wageLedger')==='1'&&url.searchParams.get('month')===month;
  for(const fail of [503,429]){
   await p.route(query,route=>route.fulfill({status:fail,json:{error:'가상 임금대장 연결 오류'}}),{times:1});
@@ -5583,6 +5668,7 @@ for(const width of [390,1440])test('wage ledger keeps same-month rows read-only 
   assert.equal(await csv.isDisabled(),true);
   assert.equal(await print.isDisabled(),true);
   assert.equal(await row.isDisabled(),true);
+  assert.equal(await details.getAttribute('aria-expanded'),'true');
  }
  await p.route(query,route=>route.fulfill({status:403,json:{error:'가상 권한 변경'}}),{times:1});
  await read.click();
@@ -5598,6 +5684,8 @@ for(const width of [390,1440])test('wage ledger keeps same-month rows read-only 
  assert.equal(await csv.isEnabled(),true);
  assert.equal(await print.isEnabled(),true);
  assert.equal(await row.isEnabled(),true);
+ assert.equal(await details.getAttribute('aria-expanded'),'false');
+ assert.equal(await panel.getByText('월급 기준',{exact:true}).count(),0);
  assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
 });
 

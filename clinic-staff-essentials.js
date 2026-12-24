@@ -155,7 +155,7 @@
   const employees=items.map(item=>{
    const version=item.versions.at(-1),identity=version?.identity;
    const name=(identity?.name||item.name||'').normalize('NFC').trim().replace(/\s+/g,' ')||'직원';
-   const joined=identity?.joined||item.joined;
+   const joined=item.joined;
    const group=groups.get(name)||{count:0,dates:new Map()};
    group.count++;
    if(joined)group.dates.set(joined,(group.dates.get(joined)||0)+1);
@@ -163,7 +163,7 @@
    return {item,version,name,joined,job:identity?identity.job:item.job,number:item.employeeNumber||identity?.identifier,group};
   });
   const rows=employees.map(({item:x,version:v,name,joined,job,number,group},index)=>{
-   const distinction=group.count<2?'':joined&&group.dates.get(joined)===1?'입사일 '+joined:number?'직원번호 '+number:'';
+   const distinction=group.count<2?'':joined&&group.dates.get(joined)===1?'현재 입사일 '+joined:number?'직원번호 '+number:'';
    const label=[name,distinction].filter(Boolean).join(' · ');
    const id=prefix+'-'+index;
    const employee='<strong>'+esc(name)+'</strong>'+(job?'<small>'+esc(job)+'</small>':'')+
@@ -174,7 +174,7 @@
    const payroll=canOpenPayroll&&x.id?'<button type="button" data-ledger-payroll="'+esc(x.id)+'" aria-label="'+esc(label+' · '+month+' 월별 급여 열기')+'">월별 급여 열기</button>':'';
    const actions='<div class="personnel-ledger-row-actions"><button type="button" data-ledger-details-toggle aria-expanded="false" aria-controls="'+id+
     '" aria-label="'+esc(label+' 상세 보기')+'">상세 보기</button>'+payroll+'</div><small role="status" data-ledger-payroll-state></small>';
-   return '<tr role="row" data-ledger-row="'+esc(label)+'">'+cell('employee','',employee,'th')+cell('state',headers[1],state)+
+   return '<tr role="row" data-ledger-row="'+esc(label)+'" data-ledger-employee="'+esc(x.id||'')+'">'+cell('employee','',employee,'th')+cell('state',headers[1],state)+
     cell('net',headers[2],v?'<strong>'+esc(ledgerWon(v.net))+'</strong>':'—')+
     cell('date',headers[3],date)+cell('actions','',actions)+'</tr>'+
     '<tr role="row" class="personnel-ledger-detail-row" hidden><td role="cell" colspan="5" id="'+id+'"></td></tr>';
@@ -191,7 +191,7 @@
    '<section class="personnel-ledger-'+kind+'"><h3>'+title+'</h3>'+table([headers,...rows])+'</section>':'';
   const amountRows=lines=>lines.map(l=>[l.name,ledgerWon(l.amount),l.calculation]);
   const meta=facts('직원 정보',[
-   ['생년월일',(id?id.birthDate:x.birthDate)||'—'],['입사일',(id?id.joined:x.joined)||'—'],
+   ['생년월일',(id?id.birthDate:x.birthDate)||'—'],[v?'확정 당시 입사일':'현재 입사일',(v?id?.joined:x.joined)||'—'],
    ['직원 식별번호',id?.identifier||x.employeeNumber||'—'],
    ['보존 기준일',x.retentionFrom||'—'],['보존 기한',keepThrough(x.retentionFrom)||'—']
   ]);
@@ -286,10 +286,22 @@
      }
      const rows=ledger?ledgerRows(data.items,m):registerRows(data.items);
      report={rows,items:data.items,month:m};
+     const openDetails=new Set();
+     let focusedDetail;
+     if(hasPrevious){
+      // Read the latest interaction state before replacing this month's rows.
+      const active=document.activeElement;
+      for(const toggle of result.querySelectorAll('[data-ledger-details-toggle]')){
+       const employeeId=toggle.closest('[data-ledger-employee]').dataset.ledgerEmployee;
+       if(!employeeId)continue;
+       if(toggle.getAttribute('aria-expanded')==='true')openDetails.add(employeeId);
+       if(toggle===active)focusedDetail=employeeId;
+      }
+     }
      result.innerHTML=ledger?ledgerSummary(data.items,m,reportPrefix,!!a.openLedgerPayroll):table(rows);
      if(ledger){
       displayedLedgerMonth=m;
-      bindLedgerRows(data.items,m);
+      bindLedgerRows(data.items,m,openDetails,focusedDetail);
       if(a.openLedgerPayroll)restoreLedgerFocus(m);
      }
      if(!ledger&&a.openRegisterPerson)bindRegisterCorrections(result,data.items,(id,issue)=>{registerOpen=true;return a.openRegisterPerson(id,issue);},a.busy);
@@ -317,8 +329,9 @@
     }
     finally{if(seq===serial)pendingMonth=null;}
    }
-   function bindLedgerRows(items,month){
+   function bindLedgerRows(items,month,openDetails,focusedDetail){
     const restore=focusForMonth(month);
+    let refocus;
     result.querySelectorAll('[data-ledger-row]').forEach((row,index)=>{
      const employee=items[index],toggle=row.querySelector('[data-ledger-details-toggle]');
      const detail=row.nextElementSibling,label=row.dataset.ledgerRow;
@@ -330,7 +343,8 @@
       toggle.setAttribute('aria-label',label+' '+toggle.textContent);
      };
      toggle.onclick=()=>setDetail(detail.hidden);
-     if(restore?.detailOpen&&restore.employeeId===employee.id)setDetail(true);
+     if(openDetails.has(employee.id)||restore?.detailOpen&&restore.employeeId===employee.id)setDetail(true);
+     if(focusedDetail&&employee.id===focusedDetail)refocus=toggle;
      const control=row.querySelector('[data-ledger-payroll]'),status=row.querySelector('[data-ledger-payroll-state]');
      if(!control)return;
      control.onclick=async()=>{
@@ -355,6 +369,7 @@
       }
      };
     });
+    if(panel.open)refocus?.focus();
    }
    panel.ontoggle=()=>{if(ledger)ledgerOpen=panel.open;else registerOpen=panel.open;if(panel.open)void read(true);};
    if(panel.open)queueMicrotask(()=>{if(panel.isConnected)void read();});
