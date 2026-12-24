@@ -11,6 +11,7 @@ async function setup(width=1440){
  window.calls=[];window.stored=null;window.editable=true;window.failure=0;window.identity='hospital:user';window.reportDate='';window.photoRefs=false;window.photoBytes={};window.failAt=0;window.aiHold=false;window.releaseAI=null;window.previous=null;window.workflows=[];window.contextRows=[];
  window.patient={id:'patient-1',name:'가상 환자',species:'cat',weight:4,guardianName:'가상 보호자',chartNumber:'TEST-1',breed:'시험 품종',birthDate:'2020-01-01',sex:'female',neutered:'yes'};
  const request=async(url,o={})=>{const b=o.body?JSON.parse(o.body):null;calls.push({url,b});
+ if(window.trimOverviewReply&&url.endsWith('/events')&&b?.kind==='healthcheck.chart')b.data.overview=b.data.overview.trim();
  if(url.endsWith('/members'))return {members:[{display_name:'시험 수의사'}]};if(url.includes('/chronic-context?'))return {items:contextRows};if(url.endsWith('/workflows')){if(b){workflows.push({id:'wf-'+(workflows.length+1),revision:1,body:structuredClone(b.body)});return {ok:true};}return {items:structuredClone(workflows)};}
  if(url.includes('/patient-directory'))return {patients:[patient]};
  if(url.includes('/patient-summary?'))return {patient,items:window.priorSource?[{id:priorSource.id,category:priorSource.body.category,date:'2026-01-02'}]:[]};
@@ -25,6 +26,7 @@ async function setup(width=1440){
  if(url.endsWith('/events')&&b&&b.kind==='case.delete'){if(window.deleteFail){window.deleteFail=false;throw Error('temporary delete failure');}stored.body.deleted={at:'2026-11-13'};stored.revision++;return {id:stored.id};}
  if(url.endsWith('/events')&&b){if(failAt&&stored.revision===failAt){failAt=0;throw Error('temporary connection failure');}if(photoRefs)b.data.images=b.data.images.map(im=>{if(!im.dataUrl)return im;photoBytes[im.id]=im.dataUrl;const {dataUrl,...meta}=im;return {...meta,imageRevision:stored.revision+1};});if(failure){const e=new Error('수정 필요');e.status=400;failure--;throw e;}stored.body.healthcheckChart=b.data;stored.revision++;return {id:stored.id,revision:stored.revision,healthcheckChart:structuredClone(b.data)};}
  if(url.includes('/cases/record-1?'))return {item:structuredClone(stored)};
+ if(url.includes('/cases/record-2?')&&window.alternateHealthcheck)return {item:structuredClone(window.alternateHealthcheck)};
  if(url.includes('/cases/previous?'))return {item:structuredClone(previous)};
  if(url.includes('/healthcheck?')&&url.includes('patientId=')&&previous)return {items:[{id:'previous',date:'2025-01-01',veterinarian:'가상 수의사'}]};
  return {items:stored&&!stored.body.deleted?[{id:stored.id,patient:stored.patient,date:stored.body.healthcheckChart.date}]:[]};};

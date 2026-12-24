@@ -72,6 +72,58 @@ test('a missing linked heading shows the existing plan before an explicit append
  assert.equal(await p.locator('[data-prose=management]').inputValue(),d.management+'\n\n[항목 A]\n추가할 가상 관리계획');
 });
 for(const width of [390,1440]){
+ test('restores matching choices per management issue after a normalized autosave redraw '+width,async t=>{
+  const d=fixture();
+  d.summary+='\n\n[항목 B]\n기존 소견 B';
+  d.management+='\n\n[항목 B]\n기존 관리계획 B';
+  d.followup='재검 날짜: 2030-01-04\n예정 검사: 공통 가상 검사\n'+d.followup+'\n\n[항목 B]\n기존 재검 B';
+  d.managementIssues=H.managementCandidates({...d,managementIssues:[]}).map(x=>({...x,status:'followup'}));
+  const p=await open(width,t,d);
+  await p.clock.install();
+  const first=p.locator('[data-management-card="0"]'),second=p.locator('[data-management-card="1"]');
+  const toggle=card=>card.getByText('종합소견·계획에 반영',{exact:true});
+  const pick=(card,key)=>card.locator('[data-management-prose-pick='+key+']');
+  await first.locator('[data-management-field=finding]').fill('강조 항목에 쓴 소견 A');
+  await first.locator('[data-management-field=action]').fill('강조 항목에 쓴 관리계획 A');
+  await first.locator('[data-management-field=timing]').fill('강조 항목에 쓴 재검 A');
+  await second.locator('[data-management-field=finding]').fill('강조 항목에 쓴 소견 B');
+  await second.locator('[data-management-field=timing]').fill('강조 항목에 쓴 재검 B');
+  await toggle(first).click();
+  for(const key of ['summary','management','followup'])await pick(first,key).check();
+  await toggle(second).click();
+  await pick(second,'followup').check();
+  const management='[항목 A]\n직접 작성한 관리계획 A\n\n[항목 B]\n기존 관리계획 B';
+  await p.locator('[data-prose=management]').fill(management);
+  await first.locator('[data-management-source-choice][value=keep]').check();
+  await first.locator('[data-management-source-apply]').click();
+  assert.equal(await first.locator('.hc-management-prose-sync').getAttribute('open'),null);
+  const changedFollowup=width===1440;
+  if(changedFollowup)await p.locator('[data-prose=followup]').fill('[항목 A]\n직접 수정한 재검 A\n\n[항목 B]\n기존 재검 B');
+  await p.locator('[data-optional-field=overview] > summary').click();
+  await p.locator('[data-prose=overview]').fill('  작성 중인 핵심 요약  ');
+  await p.evaluate(()=>{window.trimOverviewReply=true;window.panelBeforeSave=document.querySelector('[data-panel]');});
+  await p.clock.runFor(16000);
+  await p.waitForFunction(()=>stored.revision>1&&document.querySelector('[data-save-state]').textContent.includes('저장 완료'));
+  assert.equal(await p.evaluate(()=>panelBeforeSave===document.querySelector('[data-panel]')),false);
+  await toggle(first).click();
+  await pick(first,'summary').waitFor();
+  await toggle(second).click();
+  await pick(second,'followup').waitFor();
+  assert.equal(await pick(first,'summary').isChecked(),true);
+  assert.equal(await pick(first,'management').isChecked(),false);
+  assert.equal(await pick(first,'followup').isChecked(),!changedFollowup);
+  const marked=await first.locator('article:has([data-management-prose-changed]) input').evaluateAll(inputs=>inputs.map(input=>input.dataset.managementProsePick));
+  assert.deepEqual(marked,changedFollowup?['management','followup']:['management']);
+  assert.equal(await pick(second,'summary').isChecked(),false);
+  assert.equal(await pick(second,'followup').isChecked(),true);
+  assert.equal(await p.locator('[data-prose=overview]').inputValue(),'작성 중인 핵심 요약');
+  assert.equal(await p.locator('[data-prose=management]').inputValue(),management);
+  assert.equal(await p.locator('[data-followup-date]').inputValue(),'2030-01-04');
+  assert.equal(await p.locator('[data-followup-tests]').inputValue(),'공통 가상 검사');
+  assert.equal(await p.locator('[data-review]').isChecked(),false);
+  const saved=await p.evaluate(()=>stored.body.healthcheckChart);
+  assert.deepEqual(saved.labs,d.labs);
+ });
  for(const action of ['keep','latest']){
   test('restores only unchanged report selections after completing the source comparison '+action+' '+width,async t=>{
    const d=fixture();
@@ -259,6 +311,24 @@ for(const width of [390,1440]){
   assert.equal(await p.locator('[data-management-suggestion]').count(),0);await p.locator('[data-action=save]').click();await p.waitForFunction(()=>stored.body.healthcheckChart.managementIssues.length===2);const saved=await p.evaluate(()=>stored.body.healthcheckChart);assert.deepEqual(saved.exams,d.exams);assert.equal(H.managementConfirmed(saved).length,2);
  });
 }
+test('another record for the same patient does not inherit comparison selections',async t=>{
+ const d=fixture();
+ d.managementIssues[0].finding='다른 가상 소견';
+ d.managementIssues[0].confirmed=false;
+ const p=await open(1440,t,d),card=p.locator('[data-management-card]').first();
+ const toggle=card.getByText('종합소견·계획에 반영',{exact:true}),summary=card.locator('[data-management-prose-pick=summary]');
+ await toggle.click();
+ await summary.check();
+ await p.evaluate(async()=>{
+  window.alternateHealthcheck={...structuredClone(stored),id:'record-2'};
+  await view.openRecord('record-2');
+ });
+ await go(p);
+ assert.equal(await p.evaluate(()=>view.workspaceContext().recordId),'record-2');
+ await toggle.click();
+ await summary.waitFor();
+ assert.equal(await summary.isChecked(),false);
+});
 test('keeping a removed source retains its original heading for future changes',async t=>{
  const d=fixture();d.summary='[다른 제목]\n변경 소견';d.managementIssues[0].confirmed=false;
  const p=await open(1440,t,d),card=p.locator('[data-management-card]').first();await card.locator('[data-management-source-choice][value=keep]').check();await card.locator('[data-management-source-apply]').click();
