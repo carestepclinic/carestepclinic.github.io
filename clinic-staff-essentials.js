@@ -44,22 +44,35 @@
   if(rows.length<2)return '<p>출력할 자료가 없습니다.</p>';
   return '<div class="personnel-table"><table><thead><tr>'+rows[0].map(n=>'<th scope="col">'+esc(n)+'</th>').join('')+'</tr></thead><tbody>'+rows.slice(1).map((r,i)=>'<tr'+(hasTotal&&i===rows.length-2?' class="ledger-total"':'')+'>'+r.map(value=>'<td>'+esc(value)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
  }
+ function trackButtonFocus(button,isTemporary=()=>false){
+  const doc=button.ownerDocument;
+  const withinAction=target=>target===button||target===doc.body||target===doc.documentElement||isTemporary(target);
+  let stayed=withinAction(doc.activeElement);
+  const track=event=>{if(!withinAction(event.target))stayed=false;};
+  if(stayed)doc.addEventListener('focusin',track,true);
+  return restore=>{
+   doc.removeEventListener('focusin',track,true);
+   if(restore&&stayed&&withinAction(doc.activeElement)&&button.isConnected&&!button.disabled&&button.getClientRects().length){
+    button.focus({preventScroll:true});
+   }
+  };
+ }
  const ledgerStyle='body.ledger{color:#172b33} .ledger-person+ .ledger-person{break-before:page} .ledger-person h2{margin:0 0 7px;font-size:16pt;color:#183c43;break-after:avoid} .ledger-person h3{margin:12px 0 4px;font-size:11pt;color:#183c43;break-after:avoid} .ledger-meta{font-size:9pt;line-height:1.5;margin:4px 0} .ledger-person th{background:#e9f2f1;text-align:left} .ledger-person th,.ledger-person td{padding:5px 7px;border:1px solid #bccccc} .ledger-person .ledger-total td{font-weight:700;background:#f2f7f6} .ledger-values th:first-child{width:23%} .ledger-values td:nth-child(2){width:20%;text-align:right;font-variant-numeric:tabular-nums} .ledger-events th:first-child{width:20%} .ledger-events th:nth-child(2){width:34%} .ledger-events td:last-child{text-align:right;font-variant-numeric:tabular-nums} .ledger-person p{widows:2;orphans:2} .ledger-person td{line-height:1.45} .ledger-person td:last-child{word-break:keep-all} .ledger-person h2,.ledger-person h3,.ledger-total{print-color-adjust:exact}';
  function print(title,clinic,content,ledger=false,headerDate=day(),request=null){
   const frame=document.createElement('iframe');frame.title=title;frame.style.cssText='position:fixed;width:1px;height:1px;left:-10000px';document.body.append(frame);
   let startTimer,cleanupTimer,finished=false;
-  function finish(failed=false){
+  function finish(failed=false,closed=false){
    if(finished)return;
    finished=true;clearTimeout(startTimer);clearTimeout(cleanupTimer);frame.remove();
-   request?.finish(failed);
+   request?.finish(failed,closed);
   }
   try{
    const doc=frame.contentDocument;doc.open();doc.write('<!doctype html><html lang="ko"><meta charset="utf-8"><title>'+esc(title)+'</title><style>body{font:11pt sans-serif;color:#183639}table{border-collapse:collapse;width:100%}td,th{border:1px solid #aabdbd;padding:7px;overflow-wrap:anywhere}thead{display:table-header-group}tr{break-inside:avoid}@page{size:A4;margin:15mm}'+(ledger?ledgerStyle:'')+'</style><body class="'+(ledger?'ledger':'')+'"><h1>'+esc(title)+'</h1><p>'+esc(clinic)+' · '+esc(headerDate)+'</p>'+content+'</body></html>');doc.close();
-   frame.contentWindow.onafterprint=()=>finish();
+   frame.contentWindow.onafterprint=()=>finish(false,true);
    startTimer=setTimeout(()=>{
     if(!frame.isConnected||request?.canStart()===false){finish();return;}
     try{
-     request?.start();
+     request?.start(frame);
      frame.contentWindow.print();
      if(!finished)cleanupTimer=setTimeout(finish,60000);
     }catch{finish(true);}
@@ -376,8 +389,10 @@
      const controls=[control].filter(Boolean);
      if(control)control.onclick=async event=>{
       if(openingPayroll||a.busy()||!panel.isConnected||report?.month!==month||input.value!==month)return;
-      const fromDetail=event.currentTarget===footerControl;
+      const button=event.currentTarget,fromDetail=button===footerControl;
       const currentStatus=fromDetail?footerStatus:status;
+      const finishFocus=trackButtonFocus(button);
+      let retry=false;
       openingPayroll=true;
       input.disabled=true;
       controls.forEach(button=>button.disabled=true);
@@ -388,6 +403,7 @@
        const opened=await a.openLedgerPayroll(employee.id,month,requestedMonth,()=>!detail.hidden,fromDetail);
        if(!panel.isConnected)return;
        if(!opened?.opened){
+        retry=!opened?.denied;
         const text=opened?.denied?'월별 급여 열기':'다시 열기';
         controls.forEach(button=>{
          button.textContent=text;
@@ -400,6 +416,7 @@
        openingPayroll=false;
        input.disabled=false;
        controls.forEach(button=>button.disabled=!button.onclick);
+       finishFocus(retry&&panel.open&&(!fromDetail||!detail.hidden));
       }
      };
      const setDetail=opening=>{
@@ -449,17 +466,22 @@
     const clinic=a.clinicName();
     if(!ledger){print(title,clinic,table(ready.rows));return;}
     const content=ledgerPrint(ready.items,ready.month,clinic);
+    let printFrame;
+    const finishFocus=trackButtonFocus(printButton,target=>target===printFrame);
     const job={started:false,cancel:null};
     ledgerPrintJob=job;
     syncPrint();
     job.cancel=print(title+' · '+ready.month,clinic,content,true,undefined,{
      canStart:()=>panel.isConnected&&readyReport()===ready,
-     start:()=>{job.started=true;syncLedgerPrint?.();},
-     finish:failed=>{
-      if(ledgerPrintJob!==job)return;
-      ledgerPrintJob=null;
-      syncLedgerPrint?.();
-      if(failed&&panel.isConnected&&readyReport()===ready)msg.textContent='인쇄 창을 열지 못했습니다. 다시 시도해주세요.';
+     start:frame=>{printFrame=frame;job.started=true;syncLedgerPrint?.();},
+     finish:(failed,closed)=>{
+      const sameJob=ledgerPrintJob===job;
+      if(sameJob){
+       ledgerPrintJob=null;
+       syncLedgerPrint?.();
+       if(failed&&panel.isConnected&&readyReport()===ready)msg.textContent='인쇄 창을 열지 못했습니다. 다시 시도해주세요.';
+      }
+      finishFocus(sameJob&&closed&&panel.open&&input.value===ready.month);
      }
     });
    };

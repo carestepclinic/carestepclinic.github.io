@@ -2770,7 +2770,7 @@ for(const width of [390,1440])test('wage ledger preserves the open employee deta
  assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
 });
 
-for(const width of [390,1440])test('wage ledger detail footer opens the same employee month and restores the draft and shortcut focus '+width,async t=>{
+for(const width of [320,390,1440])test('wage ledger detail footer opens the same employee month and restores the draft and shortcut focus '+width,async t=>{
  const f=await fixture(t,width),p=f.p,month='2026-11',draftMonth='2026-10',id='account:vet';
  await f.post({action:'save',id,person:{name:'가상 상세 직원'}});
  const prep=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
@@ -2794,6 +2794,22 @@ for(const width of [390,1440])test('wage ledger detail footer opens the same emp
  const details=panel.locator('#'+await toggle.getAttribute('aria-controls'));
  await details.getByText('급여 자료를 불러오지 못했습니다.',{exact:true}).waitFor();
  assert.equal(await summary.isEnabled(),true);
+ assert.equal(await footer.evaluate(el=>el===document.activeElement),true);
+ let started,release;
+ const requested=new Promise(resolve=>{started=resolve;}),pending=new Promise(resolve=>{release=resolve;});
+ t.after(release);
+ await p.route(url=>url.pathname.endsWith('/personnel')&&url.searchParams.get('id')===id,async route=>{
+  started();
+  await pending;
+  await route.fulfill({status:503,json:{error:'가상 급여 조회 연결 오류'}});
+ },{times:1});
+ await p.keyboard.press('Enter');
+ await requested;
+ assert.equal(await footer.isDisabled(),true);
+ await toggle.focus();
+ release();
+ await details.getByText('급여 자료를 불러오지 못했습니다.',{exact:true}).waitFor();
+ assert.equal(await toggle.evaluate(el=>el===document.activeElement),true);
  await footer.press('Enter');
  await p.locator('[data-slip-print]').waitFor();
  assert.equal(await p.locator('[data-extra=month]').inputValue(),month);
@@ -2809,7 +2825,7 @@ for(const width of [390,1440])test('wage ledger detail footer opens the same emp
  assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),writes);
 });
 
-for(const width of [390,1440])test('wage ledger print locks duplicate requests from preparation until the dialog closes '+width,async t=>{
+for(const width of [320,390,1440])test('wage ledger print locks duplicate requests from preparation until the dialog closes '+width,async t=>{
  const f=await fixture(t,width),p=f.p,month='2026-11';
  const panel=p.locator('[data-staff-export=ledger]'),field=panel.locator('[data-staff-field=ledgerMonth]');
  await panel.locator(':scope > summary').click();
@@ -2827,7 +2843,8 @@ for(const width of [390,1440])test('wage ledger print locks duplicate requests f
    return el;
   };
  });
- await print.evaluate(el=>{el.click();el.dispatchEvent(new MouseEvent('click',{bubbles:true}));});
+ await print.press('Enter');
+ await print.evaluate(el=>el.dispatchEvent(new MouseEvent('click',{bubbles:true})));
  assert.equal(await print.innerText(),'인쇄 준비 중…');
  assert.equal(await print.isDisabled(),true);
  assert.equal(await csv.isEnabled(),true);
@@ -2841,11 +2858,21 @@ for(const width of [390,1440])test('wage ledger print locks duplicate requests f
  assert.equal(await frames.count(),0);
  assert.equal(await print.isEnabled(),true);
  assert.equal(await print.innerText(),'인쇄·PDF');
- await print.evaluate(el=>el.click());
+ assert.equal(await print.evaluate(el=>el===document.activeElement),true);
+ await p.keyboard.press('Enter');
  await p.clock.runFor(200);
  assert.equal(await p.evaluate(()=>window.ledgerPrintCount),2);
+ await csv.focus();
  await frames.evaluate(el=>el.contentWindow.dispatchEvent(new Event('afterprint')));
  assert.equal(await print.isEnabled(),true);
+ assert.equal(await csv.evaluate(el=>el===document.activeElement),true);
+ await print.press('Enter');
+ await p.clock.runFor(200);
+ await csv.focus();
+ await csv.blur();
+ await frames.evaluate(el=>el.contentWindow.dispatchEvent(new Event('afterprint')));
+ assert.equal(await print.isEnabled(),true);
+ assert.equal(await p.evaluate(()=>document.activeElement===document.body),true);
 });
 
 test('business wage ledger prints separate A4 staff sections with item amounts and payment information',async t=>{
