@@ -299,7 +299,21 @@ function mergeManagementSummaries(previous,incoming){
 
 
 function managementSectionText(s){return (s.title?'['+s.title+']\n':'')+s.lines.join('\n').trim();}
-function managementRemaining(d,issues){const out={...d};for(const k of ['summary','management','followup']){const used=new Set(issues.map(x=>x['source'+k]).filter(Boolean));out[k]=reportSections(d[k]).filter(s=>!used.has(managementSectionText(s))).map(managementSectionText).join('\n\n');}return out;}
+function managementRemaining(d,issues){
+ const out={...d};
+ for(const [key,field,,extraKey,extraLabel] of managementProseFields){
+  const repeated=new Set();
+  for(const issue of issues){
+   const sections=reportSections(issue['source'+key]);
+   if(sections.length!==1||!sections[0].title)continue;
+   const [section]=sections,body=section.lines.join('\n').trim(),main=String(issue[field]||'').trim().replace(/\r\n/g,'\n');
+   // A comparison can be complete while the report paragraph and the card still differ.
+   if(body&&(body===main||body===managementProseBody(issue,field,extraKey,extraLabel)))repeated.add(managementSectionText(section));
+  }
+  out[key]=reportSections(d[key]).map(managementSectionText).filter(text=>!repeated.has(text)).join('\n\n');
+ }
+ return out;
+}
 function managementCandidates(d){
  const existing=d.managementIssues||[],used=new Set(existing.flatMap(x=>[x.title,...(x.links||[]),...reportSections(x.sourcesummary).map(s=>s.title).filter(Boolean)])),items=[],groups=['summary','management','followup'].map(k=>reportSections(d[k]));
  const make=(title,fields={})=>({id:uid(),title,status:'',finding:'',meaning:'',action:'',timing:'',tests:'',links:[],confirmed:false,basis:'',...fields});
@@ -354,11 +368,11 @@ function managementProseChanges(d,x){
   const headings=[...text.matchAll(/^[^\S\r\n]*\[[^\]\r\n]{1,80}\][^\S\r\n]*(?:\r?\n|$)/gm)]
    .filter(m=>reportSectionTitle(m[0]));
   const matches=headings.map((m,i)=>({title:reportSectionTitle(m[0]),start:m.index+m[0].length,end:headings[i+1]?.index??text.length})).filter(s=>s.title===title);
-  const [section]=matches,original=section?text.slice(section.start,section.end):'',before=original.trim();
+  const [section]=matches,original=section?text.slice(section.start,section.end):'';
   if(matches.length>1)return [{...change,reason:'같은 제목의 문단이 여러 개 있습니다. 해당 입력란에서 제목을 구분해주세요.'}];
-  if(before.replace(/\r\n/g,'\n')===body)return [];
-  const reason=!section&&linkedTitle?'연결된 제목을 찾을 수 없습니다. 해당 입력란에서 문단을 확인해주세요.'
-   :(d.managementIssues||[]).some(other=>other.id!==x.id&&managementSourceTitle(other[sourceKey])===title)?'다른 관리 항목에 연결된 문단입니다.'
+  if(original.trim().replace(/\r\n/g,'\n')===body)return [];
+  const before=section?original.trim():String(d[key]||'').trim();
+  const reason=(d.managementIssues||[]).some(other=>other.id!==x.id&&managementSourceTitle(other[sourceKey])===title)?'다른 관리 항목에 연결된 문단입니다.'
    :reportSections(body).some(s=>s.title)||key==='followup'&&/^(재검 날짜|예정 검사): /m.test(body)?'문단 제목 또는 공통 재검 정보를 포함합니다. 해당 입력란에서 직접 수정해주세요.':'';
   if(reason)return [{...change,before,reason}];
   const snapshot='['+title+']\n'+body;
@@ -367,7 +381,7 @@ function managementProseChanges(d,x){
   const next=section?text.slice(0,section.start)+(text[section.start-1]==='\n'?'':newline)+body+(gap||(after?newline:''))+after
    :text+(text&&!text.endsWith(newline)?newline:'')+(text&&!text.endsWith(newline+newline)?newline:'')+snapshot;
   const limit=key==='followup'?followupBudget(d.followup).maxNote:proseLimit(key);
-  return [{...change,before,next,snapshot,adding:!section,reason:next.length>limit?'반영하면 입력 한도 '+limit.toLocaleString('ko-KR')+'자를 넘습니다.':''}];
+  return [{...change,before,next,snapshot,adding:!section,missingLink:!section&&!!linkedTitle,reason:next.length>limit?'반영하면 입력 한도 '+limit.toLocaleString('ko-KR')+'자를 넘습니다.':''}];
  });
 }
 
@@ -1284,19 +1298,44 @@ function mount(root,a){
  function attachManagementProseSync(card,x){
   const disclosure=document.createElement('details');
   disclosure.className='hc-management-prose-sync';
-  disclosure.innerHTML='<summary>종합소견·계획에 반영</summary><div data-management-prose-preview></div><p data-management-prose-result role="status" tabindex="-1"></p>';
+  disclosure.innerHTML='<summary>종합소견·계획에 반영</summary><div data-management-prose-selection role="status"></div><div data-management-prose-preview></div><p data-management-prose-result role="status" tabindex="-1"></p>';
   card.querySelector('.hc-management-links').before(disclosure);
   const host=disclosure.querySelector('[data-management-prose-preview]'),result=disclosure.querySelector('[data-management-prose-result]');
-  const signature=c=>JSON.stringify([c.title,c.before,c.body,c.adding,c.reason]);
+  const notice=disclosure.querySelector('[data-management-prose-selection]'),reselect=new Set();
+  const signature=c=>JSON.stringify([c.title,c.before,c.body,c.adding,c.missingLink,c.reason]);
   let displayed=new Map(),applying=false;
+  const announce=()=>{
+   notice.textContent=reselect.size?'비교 내용이 바뀌어 선택을 해제했습니다. '+[...reselect].map(key=>texts[key]).join(' · '):'';
+  };
+  host.onchange=e=>{
+   const key=e.target.dataset.managementProsePick;
+   if(e.target.checked&&reselect.delete(key)){
+    e.target.closest('article').querySelector('[data-management-prose-changed]')?.remove();
+    announce();
+   }
+  };
+  function comparisonRow(c,checked){
+   const mark=reselect.has(c.key)?'<p class="hc-management-compare-note" data-management-prose-changed>'+(c.reason?'내용 변경 · 선택 해제':'내용 변경 · 다시 선택')+'</p>':'';
+   const heading='<strong>'+texts[c.key]+'</strong>';
+   const picker=c.reason?heading:'<label class="hc-check"><input type="checkbox" data-management-prose-pick="'+c.key+'" '+(checked?'checked':'')+'>'+heading+'</label>';
+   const warning=c.reason?'<p class="hc-management-compare-note">'+esc(c.reason)+'</p>':'';
+   const existingLabel=c.adding?'기존 내용':'현재 문단';
+   const newLabel=c.adding?(c.before?'기존 내용 맨 뒤에 추가':'첫 문단으로 추가'):'이 문단으로 바꾸기';
+   const position=c.adding?'<p class="hc-management-compare-note">'+(c.missingLink?'이전에 연결한 제목을 찾을 수 없습니다.':'연결된 문단이 없습니다.')+'</p>':'';
+   const longExisting=c.adding&&(c.before.length>180||c.before.split('\n').length>5);
+   const comparison=c.next?position+'<div class="hc-management-compare-columns"><div><b>'+existingLabel+'</b><p'+(longExisting?' class="hc-management-prose-existing" tabindex="0"':'')+'>'+esc(c.before||(c.adding?'작성된 내용 없음':'비어 있음'))+'</p></div><div><b>'+newLabel+'</b><p>'+esc('['+c.title+']\n'+c.body)+'</p></div></div>':'';
+   return '<article>'+picker+mark+warning+comparison+'</article>';
+  }
   const refresh=()=>{
    if(!disclosure.open||applying)return;
    const changes=managementProseChanges(d,x),updated=new Map(changes.map(c=>[c.key,signature(c)]));
    if(host.childElementCount&&updated.size===displayed.size&&[...updated].every(([key,value])=>displayed.get(key)===value))return;
    const selected=new Set([...host.querySelectorAll('[data-management-prose-pick]:checked')].map(e=>e.dataset.managementProsePick));
+   for(const key of selected)if(displayed.get(key)!==updated.get(key))reselect.add(key);
    const kept=c=>selected.has(c.key)&&displayed.get(c.key)===updated.get(c.key);
-   host.innerHTML=changes.length?'<section class="hc-management-compare" aria-label="종합소견·계획 비교">'+changes.map(c=>'<article><label class="hc-check">'+(c.reason?'':'<input type="checkbox" data-management-prose-pick="'+c.key+'" '+(kept(c)?'checked':'')+'>')+'<strong>'+texts[c.key]+'</strong></label>'+(c.reason?'<p>'+esc(c.reason)+'</p>':'<div class="hc-management-compare-columns"><div><b>현재 문단</b><p>'+esc(c.before||'비어 있음')+'</p></div><div><b>'+ (c.adding?'기존 내용 뒤에 추가':'반영할 내용')+'</b><p>'+esc('['+c.title+']\n'+c.body)+'</p></div></div>')+'</article>').join('')+(changes.some(c=>!c.reason)?'<button type="button" data-management-prose-apply>선택 반영</button>':'')+'</section>':'<p>반영할 새 소견이나 계획이 없습니다.</p>';
+   host.innerHTML=changes.length?'<section class="hc-management-compare" aria-label="종합소견·계획 비교">'+changes.map(c=>comparisonRow(c,kept(c))).join('')+(changes.some(c=>!c.reason)?'<button type="button" data-management-prose-apply>선택 반영</button>':'')+'</section>':'<p>반영할 새 소견이나 계획이 없습니다.</p>';
    displayed=updated;
+   announce();
    const button=host.querySelector('[data-management-prose-apply]');
    if(button)button.onclick=()=>{
     if(!edit()||busy||pending||conflict||aiBusy)return;
@@ -1311,6 +1350,7 @@ function mount(root,a){
     x.confirmed=false;x.basis='';
     for(const c of latest){x[c.sourceKey]=c.snapshot;editProse(c.key,c.next);}
     applying=false;
+    for(const input of host.querySelectorAll('[data-management-prose-pick]:checked'))input.checked=false;
     refresh();reportResult(latest.map(c=>texts[c.key]).join('·')+'에 반영했습니다.');
    };
    buttons();

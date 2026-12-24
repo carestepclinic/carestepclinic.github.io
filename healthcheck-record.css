@@ -434,6 +434,8 @@
 .hc-management-compare-columns label{min-width:0;padding:10px;border:1px solid #d6e2de;border-radius:6px;background:#fff}.hc-management-compare-columns label>span{display:flex;align-items:center;gap:6px;font-weight:700}.hc-record .hc-management-compare-columns input[type=radio]{width:16px;height:16px;min-width:16px;flex:0 0 16px;margin:0;padding:0}.hc-management-compare-columns p{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0;font-weight:400}.hc-management-compare-note{color:#845117}
 @media(max-width:650px){.hc-management-compare-columns{grid-template-columns:1fr}}
 .hc-management-prose-sync .hc-management-compare-columns>div{min-width:0;padding:10px;border:1px solid #d6e2de;border-radius:6px;background:#fff;overflow-wrap:anywhere}
+.hc-management-prose-existing{max-height:13rem;overflow:auto}
+.hc-management-prose-sync [data-management-prose-selection]{color:#845117}
 .hc-management-prose-sync [data-management-prose-result]:empty{display:none}
 @media(max-width:650px){.hc-management-suggestion{grid-template-columns:1fr;padding:10px;gap:10px}.hc-management-suggestion .hc-check{font-size:13px}}
 .management-badge{display:inline-block;font-size:12px;font-weight:700;border:1px solid currentColor;border-radius:5px;padding:2px 7px;line-height:1.5;color:#52625d;background:#f0f3f2}

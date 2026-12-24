@@ -1,5 +1,6 @@
 const {test,before,after}=require('node:test'),assert=require('node:assert/strict'),path=require('node:path');
 const {chromium}=require('playwright'),H=require('../healthcheck-record.js');
+const {routeReportAssets}=require('./report-assets.cjs');
 let browser;const {setup,start}=require('./helpers/healthcheck-ui.cjs')(()=>browser);
 before(async()=>browser=await chromium.launch({headless:true,executablePath:process.env.HQ_TEST_BROWSER}));after(()=>browser?.close());
 async function go(p){
@@ -22,8 +23,8 @@ test('source comparison tracks original titles, missing and ambiguous headings w
  d.summary='[다른 제목]\n새 소견';assert.match(H.managementSourceChanges(d,x)[0].reason,/제목/);
  d.summary='[항목 A]\n첫째\n\n[항목 A]\n둘째';assert.equal(H.managementSourceChanges(d,x)[0].value,null);
 });
-test('an exam highlight can add a plan while protecting duplicate prose headings',async t=>{
- const d={...H.blank(),veterinarian:'가상 수의사',exams:{physical:'청진 · Auscultation: 가상 관찰 소견'},management:'기존에 직접 작성한 관리계획'};
+test('an exam highlight previews the existing plan and append location while protecting duplicate headings',async t=>{
+ const d={...H.blank(),veterinarian:'가상 수의사',exams:{physical:'청진 · Auscultation: 가상 관찰 소견'},management:'기존에 직접 작성한 관리계획\n\n[다른 제목]\n기존 가상 관리 문장'};
  const evidence=H.reportExamEvidence(d)[0];
  d.summary='['+evidence.label+']\n첫째 문단\n\n['+evidence.label+']\n둘째 문단';
  const p=await open(390,t,d);
@@ -38,6 +39,10 @@ test('an exam highlight can add a plan while protecting duplicate prose headings
  await preview.locator('[data-management-prose-pick=management]').waitFor();
  assert.match(await preview.innerText(),/같은 제목의 문단이 여러 개/);
  assert.equal(await preview.locator('[data-management-prose-pick=summary]').count(),0);
+ const plan=preview.locator('article').filter({has:p.locator('[data-management-prose-pick=management]')});
+ assert.match(await plan.innerText(),/연결된 문단이 없습니다/);
+ assert.match(await plan.innerText(),/기존 가상 관리 문장/);
+ assert.match(await plan.innerText(),/기존 내용 맨 뒤에 추가/);
  await preview.locator('[data-management-prose-pick=management]').check();
  await preview.locator('[data-management-prose-apply]').click();
  assert.equal(await p.locator('[data-prose=summary]').inputValue(),d.summary);
@@ -50,6 +55,21 @@ test('an exam highlight can add a plan while protecting duplicate prose headings
  const saved=await p.evaluate(()=>stored.body.healthcheckChart);
  assert.deepEqual(saved.exams,d.exams);
  assert.deepEqual([...H.reportExamHighlights(saved,'physical')],[evidence.line]);
+});
+test('a missing linked heading shows the existing plan before an explicit append',async t=>{
+ const d=fixture();d.management='[직접 바꾼 제목]\n보존할 가상 관리계획';
+ const p=await open(390,t,d),card=p.locator('[data-management-card]').first();
+ await card.locator('[data-management-field=action]').fill('추가할 가상 관리계획');
+ await card.getByText('종합소견·계획에 반영',{exact:true}).click();
+ const plan=card.locator('[data-management-prose-preview] article').filter({has:p.locator('[data-management-prose-pick=management]')});
+ await plan.waitFor();
+ assert.match(await plan.innerText(),/이전에 연결한 제목을 찾을 수 없습니다/);
+ assert.match(await plan.innerText(),/직접 바꾼 제목/);
+ assert.match(await plan.innerText(),/기존 내용 맨 뒤에 추가/);
+ assert.equal(await plan.locator('input').isChecked(),false);
+ await plan.locator('input').check();
+ await card.locator('[data-management-prose-apply]').click();
+ assert.equal(await p.locator('[data-prose=management]').inputValue(),d.management+'\n\n[항목 A]\n추가할 가상 관리계획');
 });
 for(const width of [390,1440]){
  test('compares an edited highlight and updates only selected paragraphs '+width,async t=>{
@@ -69,11 +89,20 @@ for(const width of [390,1440]){
   const pick=key=>card.locator('[data-management-prose-pick='+key+']');
   assert.equal(await summary.inputValue(),d.summary);
   assert.equal(await pick('summary').isChecked(),false);
-  await pick('summary').check();await pick('followup').check();
+  await pick('summary').check();await pick('management').check();await pick('followup').check();
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   await management.fill('[항목 A]\n다른 곳에서 작성한 관리계획');
   assert.equal(await pick('summary').isChecked(),true);
   assert.equal(await pick('followup').isChecked(),true);
+  assert.equal(await pick('management').isChecked(),false);
+  const managementRow=card.locator('[data-management-prose-preview] article').filter({has:p.locator('[data-management-prose-pick=management]')});
+  assert.match(await managementRow.locator('[data-management-prose-changed]').innerText(),/내용 변경 · 다시 선택/);
+  assert.equal(await card.locator('[data-management-prose-changed]').count(),1);
+  assert.match(await card.locator('[data-management-prose-selection]').innerText(),/관리계획/);
+  await pick('management').check();
+  assert.equal(await card.locator('[data-management-prose-changed]').count(),0);
+  assert.equal(await card.locator('[data-management-prose-selection]').innerText(),'');
+  await pick('management').uncheck();
   await card.locator('[data-management-prose-apply]').click();
   assert.match(await card.locator('[data-management-prose-result]').innerText(),/종합소견·추적관찰·재검 계획에 반영/);
   assert.equal(await summary.inputValue(),'유지할 첫 문단\n\n[항목 A]\n수정한 가상 소견\n소견의 의미: 수정한 가상 소견의 의미\n\n[항목 B]\n유지할 끝 문단');
@@ -92,6 +121,42 @@ for(const width of [390,1440]){
   const saved=await p.evaluate(()=>stored.body.healthcheckChart);
   assert.deepEqual(saved.labs,d.labs);
   assert.equal(saved.management,'[항목 A]\n다른 곳에서 작성한 관리계획');
+ });
+ test('direct management and recheck notes stay in the completed report when the card is kept '+width,async t=>{
+  const d=fixture();
+  d.followup='재검 날짜: 2030-01-04\n예정 검사: 공통 가상 검사\n'+d.followup;
+  const p=await open(width,t,d),card=p.locator('[data-management-card]').first();
+  if(await card.getAttribute('open')===null)await card.locator('summary').first().click();
+  await card.locator('[data-management-field=finding]').fill('강조 항목에서 수정한 소견');
+  const management=d.management+'\n직접 작성한 두 번째 관리 문장',followup='[항목 A]\n기존 재검\n직접 작성한 두 번째 재검 문장';
+  await p.locator('[data-prose=management]').fill(management);
+  await p.locator('[data-prose=followup]').fill(followup);
+  await card.getByText('종합소견·계획에 반영',{exact:true}).click();
+  await card.locator('[data-management-prose-pick=summary]').check();
+  await card.locator('[data-management-prose-apply]').click();
+  assert.equal(await p.locator('[data-prose=management]').inputValue(),management);
+  assert.equal(await p.locator('[data-prose=followup]').inputValue(),followup);
+  for(const choice of await card.locator('[data-management-source-choice][value=keep]').all())await choice.check();
+  await card.locator('[data-management-source-apply]').click();
+  assert.equal(await card.locator('[data-management-field=action]').inputValue(),'기존 계획');
+  assert.equal(await card.locator('[data-management-field=timing]').inputValue(),'기존 재검');
+  await card.locator('[data-management-confirm]').check();
+  assert.equal(await p.locator('[data-review]').isChecked(),false);
+  await p.locator('[data-review]').check();
+  await p.locator('[data-action=complete]').click();
+  await p.waitForFunction(()=>stored.body.healthcheckChart.clinicalStatus==='complete');
+  const saved=await p.evaluate(()=>stored.body.healthcheckChart);
+  assert.equal(saved.management,management);
+  assert.equal(saved.followup,'재검 날짜: 2030-01-04\n예정 검사: 공통 가상 검사\n'+followup);
+  assert.deepEqual(saved.labs,d.labs);
+  const report=await browser.newPage();
+  t.after(()=>report.close());
+  await routeReportAssets(report.context());
+  await report.setContent(H.reportHTML(saved,{name:'가상 환자',species:'cat'},[]));
+  await report.waitForFunction(()=>document.body.dataset.reportReady==='true',null,{timeout:45000});
+  const body=await report.locator('#report-pages').innerText();
+  assert.match(body,/직접 작성한 두 번째 관리 문장/);
+  assert.match(body,/직접 작성한 두 번째 재검 문장/);
  });
  test('keeping ambiguous recheck prose persists across remount without granting clinical confirmation '+width,async t=>{
   const d=fixture();d.managementIssues[0].confirmed=false;d.managementIssues[0].basis='';d.followup='[항목 A]\n첫째 재검\n\n[항목 A]\n둘째 재검';
