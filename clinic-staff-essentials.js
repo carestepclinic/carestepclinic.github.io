@@ -163,11 +163,13 @@
    return {item,version,name,joined,job:identity?identity.job:item.job,number:item.employeeNumber||identity?.identifier,group};
   });
   const rows=employees.map(({item:x,version:v,name,joined,job,number,group},index)=>{
-   const distinction=group.count<2?'':joined&&group.dates.get(joined)===1?'현재 입사일 '+joined:number?'직원번호 '+number:'';
+   const showHireDate=group.count>1&&joined&&group.dates.get(joined)===1;
+   const distinction=showHireDate?'현재 입사일 '+joined:group.count>1&&number?'직원번호 '+number:'';
+   const distinctionHTML=showHireDate?'현재 입사일 <time datetime="'+esc(joined)+'">'+esc(joined)+'</time>':esc(distinction);
    const label=[name,distinction].filter(Boolean).join(' · ');
    const id=prefix+'-'+index;
    const employee='<strong>'+esc(name)+'</strong>'+(job?'<small>'+esc(job)+'</small>':'')+
-    (distinction?'<small data-ledger-distinction>'+esc(distinction)+'</small>':'');
+    (distinction?'<small data-ledger-distinction>'+distinctionHTML+'</small>':'');
    const state='<span class="personnel-ledger-stage">'+ledgerStage(x.stage)+'</span>'+
     (v?'<small>'+[payLabel[x.payment],v.version+'차 명세서'].filter(Boolean).map(esc).join(' · ')+'</small>':'');
    const date=v?.payDate?'<time datetime="'+esc(v.payDate)+'">'+esc(v.payDate)+'</time>':'—';
@@ -240,9 +242,9 @@
    const reportPrefix=ledger?'personnel-ledger-'+ ++ledgerPanelCount:'';
    const panel=document.createElement('details');panel.className='personnel-panel';panel.dataset.staffExport=kind;panel.open=ledger?ledgerOpen:registerOpen;
    const actions='<div class="personnel-bar">'+btn('다시 조회','read')+btn('CSV 다운로드','download')+btn('인쇄·PDF','print')+'</div>';
-   const status='<p role="status" data-staff-export-state></p>';
+   const status='<p role="status" data-staff-export-state'+(ledger?' tabindex="-1"':'')+'></p>';
    panel.innerHTML='<summary>'+title+'</summary>'+(ledger?
-    '<div class="personnel-ledger-tools">'+field('급여 월','ledgerMonth',initialMonth,'month')+actions+'</div>'+status:
+    '<div class="personnel-ledger-tools">'+field('급여 월','ledgerMonth',initialMonth,'month')+status+actions+'</div>':
     status+actions)+'<div data-staff-report></div>';
    host.append(panel);
    const msg=panel.querySelector('[data-staff-export-state]'),result=panel.querySelector('[data-staff-report]'),input=panel.querySelector('[data-staff-field]');
@@ -320,11 +322,14 @@
     }catch(error){
      if(panel.isConnected&&seq===serial){
       const code=Number(error.status||error.statusCode||0);
+      const denied=code===401||code===403,active=document.activeElement;
+      const focusDenial=ledger&&denied&&panel.open&&result.contains(active)&&active.matches('[data-ledger-details-toggle]');
       const retryable=!code||code===408||code===429||code>=500;
       if(!retryable)clearReportView();
       if([401,403,404].includes(code)&&focusForMonth(m))ledgerFocus=null;
-      const message=[401,403].includes(code)&&ledger?'임금대장 조회 권한을 확인해주세요.':error.message||'조회하지 못했습니다. 다시 조회해주세요.';
+      const message=denied&&ledger?'임금대장 조회 권한을 확인해주세요.':error.message||'조회하지 못했습니다. 다시 조회해주세요.';
       msg.textContent=message+(retryable&&ledger&&displayedLedgerMonth===m?' 이전 조회 결과를 읽기 전용으로 표시합니다. 다시 조회해주세요.':'');
+      if(focusDenial)msg.focus();
      }
     }
     finally{if(seq===serial)pendingMonth=null;}

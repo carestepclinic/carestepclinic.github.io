@@ -5250,7 +5250,7 @@ for(const width of [390,1440])test('wage ledger same-month refresh preserves the
  assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
 });
 
-for(const width of [390,1440])test('wage ledger separates current and finalized hire dates '+width,async t=>{
+for(const width of [320,390,1440])test('wage ledger separates current and finalized hire dates without splitting the date '+width,async t=>{
  const f=await fixture(t,width),p=f.p,month='2026-11',name='가상 동명 직원';
  const staff='account:staff',vet='account:vet';
  const oldDate='2023-02-10',staffDate='2024-04-12',vetDate='2025-06-20';
@@ -5280,6 +5280,13 @@ for(const width of [390,1440])test('wage ledger separates current and finalized 
  for(const [id,date,original] of [[staff,staffDate,oldDate],[vet,vetDate,'—']]){
   const row=panel.locator('[data-ledger-employee="'+id+'"]');
   await row.getByText('현재 입사일 '+date,{exact:true}).waitFor();
+  const dateValue=row.locator('[data-ledger-distinction] time');
+  assert.equal(await dateValue.getAttribute('datetime'),date);
+  assert.equal(await dateValue.evaluate(el=>{
+   const range=document.createRange();
+   range.selectNodeContents(el);
+   return new Set([...range.getClientRects()].map(rect=>rect.top)).size;
+  }),1);
   assert.match(await row.locator('[data-ledger-payroll]').getAttribute('aria-label'),new RegExp('현재 입사일 '+date));
   const details=row.locator('[data-ledger-details-toggle]');
   await details.press('Enter');
@@ -5672,11 +5679,25 @@ for(const width of [390,1440])test('wage ledger keeps same-month rows read-only 
   assert.equal(await row.isDisabled(),true);
   assert.equal(await details.getAttribute('aria-expanded'),'true');
  }
- await p.route(query,route=>route.fulfill({status:403,json:{error:'가상 권한 변경'}}),{times:1});
- await read.click();
- await resultStatus.filter({hasText:'임금대장 조회 권한을 확인해주세요.'}).waitFor();
+ async function denyWithFocus(status,moveFocusTo){
+  let started,release;
+  const request=new Promise(resolve=>{started=resolve;}),pending=new Promise(resolve=>{release=resolve;});
+  t.after(release);
+  await p.route(query,async route=>{started();await pending;await route.fulfill({status,json:{error:'가상 권한 변경'}});},{times:1});
+  await read.press('Enter');
+  await request;
+  await details.focus();
+  if(moveFocusTo)await moveFocusTo.focus();
+  release();
+  await resultStatus.filter({hasText:'임금대장 조회 권한을 확인해주세요.'}).waitFor();
+ }
+ await denyWithFocus(403);
  assert.equal(await rows.count(),0);
  assert.equal(await csv.isDisabled(),true);
+ assert.equal(await print.isDisabled(),true);
+ assert.equal(await resultStatus.evaluate(el=>el===document.activeElement),true);
+ await p.keyboard.press('Tab');
+ assert.equal(await read.evaluate(el=>el===document.activeElement),true);
  await p.route(query,route=>route.fulfill({status:503,json:{error:'가상 임금대장 연결 오류'}}),{times:1});
  await read.click();
  await resultStatus.filter({hasText:'가상 임금대장 연결 오류'}).waitFor();
@@ -5688,6 +5709,9 @@ for(const width of [390,1440])test('wage ledger keeps same-month rows read-only 
  assert.equal(await row.isEnabled(),true);
  assert.equal(await details.getAttribute('aria-expanded'),'false');
  assert.equal(await panel.getByText('월급 기준',{exact:true}).count(),0);
+ await denyWithFocus(401,field);
+ assert.equal(await rows.count(),0);
+ assert.equal(await field.evaluate(el=>el===document.activeElement),true);
  assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
 });
 
