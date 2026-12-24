@@ -72,6 +72,40 @@ test('a missing linked heading shows the existing plan before an explicit append
  assert.equal(await p.locator('[data-prose=management]').inputValue(),d.management+'\n\n[항목 A]\n추가할 가상 관리계획');
 });
 for(const width of [390,1440]){
+ test('restores the focused overview and its caret after an autosave with an open comparison '+width,async t=>{
+  const d=fixture(),p=await open(width,t,d),card=p.locator('[data-management-card]').first();
+  await p.clock.install();
+  if(await card.getAttribute('open')===null)await card.locator('summary').first().click();
+  await card.locator('[data-management-field=finding]').fill('강조 항목에 작성한 소견');
+  await card.locator('[data-management-field=action]').fill('강조 항목에 작성한 관리계획');
+  await card.getByText('종합소견·계획에 반영',{exact:true}).click();
+  const summaryPick=card.locator('[data-management-prose-pick=summary]'),planPick=card.locator('[data-management-prose-pick=management]');
+  await summaryPick.check();await planPick.check();
+  const plan='[항목 A]\n직접 작성한 관리계획';
+  await p.locator('[data-prose=management]').fill(plan);
+  await p.locator('[data-optional-field=overview] > summary').click();
+  const overview=p.locator('[data-prose=overview]');
+  await overview.fill('  작성 중인 핵심 요약  ');
+  await overview.evaluate(e=>{
+   e.setSelectionRange(5,5);
+   window.trimOverviewReply=true;
+   window.panelBeforeSave=document.querySelector('[data-panel]');
+  });
+  await p.clock.runFor(16000);
+  await p.waitForFunction(()=>stored.revision>1&&document.querySelector('[data-save-state]').textContent.includes('저장 완료'));
+  assert.equal(await p.evaluate(()=>panelBeforeSave===document.querySelector('[data-panel]')),false);
+  await summaryPick.waitFor();
+  assert.equal(await summaryPick.isChecked(),true);
+  assert.equal(await planPick.isChecked(),false);
+  assert.match(await card.locator('[data-management-prose-changed]').innerText(),/내용 변경 · 다시 선택/);
+  assert.deepEqual(await overview.evaluate(e=>[e===document.activeElement,e.selectionStart,e.selectionEnd]),[true,3,3]);
+  await p.keyboard.insertText('이어서 ');
+  assert.equal(await overview.inputValue(),'작성 이어서 중인 핵심 요약');
+  assert.equal(await p.locator('[data-prose=management]').inputValue(),plan);
+  assert.equal(await p.locator('[data-review]').isChecked(),false);
+  assert.deepEqual(await p.evaluate(()=>stored.body.healthcheckChart.labs),d.labs);
+ });
+
  test('restores matching choices per management issue after a normalized autosave redraw '+width,async t=>{
   const d=fixture();
   d.summary+='\n\n[항목 B]\n기존 소견 B';
@@ -311,6 +345,38 @@ for(const width of [390,1440]){
   assert.equal(await p.locator('[data-management-suggestion]').count(),0);await p.locator('[data-action=save]').click();await p.waitForFunction(()=>stored.body.healthcheckChart.managementIssues.length===2);const saved=await p.evaluate(()=>stored.body.healthcheckChart);assert.deepEqual(saved.exams,d.exams);assert.equal(H.managementConfirmed(saved).length,2);
  });
 }
+test('a normalized save restores the selection range in the same management card field',async t=>{
+ const d=fixture();
+ d.summary+='\n\n[항목 B]\n기존 소견 B';
+ d.management+='\n\n[항목 B]\n기존 관리계획 B';
+ d.managementIssues=H.managementCandidates({...d,managementIssues:[]}).map(x=>({...x,status:'followup'}));
+ const p=await open(1440,t,d),first=p.locator('[data-management-card="0"]'),second=p.locator('[data-management-card="1"]');
+ await p.clock.install();
+ await first.locator('[data-management-field=finding]').fill('강조 항목 A 소견');
+ await first.locator('[data-management-field=meaning]').fill('첫째 소견의 의미');
+ await first.getByText('종합소견·계획에 반영',{exact:true}).click();
+ const selected=first.locator('[data-management-prose-pick=summary]');
+ await selected.check();
+ await p.locator('[data-optional-field=overview] > summary').click();
+ await p.locator('[data-prose=overview]').fill('  핵심 요약  ');
+ const meaning=second.locator('[data-management-field=meaning]');
+ await meaning.fill('둘째 관리 초안');
+ await meaning.evaluate(e=>{
+  e.setSelectionRange(3,5,'backward');
+  window.trimOverviewReply=true;
+  window.panelBeforeSave=document.querySelector('[data-panel]');
+ });
+ await p.clock.runFor(16000);
+ await p.waitForFunction(()=>stored.revision>1&&document.querySelector('[data-save-state]').textContent.includes('저장 완료'));
+ assert.equal(await p.evaluate(()=>panelBeforeSave===document.querySelector('[data-panel]')),false);
+ await selected.waitFor();
+ assert.equal(await selected.isChecked(),true);
+ assert.deepEqual(await meaning.evaluate(e=>[e===document.activeElement,e.selectionStart,e.selectionEnd,e.selectionDirection]),[true,3,5,'backward']);
+ await p.keyboard.insertText('계획');
+ assert.equal(await meaning.inputValue(),'둘째 계획 초안');
+ assert.equal(await first.locator('[data-management-field=meaning]').inputValue(),'첫째 소견의 의미');
+ assert.equal(await p.locator('[data-prose=management]').inputValue(),d.management);
+});
 test('another record for the same patient does not inherit comparison selections',async t=>{
  const d=fixture();
  d.managementIssues[0].finding='다른 가상 소견';
