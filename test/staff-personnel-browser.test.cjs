@@ -5154,6 +5154,7 @@ for(const width of [390,1440])for(const fromPayroll of [false,true])test('wage l
  await p.locator('[data-slip-print]').waitFor();
  const back=p.getByRole('button',{name:'임금대장으로 돌아가기',exact:true});
  await back.press('Enter');
+ await back.waitFor({state:'hidden'});
  await control.waitFor();
  assert.equal(await field.inputValue(),month);
  assert.equal(await detail.getAttribute('aria-expanded'),'true');
@@ -5169,6 +5170,7 @@ for(const width of [390,1440])for(const fromPayroll of [false,true])test('wage l
  await control.press('Enter');
  await p.locator('[data-slip-print]').waitFor();
  await back.press('Enter');
+ await back.waitFor({state:'hidden'});
  await control.waitFor();
  assert.equal(await detail.getAttribute('aria-expanded'),'false');
  assert.equal(await ledger.getByText('가상 기준',{exact:true}).count(),0);
