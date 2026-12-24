@@ -2875,6 +2875,57 @@ for(const width of [320,390,1440])test('wage ledger print locks duplicate reques
  assert.equal(await p.evaluate(()=>document.activeElement===document.body),true);
 });
 
+for(const width of [320,390,1440])test('wage ledger restores the print retry focus when the dialog fails to open '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-11';
+ const panel=p.locator('[data-staff-export=ledger]');
+ await panel.locator(':scope > summary').click();
+ await panel.locator('[data-staff-field=ledgerMonth]').fill(month);
+ await panel.locator('caption strong').filter({hasText:month}).waitFor();
+ const print=panel.locator('[data-staff-action=print]'),csv=panel.locator('[data-staff-action=download]');
+ const frames=p.locator('iframe[title="사업장 임금대장 · '+month+'"]');
+ await p.clock.install();
+ await p.clock.pauseAt(new Date(Date.now()+1000));
+ await p.evaluate(()=>{
+  window.ledgerPrintCount=0;
+  const create=document.createElement.bind(document);
+  document.createElement=(tag,...args)=>{
+   const el=create(tag,...args);
+   if(tag==='iframe')queueMicrotask(()=>{el.contentWindow.print=()=>{
+    window.ledgerPrintCount++;
+    throw Error('가상 인쇄 창 열기 오류');
+   };});
+   return el;
+  };
+ });
+ await print.press('Enter');
+ await p.clock.runFor(70);
+ assert.equal(await print.isDisabled(),true);
+ // Model the loss of button focus when the browser starts preparing its dialog.
+ await print.evaluate(el=>el.blur());
+ assert.equal(await p.evaluate(()=>document.activeElement===document.body),true);
+ await print.evaluate(el=>el.dispatchEvent(new MouseEvent('click',{bubbles:true})));
+ assert.equal(await frames.count(),1);
+ await p.clock.runFor(150);
+ await panel.getByText('인쇄 창을 열지 못했습니다. 다시 시도해주세요.',{exact:true}).waitFor();
+ assert.equal(await p.evaluate(()=>window.ledgerPrintCount),1);
+ assert.equal(await frames.count(),0);
+ assert.equal(await print.isEnabled(),true);
+ assert.equal(await print.evaluate(el=>el===document.activeElement),true);
+ await p.keyboard.press('Enter');
+ await csv.focus();
+ await p.clock.runFor(200);
+ assert.equal(await p.evaluate(()=>window.ledgerPrintCount),2);
+ assert.equal(await print.isEnabled(),true);
+ assert.equal(await csv.evaluate(el=>el===document.activeElement),true);
+ await print.press('Enter');
+ await csv.focus();
+ await csv.blur();
+ await p.clock.runFor(200);
+ assert.equal(await p.evaluate(()=>window.ledgerPrintCount),3);
+ assert.equal(await print.isEnabled(),true);
+ assert.equal(await p.evaluate(()=>document.activeElement===document.body),true);
+});
+
 test('business wage ledger prints separate A4 staff sections with item amounts and payment information',async t=>{
  const f=await fixture(t),p=f.p,month='2026-11';
  for(const [id,name,amount] of [['account:staff','가상 직원 가',2400000],['account:vet','가상 직원 나',3100000]]){

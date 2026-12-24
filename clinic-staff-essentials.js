@@ -481,7 +481,7 @@
        syncLedgerPrint?.();
        if(failed&&panel.isConnected&&readyReport()===ready)msg.textContent='인쇄 창을 열지 못했습니다. 다시 시도해주세요.';
       }
-      finishFocus(sameJob&&closed&&panel.open&&input.value===ready.month);
+      finishFocus(sameJob&&(closed||failed)&&panel.open&&input.value===ready.month);
      }
     });
    };
