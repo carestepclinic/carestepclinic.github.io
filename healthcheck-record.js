@@ -312,15 +312,62 @@ function managementCandidates(d){
  return items.slice(0,30-existing.length);
 }
 
+const managementProseFields=[
+ ['summary','finding','소견','meaning','소견의 의미'],
+ ['management','action','관리계획'],
+ ['followup','timing','재검','tests','예정 검사·진료']
+];
+function managementSourceTitle(value){return reportSections(value).find(s=>s.title)?.title;}
+function managementProseBody(x,key,extraKey,extraLabel){
+ const main=String(x[key]||'').trim(),detail=extraKey?String(x[extraKey]||'').trim():'';
+ return [main,detail&&detail!==main?extraLabel+': '+detail:''].filter(Boolean).join('\n').replace(/\r\n/g,'\n');
+}
 function managementSourceChanges(d,x){
- if(!x.sourcesummary)return [];
- const title=reportSections(x.sourcesummary).find(s=>s.title)?.title;if(!title)return [];
- return [['summary','finding','소견'],['management','action','관리계획'],['followup','timing','재검']].flatMap(([source,key,label])=>{
+ const summaryTitle=managementSourceTitle(x.sourcesummary);
+ return managementProseFields.flatMap(([source,key,label,extraKey,extraLabel])=>{
+  const title=managementSourceTitle(x['source'+source])||summaryTitle;if(!title)return [];
   const previous=x['source'+source]||'',all=reportSections(d[source]).filter(s=>s.title===title),matches=[...new Map(all.map(s=>[managementSectionText(s),s])).values()],ambiguous=matches.length>1,current=matches.map(managementSectionText).join('\n\n'),value=matches[0]?.lines.join('\n').trim()||'';
+  const marker=extraKey?'\n'+extraLabel+': ':'',hadDetail=marker&&previous.includes(marker);
   if(current===previous||!matches.length&&previous==='['+title+']')return [];
-  if(!ambiguous&&matches.length&&value===String(x[key]||'').trim())return [];
+  if(!ambiguous&&matches.length&&value===(hadDetail?managementProseBody(x,key,extraKey,extraLabel):String(x[key]||'').trim()))return [];
   if(!previous&&!matches.length)return [];
-  return [{key,label,sourceKey:'source'+source,previous,current,snapshot:current||'['+title+']',value:ambiguous?null:value,existing:x[key]||'',reason:ambiguous?'같은 제목이 여러 개여서 자동으로 연결할 수 없습니다.':!matches.length?'원래 제목이 변경되었거나 해당 소견이 삭제되었습니다.':''}];
+  const split=hadDetail?('\n'+value).lastIndexOf(marker):-1;
+  const detail=split<0?'':('\n'+value).slice(split+marker.length).trim();
+  const blocked=ambiguous||extraKey==='tests'&&detail.length>2000;
+  return [{key,label,sourceKey:'source'+source,previous,current,snapshot:current||'['+title+']',value:blocked?null:value,
+   replacement:split<0?value:('\n'+value).slice(0,split).trim(),extraKey,extra:hadDetail?detail:null,
+   existing:hadDetail?managementProseBody(x,key,extraKey,extraLabel):x[key]||'',
+   reason:ambiguous?'같은 제목이 여러 개여서 자동으로 연결할 수 없습니다.':blocked?'예정 검사·진료 입력 한도를 넘습니다.':!matches.length?'원래 제목이 변경되었거나 해당 소견이 삭제되었습니다.':''}];
+ });
+}
+
+function managementProseChanges(d,x){
+ const sharedTitle=managementSourceTitle(x.sourcesummary)||x.title.trim();
+ return managementProseFields.flatMap(([key,field,,extra,extraLabel])=>{
+  const sourceKey='source'+key,linkedTitle=managementSourceTitle(x[sourceKey]),title=linkedTitle||sharedTitle;
+  const body=managementProseBody(x,field,extra,extraLabel);
+  if(!body)return [];
+  const change={key,sourceKey,title,body};
+  if(!title||reportSectionTitle('['+title+']')!==title)return [{...change,reason:'관리 항목에 한 줄 제목을 입력해주세요.'}];
+  const text=key==='followup'?followupBudget(d.followup).parts.note:String(d[key]||'');
+  // Replace a single paragraph by offsets so the other paragraphs keep their original formatting.
+  const headings=[...text.matchAll(/^[^\S\r\n]*\[[^\]\r\n]{1,80}\][^\S\r\n]*(?:\r?\n|$)/gm)]
+   .filter(m=>reportSectionTitle(m[0]));
+  const matches=headings.map((m,i)=>({title:reportSectionTitle(m[0]),start:m.index+m[0].length,end:headings[i+1]?.index??text.length})).filter(s=>s.title===title);
+  const [section]=matches,original=section?text.slice(section.start,section.end):'',before=original.trim();
+  if(matches.length>1)return [{...change,reason:'같은 제목의 문단이 여러 개 있습니다. 해당 입력란에서 제목을 구분해주세요.'}];
+  if(before.replace(/\r\n/g,'\n')===body)return [];
+  const reason=!section&&linkedTitle?'연결된 제목을 찾을 수 없습니다. 해당 입력란에서 문단을 확인해주세요.'
+   :(d.managementIssues||[]).some(other=>other.id!==x.id&&managementSourceTitle(other[sourceKey])===title)?'다른 관리 항목에 연결된 문단입니다.'
+   :reportSections(body).some(s=>s.title)||key==='followup'&&/^(재검 날짜|예정 검사): /m.test(body)?'문단 제목 또는 공통 재검 정보를 포함합니다. 해당 입력란에서 직접 수정해주세요.':'';
+  if(reason)return [{...change,before,reason}];
+  const snapshot='['+title+']\n'+body;
+  const newline=text.includes('\r\n')?'\r\n':'\n';
+  const after=section?text.slice(section.end):'',gap=original.slice(original.trimEnd().length);
+  const next=section?text.slice(0,section.start)+(text[section.start-1]==='\n'?'':newline)+body+(gap||(after?newline:''))+after
+   :text+(text&&!text.endsWith(newline)?newline:'')+(text&&!text.endsWith(newline+newline)?newline:'')+snapshot;
+  const limit=key==='followup'?followupBudget(d.followup).maxNote:proseLimit(key);
+  return [{...change,before,next,snapshot,adding:!section,reason:next.length>limit?'반영하면 입력 한도 '+limit.toLocaleString('ko-KR')+'자를 넘습니다.':''}];
  });
 }
 
@@ -513,9 +560,10 @@ function examGuideParts(d,species){
  return parts;
 }
 
+function reportSectionTitle(line){return line.trim().match(/^\[([^\]\n]{1,80})\]$/)?.[1]||'';}
 function reportSections(value){
  const sections=[];let current=null;
- for(const line of String(value||'').split(/\r?\n/)){const head=line.trim().match(/^\[([^\]\n]{1,80})\]$/);if(head){current={title:head[1],lines:[]};sections.push(current);}else{if(!current){current={title:'',lines:[]};sections.push(current);}current.lines.push(line);}}
+ for(const line of String(value||'').split(/\r?\n/)){const title=reportSectionTitle(line);if(title){current={title,lines:[]};sections.push(current);}else{if(!current){current={title:'',lines:[]};sections.push(current);}current.lines.push(line);}}
  return sections.filter(x=>x.title||x.lines.join('\n').trim());
 }
 function reportProse(value,plan=false){return reportSections(value).map(s=>'<article class="report-problem">'+(s.title?(plan?'<p class="plan-topic">'+esc(s.title)+'</p>':'<h3>'+esc(s.title)+'</h3>'):'')+(plan?s.lines.filter(x=>x.trim()).map(line=>{const pair=line.match(/^\s*(목표|실천 방법|관찰 항목|목적|권고 시점|조기 상담 기준)\s*[:：]\s*(.*)$/);if(!pair)return '<p>'+esc(line)+'</p>';return pair[2].length>320?'<div class="plan-long"><h4>'+esc(pair[1]==='권고 시점'?'재검 시점':pair[1]==='조기 상담 기준'?'병원에 연락할 때':pair[1])+'</h4><p>'+esc(pair[2])+'</p></div>':'<p class="plan-row"><b>'+esc(pair[1]==='권고 시점'?'재검 시점':pair[1]==='조기 상담 기준'?'병원에 연락할 때':pair[1])+'</b><span>'+esc(pair[2])+'</span></p>';}).join(''):s.lines.join('\n').trim().split(/\n\s*\n/).filter(Boolean).map(x=>'<p>'+esc(x)+'</p>').join(''))+'</article>').join('');}
@@ -1223,11 +1271,53 @@ function mount(root,a){
     if(signature!==managementComparisonSignature(x)){version='';refresh();return;}
     const picks=changes.map((c,i)=>host.querySelector('[data-management-source-choice="'+i+'"]:checked')?.value),feedback=host.querySelector('[data-management-source-feedback]');
     if(picks.some(v=>!v)){feedback.textContent='각 항목에서 현재 내용 유지 또는 변경된 소견 반영을 선택해주세요.';return;}
-    changes.forEach((c,i)=>{if(picks[i]==='latest'&&c.value!==null)x[c.key]=c.value;x[c.sourceKey]=c.snapshot;});
+    changes.forEach((c,i)=>{
+     if(picks[i]==='latest'&&c.value!==null){x[c.key]=c.replacement;if(c.extra!==null)x[c.extraKey]=c.extra;}
+     x[c.sourceKey]=c.snapshot;
+    });
     const parent=card.parentElement;x.confirmed=false;x.basis='';managementComparisons.set(x.id,managementComparisonSignature(x));changed(false);paint();
     const updated=[...parent?.querySelectorAll('[data-management-card]')||[]].find(c=>d.managementIssues[+c.dataset.managementCard]?.id===x.id);updated?.querySelector('[data-management-confirm]')?.focus({preventScroll:true});
    };
   };card.refreshComparison=refresh;refresh();
+ }
+
+ function attachManagementProseSync(card,x){
+  const disclosure=document.createElement('details');
+  disclosure.className='hc-management-prose-sync';
+  disclosure.innerHTML='<summary>종합소견·계획에 반영</summary><div data-management-prose-preview></div><p data-management-prose-result role="status" tabindex="-1"></p>';
+  card.querySelector('.hc-management-links').before(disclosure);
+  const host=disclosure.querySelector('[data-management-prose-preview]'),result=disclosure.querySelector('[data-management-prose-result]');
+  const signature=c=>JSON.stringify([c.title,c.before,c.body,c.adding,c.reason]);
+  let displayed=new Map(),applying=false;
+  const refresh=()=>{
+   if(!disclosure.open||applying)return;
+   const changes=managementProseChanges(d,x),updated=new Map(changes.map(c=>[c.key,signature(c)]));
+   if(host.childElementCount&&updated.size===displayed.size&&[...updated].every(([key,value])=>displayed.get(key)===value))return;
+   const selected=new Set([...host.querySelectorAll('[data-management-prose-pick]:checked')].map(e=>e.dataset.managementProsePick));
+   const kept=c=>selected.has(c.key)&&displayed.get(c.key)===updated.get(c.key);
+   host.innerHTML=changes.length?'<section class="hc-management-compare" aria-label="종합소견·계획 비교">'+changes.map(c=>'<article><label class="hc-check">'+(c.reason?'':'<input type="checkbox" data-management-prose-pick="'+c.key+'" '+(kept(c)?'checked':'')+'>')+'<strong>'+texts[c.key]+'</strong></label>'+(c.reason?'<p>'+esc(c.reason)+'</p>':'<div class="hc-management-compare-columns"><div><b>현재 문단</b><p>'+esc(c.before||'비어 있음')+'</p></div><div><b>'+ (c.adding?'기존 내용 뒤에 추가':'반영할 내용')+'</b><p>'+esc('['+c.title+']\n'+c.body)+'</p></div></div>')+'</article>').join('')+(changes.some(c=>!c.reason)?'<button type="button" data-management-prose-apply>선택 반영</button>':'')+'</section>':'<p>반영할 새 소견이나 계획이 없습니다.</p>';
+   displayed=updated;
+   const button=host.querySelector('[data-management-prose-apply]');
+   if(button)button.onclick=()=>{
+    if(!edit()||busy||pending||conflict||aiBusy)return;
+    const picks=new Set([...host.querySelectorAll('[data-management-prose-pick]:checked')].map(e=>e.dataset.managementProsePick));
+    const reportResult=message=>{result.textContent=message;result.focus();};
+    if(!picks.size){reportResult('반영할 항목을 선택해주세요.');return;}
+    const latest=managementProseChanges(d,x).filter(c=>!c.reason&&picks.has(c.key));
+    if(latest.length!==picks.size||latest.some(c=>displayed.get(c.key)!==signature(c))){
+     refresh();reportResult('내용이 바뀐 항목을 다시 비교해주세요.');return;
+    }
+    applying=true;
+    x.confirmed=false;x.basis='';
+    for(const c of latest){x[c.sourceKey]=c.snapshot;editProse(c.key,c.next);}
+    applying=false;
+    refresh();reportResult(latest.map(c=>texts[c.key]).join('·')+'에 반영했습니다.');
+   };
+   buttons();
+  };
+  disclosure.ontoggle=refresh;
+  const refreshSource=card.refreshComparison;
+  card.refreshComparison=()=>{refreshSource();refresh();};
  }
 
  function renderManagement(panel){
@@ -1242,6 +1332,7 @@ function mount(root,a){
    box.querySelector('[data-management-add]').onclick=()=>{if(!edit()||busy)return;if(list.length>=30){status('관리 항목은 30개까지 작성할 수 있습니다.');return;}d.managementIssues=[...list,{id:uid(),title:'',status:'',finding:'',meaning:'',action:'',timing:'',tests:'',links:[],confirmed:false,basis:''}];changed(false);paint();box.querySelectorAll('[data-management-field=title]')[list.length].focus();};
    box.querySelectorAll('[data-management-card]').forEach(card=>{const x=d.managementIssues[+card.dataset.managementCard],check=card.querySelector('[data-management-confirm]');
     attachManagementComparison(card,x,paint);
+    attachManagementProseSync(card,x);
     const invalidate=()=>{x.confirmed=false;x.basis='';check.checked=false;card.querySelector('[data-management-state]').textContent='의료진 확인 전';changed(false);};
     card.querySelectorAll('[data-management-field]').forEach(e=>e.oninput=()=>{if(!edit()||busy)return;x[e.dataset.managementField]=e.value;invalidate();if(e.dataset.managementField==='title')card.querySelector('summary strong').textContent=x.title||'새 관리 항목';});
     card.querySelectorAll('[data-management-link]').forEach(e=>e.onchange=()=>{if(!edit()||busy)return;x.links=[...card.querySelectorAll('[data-management-link]:checked')].map(e=>e.dataset.managementLink);invalidate();});
