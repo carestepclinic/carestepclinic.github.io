@@ -116,6 +116,33 @@ for(const width of [390,1440]){
   assert.equal(await firstPick.isChecked(),true);
  });
 
+ test('keeps a comparison closed during autosave without losing its title focus or selection '+width,async t=>{
+  const d=fixture(),p=await open(width,t,d),card=p.locator('[data-management-card]').first();
+  await p.clock.install();
+  if(await card.getAttribute('open')===null)await card.locator(':scope > summary').click();
+  await card.locator('[data-management-field=finding]').fill('강조 소견');
+  const comparison=card.locator('.hc-management-prose-sync');
+  const title=comparison.locator(':scope > summary');
+  const pick=comparison.locator('[data-management-prose-pick=summary]');
+  await title.click();
+  await pick.check();
+  await p.locator('[data-optional-field=overview] > summary').click();
+  const overview=p.locator('[data-prose=overview]');
+  await overview.fill('  작성 중인 핵심 요약  ');
+  await holdAutosave(p,true);
+  await title.focus();
+  await title.press('Enter');
+  assert.equal(await comparison.getAttribute('open'),null);
+  await finishAutosave(p);
+  assert.equal(await p.evaluate(()=>panelBeforeSave===document.querySelector('[data-panel]')),false);
+  assert.equal(await title.evaluate(e=>e===document.activeElement),true);
+  assert.equal(await comparison.getAttribute('open'),null);
+  await title.press('Enter');
+  assert.equal(await pick.isChecked(),true);
+  assert.equal(await overview.inputValue(),'작성 중인 핵심 요약');
+  assert.deepEqual(await p.evaluate(()=>stored.body.healthcheckChart.labs),d.labs);
+ });
+
  test('restores the focused overview and its caret after an autosave with an open comparison '+width,async t=>{
   const d=fixture(),p=await open(width,t,d),card=p.locator('[data-management-card]').first();
   await p.clock.install();

@@ -1061,7 +1061,9 @@ function mount(root,a){
   const target=state.focusId?controls.find(e=>e.id===state.focusId)
    :state.focusSummary>=0?disclosures[state.focusSummary]?.querySelector(':scope > summary'):controls[state.focus];
   if(target){
-   for(let el=target.parentElement;el&&el!==root;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;
+   // A disclosure title is focusable even when its own section is closed.
+   const container=target.matches('details > summary')?target.parentElement.parentElement:target.parentElement;
+   for(let el=container;el&&el!==root;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;
    target.focus({preventScroll:true});
    if(state.caret&&typeof target.selectionStart==='number'){
     const [start,end,direction]=state.caret;
