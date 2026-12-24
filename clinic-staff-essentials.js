@@ -32,6 +32,9 @@
  const deliveryWays={paper:'종이',electronic:'전자문서',portal:'직원 본인 공개'};
  const statusLabel={active:'재직',leave:'휴직',retired:'퇴직'};
  const payLabel={unpaid:'지급 전',paid:'지급 완료',balance:'정산 차액 있음',review:'지급 내역 확인 필요'};
+ const ledgerStage=stage=>stage==='none'?'미작성':stage==='draft'?'초안 작성 중':'확정';
+ const ledgerWon=n=>Number.isSafeInteger(n)?n.toLocaleString('ko-KR')+'원':'미확인';
+ let ledgerPanelCount=0;
  const exitChecks=[['attendance','마지막 근태 확인'],['leave','연차·미사용분 확인'],['payroll','마지막 급여·금품 정산 확인'],['documents','증명서·문서 교부 확인']];
  function download(filename,rows){
   const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
@@ -110,12 +113,11 @@
  }
  function ledgerRows(items,month){
   const headers=['급여 월','성명','생년월일','입사일','업무','상태','명세서 차수','명세서 지급일','실제 지급·환급일','실제 지급·환급 금액','근로일수','근로시간(분)','연장(분)','야간(분)','휴일(분)','미확정 근태','구분','항목','금액','계산방법','명세서 실지급액','직원 식별번호','계산 근거 상태','가족수당 산정 근거','보존 기준일','보존 기한'];
-  const rows=[headers],employeeRows=[];
+  const rows=[headers];
   for(const x of items){
-   employeeRows.push({employee:x,index:rows.length-1});
    const v=x.versions.at(-1),identity=v?.identity;
    const prefix=[month,identity?.name||x.name,identity?(identity.birthDate||''):x.birthDate,identity?(identity.joined||''):x.joined,identity?(identity.job||''):x.job];
-   const stage=x.stage==='none'?'미작성':x.stage==='draft'?'초안 작성 중':'확정';
+   const stage=ledgerStage(x.stage);
    const label=[stage,payLabel[x.payment]].filter(Boolean).join(' · ');
    if(!v){rows.push([...prefix,label]);continue;}
    const condition=v.minutes===null?'근태 계정 미연결':v.attendanceClosed?'근태 마감':'근태 미마감';
@@ -134,31 +136,83 @@
     rows.push([...prefix,label,e.version,version?.payDate||'',e.date,accounted?'':amount,'','','','','','',kind+(needsReview?' · 이체 내역 확인 필요':''),'','',[accounted&&typeof amount==='number'?'이력상 '+amount.toLocaleString('ko-KR')+'원':'',originalPaymentNote(e)].filter(Boolean).join(' · ')]);
    }
   }
-  return {rows,employeeRows};
+  return rows;
+ }
+ function ledgerPayments(x){
+  return x.events.map(e=>{
+   const reconciled=e.type==='payroll.reconciled',needsReview=x.payment==='review';
+   const kind=reconciled?'누적 지급액 확인':e.type==='payroll.adjusted'?(e.amount<0?'실제 환급':'실제 추가 지급'):'실제 지급';
+   const amount=e.amount??(e.type==='payroll.paid'?x.versions.find(row=>row.version===e.version)?.net:null);
+   return [e.date,kind+' · '+e.version+'차',[needsReview||reconciled?'이력상 '+ledgerWon(amount)+(needsReview?' · 확인 필요':''):ledgerWon(amount),originalPaymentNote(e)].filter(Boolean).join(' · ')];
+  });
+ }
+ function ledgerSummary(items,month,prefix,canOpenPayroll){
+  if(!items.length)return '<p>출력할 자료가 없습니다.</p>';
+  const headers=['직원','작성·지급 상태','명세서 실지급액','명세서 지급일','작업'];
+  const cell=(key,label,content,tag='td')=>'<'+tag+' role="'+(tag==='th'?'rowheader':'cell')+'"'+(tag==='th'?' scope="row"':'')+' class="personnel-ledger-'+key+'">'+
+   (label?'<span class="personnel-ledger-mobile-label" aria-hidden="true">'+label+'</span>':'')+content+'</'+tag+'>';
+  const rows=items.map((x,index)=>{
+   const v=x.versions.at(-1),name=v?.identity?.name||x.name||'직원';
+   const job=v?.identity?v.identity.job:x.job;
+   const id=prefix+'-'+index;
+   const employee='<strong>'+esc(name)+'</strong>'+(job?'<small>'+esc(job)+'</small>':'');
+   const state='<span class="personnel-ledger-stage">'+ledgerStage(x.stage)+'</span>'+
+    (v?'<small>'+[payLabel[x.payment],v.version+'차 명세서'].filter(Boolean).map(esc).join(' · ')+'</small>':'');
+   const date=v?.payDate?'<time datetime="'+esc(v.payDate)+'">'+esc(v.payDate)+'</time>':'—';
+   const payroll=canOpenPayroll&&x.id?'<button type="button" data-ledger-payroll="'+esc(x.id)+'" aria-label="'+esc((x.name||name)+' · '+month+' 월별 급여 열기')+'">월별 급여 열기</button>':'';
+   const actions='<div class="personnel-ledger-row-actions"><button type="button" data-ledger-details-toggle aria-expanded="false" aria-controls="'+id+
+    '" aria-label="'+esc(name)+' 상세 보기">상세 보기</button>'+payroll+'</div><small role="status" data-ledger-payroll-state></small>';
+   return '<tr role="row" data-ledger-row>'+cell('employee','',employee,'th')+cell('state',headers[1],state)+
+    cell('net',headers[2],v?'<strong>'+esc(ledgerWon(v.net))+'</strong>':'—')+
+    cell('date',headers[3],date)+cell('actions','',actions)+'</tr>'+
+    '<tr role="row" class="personnel-ledger-detail-row" hidden><td role="cell" colspan="5" id="'+id+'"></td></tr>';
+  });
+  return '<table role="table" class="personnel-ledger-summary"><caption><strong>'+esc(month)+'</strong><span>직원 '+items.length+
+   '명</span></caption><thead role="rowgroup"><tr role="row">'+headers.map(h=>'<th role="columnheader" scope="col">'+h+
+   '</th>').join('')+'</tr></thead><tbody role="rowgroup">'+rows.join('')+'</tbody></table>';
+ }
+ function ledgerDetails(x){
+  const v=x.versions.at(-1),id=v?.identity;
+  const facts=(title,values)=>'<section><h3>'+title+'</h3><dl class="personnel-ledger-facts">'+values.map(([label,value])=>
+   '<div><dt>'+label+'</dt><dd>'+esc(value??'—')+'</dd></div>').join('')+'</dl></section>';
+  const section=(title,headers,rows,kind='amounts')=>rows.length?
+   '<section class="personnel-ledger-'+kind+'"><h3>'+title+'</h3>'+table([headers,...rows])+'</section>':'';
+  const amountRows=lines=>lines.map(l=>[l.name,ledgerWon(l.amount),l.calculation]);
+  const meta=facts('직원 정보',[
+   ['생년월일',(id?id.birthDate:x.birthDate)||'—'],['입사일',(id?id.joined:x.joined)||'—'],
+   ['직원 식별번호',id?.identifier||x.employeeNumber||'—'],
+   ['보존 기준일',x.retentionFrom||'—'],['보존 기한',keepThrough(x.retentionFrom)||'—']
+  ]);
+  if(!v)return '<div class="personnel-ledger-detail">'+meta+'<p>확정 금액이 없습니다.</p></div>';
+  const attendance=facts('근태',[
+   ['근태 상태',v.minutes===null?'근태 계정 미연결':v.attendanceClosed?'근태 마감':'근태 미마감'],
+   ['근로일수',v.days],['근로시간(분)',v.minutes],['연장(분)',v.overtime],['야간(분)',v.night],['휴일(분)',v.holiday],['미확정 근태',v.unreviewed]
+  ]);
+  const headers=['항목','금액','계산방법'];
+  const basis=section('확정 당시 급여 기준',headers,amountRows(id?.basis||[]))+
+   (id?.familyBasis?'<p>가족수당 산정 근거 · '+esc(id.familyBasis)+'</p>':'')+
+   '<p>계산 근거 상태 · '+(id?.legacy?'당시 인사정보 일부만 보존':id?'확정 시 보존':'이전 장부')+'</p>';
+  return '<div class="personnel-ledger-detail">'+meta+attendance+
+   section('지급 항목',headers,amountRows(v.earnings))+section('공제 항목',headers,amountRows(v.deductions))+
+   section('실제 지급·환급 기록',['처리 날짜','구분','금액·확인 상태'],ledgerPayments(x),'transfers')+basis+'</div>';
  }
  function ledgerPrint(items,month,clinic){
-  const won=n=>Number.isSafeInteger(n)?n.toLocaleString('ko-KR')+'원':'미확인';
+  const won=ledgerWon;
   const label=(name,value)=>name+' '+(value===null||value===undefined||value===''?'미기재':value);
   const line=(title,text)=>'<p class="ledger-meta">'+esc(title+' · '+text)+'</p>';
   const section=(title,rows,style,hasTotal=false)=>rows.length<2?'':'<h3>'+esc(title)+'</h3><div class="'+style+'">'+table(rows,hasTotal)+'</div>';
   return items.map(x=>{
    const v=x.versions.at(-1),id=v?.identity;
-   const name=id?.name||x.name||'직원',stage=x.stage==='none'?'미작성':x.stage==='draft'?'초안 작성 중':'확정';
+   const name=id?.name||x.name||'직원',stage=ledgerStage(x.stage);
    const meta=[label('생년월일',id?id.birthDate:x.birthDate),label('입사일',id?id.joined:x.joined),label('업무',id?id.job:x.job),label('식별번호',id?.identifier||x.employeeNumber)].join(' · ');
    const intro='<section class="ledger-person"><h2>'+esc(name)+'</h2>'+line('사업장·급여월',[clinic,month].filter(Boolean).join(' · '))+line('직원 정보',meta)+line('상태',[stage,payLabel[x.payment]].filter(Boolean).join(' · '));
    if(!v)return intro+'<p>확정 금액이 없습니다.</p></section>';
    const time=[label('근로일수',v.days),label('실제 근로(분)',v.minutes),label('연장(분)',v.overtime),label('야간(분)',v.night),label('휴일(분)',v.holiday),label('미확정 근태',v.unreviewed)].join(' · ');
    const values=(lines,totalName)=>[['항목','금액','계산방법'],...lines.map(l=>[l.name,won(l.amount),l.calculation]),[totalName,won(lines.reduce((n,l)=>n+l.amount,0)),'']];
-   const payments=x.events.map(e=>{
-    const reconciled=e.type==='payroll.reconciled',needsReview=x.payment==='review';
-    const kind=reconciled?'누적 지급액 확인':e.type==='payroll.adjusted'?(e.amount<0?'실제 환급':'실제 추가 지급'):'실제 지급';
-    const amount=e.amount??(e.type==='payroll.paid'?x.versions.find(row=>row.version===e.version)?.net:null);
-    return [e.date,kind+' · '+e.version+'차',[needsReview||reconciled?'이력상 '+won(amount)+(needsReview?' · 확인 필요':''):won(amount),originalPaymentNote(e)].filter(Boolean).join(' · ')];
-   });
    return intro+line('확정 명세서',v.version+'차 · 명세서 지급일 '+(v.payDate||'미기재')+' · '+(v.minutes===null?'근태 계정 미연결':v.attendanceClosed?'근태 마감':'근태 미마감'))+line('근태',time)+
     section('지급 항목',values(v.earnings,'지급 합계'),'ledger-values',true)+section('공제 항목',values(v.deductions,'공제 합계'),'ledger-values',true)+
     '<p><strong>명세서 실지급액 '+esc(won(v.net))+'</strong></p>'+
-    section('실제 지급·환급 기록',[['처리 날짜','구분','금액·확인 상태'],...payments],'ledger-events')+
+    section('실제 지급·환급 기록',[['처리 날짜','구분','금액·확인 상태'],...ledgerPayments(x)],'ledger-events')+
     section('확정 당시 급여 기준',[['항목','금액','계산방법'],...(id?.basis||[]).map(l=>[l.name,won(l.amount),l.calculation])],'ledger-values')+
     (id?.familyBasis?line('가족수당 산정 근거',id.familyBasis):'')+
     (id?.legacy?line('확정 당시 정보','이전 장부의 일부 항목만 보존됨'):'')+
@@ -171,9 +225,13 @@
    const ledger=kind==='ledger',title=ledger?'사업장 임금대장':'근로자 명부';
    const fromPayroll=ledger&&!!requestedMonth;
    const initialMonth=fromPayroll?(payrollLedgerMonth??requestedMonth):ledgerMonth;
+   const reportPrefix=ledger?'personnel-ledger-'+ ++ledgerPanelCount:'';
    const panel=document.createElement('details');panel.className='personnel-panel';panel.dataset.staffExport=kind;panel.open=ledger?ledgerOpen:registerOpen;
-   panel.innerHTML='<summary>'+title+'</summary>'+ (ledger?field('급여 월','ledgerMonth',initialMonth,'month'):'')+
-    '<p role="status" data-staff-export-state></p><div class="personnel-bar">'+btn('다시 조회','read')+btn('CSV 다운로드','download')+btn('인쇄·PDF','print')+'</div><div data-staff-report></div>';
+   const actions='<div class="personnel-bar">'+btn('다시 조회','read')+btn('CSV 다운로드','download')+btn('인쇄·PDF','print')+'</div>';
+   const status='<p role="status" data-staff-export-state></p>';
+   panel.innerHTML='<summary>'+title+'</summary>'+(ledger?
+    '<div class="personnel-ledger-tools">'+field('급여 월','ledgerMonth',initialMonth,'month')+actions+'</div>'+status:
+    status+actions)+'<div data-staff-report></div>';
    host.append(panel);
    const msg=panel.querySelector('[data-staff-export-state]'),result=panel.querySelector('[data-staff-report]'),input=panel.querySelector('[data-staff-field]');
    let report=null,displayedLedgerMonth=null,pendingMonth=null,serial=0,openingPayroll=false;
@@ -214,11 +272,14 @@
       clearReportView();
       throw Error('선택한 월의 임금대장을 다시 조회해주세요.');
      }
-     const {rows,employeeRows}=ledger?ledgerRows(data.items,m):{rows:registerRows(data.items)};
+     const rows=ledger?ledgerRows(data.items,m):registerRows(data.items);
      report={rows,items:data.items,month:m};
-     result.innerHTML=table(rows);
-     if(ledger)displayedLedgerMonth=m;
-     if(ledger&&a.openLedgerPayroll){bindPayrollRows(employeeRows,m);restoreLedgerFocus(m);}
+     result.innerHTML=ledger?ledgerSummary(data.items,m,reportPrefix,!!a.openLedgerPayroll):table(rows);
+     if(ledger){
+      displayedLedgerMonth=m;
+      bindLedgerRows(data.items,m);
+      if(a.openLedgerPayroll)restoreLedgerFocus(m);
+     }
      if(!ledger&&a.openRegisterPerson)bindRegisterCorrections(result,data.items,(id,issue)=>{registerOpen=true;return a.openRegisterPerson(id,issue);},a.busy);
      if(focusPerson){
       const row=[...result.querySelectorAll('[data-register-person]')].find(el=>el.dataset.registerPerson===focusPerson);
@@ -244,17 +305,20 @@
     }
     finally{if(seq===serial)pendingMonth=null;}
    }
-   function bindPayrollRows(employeeRows,month){
-    const rows=result.querySelectorAll('tbody tr');
-    for(const {employee,index} of employeeRows){
-     if(!employee.id||!rows[index])continue;
-     const cell=rows[index].cells[1],control=document.createElement('button'),status=document.createElement('small');
-     control.type='button';
-     control.textContent='월별 급여 열기';
-     control.setAttribute('aria-label',employee.name+' · '+month+' 월별 급여 열기');
-     control.dataset.ledgerPayroll=employee.id;
-     status.setAttribute('role','status');
-     cell.append(control,status);
+   function bindLedgerRows(items,month){
+    result.querySelectorAll('[data-ledger-row]').forEach((row,index)=>{
+     const employee=items[index],toggle=row.querySelector('[data-ledger-details-toggle]');
+     const detail=row.nextElementSibling;
+     toggle.onclick=()=>{
+      const opening=detail.hidden;
+      if(opening&&!detail.firstElementChild.firstChild)detail.firstElementChild.innerHTML=ledgerDetails(employee);
+      detail.hidden=!opening;
+      toggle.setAttribute('aria-expanded',String(opening));
+      toggle.textContent=opening?'상세 닫기':'상세 보기';
+      toggle.setAttribute('aria-label',row.querySelector('th strong').textContent+' '+toggle.textContent);
+     };
+     const control=row.querySelector('[data-ledger-payroll]'),status=row.querySelector('[data-ledger-payroll-state]');
+     if(!control)return;
      control.onclick=async()=>{
       if(openingPayroll||a.busy()||!panel.isConnected||report?.month!==month||input.value!==month)return;
       openingPayroll=true;
@@ -275,7 +339,7 @@
        if(control.onclick)control.disabled=false;
       }
      };
-    }
+    });
    }
    panel.ontoggle=()=>{if(ledger)ledgerOpen=panel.open;else registerOpen=panel.open;if(panel.open)void read(true);};
    if(panel.open)queueMicrotask(()=>{if(panel.isConnected)void read();});

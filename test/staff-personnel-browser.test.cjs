@@ -2458,7 +2458,7 @@ test('personnel adds contract delivery, wage ledger and exit document controls w
  await p.locator('[data-tab=payroll]').click();await p.locator('[data-pay-start]').waitFor();
  const ledger=p.locator('[data-staff-export=ledger]');
  await ledger.locator('summary').click();
- await ledger.getByRole('columnheader',{name:'실제 지급·환급 금액'}).waitFor();
+ await ledger.getByRole('columnheader',{name:'명세서 실지급액'}).waitFor();
  await p.locator('[data-tab=basic]').click();assert.equal(await p.locator('[name=phone]').inputValue(),'작성 중인 정보');
 });
 test('rehire keeps other personnel drafts and opens the former retirement review',async t=>{
@@ -2681,6 +2681,60 @@ test('wage ledger inside payroll keeps the source editor and opens another saved
  assert.equal(await p.locator('[data-extra=note]').inputValue(),'보호할 다른 달 급여 초안');
  assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
 });
+for(const width of [320,390,1440])test('wage ledger shows one readable row per employee with expandable detail '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-11',id='account:staff',draftId='account:vet';
+ const payDate=month+'-25',transferDate=month+'-26';
+ for(const [employee,name] of [[id,'가상 확인 직원'],[draftId,'가상 초안 직원']]){
+  await f.post({action:'save',id:employee,person:{name,job:'입원 진료 지원'}});
+  const prep=await f.api('GET',null,f.owner,'id='+employee+'&payroll=1&month='+month);
+  const draft={employer:'가상 병원',payDate,earnings:[{name:'기본급',amount:employee===id?2400000:1234567,calculation:'월급 산출 근거'}],deductions:[{name:'건강보험',amount:80000,calculation:'가상 공제 근거'}]};
+  await f.post({action:employee===id?'payroll.finalize':'payroll.save',id:employee,month,payrollRevision:prep.revision,
+   sourceToken:prep.preparation.token,confirmed:true,reason:'가상 확인',draft});
+ }
+ const query='id='+id+'&payroll=1&month='+month;
+ for(const [action,data] of [['payroll.publish',{publish:true}],['payroll.paid',{date:transferDate,amount:2320000}]]){
+  const state=await f.api('GET',null,f.owner,query);
+  await f.post({action,id,month,payrollRevision:state.revision,...data});
+ }
+ await p.reload();
+ const panel=p.locator('[data-staff-export=ledger]');
+ await panel.locator(':scope > summary').click();
+ await panel.locator('[data-staff-field=ledgerMonth]').fill(month);
+ const report=panel.locator('[data-staff-report]'),summary=report.locator('table.personnel-ledger-summary');
+ const row=summary.locator('[data-ledger-row]').filter({hasText:'가상 확인 직원'});
+ const draft=summary.locator('[data-ledger-row]').filter({hasText:'가상 초안 직원'});
+ await row.waitFor();
+ const ledger=await f.api('GET',null,f.owner,'wageLedger=1&month='+month);
+ const employees=await summary.locator('[data-ledger-row] [data-ledger-payroll]').evaluateAll(buttons=>buttons.map(button=>button.dataset.ledgerPayroll));
+ assert.deepEqual(employees,Array.from(ledger.items,item=>item.id));
+ assert.equal(await summary.locator('thead th').count(),5);
+ assert.match(await row.innerText(),/가상 확인 직원[\s\S]*지급 완료[\s\S]*2,320,000원[\s\S]*2026-11-25/);
+ assert.match(await draft.innerText(),/초안 작성 중/);
+ assert.equal(await draft.locator('.personnel-ledger-net').textContent().then(s=>s.trim().at(-1)),'—');
+ assert.doesNotMatch(await report.innerText(),/1,234,567|월급 산출 근거/);
+ const button=row.locator('[data-ledger-details-toggle]');
+ assert.equal(await button.getAttribute('aria-label'),'가상 확인 직원 상세 보기');
+ const detail=report.locator('#'+await button.getAttribute('aria-controls'));
+ await button.press('Enter');
+ assert.equal(await button.getAttribute('aria-expanded'),'true');
+ assert.match(await detail.innerText(),/직원 정보[\s\S]*근태[\s\S]*지급 항목[\s\S]*월급 산출 근거[\s\S]*공제 항목[\s\S]*실제 지급·환급 기록[\s\S]*2026-11-26/);
+ assert.equal(await summary.locator('.personnel-ledger-detail-row:visible').count(),1);
+ assert.equal(await detail.locator('thead').first().evaluate(el=>getComputedStyle(el).clipPath),'none');
+ assert.ok(await report.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ for(const locator of [row.locator('.personnel-ledger-net strong'),row.locator('time'),row.getByText('월별 급여 열기',{exact:true}),
+  detail.getByText('2,400,000원',{exact:true}),detail.getByText(transferDate,{exact:true})]){
+  assert.equal(await locator.evaluate(el=>{
+   const range=document.createRange();
+   range.selectNodeContents(el);
+   return [...range.getClientRects()].filter(rect=>rect.width>0&&rect.height>0).length;
+  }),1);
+ }
+ await button.press('Enter');
+ assert.equal(await button.getAttribute('aria-expanded'),'false');
+ assert.equal(await detail.isVisible(),false);
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call[1]==='POST').length),0);
+});
+
 test('business wage ledger prints separate A4 staff sections with item amounts and payment information',async t=>{
  const f=await fixture(t),p=f.p,month='2026-11';
  for(const [id,name,amount] of [['account:staff','가상 직원 가',2400000],['account:vet','가상 직원 나',3100000]]){
