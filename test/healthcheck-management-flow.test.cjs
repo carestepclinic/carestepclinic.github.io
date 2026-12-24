@@ -72,6 +72,58 @@ test('a missing linked heading shows the existing plan before an explicit append
  assert.equal(await p.locator('[data-prose=management]').inputValue(),d.management+'\n\n[항목 A]\n추가할 가상 관리계획');
 });
 for(const width of [390,1440]){
+ for(const action of ['keep','latest']){
+  test('restores only unchanged report selections after completing the source comparison '+action+' '+width,async t=>{
+   const d=fixture();
+   d.followup='재검 날짜: 2030-01-04\n예정 검사: 공통 가상 검사\n'+d.followup;
+   const p=await open(width,t,d),card=p.locator('[data-management-card]').first();
+   if(await card.getAttribute('open')===null)await card.locator('summary').first().click();
+   await card.locator('[data-management-field=finding]').fill('강조 항목에 쓴 소견');
+   await card.locator('[data-management-field=action]').fill('강조 항목에 쓴 관리계획');
+   await card.locator('[data-management-field=timing]').fill('강조 항목에 쓴 재검 시점');
+   const toggle=card.getByText('종합소견·계획에 반영',{exact:true});
+   const pick=key=>card.locator('[data-management-prose-pick='+key+']');
+   await toggle.click();
+   await pick('summary').check();await pick('management').check();await pick('followup').check();
+   if(action==='latest')await toggle.click();
+   const directPlan='[항목 A]\n직접 수정한 관리계획';
+   await p.locator('[data-prose=management]').fill(directPlan);
+   if(action==='keep'){
+    assert.equal(await pick('management').isChecked(),false);
+    assert.match(await card.locator('[data-management-prose-changed]').innerText(),/내용 변경 · 다시 선택/);
+   }
+   await card.locator('[data-management-source-choice][value='+action+']').check();
+   await card.locator('[data-management-source-apply]').click();
+   assert.equal(await card.locator('.hc-management-prose-sync').getAttribute('open'),null);
+   await toggle.click();
+   await pick('summary').waitFor();
+   assert.equal(await pick('summary').isChecked(),true);
+   assert.equal(await pick('followup').isChecked(),true);
+   if(action==='keep'){
+    assert.equal(await pick('management').isChecked(),false);
+    const managementRow=card.locator('[data-management-prose-preview] article').filter({has:p.locator('[data-management-prose-pick=management]')});
+    assert.match(await managementRow.locator('[data-management-prose-changed]').innerText(),/내용 변경 · 다시 선택/);
+    assert.match(await card.locator('[data-management-prose-selection]').innerText(),/관리계획/);
+   }else{
+    assert.equal(await pick('management').count(),0);
+    assert.equal(await card.locator('[data-management-prose-selection]').innerText(),'');
+   }
+   assert.equal(await p.locator('[data-prose=summary]').inputValue(),d.summary);
+   await card.locator('[data-management-prose-apply]').click();
+   assert.equal(await p.locator('[data-prose=summary]').inputValue(),'[항목 A]\n강조 항목에 쓴 소견');
+   assert.equal(await p.locator('[data-prose=management]').inputValue(),directPlan);
+   assert.equal(await p.locator('[data-prose=followup]').inputValue(),'[항목 A]\n강조 항목에 쓴 재검 시점');
+   assert.equal(await p.locator('[data-followup-date]').inputValue(),'2030-01-04');
+   assert.equal(await p.locator('[data-followup-tests]').inputValue(),'공통 가상 검사');
+   assert.equal(await card.locator('[data-management-confirm]').isChecked(),false);
+   assert.equal(await p.locator('[data-review]').isChecked(),false);
+   await p.locator('[data-action=save]').click();
+   await p.waitForFunction(()=>stored.body.healthcheckChart.summary.includes('강조 항목에 쓴 소견'));
+   const saved=await p.evaluate(()=>stored.body.healthcheckChart);
+   assert.deepEqual(saved.labs,d.labs);
+   assert.equal(saved.management,directPlan);
+  });
+ }
  test('compares an edited highlight and updates only selected paragraphs '+width,async t=>{
   const d=fixture();
   d.summary='유지할 첫 문단\n\n'+d.summary+'\n\n[항목 B]\n유지할 끝 문단';

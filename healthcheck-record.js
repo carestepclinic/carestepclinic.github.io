@@ -1295,13 +1295,13 @@ function mount(root,a){
   };card.refreshComparison=refresh;refresh();
  }
 
- function attachManagementProseSync(card,x){
+ function attachManagementProseSync(card,x,{selected,reselect}){
   const disclosure=document.createElement('details');
   disclosure.className='hc-management-prose-sync';
   disclosure.innerHTML='<summary>종합소견·계획에 반영</summary><div data-management-prose-selection role="status"></div><div data-management-prose-preview></div><p data-management-prose-result role="status" tabindex="-1"></p>';
   card.querySelector('.hc-management-links').before(disclosure);
   const host=disclosure.querySelector('[data-management-prose-preview]'),result=disclosure.querySelector('[data-management-prose-result]');
-  const notice=disclosure.querySelector('[data-management-prose-selection]'),reselect=new Set();
+  const notice=disclosure.querySelector('[data-management-prose-selection]');
   const signature=c=>JSON.stringify([c.title,c.before,c.body,c.adding,c.missingLink,c.reason]);
   let displayed=new Map(),applying=false;
   const announce=()=>{
@@ -1309,7 +1309,10 @@ function mount(root,a){
   };
   host.onchange=e=>{
    const key=e.target.dataset.managementProsePick;
-   if(e.target.checked&&reselect.delete(key)){
+   if(!key)return;
+   if(!e.target.checked){selected.delete(key);return;}
+   selected.set(key,displayed.get(key));
+   if(reselect.delete(key)){
     e.target.closest('article').querySelector('[data-management-prose-changed]')?.remove();
     announce();
    }
@@ -1330,10 +1333,12 @@ function mount(root,a){
    if(!disclosure.open||applying)return;
    const changes=managementProseChanges(d,x),updated=new Map(changes.map(c=>[c.key,signature(c)]));
    if(host.childElementCount&&updated.size===displayed.size&&[...updated].every(([key,value])=>displayed.get(key)===value))return;
-   const selected=new Set([...host.querySelectorAll('[data-management-prose-pick]:checked')].map(e=>e.dataset.managementProsePick));
-   for(const key of selected)if(displayed.get(key)!==updated.get(key))reselect.add(key);
-   const kept=c=>selected.has(c.key)&&displayed.get(c.key)===updated.get(c.key);
-   host.innerHTML=changes.length?'<section class="hc-management-compare" aria-label="종합소견·계획 비교">'+changes.map(c=>comparisonRow(c,kept(c))).join('')+(changes.some(c=>!c.reason)?'<button type="button" data-management-prose-apply>선택 반영</button>':'')+'</section>':'<p>반영할 새 소견이나 계획이 없습니다.</p>';
+   for(const [key,previous] of selected){
+    if(updated.has(key)&&updated.get(key)===previous)continue;
+    selected.delete(key);reselect.add(key);
+   }
+   for(const key of reselect)if(!updated.has(key))reselect.delete(key);
+   host.innerHTML=changes.length?'<section class="hc-management-compare" aria-label="종합소견·계획 비교">'+changes.map(c=>comparisonRow(c,selected.has(c.key))).join('')+(changes.some(c=>!c.reason)?'<button type="button" data-management-prose-apply>선택 반영</button>':'')+'</section>':'<p>반영할 새 소견이나 계획이 없습니다.</p>';
    displayed=updated;
    announce();
    const button=host.querySelector('[data-management-prose-apply]');
@@ -1350,6 +1355,7 @@ function mount(root,a){
     x.confirmed=false;x.basis='';
     for(const c of latest){x[c.sourceKey]=c.snapshot;editProse(c.key,c.next);}
     applying=false;
+    selected.clear();
     for(const input of host.querySelectorAll('[data-management-prose-pick]:checked'))input.checked=false;
     refresh();reportResult(latest.map(c=>texts[c.key]).join('·')+'에 반영했습니다.');
    };
@@ -1362,6 +1368,8 @@ function mount(root,a){
 
  function renderManagement(panel){
   const box=document.createElement('section');box.className='hc-management';box.dataset.managementEditor='';panel.querySelector('.hc-prose-nav').before(box);
+  // Keep choices on the same card when completing another comparison rebuilds its controls.
+  const proseSelections=new WeakMap();
   const paint=()=>{
    const list=d.managementIssues||[],valid=new Set(managementConfirmed(d).map(x=>x.id));box.classList.toggle('hc-management-empty',!list.length);
    const examEvidence=reportExamEvidence(d);
@@ -1372,7 +1380,9 @@ function mount(root,a){
    box.querySelector('[data-management-add]').onclick=()=>{if(!edit()||busy)return;if(list.length>=30){status('관리 항목은 30개까지 작성할 수 있습니다.');return;}d.managementIssues=[...list,{id:uid(),title:'',status:'',finding:'',meaning:'',action:'',timing:'',tests:'',links:[],confirmed:false,basis:''}];changed(false);paint();box.querySelectorAll('[data-management-field=title]')[list.length].focus();};
    box.querySelectorAll('[data-management-card]').forEach(card=>{const x=d.managementIssues[+card.dataset.managementCard],check=card.querySelector('[data-management-confirm]');
     attachManagementComparison(card,x,paint);
-    attachManagementProseSync(card,x);
+    const selection=proseSelections.get(x)||{selected:new Map(),reselect:new Set()};
+    proseSelections.set(x,selection);
+    attachManagementProseSync(card,x,selection);
     const invalidate=()=>{x.confirmed=false;x.basis='';check.checked=false;card.querySelector('[data-management-state]').textContent='의료진 확인 전';changed(false);};
     card.querySelectorAll('[data-management-field]').forEach(e=>e.oninput=()=>{if(!edit()||busy)return;x[e.dataset.managementField]=e.value;invalidate();if(e.dataset.managementField==='title')card.querySelector('summary strong').textContent=x.title||'새 관리 항목';});
     card.querySelectorAll('[data-management-link]').forEach(e=>e.onchange=()=>{if(!edit()||busy)return;x.links=[...card.querySelectorAll('[data-management-link]:checked')].map(e=>e.dataset.managementLink);invalidate();});
