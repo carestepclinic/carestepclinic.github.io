@@ -2883,6 +2883,9 @@ for(const width of [320,390,1440])test('wage ledger restores the print retry foc
  await panel.locator('caption strong').filter({hasText:month}).waitFor();
  const print=panel.locator('[data-staff-action=print]'),csv=panel.locator('[data-staff-action=download]');
  const frames=p.locator('iframe[title="사업장 임금대장 · '+month+'"]');
+ const reportNotice=panel.locator('[data-staff-export-state]'),printError=panel.locator('[data-ledger-print-error]');
+ const loadedNotice=await reportNotice.innerText(),failureText='인쇄 창을 열지 못했습니다. 다시 시도해주세요.';
+ assert.match(loadedNotice,/확정본과 실제 처리 기록/);
  await p.clock.install();
  await p.clock.pauseAt(new Date(Date.now()+1000));
  await p.evaluate(()=>{
@@ -2892,7 +2895,7 @@ for(const width of [320,390,1440])test('wage ledger restores the print retry foc
    const el=create(tag,...args);
    if(tag==='iframe')queueMicrotask(()=>{el.contentWindow.print=()=>{
     window.ledgerPrintCount++;
-    throw Error('가상 인쇄 창 열기 오류');
+    if(window.ledgerPrintCount<4)throw Error('가상 인쇄 창 열기 오류');
    };});
    return el;
   };
@@ -2906,7 +2909,8 @@ for(const width of [320,390,1440])test('wage ledger restores the print retry foc
  await print.evaluate(el=>el.dispatchEvent(new MouseEvent('click',{bubbles:true})));
  assert.equal(await frames.count(),1);
  await p.clock.runFor(150);
- await panel.getByText('인쇄 창을 열지 못했습니다. 다시 시도해주세요.',{exact:true}).waitFor();
+ assert.equal(await printError.innerText(),failureText);
+ assert.equal(await reportNotice.innerText(),loadedNotice);
  assert.equal(await p.evaluate(()=>window.ledgerPrintCount),1);
  assert.equal(await frames.count(),0);
  assert.equal(await print.isEnabled(),true);
@@ -2924,6 +2928,25 @@ for(const width of [320,390,1440])test('wage ledger restores the print retry foc
  assert.equal(await p.evaluate(()=>window.ledgerPrintCount),3);
  assert.equal(await print.isEnabled(),true);
  assert.equal(await p.evaluate(()=>document.activeElement===document.body),true);
+ await print.press('Enter');
+ await p.clock.runFor(200);
+ assert.equal(await p.evaluate(()=>window.ledgerPrintCount),4);
+ assert.equal(await printError.innerText(),failureText);
+ await frames.evaluate(el=>el.contentWindow.dispatchEvent(new Event('afterprint')));
+ assert.equal(await printError.textContent(),'');
+ assert.equal(await reportNotice.innerText(),loadedNotice);
+ assert.equal(await print.evaluate(el=>el===document.activeElement),true);
+ await p.keyboard.press('Enter');
+ await p.clock.runFor(200);
+ await p.route(url=>url.pathname.endsWith('/personnel')&&url.searchParams.get('wageLedger')==='1',
+  route=>route.fulfill({status:403,json:{error:'가상 임금대장 조회 권한 거부'}}),{times:1});
+ const read=panel.locator('[data-staff-action=read]');
+ await read.press('Enter');
+ await reportNotice.filter({hasText:'임금대장 조회 권한을 확인해주세요.'}).waitFor();
+ await frames.evaluate(el=>el.contentWindow.dispatchEvent(new Event('afterprint')));
+ assert.equal(await reportNotice.innerText(),'임금대장 조회 권한을 확인해주세요.');
+ assert.equal(await print.isDisabled(),true);
+ assert.equal(await read.evaluate(el=>el===document.activeElement),true);
 });
 
 test('business wage ledger prints separate A4 staff sections with item amounts and payment information',async t=>{

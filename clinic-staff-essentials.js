@@ -275,10 +275,11 @@
    const actions='<div class="personnel-bar">'+btn('다시 조회','read')+btn('CSV 다운로드','download')+btn('인쇄·PDF','print')+'</div>';
    const status='<p role="status" data-staff-export-state'+(ledger?' tabindex="-1"':'')+'></p>';
    panel.innerHTML='<summary>'+title+'</summary>'+(ledger?
-    '<div class="personnel-ledger-tools">'+field('급여 월','ledgerMonth',initialMonth,'month')+status+actions+'</div>':
+    '<div class="personnel-ledger-tools">'+field('급여 월','ledgerMonth',initialMonth,'month')+status+'<p role="status" data-ledger-print-error></p>'+actions+'</div>':
     status+actions)+'<div data-staff-report></div>';
    host.append(panel);
    const msg=panel.querySelector('[data-staff-export-state]'),result=panel.querySelector('[data-staff-report]'),input=panel.querySelector('[data-staff-field]');
+   const printError=panel.querySelector('[data-ledger-print-error]');
    let report=null,displayedLedgerMonth=null,pendingMonth=null,serial=0,openingPayroll=false;
    function clearReportView(){
     displayedLedgerMonth=null;
@@ -316,6 +317,7 @@
     const m=input?.value||'';
     if(openingPayroll||pendingMonth===m||!force&&report?.month===m)return;
     const seq=++serial;
+    if(printError)printError.textContent='';
     report=null;pendingMonth=null;setReady();
     const hasPrevious=ledger&&displayedLedgerMonth===m;
     if(hasPrevious)for(const control of result.querySelectorAll('[data-ledger-payroll],[data-ledger-detail-payroll]'))control.disabled=true;
@@ -479,7 +481,10 @@
       if(sameJob){
        ledgerPrintJob=null;
        syncLedgerPrint?.();
-       if(failed&&panel.isConnected&&readyReport()===ready)msg.textContent='인쇄 창을 열지 못했습니다. 다시 시도해주세요.';
+       if(panel.isConnected&&readyReport()===ready){
+        if(failed)printError.textContent='인쇄 창을 열지 못했습니다. 다시 시도해주세요.';
+        else if(closed)printError.textContent='';
+       }
       }
       finishFocus(sameJob&&(closed||failed)&&panel.open&&input.value===ready.month);
      }

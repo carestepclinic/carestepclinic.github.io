@@ -68,8 +68,9 @@
 .personnel .personnel-ledger-tools>label{min-width:148px}
 .personnel .personnel-ledger-tools .personnel-bar{justify-content:flex-start;gap:8px;margin:0}
 .personnel .personnel-ledger-tools button,.personnel .personnel-ledger-row-actions button{white-space:nowrap}
-.personnel .personnel-ledger-tools [data-staff-export-state]{order:1;flex-basis:100%;font-size:13px;color:#426267;margin:0 0 10px;word-break:keep-all}
+.personnel .personnel-ledger-tools :is([data-staff-export-state],[data-ledger-print-error]){order:1;flex-basis:100%;font-size:13px;color:#426267;margin:0 0 10px;word-break:keep-all}
 .personnel .personnel-ledger-tools [data-staff-export-state]:empty{display:none}
+.personnel .personnel-ledger-tools [data-ledger-print-error]:empty{position:absolute;margin:0}
 .personnel .personnel-ledger-tools [data-staff-export-state]:focus{outline:2px solid #19766f;outline-offset:2px}
 .personnel .personnel-ledger-summary{table-layout:auto;font-variant-numeric:tabular-nums}
 .personnel .personnel-ledger-summary caption{caption-side:top;text-align:left;padding:8px 0 10px;color:#305258}
