@@ -151,18 +151,30 @@
   const headers=['직원','작성·지급 상태','명세서 실지급액','명세서 지급일','작업'];
   const cell=(key,label,content,tag='td')=>'<'+tag+' role="'+(tag==='th'?'rowheader':'cell')+'"'+(tag==='th'?' scope="row"':'')+' class="personnel-ledger-'+key+'">'+
    (label?'<span class="personnel-ledger-mobile-label" aria-hidden="true">'+label+'</span>':'')+content+'</'+tag+'>';
-  const rows=items.map((x,index)=>{
-   const v=x.versions.at(-1),name=v?.identity?.name||x.name||'직원';
-   const job=v?.identity?v.identity.job:x.job;
+  const groups=new Map();
+  const employees=items.map(item=>{
+   const version=item.versions.at(-1),identity=version?.identity;
+   const name=(identity?.name||item.name||'').normalize('NFC').trim().replace(/\s+/g,' ')||'직원';
+   const joined=identity?.joined||item.joined;
+   const group=groups.get(name)||{count:0,dates:new Map()};
+   group.count++;
+   if(joined)group.dates.set(joined,(group.dates.get(joined)||0)+1);
+   groups.set(name,group);
+   return {item,version,name,joined,job:identity?identity.job:item.job,number:item.employeeNumber||identity?.identifier,group};
+  });
+  const rows=employees.map(({item:x,version:v,name,joined,job,number,group},index)=>{
+   const distinction=group.count<2?'':joined&&group.dates.get(joined)===1?'입사일 '+joined:number?'직원번호 '+number:'';
+   const label=[name,distinction].filter(Boolean).join(' · ');
    const id=prefix+'-'+index;
-   const employee='<strong>'+esc(name)+'</strong>'+(job?'<small>'+esc(job)+'</small>':'');
+   const employee='<strong>'+esc(name)+'</strong>'+(job?'<small>'+esc(job)+'</small>':'')+
+    (distinction?'<small data-ledger-distinction>'+esc(distinction)+'</small>':'');
    const state='<span class="personnel-ledger-stage">'+ledgerStage(x.stage)+'</span>'+
     (v?'<small>'+[payLabel[x.payment],v.version+'차 명세서'].filter(Boolean).map(esc).join(' · ')+'</small>':'');
    const date=v?.payDate?'<time datetime="'+esc(v.payDate)+'">'+esc(v.payDate)+'</time>':'—';
-   const payroll=canOpenPayroll&&x.id?'<button type="button" data-ledger-payroll="'+esc(x.id)+'" aria-label="'+esc((x.name||name)+' · '+month+' 월별 급여 열기')+'">월별 급여 열기</button>':'';
+   const payroll=canOpenPayroll&&x.id?'<button type="button" data-ledger-payroll="'+esc(x.id)+'" aria-label="'+esc(label+' · '+month+' 월별 급여 열기')+'">월별 급여 열기</button>':'';
    const actions='<div class="personnel-ledger-row-actions"><button type="button" data-ledger-details-toggle aria-expanded="false" aria-controls="'+id+
-    '" aria-label="'+esc(name)+' 상세 보기">상세 보기</button>'+payroll+'</div><small role="status" data-ledger-payroll-state></small>';
-   return '<tr role="row" data-ledger-row>'+cell('employee','',employee,'th')+cell('state',headers[1],state)+
+    '" aria-label="'+esc(label+' 상세 보기')+'">상세 보기</button>'+payroll+'</div><small role="status" data-ledger-payroll-state></small>';
+   return '<tr role="row" data-ledger-row="'+esc(label)+'">'+cell('employee','',employee,'th')+cell('state',headers[1],state)+
     cell('net',headers[2],v?'<strong>'+esc(ledgerWon(v.net))+'</strong>':'—')+
     cell('date',headers[3],date)+cell('actions','',actions)+'</tr>'+
     '<tr role="row" class="personnel-ledger-detail-row" hidden><td role="cell" colspan="5" id="'+id+'"></td></tr>';
@@ -306,17 +318,19 @@
     finally{if(seq===serial)pendingMonth=null;}
    }
    function bindLedgerRows(items,month){
+    const restore=focusForMonth(month);
     result.querySelectorAll('[data-ledger-row]').forEach((row,index)=>{
      const employee=items[index],toggle=row.querySelector('[data-ledger-details-toggle]');
-     const detail=row.nextElementSibling;
-     toggle.onclick=()=>{
-      const opening=detail.hidden;
+     const detail=row.nextElementSibling,label=row.dataset.ledgerRow;
+     const setDetail=opening=>{
       if(opening&&!detail.firstElementChild.firstChild)detail.firstElementChild.innerHTML=ledgerDetails(employee);
       detail.hidden=!opening;
       toggle.setAttribute('aria-expanded',String(opening));
       toggle.textContent=opening?'상세 닫기':'상세 보기';
-      toggle.setAttribute('aria-label',row.querySelector('th strong').textContent+' '+toggle.textContent);
+      toggle.setAttribute('aria-label',label+' '+toggle.textContent);
      };
+     toggle.onclick=()=>setDetail(detail.hidden);
+     if(restore?.detailOpen&&restore.employeeId===employee.id)setDetail(true);
      const control=row.querySelector('[data-ledger-payroll]'),status=row.querySelector('[data-ledger-payroll-state]');
      if(!control)return;
      control.onclick=async()=>{
@@ -326,10 +340,11 @@
       control.disabled=true;
       status.textContent='급여 자료를 불러오는 중입니다.';
       try{
-       const opened=await a.openLedgerPayroll(employee.id,month,requestedMonth);
+       const opened=await a.openLedgerPayroll(employee.id,month,requestedMonth,()=>!detail.hidden);
        if(!panel.isConnected)return;
        if(!opened?.opened){
         control.textContent=opened?.denied?'월별 급여 열기':'다시 열기';
+        control.setAttribute('aria-label',label+' · '+month+' '+control.textContent);
         status.textContent=opened?.denied?'급여 조회 권한을 확인해주세요.':'급여 자료를 불러오지 못했습니다.';
         if(opened?.denied){control.onclick=null;return;}
        }
@@ -1150,9 +1165,9 @@
   }
   function dirty(person){return [...forms].some(([key,state])=>(!person||key.startsWith(person.id+'|'))&&state.changed);}
   function reset(){forms.clear();receipt.clear();registerOpen=false;ledgerOpen=false;ledgerMonth=day().slice(0,7);payrollLedgerMonth=ledgerFocus=null;}
-  function resumeLedger(month,fromPayroll,employeeId){
+  function resumeLedger(month,fromPayroll,employeeId,detailOpen=false){
    ledgerOpen=true;
-   ledgerFocus=employeeId?{month,fromPayroll,employeeId}:null;
+   ledgerFocus=employeeId?{month,fromPayroll,employeeId,detailOpen}:null;
    if(fromPayroll)payrollLedgerMonth=month;
    else ledgerMonth=month;
   }

@@ -5127,7 +5127,7 @@ for(const width of [390,1440])test('payroll term edit and copy move focus to the
  assert.equal(await p.locator('[name=phone]').inputValue(),'가상 작성 중인 연락처');
 });
 
-for(const width of [390,1440])for(const fromPayroll of [false,true])test('wage ledger return focuses the same employee in the restored month '+width+' '+fromPayroll,async t=>{
+for(const width of [390,1440])for(const fromPayroll of [false,true])test('wage ledger return restores the same employee, detail, and focus in the restored month '+width+' '+fromPayroll,async t=>{
  const f=await fixture(t,width),p=f.p,month='2026-11',name='가상 동명 직원',id='account:vet';
  for(const who of ['account:staff',id])await f.post({action:'save',id:who,person:{name}});
  const prep=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
@@ -5145,18 +5145,65 @@ for(const width of [390,1440])for(const fromPayroll of [false,true])test('wage l
  const ledger=p.locator('[data-staff-export=ledger]'),field=ledger.locator('[data-staff-field=ledgerMonth]');
  await ledger.locator('summary').click();await field.fill(month);
  const control=ledger.locator('[data-ledger-payroll="'+id+'"]');
+ const detail=control.locator('xpath=ancestor::tr').locator('[data-ledger-details-toggle]');
+ const otherDetail=ledger.locator('[data-ledger-payroll="account:staff"]').locator('xpath=ancestor::tr').locator('[data-ledger-details-toggle]');
+ await otherDetail.press('Enter');
+ await detail.press('Enter');
+ await ledger.getByText('가상 기준',{exact:true}).waitFor();
  await control.press('Enter');
  await p.locator('[data-slip-print]').waitFor();
  const back=p.getByRole('button',{name:'임금대장으로 돌아가기',exact:true});
  await back.press('Enter');
  await control.waitFor();
  assert.equal(await field.inputValue(),month);
+ assert.equal(await detail.getAttribute('aria-expanded'),'true');
+ await ledger.getByText('가상 기준',{exact:true}).waitFor();
+ assert.equal(await otherDetail.getAttribute('aria-expanded'),'false');
  assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
  await p.waitForFunction(id=>document.activeElement.dataset.ledgerPayroll===id,id);
  if(fromPayroll){
   assert.equal(await p.locator('[data-extra=month]').inputValue(),draftMonth);
   assert.equal(await p.locator('[data-extra=note]').inputValue(),'가상 작성 중인 급여 초안');
  }
+ await detail.press('Enter');
+ await control.press('Enter');
+ await p.locator('[data-slip-print]').waitFor();
+ await back.press('Enter');
+ await control.waitFor();
+ assert.equal(await detail.getAttribute('aria-expanded'),'false');
+ assert.equal(await ledger.getByText('가상 기준',{exact:true}).count(),0);
+});
+
+for(const width of [390,1440])for(const matchingDates of [false,true])test('wage ledger distinguishes same-name employees in the summary and button labels '+width+' '+matchingDates,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-11',name='가상 동명 직원';
+ const first='2024-02-10',second=matchingDates?first:'2025-06-20';
+ for(const [userId,date] of [['staff',first],['vet',second]]){
+  const id='account:'+userId;
+  await f.post({action:'save',id,person:{name,job:'진료 지원'}});
+  const current=await f.api('GET',null,f.owner,'id='+id);
+  await remoteProfile(f,userId,{joined:date},current.profileRevision);
+ }
+ await p.reload();
+ await p.locator('[data-people]').waitFor();
+ const panel=p.locator('[data-staff-export=ledger]');
+ await panel.locator(':scope > summary').click();
+ await panel.locator('[data-staff-field=ledgerMonth]').fill(month);
+ const roster=await f.api('GET',null,f.owner,'wageLedger=1&month='+month);
+ for(const [userId,date] of [['staff',first],['vet',second]]){
+  const id='account:'+userId,number=roster.items.find(item=>item.id===id).employeeNumber;
+  const distinction=matchingDates?'직원번호 '+number:'입사일 '+date;
+  const payroll=panel.locator('[data-ledger-payroll="'+id+'"]');
+  const row=payroll.locator('xpath=ancestor::tr');
+  await row.getByText(distinction,{exact:true}).waitFor();
+  const detail=row.locator('[data-ledger-details-toggle]');
+  assert.equal(await payroll.getAttribute('aria-label'),name+' · '+distinction+' · '+month+' 월별 급여 열기');
+  assert.equal(await detail.getAttribute('aria-label'),name+' · '+distinction+' 상세 보기');
+  await detail.press('Enter');
+  assert.equal(await detail.getAttribute('aria-label'),name+' · '+distinction+' 상세 닫기');
+  await detail.press('Enter');
+ }
+ assert.equal(await panel.locator('[data-ledger-distinction]').count(),2);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
 });
 
 for(const width of [390,1440])test('payment correction preserves independent drafts on close and confirms only when discarding '+width,async t=>{

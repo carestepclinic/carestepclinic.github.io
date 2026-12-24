@@ -444,10 +444,11 @@
     }
    }
   }
-  function openLedgerPayroll(id,month,payrollMonth){
+  function openLedgerPayroll(id,month,payrollMonth,isDetailOpen){
    if(!manager()||extra?.busy()||dialogs.size)return {opened:false,denied:!manager()};
-   const origin=ledgerReturn||{month,payrollMonth,employeeId:id,personId:payrollMonth?card?.card.id:'',registerBack,exitReturn};
-   return readCard(id,null,month,true,{origin});
+   if(ledgerReturn)return readCard(id,null,month,true,{origin:ledgerReturn});
+   const origin={month,payrollMonth,employeeId:id,personId:payrollMonth?card?.card.id:'',registerBack,exitReturn};
+   return readCard(id,null,month,true,{origin,isDetailOpen});
   }
   async function returnToLedger(){
    const origin=ledgerReturn;
@@ -458,7 +459,7 @@
     return;
    }
    parkStaffDraft();
-   essentials?.resumeLedger(origin.month,false,origin.employeeId);
+   essentials?.resumeLedger(origin.month,false,origin.employeeId,origin.detailOpen);
    ledgerReturn=null;
    registerBack=false;exitReturn=exitResume=documentFlow=documentResume=checklistReturn=null;historyView=null;
    card=draft=baseline=null;message='';
@@ -493,11 +494,14 @@
    registerBack=manager()&&!!due?.fromRegister;exitReturn=exitResume=documentFlow=documentResume=checklistReturn=null;
    tab=payrollMonth?'payroll':registerBack?due.tab:manager()&&due?(due.field==='hrChange'?'hr':due.field==='expires'?'qualifications':'employment'):cached?.tab||'basic';
    if(cached&&!payrollMonth&&!due)({documentFlow,documentResume,checklistReturn}=cached);
-   if(ledger?.origin)ledgerReturn=ledger.origin;
+   if(ledger?.origin){
+    ledgerReturn=ledger.origin;
+    if(ledger.isDetailOpen)ledgerReturn.detailOpen=ledger.isDetailOpen();
+   }
    if(ledger?.returning){
     const origin=ledger.returning;
     ledgerReturn=null;registerBack=origin.registerBack;exitReturn=origin.exitReturn;
-    essentials?.resumeLedger(origin.month,true,origin.employeeId);
+    essentials?.resumeLedger(origin.month,true,origin.employeeId,origin.detailOpen);
    }
    message=cached?'작성 중인 내용을 이어서 작성합니다.':'';if(historyView?.id!==id)historyView=null;
    renderCard(payrollMonth,!!payrollMonth&&!ledger,payrollMonth?r:null,false,false,!!ledger?.origin);
