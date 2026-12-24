@@ -447,11 +447,11 @@
     }
    }
   }
-  function openLedgerPayroll(id,month,payrollMonth,isDetailOpen,fromDetail=false){
+  function openLedgerPayroll(id,month,payrollMonth,captureView,fromDetail=false){
    if(!manager()||extra?.busy()||dialogs.size)return {opened:false,denied:!manager()};
    if(ledgerReturn)return readCard(id,null,month,true,{origin:ledgerReturn});
    const origin={month,payrollMonth,employeeId:id,personId:payrollMonth?card?.card.id:'',registerBack,exitReturn,fromDetail};
-   return readCard(id,null,month,true,{origin,isDetailOpen});
+   return readCard(id,null,month,true,{origin,captureView});
   }
   async function returnToLedger(){
    const origin=ledgerReturn;
@@ -462,7 +462,7 @@
     return;
    }
    parkStaffDraft();
-   essentials?.resumeLedger(origin.month,false,origin.employeeId,origin.detailOpen,origin.fromDetail);
+   essentials?.resumeLedger(origin.month,false,origin.employeeId,origin.view,origin.fromDetail);
    ledgerReturn=null;
    registerBack=false;exitReturn=exitResume=documentFlow=documentResume=checklistReturn=null;historyView=null;
    card=draft=baseline=null;message='';
@@ -499,12 +499,12 @@
    if(cached&&!payrollMonth&&!due)({documentFlow,documentResume,checklistReturn}=cached);
    if(ledger?.origin){
     ledgerReturn=ledger.origin;
-    if(ledger.isDetailOpen)ledgerReturn.detailOpen=ledger.isDetailOpen();
+    if(ledger.captureView)ledgerReturn.view=ledger.captureView();
    }
    if(ledger?.returning){
     const origin=ledger.returning;
     ledgerReturn=null;registerBack=origin.registerBack;exitReturn=origin.exitReturn;
-    essentials?.resumeLedger(origin.month,true,origin.employeeId,origin.detailOpen,origin.fromDetail);
+    essentials?.resumeLedger(origin.month,true,origin.employeeId,origin.view,origin.fromDetail);
    }
    message=cached?'작성 중인 내용을 이어서 작성합니다.':'';if(historyView?.id!==id)historyView=null;
    renderCard(payrollMonth,!!payrollMonth&&!ledger,payrollMonth?r:null,false,false,!!ledger?.origin);

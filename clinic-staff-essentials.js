@@ -215,6 +215,60 @@
    '명</span></caption><thead role="rowgroup"><tr role="row">'+headers.map(h=>'<th role="columnheader" scope="col">'+h+
    '</th>').join('')+'</tr></thead><tbody role="rowgroup">'+rows.join('')+'</tbody></table>';
  }
+ function bindLedgerSearch(panel,result,readyReport){
+  const input=panel.querySelector('[data-staff-field=ledgerSearch]'),button=panel.querySelector('[data-staff-action=find]');
+  const notice=panel.querySelector('[data-ledger-find-status]'),list=panel.querySelector('[data-ledger-find-results]');
+  const normalize=value=>String(value??'').normalize('NFKC').toLocaleLowerCase('ko-KR').replace(/\s+/g,'');
+  function clear(){
+   notice.textContent='';
+   list.hidden=true;
+   list.replaceChildren();
+  }
+  function setReady(ready){
+   input.disabled=!ready;
+   button.disabled=!ready||!normalize(input.value);
+   if(!ready)clear();
+  }
+  function goTo(row){
+   if(!row.isConnected||!readyReport())return;
+   clear();
+   row.scrollIntoView({block:'nearest',inline:'nearest'});
+   row.querySelector('[data-ledger-details-toggle]').focus({preventScroll:true});
+  }
+  function find(){
+   const report=readyReport(),term=normalize(input.value);
+   if(!report||!term)return;
+   clear();
+   const rows=result.querySelectorAll('[data-ledger-row]');
+   const entries=report.items.map((item,index)=>{
+    const identity=item.versions.at(-1)?.identity;
+    const numbers=[...new Set([item.employeeNumber,identity?.identifier].filter(Boolean))];
+    return {row:rows[index],names:[item.name,identity?.name],job:identity?.job||item.job,numbers};
+   });
+   const exact=entries.filter(entry=>entry.numbers.some(number=>normalize(number)===term));
+   const matches=exact.length?exact:entries.filter(entry=>[...entry.names,...entry.numbers].some(value=>normalize(value).includes(term)));
+   if(matches.length===1){goTo(matches[0].row);return;}
+   notice.textContent=matches.length?'직원 '+matches.length+'명 · 이동할 직원을 선택해주세요.':'일치하는 직원이 없습니다.';
+   if(!matches.length)return;
+   list.hidden=false;
+   for(const {row,job,numbers} of matches){
+    const item=document.createElement('li'),link=document.createElement('button');
+    link.type='button';
+    const label=row.dataset.ledgerRow;
+    const identifiers=numbers.filter(number=>!label.includes('직원번호 '+number));
+    link.textContent=[label,job,...identifiers.map(number=>'직원번호 '+number)].filter(Boolean).join(' · ');
+    link.onclick=()=>goTo(row);
+    item.append(link);
+    list.append(item);
+   }
+  }
+  input.oninput=()=>{clear();setReady(readyReport());};
+  input.onkeydown=event=>{
+   if(event.key==='Enter'&&!event.isComposing){event.preventDefault();find();}
+  };
+  button.onclick=find;
+  return {input,setReady};
+ }
  function ledgerDetails(x){
   const v=x.versions.at(-1),id=v?.identity;
   const facts=(title,values)=>'<section><h3>'+title+'</h3><dl class="personnel-ledger-facts">'+values.map(([label,value])=>
@@ -275,11 +329,16 @@
    const actions='<div class="personnel-bar">'+btn('다시 조회','read')+btn('CSV 다운로드','download')+btn('인쇄·PDF','print')+'</div>';
    const status='<p role="status" data-staff-export-state'+(ledger?' tabindex="-1"':'')+'></p>';
    panel.innerHTML='<summary>'+title+'</summary>'+(ledger?
-    '<div class="personnel-ledger-tools">'+field('급여 월','ledgerMonth',initialMonth,'month')+status+'<p role="status" data-ledger-print-error></p>'+actions+'</div>':
-    status+actions)+'<div data-staff-report></div>';
+    '<div class="personnel-ledger-tools">'+field('급여 월','ledgerMonth',initialMonth,'month')+status+'<p role="status" data-ledger-print-error></p>'+actions+'</div>'+
+    '<div class="personnel-ledger-search" role="search" aria-label="임금대장 직원 찾기"><div>'+field('직원명·직원번호','ledgerSearch','','search')+btn('찾기','find')+'</div>'+
+    '<p role="status" data-ledger-find-status></p><ul data-ledger-find-results hidden></ul></div>':
+    status+actions)+'<div data-staff-report></div>'+
+    (ledger?'<footer class="personnel-ledger-footer" data-ledger-csv-footer hidden>'+btn('선택 월 전체 CSV 다운로드','downloadMonth')+'</footer>':'');
    host.append(panel);
-   const msg=panel.querySelector('[data-staff-export-state]'),result=panel.querySelector('[data-staff-report]'),input=panel.querySelector('[data-staff-field]');
+   const msg=panel.querySelector('[data-staff-export-state]'),result=panel.querySelector('[data-staff-report]'),input=panel.querySelector('[data-staff-field=ledgerMonth]');
    const printError=panel.querySelector('[data-ledger-print-error]');
+   const csvFooter=panel.querySelector('[data-ledger-csv-footer]');
+   const footerDownload=csvFooter?.querySelector('[data-staff-action=downloadMonth]');
    let report=null,displayedLedgerMonth=null,pendingMonth=null,serial=0,openingPayroll=false;
    function clearReportView(){
     displayedLedgerMonth=null;
@@ -287,6 +346,11 @@
    }
    const printButton=panel.querySelector('[data-staff-action=print]'),downloadButton=panel.querySelector('[data-staff-action=download]');
    function readyReport(){return report?.rows.length>1&&(!ledger||input.value===report.month)?report:null;}
+   const search=ledger?bindLedgerSearch(panel,result,readyReport):null;
+   function expandedEmployees(){
+    const buttons=result.querySelectorAll('[data-ledger-details-toggle][aria-expanded=true]');
+    return new Set([...buttons].map(button=>button.closest('[data-ledger-employee]').dataset.ledgerEmployee).filter(Boolean));
+   }
    function syncPrint(){
     const job=ledger?ledgerPrintJob:null;
     printButton.disabled=!readyReport()||!!job;
@@ -295,7 +359,13 @@
    }
    if(ledger)syncLedgerPrint=syncPrint;
    function setReady(){
-    downloadButton.disabled=!readyReport();
+    const ready=readyReport();
+    downloadButton.disabled=!ready;
+    if(ledger){
+     csvFooter.hidden=!ready;
+     footerDownload.disabled=!ready;
+     search.setReady(ready);
+    }
     syncPrint();
    }
    const focusForMonth=m=>ledger&&ledgerFocus?.fromPayroll===fromPayroll&&ledgerFocus.month===m?ledgerFocus:null;
@@ -305,7 +375,7 @@
     const active=document.activeElement;
     if(panel.open&&(active===document.body||active===panel.querySelector('summary')||active===panel.querySelector('[data-staff-action=read]'))){
      const row=[...result.querySelectorAll('[data-ledger-employee]')].find(el=>el.dataset.ledgerEmployee===target.employeeId);
-     const footer=target.fromDetail&&target.detailOpen?row?.nextElementSibling.querySelector('[data-ledger-detail-payroll]'):null;
+     const footer=target.fromDetail?row?.nextElementSibling.querySelector('[data-ledger-detail-payroll]'):null;
      const control=footer||row?.querySelector('[data-ledger-payroll]');
      control?.scrollIntoView({block:'nearest',inline:'nearest'});
      control?.focus({preventScroll:true});
@@ -334,21 +404,15 @@
      }
      const rows=ledger?ledgerRows(data.items,m):registerRows(data.items);
      report={rows,items:data.items,month:m};
-     const openDetails=new Set();
-     let focusedDetail;
-     if(hasPrevious){
-      // Read the latest interaction state before replacing this month's rows.
-      const active=document.activeElement;
-      for(const toggle of result.querySelectorAll('[data-ledger-details-toggle]')){
-       const employeeId=toggle.closest('[data-ledger-employee]').dataset.ledgerEmployee;
-       if(!employeeId)continue;
-       if(toggle.getAttribute('aria-expanded')==='true')openDetails.add(employeeId);
-       if(toggle===active)focusedDetail=employeeId;
-      }
-     }
+     // Read the latest interaction state before replacing this month's rows.
+     const openDetails=hasPrevious?expandedEmployees():new Set(),active=document.activeElement;
+     const focusedDetail=hasPrevious&&result.contains(active)&&active.matches('[data-ledger-details-toggle]')?
+      active.closest('[data-ledger-employee]').dataset.ledgerEmployee:null;
      result.innerHTML=ledger?ledgerSummary(data.items,m,reportPrefix,!!a.openLedgerPayroll):table(rows);
      if(ledger){
       displayedLedgerMonth=m;
+      const restored=focusForMonth(m)?.view;
+      if(restored)search.input.value=restored.query;
       bindLedgerRows(data.items,m,openDetails,focusedDetail);
       if(a.openLedgerPayroll)restoreLedgerFocus(m);
      }
@@ -402,7 +466,9 @@
       if(footerStatus)footerStatus.textContent='';
       currentStatus.textContent='급여 자료를 불러오는 중입니다.';
       try{
-       const opened=await a.openLedgerPayroll(employee.id,month,requestedMonth,()=>!detail.hidden,fromDetail);
+       const opened=await a.openLedgerPayroll(employee.id,month,requestedMonth,()=>({
+        expanded:expandedEmployees(),query:search.input.value
+       }),fromDetail);
        if(!panel.isConnected)return;
        if(!opened?.opened){
         retry=!opened?.denied;
@@ -444,7 +510,7 @@
       toggle.setAttribute('aria-label',label+' '+toggle.textContent);
      };
      toggle.onclick=()=>setDetail(detail.hidden);
-     if(openDetails.has(employee.id)||restore?.detailOpen&&restore.employeeId===employee.id)setDetail(true);
+     if(openDetails.has(employee.id)||restore?.view?.expanded.has(employee.id))setDetail(true);
      if(focusedDetail&&employee.id===focusedDetail)refocus=toggle;
     });
     if(panel.open)refocus?.focus();
@@ -462,6 +528,7 @@
     const ready=readyReport();
     if(ready)download(title+'-'+(ledger?ready.month:day())+'.csv',ready.rows);
    };
+   if(footerDownload)footerDownload.onclick=downloadButton.onclick;
    printButton.onclick=()=>{
     const ready=readyReport();
     if(!ready||ledger&&ledgerPrintJob)return;
@@ -1279,9 +1346,9 @@
   }
   function dirty(person){return [...forms].some(([key,state])=>(!person||key.startsWith(person.id+'|'))&&state.changed);}
   function reset(){ledgerPrintJob?.cancel?.();ledgerPrintJob=syncLedgerPrint=null;forms.clear();receipt.clear();registerOpen=false;ledgerOpen=false;ledgerMonth=day().slice(0,7);payrollLedgerMonth=ledgerFocus=null;}
-  function resumeLedger(month,fromPayroll,employeeId,detailOpen=false,fromDetail=false){
+  function resumeLedger(month,fromPayroll,employeeId,view,fromDetail=false){
    ledgerOpen=true;
-   ledgerFocus=employeeId?{month,fromPayroll,employeeId,detailOpen,fromDetail}:null;
+   ledgerFocus=employeeId?{month,fromPayroll,employeeId,view,fromDetail}:null;
    if(fromPayroll)payrollLedgerMonth=month;
    else ledgerMonth=month;
   }

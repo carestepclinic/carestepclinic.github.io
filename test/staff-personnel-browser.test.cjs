@@ -2990,8 +2990,10 @@ for(const width of [390,1440])test('wage ledger clears output during an incomple
  await panel.locator('summary').click();
  const field=panel.locator('[data-staff-field=ledgerMonth]'),table=panel.locator('[data-staff-report] table');
  const print=panel.locator('[data-staff-action=print]'),csv=panel.locator('[data-staff-action=download]');
+ const footer=panel.locator('[data-staff-action=downloadMonth]'),search=panel.locator('[data-staff-field=ledgerSearch]');
  await field.fill(month);await table.getByText(month,{exact:true}).first().waitFor();
  assert.equal(await csv.isEnabled(),true);
+ assert.equal(await footer.isEnabled(),true);
  let signalHeld,release;
  const held=new Promise(resolve=>{signalHeld=resolve;}),waiting=new Promise(resolve=>{release=resolve;});
  t.after(release);
@@ -3003,6 +3005,9 @@ for(const width of [390,1440])test('wage ledger clears output during an incomple
  await field.fill(next);await held;
  assert.equal(await print.isDisabled(),true);
  assert.equal(await csv.isDisabled(),true);
+ assert.equal(await footer.isVisible(),false);
+ assert.equal(await footer.isDisabled(),true);
+ assert.equal(await search.isDisabled(),true);
  assert.equal(await table.count(),0);
  await field.fill('');
  release();
@@ -3012,7 +3017,7 @@ for(const width of [390,1440])test('wage ledger clears output during an incomple
  assert.equal(await table.count(),0);
  await field.fill(month);
  await table.getByText(month,{exact:true}).first().waitFor();
- const [download]=await Promise.all([p.waitForEvent('download'),csv.click()]);
+ const [download]=await Promise.all([p.waitForEvent('download'),footer.click()]);
  assert.equal(download.suggestedFilename(),'사업장 임금대장-'+month+'.csv');
  assert.match(fs.readFileSync(await download.path(),'utf8'),/"2026-11","가상 직원"/);
  assert.equal(await print.isEnabled(),true);
@@ -5341,7 +5346,7 @@ for(const width of [390,1440])test('payroll term edit and copy move focus to the
  assert.equal(await p.locator('[name=phone]').inputValue(),'가상 작성 중인 연락처');
 });
 
-for(const width of [390,1440])for(const fromPayroll of [false,true])test('wage ledger return restores the same employee, detail, and focus in the restored month '+width+' '+fromPayroll,async t=>{
+for(const width of [390,1440])for(const fromPayroll of [false,true])test('wage ledger return restores all expanded employees, search, and focus in the same month '+width+' '+fromPayroll,async t=>{
  const f=await fixture(t,width),p=f.p,month='2026-11',name='가상 동명 직원',id='account:vet';
  for(const who of ['account:staff',id])await f.post({action:'save',id:who,person:{name}});
  const prep=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
@@ -5361,6 +5366,10 @@ for(const width of [390,1440])for(const fromPayroll of [false,true])test('wage l
  const control=ledger.locator('[data-ledger-payroll="'+id+'"]');
  const detail=control.locator('xpath=ancestor::tr').locator('[data-ledger-details-toggle]');
  const otherDetail=ledger.locator('[data-ledger-payroll="account:staff"]').locator('xpath=ancestor::tr').locator('[data-ledger-details-toggle]');
+ const search=ledger.locator('[data-staff-field=ledgerSearch]');
+ await search.fill(id);
+ await search.press('Enter');
+ assert.equal(await detail.evaluate(el=>el===document.activeElement),true);
  await otherDetail.press('Enter');
  await detail.press('Enter');
  await ledger.getByText('가상 기준',{exact:true}).waitFor();
@@ -5373,7 +5382,8 @@ for(const width of [390,1440])for(const fromPayroll of [false,true])test('wage l
  assert.equal(await field.inputValue(),month);
  assert.equal(await detail.getAttribute('aria-expanded'),'true');
  await ledger.getByText('가상 기준',{exact:true}).waitFor();
- assert.equal(await otherDetail.getAttribute('aria-expanded'),'false');
+ assert.equal(await otherDetail.getAttribute('aria-expanded'),'true');
+ assert.equal(await search.inputValue(),id);
  assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
  await p.waitForFunction(id=>document.activeElement.dataset.ledgerPayroll===id,id);
  if(fromPayroll){
@@ -5387,7 +5397,56 @@ for(const width of [390,1440])for(const fromPayroll of [false,true])test('wage l
  await back.waitFor({state:'hidden'});
  await control.waitFor();
  assert.equal(await detail.getAttribute('aria-expanded'),'false');
+ assert.equal(await otherDetail.getAttribute('aria-expanded'),'true');
  assert.equal(await ledger.getByText('가상 기준',{exact:true}).count(),0);
+});
+
+for(const width of [320,390,1440])test('wage ledger finds rows by name or employee number and downloads the same full month from the footer '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-11',name='가상 동명 검색 직원';
+ await f.post({action:'save',id:'account:staff',person:{name,job:'진료 보조'}});
+ await f.post({action:'save',id:'account:vet',person:{name,job:'수의사'}});
+ await f.post({action:'save',person:{name:'가상 단독 검색 직원',job:'원무'}});
+ await p.reload();
+ await p.locator('[data-people]').waitFor();
+ const panel=p.locator('[data-staff-export=ledger]');
+ await panel.locator(':scope > summary').click();
+ await panel.locator('[data-staff-field=ledgerMonth]').fill(month);
+ await panel.locator('caption strong').filter({hasText:month}).waitFor();
+ const search=panel.locator('[data-staff-field=ledgerSearch]'),find=panel.locator('[data-staff-action=find]');
+ const results=panel.locator('[data-ledger-find-results]'),rows=panel.locator('[data-ledger-row]');
+ const count=await rows.count();
+ await search.fill('가상단독검색직원');
+ await search.press('Enter');
+ assert.match(await p.evaluate(()=>document.activeElement.getAttribute('aria-label')),/가상 단독 검색 직원 상세 보기/);
+ await search.fill(name);
+ await find.click();
+ assert.equal(await results.getByRole('button').count(),2);
+ await results.getByRole('button',{name:/진료 보조/}).click();
+ const focusedEmployee=()=>p.evaluate(()=>document.activeElement.closest('[data-ledger-employee]')?.dataset.ledgerEmployee);
+ assert.equal(await focusedEmployee(),'account:staff');
+ await search.fill(name);
+ await search.press('Enter');
+ assert.equal(await results.getByRole('button').count(),2);
+ await search.fill(' ACCOUNT:VET ');
+ assert.equal(await results.isVisible(),false);
+ await search.press('Enter');
+ assert.equal(await focusedEmployee(),'account:vet');
+ await search.fill('가상 없는 직원');
+ await search.press('Enter');
+ await panel.getByText('일치하는 직원이 없습니다.',{exact:true}).waitFor();
+ assert.equal(await rows.count(),count);
+ const top=panel.locator('[data-staff-action=download]'),bottom=panel.locator('[data-staff-action=downloadMonth]');
+ const [topFile]=await Promise.all([p.waitForEvent('download'),top.click()]);
+ await bottom.scrollIntoViewIfNeeded();
+ assert.equal(await bottom.evaluate(el=>el.getBoundingClientRect().right<=document.documentElement.clientWidth+1),true);
+ const [bottomFile]=await Promise.all([p.waitForEvent('download'),bottom.click()]);
+ assert.equal(bottomFile.suggestedFilename(),'사업장 임금대장-'+month+'.csv');
+ assert.equal(topFile.suggestedFilename(),bottomFile.suggestedFilename());
+ const content=fs.readFileSync(await bottomFile.path(),'utf8');
+ assert.equal(content,fs.readFileSync(await topFile.path(),'utf8'));
+ assert.match(content,/가상 단독 검색 직원/);
+ assert.match(content,/가상 동명 검색 직원/);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
 });
 
 for(const width of [390,1440])for(const matchingDates of [false,true])test('wage ledger distinguishes same-name employees in the summary and button labels '+width+' '+matchingDates,async t=>{
@@ -5875,6 +5934,7 @@ for(const width of [390,1440])test('wage ledger keeps same-month rows read-only 
  const panel=p.locator('[data-staff-export=ledger]'),field=panel.locator('[data-staff-field=ledgerMonth]');
  await panel.locator(':scope > summary').click();await field.fill(month);
  const rows=panel.locator('[data-staff-report] table'),csv=panel.locator('[data-staff-action=download]'),print=panel.locator('[data-staff-action=print]');
+ const footer=panel.locator('[data-staff-action=downloadMonth]'),search=panel.locator('[data-staff-field=ledgerSearch]');
  const resultStatus=panel.locator('[data-staff-export-state]'),read=panel.locator('[data-staff-action=read]');
  const row=panel.locator('[data-ledger-payroll="account:staff"]');
  await rows.getByText(name,{exact:true}).waitFor();
@@ -5909,6 +5969,8 @@ for(const width of [390,1440])test('wage ledger keeps same-month rows read-only 
  assert.equal(await rows.count(),0);
  assert.equal(await csv.isDisabled(),true);
  assert.equal(await print.isDisabled(),true);
+ assert.equal(await footer.isVisible(),false);
+ assert.equal(await search.isDisabled(),true);
  assert.equal(await resultStatus.evaluate(el=>el===document.activeElement),true);
  await p.keyboard.press('Tab');
  assert.equal(await read.evaluate(el=>el===document.activeElement),true);
