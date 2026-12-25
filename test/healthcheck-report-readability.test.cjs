@@ -107,6 +107,105 @@ test('a continued condition is part of the detailed instruction and prevents a p
  await p.close();
 });
 
+test('separate preceding conditions must match before a plan paragraph can be omitted',async()=>{
+ const d=fixture();
+ const condition='가상 조건 알파에서만 적용합니다.';
+ const other='가상 조건 베타에서만 적용합니다.';
+ const sentence='합성 관찰 결과를 기록표에 입력합니다.';
+ const rows=[
+  {title:'같은 앞줄',legacy:condition,detail:condition},
+  {title:'다른 앞줄',legacy:condition,detail:other},
+  {title:'상세에만 앞줄',legacy:'',detail:condition},
+  {title:'기존에만 앞줄',legacy:condition,detail:''}
+ ];
+ const fieldText=prefix=>[prefix,'실천 방법: '+sentence].filter(Boolean).join('\n');
+ d.summary='';
+ d.management=rows.map(row=>'['+row.title+']\n'+fieldText(row.legacy)).join('\n\n');
+ const basis=h.managementBasis(d);
+ d.managementIssues=rows.map((row,index)=>({
+  id:'condition-'+index,title:row.title,status:'care',confirmed:true,basis,
+  finding:'가상의 확인 소견',action:fieldText(row.detail),links:[]
+ }));
+ const original=JSON.stringify(d),p=await open(d);
+ await p.locator('.report-review-options>summary').click();
+ const selection=p.locator('[data-duplicate-choice]');
+ assert.equal(await selection.count(),1);
+ assert.match(await p.locator('[data-duplicate-options] a').textContent(),/같은 앞줄/);
+ await selection.check();
+ await ready(p);
+ const plans=p.locator('#report-pages [data-report-legacy=true] .report-problem');
+ assert.equal(await plans.filter({hasText:'같은 앞줄'}).getByText(sentence,{exact:true}).count(),0);
+ assert.match(await plans.filter({hasText:'같은 앞줄'}).textContent(),new RegExp(condition));
+ for(const row of rows.slice(1))assert.equal(await plans.filter({hasText:row.title}).getByText(sentence,{exact:true}).count(),1);
+ for(const [index,row] of rows.entries()){
+  assert.equal(await p.locator('#report-pages #management-detail-condition-'+index+'-action p').textContent(),fieldText(row.detail));
+ }
+ assert.equal(JSON.stringify(d),original);
+ await boundaries(p);
+ await p.close();
+});
+
+for(const width of [390,1200])test('duplicate points to the actual sentence on a continued page '+width,async()=>{
+ const d=fixture(),issue=d.managementIssues[0];
+ const warning='가상 상황 후반부의 조기 상담 기준입니다.';
+ const long=Array.from({length:115},(_,index)=>'합성 '+(index+1)+'번째 관찰에서 기록한 내용과 확인한 조건을 원문에 남깁니다.').join(' ');
+ issue.finding='장문 소견 첫 문장입니다. '+long+' 장문 소견의 마지막 문장입니다.';
+ issue.timing='목적: '+warning+' '+long+'\n권고 시점: 가상 예정일입니다.\n조기 상담 기준: '+warning;
+ d.summary='';
+ d.followup='[가상 관찰 관리]\n조기 상담 기준: '+warning+'\n\n[별도 일정]\n고유한 재검 안내는 남겨 둡니다.';
+ issue.basis=h.managementBasis(d);
+ const original=JSON.stringify(d),p=await open(d,width),report=p.locator('#report-pages');
+ await p.locator('.report-review-options>summary').click();
+ const option=p.locator('[data-duplicate-options] fieldset').filter({hasText:warning});
+ assert.equal(await option.count(),1);
+ const actual=()=>p.evaluate(warning=>{
+  const sheets=[...document.querySelectorAll('#report-pages .pagedjs_page')],num=element=>sheets.indexOf(element.closest('.pagedjs_page'))+1;
+  const start=num(document.querySelector('#report-pages #management-detail-issue-one-timing'));
+  const normalize=text=>text.replace(/\s+/g,'');
+  const fragment=[...document.querySelectorAll('#report-pages .management-detail[data-management-detail=timing] p')].find(node=>normalize(node.textContent).includes(normalize('조기 상담 기준: '+warning)));
+  return {pages:sheets.length,start,warningPage:num(fragment)};
+ },warning);
+ const first=await actual();
+ assert.ok(first.warningPage>first.start);
+ const link=option.getByRole('link');
+ assert.ok((await link.textContent()).endsWith(' · '+first.warningPage+'쪽'));
+ assert.equal(await p.locator('#report-pages '+await link.getAttribute('href')).evaluate(node=>Number(node.closest('.pagedjs_page').dataset.pageNumber)),first.warningPage);
+ if(width===1200){
+  const edit=p.locator('[data-summary-edit="issue-one|finding"]');
+  await edit.fill('인쇄용 가상 요약 문장을 확인하고 원문과 함께 보관합니다. '.repeat(170));
+  await edit.blur();
+  await ready(p);
+  const shifted=await actual();
+  assert.ok(shifted.warningPage>first.warningPage);
+  assert.ok((await link.textContent()).endsWith(' · '+shifted.warningPage+'쪽'));
+  await p.locator('[data-summary-reset="issue-one|finding"]').click();
+  await ready(p);
+  assert.deepEqual(await actual(),first);
+ }
+ await option.locator('[data-duplicate-choice]').check();
+ await ready(p);
+ const selected=await actual();
+ assert.ok((await link.textContent()).endsWith(' · '+selected.warningPage+'쪽'));
+ assert.doesNotMatch((await report.locator('[data-report-legacy=true]').allTextContents()).join(''),new RegExp(warning));
+ assert.match((await report.locator('[data-report-legacy=true]').allTextContents()).join(''),/고유한 재검 안내/);
+ assert.match((await report.locator('.management-detail[data-management-detail=finding] p').allTextContents()).join(''),/장문 소견의 마지막 문장/);
+ await boundaries(p);
+ await p.evaluate(()=>{window.printCalls=0;window.print=()=>window.printCalls++;});
+ await p.locator('[data-print]').click();
+ assert.equal(await p.evaluate(()=>window.printCalls),1);
+ await p.emulateMedia({media:'print'});
+ assert.equal(await p.locator('.print-tools').isVisible(),false);
+ assert.deepEqual(await actual(),selected);
+ const output=process.env.HC_CONTEXT_REPORT_OUT;
+ if(output){
+  const pdf=path.join(output,'continued-condition-'+width+'.pdf');
+  await p.pdf({path:pdf,preferCSSPageSize:true,printBackground:true});
+  fs.writeFileSync(pdf+'.json',JSON.stringify({...selected,warning}));
+ }
+ assert.equal(JSON.stringify(d),original);
+ await p.close();
+});
+
 test('lab default-fill audit is hidden only in reports, including shared source and prior results',async()=>{
  for(const shared of [true,false]){
   const d=fixture();d.labs=[h.row({id:'urine-color',group:'요검사',name:'요색',value:'yellow',unit:'정성',reference:'색·농축도 함께 해석',source:'가상 요검사실\n[기본값 보완: 공개 기본값 요검사 해석 기준 · 고양이; 단위·참고범위]',confirmed:true}),h.row({id:'urine-blood',group:'요검사',name:'요잠혈',value:'음성',unit:'정성',reference:'음성',source:(shared?'가상 요검사실':'다른 검사실')+'\n[기본값 수정: 공개 기본값 요검사 해석 기준 · 고양이; 단위]',confirmed:true})];
