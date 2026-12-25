@@ -223,7 +223,8 @@ thead{break-after:avoid}
 .part-title{margin:2mm 0 6mm;padding-bottom:3mm;line-height:1.4}
 .report-note,.report-problem{margin-bottom:6mm}
 .report-problem h3{padding-bottom:2mm;margin-bottom:3mm}
-.management-detail{padding:3mm 4mm;margin:0 0 5mm;border-left:1pt solid #b7ceca;background:#f8faf9}
+/* Keep the detail box intact at each print fragment boundary. */
+.management-detail{padding:3mm 4mm;margin:0 0 5mm;border-left:1pt solid #b7ceca;background:#f8faf9;-webkit-box-decoration-break:clone;box-decoration-break:clone}
 .management-detail h3{border:0;padding:0;font-size:11pt;margin-bottom:2mm}
 .management-detail p{font-size:11pt;line-height:1.6}
 .management-issue-heading{margin-bottom:6mm}

@@ -59,12 +59,18 @@
  const detailFields={summary:['finding','meaning'],management:['action'],followup:['timing','tests']};
  const primaryLabels={action:'실천 방법',timing:'권고 시점',tests:'예정 검사·진료'};
  const planLabels=new Set(['목표','실천 방법','관찰 항목','목적','권고 시점','조기 상담 기준','예정 검사·진료']);
+ const observationLabel='관찰 항목';
+ const observationContext=value=>observationLabel+': '+normalized(value);
 
  function readDetail(detail){
   const body=detail.querySelector('p');
   body.dataset.duplicateOriginal=detail.id;
   const text=body.textContent,lines=[],sections=[],context=[];
   let current,contextLength=0;
+  const keepContext=value=>{
+   contextLength+=value.length+(context.length?1:0);
+   context.push(value);
+  };
   for(const line of text.matchAll(/[^\r\n]+/g)){
    if(!line[0].trim())continue;
    const end=line.index+line[0].length;
@@ -72,11 +78,10 @@
    if(parts&&planLabels.has(parts[1])){
     current={label:parts[1],contextLength,start:end-parts[2].length,end};
     sections.push(current);
+    if(current.label===observationLabel)keepContext(observationContext(parts[2]));
    }else{
-    const textLine=normalized(line[0]);
     lines.push({contextLength,start:line.index});
-    contextLength+=textLine.length+(context.length?1:0);
-    context.push(textLine);
+    keepContext(normalized(line[0]));
     if(current)current.end=end;
    }
   }
@@ -110,11 +115,15 @@
  for(const article of template.content.querySelectorAll('[data-report-management-id]')){
   const allowed=detailFields[article.dataset.reportProseField]||[];
   const details=(detailsByIssue.get(article.dataset.reportManagementId)||[]).filter(({detail})=>allowed.includes(detail.dataset.managementDetail));
-  const context=[];
-  for(const node of article.querySelectorAll('p:not(.plan-topic)')){
+  const context=[],paragraphs=[...article.querySelectorAll('p:not(.plan-topic)')];
+  for(const [index,node] of paragraphs.entries()){
    const label=node.dataset.reportPlanLabel;
    const value=normalized((label?node.querySelector('span'):null)?.textContent??node.textContent);
    if(!value)continue;
+   // A leading observation can qualify a later instruction. Keep it with the remaining plan.
+   if(label===observationLabel&&index<paragraphs.length-1){
+    context.push(observationContext(value));continue;
+   }
    const preceding=context.join(' ');
    const matches=details.flatMap(original=>{
     const range=matchingRange(value,label,preceding,original);

@@ -107,7 +107,7 @@ test('a continued condition is part of the detailed instruction and prevents a p
  await p.close();
 });
 
-test('separate preceding conditions must match before a plan paragraph can be omitted',async()=>{
+for(const label of ['','관찰 항목'])test('separate preceding conditions must match before a plan paragraph can be omitted '+(label||'plain text'),async()=>{
  const d=fixture();
  const condition='가상 조건 알파에서만 적용합니다.';
  const other='가상 조건 베타에서만 적용합니다.';
@@ -118,7 +118,7 @@ test('separate preceding conditions must match before a plan paragraph can be om
   {title:'상세에만 앞줄',legacy:'',detail:condition},
   {title:'기존에만 앞줄',legacy:condition,detail:''}
  ];
- const fieldText=prefix=>[prefix,'실천 방법: '+sentence].filter(Boolean).join('\n');
+ const fieldText=prefix=>[prefix&&label?label+': '+prefix:prefix,'실천 방법: '+sentence].filter(Boolean).join('\n');
  d.summary='';
  d.management=rows.map(row=>'['+row.title+']\n'+fieldText(row.legacy)).join('\n\n');
  const basis=h.managementBasis(d);
@@ -212,4 +212,50 @@ test('lab default-fill audit is hidden only in reports, including shared source 
   const before=JSON.stringify(d),p=await open(d);const text=await p.locator('#report-pages .lab-table').allTextContents();assert.doesNotMatch(text.join(' '),/기본값 보완|기본값 수정|공개 기본값/);assert.match(text.join(' '),/yellow/);assert.match(text.join(' '),/색·농축도 함께 해석/);assert.match(await p.locator('#report-pages').innerText(),/가상 요검사실/);assert.equal(JSON.stringify(d),before);if(shared)assert.equal(await p.locator('#report-pages .lab-source').count(),1);await boundaries(p);await p.close();
   const previous={date:'2026-10-01',labs:[{...d.labs[0],source:'이전 검사실\n[기본값 보완: 과거 기준; 참고범위]'}]};const original=JSON.stringify(previous);const html=h.reportHTML(d,{name:'가상 환자',species:'cat'},[],{name:'가상 병원'},{previous});assert.doesNotMatch(html,/기본값 보완|기본값 수정/);assert.match(html,/이전 검사실/);assert.match(html,/조건·원본 대조 필요/);assert.equal(JSON.stringify(previous),original);assert.equal(JSON.stringify(d),before);
  }
+});
+
+for(const width of [390,1200])test('a 5400-character detailed finding stays within A4 continuations '+width,async()=>{
+ const d=fixture(),issue=d.managementIssues[0],title=issue.title;
+ const start='장문 검토 원문 시작 표지어입니다.',end='장문 검토 원문 종료 표지어입니다.';
+ const long=[start,...Array.from({length:112},(_,i)=>'가상 '+(i+1)+'번째 기록은 사례를 검증하는 데 사용하며 복사 과정에서도 원문을 유지합니다.'),end].join(' ');
+ assert.ok(long.length>=5400&&long.length<=8000);
+ d.summary='['+title+']\n'+long+'\n\n따로 작성한 가상 종합소견을 유지합니다.';
+ issue.sourcesummary='['+title+']\n'+long;
+ issue.finding=long;
+ issue.basis=h.managementBasis(d);
+ const original=JSON.stringify(d),p=await open(d,width),report=p.locator('#report-pages');
+ const marker='[data-duplicate-original="management-detail-issue-one-finding"]';
+ const fragments=report.locator(marker);
+ const locate=()=>p.evaluate(({marker,start,end})=>{
+  const sheets=[...document.querySelectorAll('#report-pages .pagedjs_page')];
+  const parts=[...document.querySelectorAll('#report-pages '+marker)];
+  const pageOf=fragment=>sheets.indexOf(fragment.closest('.pagedjs_page'))+1;
+  return {pages:sheets.length,first:pageOf(parts.find(p=>p.textContent.includes(start))),last:pageOf(parts.find(p=>p.textContent.includes(end)))};
+ },{marker,start,end});
+ assert.equal((await fragments.allTextContents()).join(''),long);
+ await p.locator('.report-review-options>summary').click();
+ const duplicate=p.locator('[data-duplicate-options] fieldset').filter({hasText:start});
+ const link=duplicate.getByRole('link'),preview=await locate();
+ assert.ok(preview.last>preview.first);
+ assert.ok((await link.textContent()).endsWith(' · '+preview.first+'~'+preview.last+'쪽'));
+ await duplicate.locator('[data-duplicate-choice]').check();
+ await ready(p);
+ const selected=await locate();
+ assert.equal(selected.first,preview.first);
+ assert.equal(selected.last,preview.last);
+ assert.equal((await fragments.allTextContents()).join(''),long);
+ const legacy=report.locator('[data-report-legacy=true]');
+ assert.doesNotMatch((await legacy.allTextContents()).join(''),new RegExp(start));
+ assert.match((await legacy.allTextContents()).join(''),/따로 작성한 가상 종합소견/);
+ await boundaries(p);
+ await p.emulateMedia({media:'print'});
+ assert.equal(await p.locator('.print-tools').isVisible(),false);
+ assert.deepEqual(await locate(),selected);
+ if(process.env.HC_LONG_DETAIL_PDF_OUT){
+  const file=path.join(process.env.HC_LONG_DETAIL_PDF_OUT,'long-detail-'+width+'.pdf');
+  await p.pdf({path:file,preferCSSPageSize:true,printBackground:true});
+  fs.writeFileSync(file+'.json',JSON.stringify({...selected,start,end}));
+ }
+ assert.equal(JSON.stringify(d),original);
+ await p.close();
 });
