@@ -62,6 +62,8 @@
 .hc-record small,.hc-record .hc-lab-check .hc-check,.hc-record .hc-lab-check [data-range],.hc-record .hc-cell-label{font-size:13px}
 .hc-record .hc-section-title,.hc-vitals h3{font-size:15px;margin:10px 0 6px}
 .hc-record .hc-main-actions{gap:6px;align-items:center}
+.hc-record [data-report-excluded]{font-size:12px;color:#845117;line-height:1.4}
+.hc-record [data-report-excluded][hidden]{display:none}
 .hc-record-menu{position:relative;margin:0!important;order:5}
 .hc-record-menu>summary{border:1px solid #cbdad8;border-radius:8px;padding:9px 12px;min-height:40px;background:white;font-weight:600;list-style:none}
 .hc-record-menu[open]>button{position:absolute;right:0;top:44px;white-space:nowrap;z-index:25;box-shadow:0 4px 16px #183b4020;background:#fff}
@@ -107,6 +109,9 @@
  .hc-record input:not([type=checkbox]),.hc-record select,.hc-record textarea{font-size:16px}
  .hc-record .hc-main-actions{gap:5px;justify-content:space-between;padding:7px 8px calc(7px + env(safe-area-inset-bottom));flex-wrap:nowrap}
  .hc-record .hc-main-actions>button{min-height:44px;font-size:13px;padding:6px 8px}
+ .hc-record:has([data-report-excluded]:not([hidden])){padding-bottom:calc(98px + env(safe-area-inset-bottom))}
+ .hc-record .hc-main-actions:has([data-report-excluded]:not([hidden])){flex-wrap:wrap}
+ .hc-record [data-report-excluded]{order:6;flex-basis:100%;text-align:right}
  .hc-record .hc-main-actions [data-action=back]{font-size:12px;padding:6px}
  .hc-record-menu>summary{font-size:12px;padding:12px 6px;min-height:44px}
  .hc-record-menu[open]>button{top:auto;bottom:50px}
@@ -412,6 +417,13 @@
 
 
 /* A single clinician-confirmed management list drives the report. */
+.hc-record .hc-management-review-list{margin:10px 0;padding:8px 12px;border:1px solid #d9c49a;border-radius:8px;background:#fffcf5}
+.hc-management-review-list[hidden]{display:none}
+.hc-management-review-list>summary{cursor:pointer;padding:5px 0;font-weight:650;color:#845117;line-height:1.5}
+.hc-management-review-list ul{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:6px 0 3px;padding:0}
+.hc-management-review-list li{min-width:0;max-width:100%}
+.hc-record .hc-management-review-list li button{text-align:left;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:650px){.hc-management-review-list ul{display:grid}.hc-record .hc-management-review-list li button{width:100%}}
 .hc-management{margin:16px 0;padding:18px;border:1px solid #c7dad5;border-radius:12px;background:#f5faf8}
 .hc-management-heading{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .hc-management-heading>div{flex:1 1 360px}.hc-management-heading p,.hc-management [role=status]{font-size:13px;color:#526862;margin:6px 0}
