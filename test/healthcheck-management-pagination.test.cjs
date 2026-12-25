@@ -21,6 +21,7 @@ async function ready(p){await p.waitForFunction(()=>document.body.dataset.report
 async function open(d,width){const p=await browser.newPage({viewport:{width,height:1100}});await routeReportAssets(p.context());await p.setContent(H.reportHTML(d,{name:'가상 환자',species:'dog'},[],{name:'가상 병원'}));await ready(p);return p;}
 async function expandPrintedActions(p,issues){
  await p.locator('.report-review-options>summary').click();
+ await p.locator('.report-summary-review>summary').click();
  for(const issue of issues){
   const value=H.managementBrief(issue.action,'action');
   const input=p.locator('[data-summary-edit="'+issue.id+'|action"]');
@@ -97,6 +98,7 @@ test('a long merged overview can continue before the table without losing an edi
 test('preview editing, restore and report mode rebuilds use the current full text without changing chart',async()=>{
  const d=fixture(),before=JSON.stringify(d),p=await open(d,1200);
  await p.locator('.report-review-options>summary').click();
+ await p.locator('.report-summary-review>summary').click();
  const input=p.locator('[data-summary-edit="flow-0|action"]');
  const replacement='새 설명을 확인한 뒤 기록합니다. '.repeat(100)+'마지막 조건을 보존합니다.';
  await input.fill(replacement);await input.blur();await ready(p);
@@ -134,7 +136,9 @@ for(const width of [390,1200])test('mixed short tables and wide items retain ord
 test('editing a summary between short and long layouts and resetting preserves source text',async()=>{
  const d=fixture();d.managementIssues=d.managementIssues.slice(0,1);d.managementIssues[0].action='실천 방법: 변화를 기록합니다.';
  const before=JSON.stringify(d),p=await open(d,1200);assert.equal(await p.locator('#report-pages .management-wide-table').count(),0);
- await p.locator('.report-review-options>summary').click();const input=p.locator('[data-summary-edit="flow-0|action"]');
+ await p.locator('.report-review-options>summary').click();
+ await p.locator('.report-summary-review>summary').click();
+ const input=p.locator('[data-summary-edit="flow-0|action"]');
  const long='식사와 활동 변화를 기록해 주십시오. '.repeat(20);await input.fill(long);await input.blur();await ready(p);
  assert.equal(await p.locator('#report-pages .management-wide-table').count(),1);
  assert.equal((await p.locator('#report-pages [data-management-summary="flow-0|action"]').allTextContents()).join(''),long.trim());

@@ -7,7 +7,7 @@ function fixture(){const d={...h.blank(),date:'2026-11-17',veterinarian:'가상 
 async function ready(p){await p.waitForFunction(()=>document.body.dataset.reportReady==='true'||!document.querySelector('[data-rebuild]').hidden);assert.equal(await p.locator('body').getAttribute('data-report-ready'),'true',await p.locator('.print-state').innerText());}
 async function open(d=fixture(),width=1200){const p=await browser.newPage({viewport:{width,height:1000}});await routeReportAssets(p.context());await p.setContent(h.reportHTML(d,{name:'가상 환자',species:'cat',guardianName:'가상 보호자'},[],{name:'가상 동물병원'}));await ready(p);return p;}
 async function boundaries(p){assert.ok(await p.locator('#report-pages .report-part').evaluateAll(parts=>{const seen=new Set();return parts.every(part=>{const key=part.dataset.reportPart;if(seen.has(key))return true;seen.add(key);return part.dataset.newPage!=='true'||part.closest('.pagedjs_page').querySelector('.report-part')===part;});}));assert.ok(await p.locator('#report-pages .toc-link').evaluateAll(links=>{const pages=[...document.querySelectorAll('.pagedjs_page')];return links.every(a=>Number(a.querySelector('.toc-page').textContent)===pages.indexOf(document.querySelector(a.getAttribute('href')).closest('.pagedjs_page'))+1);}));}
-for(const width of [390,1200])test('preview summary edits are isolated, reversible and do not cut long clinical sentences '+width,async()=>{const d=fixture();d.managementIssues[0].finding='안내 조건을 확인하는 긴 가상 문장입니다. '.repeat(12)+'원문 마지막 보존';const original=JSON.stringify(d),p=await open(d,width);const printed=p.locator('#report-pages [data-management-summary="issue-one|finding"]');assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));assert.match(await p.locator('#report-pages').innerText(),/원문 마지막 보존/);await p.locator('.report-review-options>summary').click();const input=p.locator('[data-summary-edit="issue-one|finding"]');await input.fill('확인할 핵심 내용');await input.blur();await ready(p);assert.equal(await printed.innerText(),'확인할 핵심 내용');assert.match(await p.locator('#report-pages').innerText(),/원문 마지막 보존/);assert.equal(JSON.stringify(d),original);await p.locator('[data-summary-reset="issue-one|finding"]').click();await ready(p);assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));await input.fill('잠시 편집');await input.fill(h.managementBrief(d.managementIssues[0].finding));await input.blur();await ready(p);assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));await boundaries(p);assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await p.close();});
+for(const width of [390,1200])test('preview summary edits are isolated, reversible and do not cut long clinical sentences '+width,async()=>{const d=fixture();d.managementIssues[0].finding='안내 조건을 확인하는 긴 가상 문장입니다. '.repeat(12)+'원문 마지막 보존';const original=JSON.stringify(d),p=await open(d,width);const printed=p.locator('#report-pages [data-management-summary="issue-one|finding"]');assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));assert.match(await p.locator('#report-pages').innerText(),/원문 마지막 보존/);await p.locator('.report-review-options>summary').click();await p.locator('.report-summary-review>summary').click();const input=p.locator('[data-summary-edit="issue-one|finding"]');await input.fill('확인할 핵심 내용');await input.blur();await ready(p);assert.equal(await printed.innerText(),'확인할 핵심 내용');assert.match(await p.locator('#report-pages').innerText(),/원문 마지막 보존/);assert.equal(JSON.stringify(d),original);await p.locator('[data-summary-reset="issue-one|finding"]').click();await ready(p);assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));await input.fill('잠시 편집');await input.fill(h.managementBrief(d.managementIssues[0].finding));await input.blur();await ready(p);assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));await boundaries(p);assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await p.close();});
 test('duplicate paragraphs require explicit choice; unique content and original template survive rebuild',async()=>{const p=await open();await p.locator('.report-review-options>summary').click();assert.equal(await p.locator('[data-duplicate-choice]').count(),1);assert.equal(await p.locator('[data-duplicate-choice]').isChecked(),false);const prose=p.locator('#report-pages .report-linked-prose');assert.match(await prose.innerText(),/추가 확인 사항/);await p.locator('[data-duplicate-choice]').check();await ready(p);assert.doesNotMatch(await prose.innerText(),/추가 확인 사항/);assert.match(await prose.innerText(),/고유 안내 문장은 계속 보존/);assert.match(await p.locator('#report-pages .management-detail').first().innerText(),/추가 확인 사항/);await boundaries(p);await p.locator('[data-duplicate-choice]').uncheck();await ready(p);assert.match(await prose.innerText(),/추가 확인 사항/);await p.close();});
 test('removing the only duplicate paragraph removes the empty additional section and keeps its main topic',async()=>{
  const d=fixture();d.summary='[기존 종합소견]\n'+finding;d.managementIssues[0].basis=h.managementBasis(d);
@@ -198,6 +198,7 @@ for(const width of [390,1200])test('duplicate points to the actual sentence on a
  assert.ok((await link.textContent()).endsWith(' · '+first.warningPage+'쪽'));
  assert.equal(await p.locator('#report-pages '+await link.getAttribute('href')).evaluate(node=>Number(node.closest('.pagedjs_page').dataset.pageNumber)),first.warningPage);
  if(width===1200){
+  await p.locator('.report-summary-review>summary').click();
   const edit=p.locator('[data-summary-edit="issue-one|finding"]');
   await edit.fill('인쇄용 가상 요약 문장을 확인하고 원문과 함께 보관합니다. '.repeat(170));
   await edit.blur();
@@ -231,6 +232,96 @@ for(const width of [390,1200])test('duplicate points to the actual sentence on a
  }
  assert.equal(JSON.stringify(d),original);
  await p.close();
+});
+
+function manyDuplicates(){
+ const d=fixture(),unique='별도로 작성한 가상 재검 메모입니다.',anotherCondition='별도로 지정한 관찰 조건에서만 확인합니다.';
+ const rows=Array.from({length:9},(_,index)=>{
+  const n=index+1,title='가상 관리 항목 '+n;
+  const finding='가상 소견 '+n+'번을 기록합니다.';
+  const action=['목표: 가상 기록 '+n+'번을 확인합니다.','실천 방법: 가상 방법 '+n+'번을 확인합니다.'];
+  const observation='관찰 항목: 가상 관찰 '+n+'번을 확인합니다.';
+  const timing=['목적: 가상 재검 '+n+'번을 확인합니다.','권고 시점: 가상 일정 '+n+'번을 확인합니다.','조기 상담 기준: 가상 상담 '+n+'번을 확인합니다.'].join('\n');
+  return {
+   id:'topic-'+n,title,finding,action:[...action,observation].join('\n'),timing,
+   savedAction:[...action,index<3?'관찰 항목: '+anotherCondition:observation].join('\n')
+  };
+ });
+ d.summary=rows.map(row=>'['+row.title+']\n'+row.finding).join('\n\n');
+ d.management=rows.map(row=>'['+row.title+']\n'+row.savedAction).join('\n\n');
+ d.followup=rows.map(row=>'['+row.title+']\n'+row.timing).join('\n\n')+'\n\n[별도 일정]\n'+unique;
+ const basis=h.managementBasis(d);
+ d.managementIssues=rows.map(({savedAction,...row})=>({...row,status:'care',confirmed:true,basis,links:[]}));
+ return {d,unique,anotherCondition};
+}
+
+for(const width of [390,1200])test('reviewing 60 duplicate candidates keeps search, returns to the candidate and batches printing '+width,async t=>{
+ const {d,unique,anotherCondition}=manyDuplicates(),snapshot=JSON.stringify(d),p=await open(d,width);
+ t.after(()=>p.close());
+ const review=p.locator('.report-review-options'),report=p.locator('#report-pages');
+ const groups=review.locator('.report-duplicate-group'),search=review.locator('[data-duplicate-search]');
+ const state=p.locator('.print-state'),print=p.locator('[data-print]'),back=p.locator('[data-duplicate-return]');
+ await review.locator(':scope>summary').click();
+ assert.equal(await groups.count(),9);
+ assert.equal(await review.locator('[data-duplicate-choice]').count(),60);
+ assert.equal(await review.locator('[data-duplicate-choice]:checked').count(),0);
+ assert.equal(await review.locator('[data-summary-edit]').first().isVisible(),false);
+ await search.fill('결과 없음');
+ assert.equal(await groups.filter({visible:true}).count(),0);
+ assert.match(await review.locator('[data-duplicate-search-status]').innerText(),/맞는 중복 문단이 없습니다/);
+ await search.fill('가상 관리 항목 9 상담');
+ const visible=review.locator('fieldset:visible'),original=visible.getByRole('link');
+ assert.equal(await visible.count(),1);
+ assert.match(await groups.filter({visible:true}).locator('h3').textContent(),/항목 9$/);
+ const href=await original.getAttribute('href');
+ await original.press('Enter');
+ const target=report.locator(href);
+ assert.equal(await review.getAttribute('open'),null);
+ assert.equal(await back.isVisible(),true);
+ assert.ok(await target.evaluate(element=>{
+  const rect=element.getBoundingClientRect(),toolbar=document.querySelector('.print-tools').getBoundingClientRect();
+  return document.activeElement===element&&rect.top>=toolbar.bottom+1&&rect.top<innerHeight;
+ }));
+ if(width===390)await back.click();else await target.press('Escape');
+ assert.equal(await back.isVisible(),false);
+ assert.equal(await search.inputValue(),'가상 관리 항목 9 상담');
+ assert.ok(await original.evaluate(link=>link===document.activeElement));
+ await p.keyboard.press('Tab');
+ const choice=visible.locator('[data-duplicate-choice]');
+ assert.ok(await choice.evaluate(input=>input===document.activeElement));
+ await p.keyboard.press('Space');await ready(p);
+ assert.equal(await choice.isChecked(),true);
+ await search.fill('가상 관리 항목 8');
+ const revision=await p.evaluate(()=>window.reportLayout.revision);
+ const pending=await p.evaluate(()=>{
+  window.printCalls=0;window.print=()=>window.printCalls++;
+  const inputs=[...document.querySelectorAll('[data-duplicate-choice]')].filter(input=>input.getClientRects().length);
+  inputs[0].click();inputs[1].click();document.querySelector('[data-print]').click();
+  return {disabled:document.querySelector('[data-print]').disabled,printed:window.printCalls};
+ });
+ assert.deepEqual(pending,{disabled:true,printed:0});
+ await ready(p);
+ const output=await p.evaluate(()=>({revision:window.reportLayout.revision,pages:window.reportLayout.pages}));
+ assert.equal(output.revision,revision+1);
+ assert.match(await state.innerText(),new RegExp(output.pages+'쪽 · 중복 문단 3개 생략'));
+ assert.equal(await review.locator('[data-duplicate-choice]:checked').count(),3);
+ assert.equal(await report.locator('[data-duplicate-key]').count(),57);
+ const content=await report.innerText();
+ assert.ok(content.includes(unique)&&content.includes(anotherCondition)&&content.includes('2.4'));
+ assert.equal(JSON.stringify(d),snapshot);
+ await boundaries(p);
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+ await print.click();
+ assert.equal(await p.evaluate(()=>window.printCalls),1);
+ await p.emulateMedia({media:'print'});
+ assert.equal(await p.locator('.print-tools').isVisible(),false);
+ assert.equal(await report.locator('.pagedjs_page').count(),output.pages);
+ assert.equal(await report.locator('[data-duplicate-key]').count(),57);
+ if(process.env.HC_CANDIDATE_PDF_OUT){
+  const file=path.join(process.env.HC_CANDIDATE_PDF_OUT,'candidate-review-'+width+'.pdf');
+  await p.pdf({path:file,preferCSSPageSize:true,printBackground:true});
+  fs.writeFileSync(file+'.json',JSON.stringify(output));
+ }
 });
 
 test('lab default-fill audit is hidden only in reports, including shared source and prior results',async()=>{

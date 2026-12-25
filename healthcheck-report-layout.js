@@ -4,7 +4,7 @@
  const settings=JSON.parse(document.getElementById('report-settings').textContent),template=document.getElementById('report-source'),pages=document.getElementById('report-pages');
  const printButton=document.querySelector('[data-print]'),retry=document.querySelector('[data-rebuild]'),status=document.querySelector('.print-state'),include=document.querySelector('[data-include-guides]');
  const guideOptions=document.querySelector('[data-guide-options]'),photoOptions=document.querySelector('[data-photo-options]'),mode=document.querySelector('[data-report-mode]');
- let engine=null,cssPromise=null,busy=false,queued=false,revision=0;
+ let engine=null,cssPromise=null,busy=false,queued=false,revision=0,duplicateTimer=null;
  const guideChoices=[],photoChoices=new Map();
  const setStatus=(text,error=false)=>{status.textContent=text;status.classList.toggle('print-error',error);};
  function checkbox(label,key){const wrapper=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=true;input.dataset.guideChoice=key;wrapper.append(input,document.createTextNode(' '+label));guideOptions.append(wrapper);input.addEventListener('change',()=>{mode.value='custom';schedule();});return input;}
@@ -44,10 +44,13 @@
  }else{pages.style.width='';pages.style.height='';}
 }
  // Review-only overrides stay in this window; no chart data is sent or overwritten.
- const summaryEdits=new Map(),duplicateChoices=[];let summaryEditing=false;
+ const summaryEdits=new Map(),duplicateChoices=[],duplicateGroups=new Map();
+ let summaryEditing=false,originalView=null;
  const summaryBox=document.querySelector('[data-summary-options]'),duplicateBox=document.querySelector('[data-duplicate-options]');
+ const search=document.querySelector('[data-duplicate-search]'),searchStatus=document.querySelector('[data-duplicate-search-status]');
+ const toolbar=document.querySelector('.print-tools'),review=document.querySelector('.report-review-options'),returnButton=document.querySelector('[data-duplicate-return]');
  const missing=document.querySelector('[data-report-missing]');if(missing&&settings.missing?.length)missing.textContent='출력 전 정보 확인: '+settings.missing.join(' · ');
- const reviewToggle=document.querySelector('.report-review-options>summary');
+ const reviewToggle=review.querySelector(':scope>summary');
  for(const cell of template.content.querySelectorAll('[data-management-summary]')){
   const label=document.createElement('label'),input=document.createElement('textarea');label.textContent=cell.dataset.summaryLabel;input.value=cell.textContent;input.maxLength=8000;input.dataset.summaryEdit=cell.dataset.managementSummary;input.rows=2;label.append(input);summaryBox?.append(label);summaryEdits.set(cell.dataset.managementSummary,input);
   const original=document.createElement('details'),title=document.createElement('summary'),text=document.createElement('pre');title.textContent='원문 확인';text.textContent=cell.dataset.summaryOriginal;original.append(title,text);summaryBox?.append(original);
@@ -136,22 +139,82 @@
    const key='duplicate-'+duplicateChoices.length;node.dataset.duplicateKey=key;
    const field=document.createElement('fieldset'),legend=document.createElement('legend'),original=document.createElement('pre');
    const row=document.createElement('label'),input=document.createElement('input'),hint=document.createElement('small'),location=document.createElement('a');
-   const destination=detail.closest('.report-part').dataset.reportTitle+' · '+detail.querySelector('h3').textContent;
-   legend.textContent='중복 후보 · '+node.closest('.report-part').dataset.reportTitle;
+   const part=detail.closest('.report-part'),title=part.dataset.reportTitle;
+   const destination=title+' · '+detail.querySelector('h3').textContent;
+   legend.textContent=label||article.closest('.report-legacy-block')?.querySelector('h3')?.textContent||'설명 문단';
    original.textContent=label?label+': '+(node.querySelector('span')?.textContent??node.textContent):node.textContent;
    input.type='checkbox';input.dataset.duplicateChoice=key;
    row.append(input,document.createTextNode('이번 출력에서 이 중복 문단 생략'));
    location.textContent=destination;hint.append('원문이 남는 위치 · ',location);
-   field.append(legend,original,hint,row);duplicateBox?.append(field);
-   duplicateChoices.push({
-    key,input,location,destination,target:detail.id,
+   field.append(legend,original,hint,row);
+   const issueId=article.dataset.reportManagementId;
+   let group=duplicateGroups.get(issueId);
+   if(!group){
+    const section=document.createElement('section'),heading=document.createElement('h3');
+    section.className='report-duplicate-group';heading.textContent=title.replace(/^소견·계획 · /,'');
+    heading.id='report-duplicate-topic-'+duplicateGroups.size;
+    section.setAttribute('aria-labelledby',heading.id);
+    section.append(heading);duplicateBox.append(section);
+    group={section,choices:[]};duplicateGroups.set(issueId,group);
+   }
+   group.section.append(field);
+   const choice={
+    key,field,input,location,destination,target:detail.id,
+    searchText:normalized(title+' '+original.textContent).toLowerCase(),
     start:compactText(text.slice(0,start)).length,end:compactText(text.slice(0,end)).length
-   });
-   input.addEventListener('change',schedule);
+   };
+   group.choices.push(choice);duplicateChoices.push(choice);
+   location.addEventListener('click',event=>{event.preventDefault();showOriginal(choice);});
+   input.addEventListener('change',scheduleDuplicateBuild);
   }
  }
- if(!duplicateChoices.length&&duplicateBox)duplicateBox.textContent='같은 관리 항목의 상세와 완전히 일치하는 중복 문단이 없습니다.';
- if(reviewToggle)reviewToggle.textContent='출력 전 확인 · 요약 문구'+(duplicateChoices.length?' · 중복 후보 '+duplicateChoices.length+'개':'')+(settings.missing?.length?' · 정보 확인 '+settings.missing.length+'개':'');
+ if(duplicateChoices.length){
+  search.closest('[data-duplicate-tools]').hidden=false;
+  search.addEventListener('input',filterDuplicates);filterDuplicates();
+ }else duplicateBox.textContent='같은 관리 항목의 상세와 완전히 일치하는 중복 문단이 없습니다.';
+ reviewToggle.textContent='출력 전 확인'+(duplicateChoices.length?' · 중복 후보 '+duplicateChoices.length+'개':'')+(settings.missing?.length?' · 정보 확인 '+settings.missing.length+'개':'');
+
+ function filterDuplicates(){
+  const query=normalized(search.value).toLowerCase().split(' ').filter(Boolean);
+  let count=0;
+  for(const {section,choices} of duplicateGroups.values()){
+   for(const choice of choices)choice.field.hidden=!query.every(word=>choice.searchText.includes(word));
+   const visible=choices.filter(choice=>!choice.field.hidden).length;
+   section.hidden=!visible;count+=visible;
+  }
+  searchStatus.textContent=count?'중복 후보 '+count+'개'+(query.length?' · 전체 '+duplicateChoices.length+'개':''):'검색 조건에 맞는 중복 문단이 없습니다.';
+ }
+
+ function showOriginal(choice){
+  const href=choice.location.getAttribute('href');
+  if(document.body.dataset.reportReady!=='true'||!href)return;
+  const target=pages.querySelector('#'+CSS.escape(href.slice(1)));
+  if(!target)return;
+  if(originalView){
+   originalView.target.removeAttribute('data-original-view');
+   originalView.target.removeAttribute('tabindex');
+  }
+  originalView={choice,target,query:search.value};
+  review.open=false;returnButton.hidden=false;
+  target.setAttribute('data-original-view','');
+  target.tabIndex=-1;target.focus({preventScroll:true});
+  window.scrollBy({top:target.getBoundingClientRect().top-toolbar.getBoundingClientRect().bottom-12,behavior:'instant'});
+ }
+
+ function returnToCandidate(){
+  if(!originalView)return;
+  const {choice,target,query}=originalView;
+  originalView=null;target.removeAttribute('data-original-view');
+  target.removeAttribute('tabindex');returnButton.hidden=true;review.open=true;
+  if(choice.field.hidden){search.value=query;filterDuplicates();}
+  const control=choice.location.hasAttribute('href')?choice.location:choice.input;
+  control.scrollIntoView({block:'center',inline:'nearest'});
+  control.focus({preventScroll:true});
+ }
+ returnButton.addEventListener('click',returnToCandidate);
+ pages.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&originalView){event.preventDefault();returnToCandidate();}
+ });
 
  function updateDuplicateLocations(rendered){
   const pageNumbers=new Map(rendered.map((page,index)=>[page,index+1]));
@@ -180,12 +243,11 @@
   }
  }
 
- function source(balanceStarts=new Set(),headingStarts=new Set()){
+ function source(balanceStarts,headingStarts,omissions){
   const root=document.createElement('div');root.append(template.content.cloneNode(true));
   for(const cell of root.querySelectorAll('[data-management-summary]')){const input=summaryEdits.get(cell.dataset.managementSummary);if(input)cell.textContent=input.value.trim()||'상세 페이지에서 확인';}
-  for(const choice of duplicateChoices){
-   if(!choice.input.checked)continue;
-   const node=root.querySelector('[data-duplicate-key="'+choice.key+'"]');
+  for(const key of omissions){
+   const node=root.querySelector('[data-duplicate-key="'+key+'"]');
    (node?.closest('.plan-long')||node)?.remove();
   }
   for(const article of root.querySelectorAll('.report-problem'))if(!article.querySelector('p:not(.plan-topic)'))article.remove();
@@ -328,10 +390,13 @@
  async function build(){
   if(busy){queued=true;return;}busy=true;queued=false;const token=++revision;
   document.body.dataset.reportReady='false';pages.setAttribute('aria-busy','true');printButton.disabled=true;retry.hidden=true;setStatus('글꼴·사진·목차를 준비하고 있습니다.');
+  const omissions=duplicateChoices.filter(choice=>choice.input.checked).map(choice=>choice.key);
   try{
    let flow,rendered,expected;const balanceStarts=new Set(),headingStarts=new Set();
    for(let pass=0;pass<3;pass++){
-   const root=source(balanceStarts,headingStarts),css=await assets(root);prepareManagementRows(root,css);clean();// Measure complete containers so incremental layout cannot skip later rows.
+   const root=source(balanceStarts,headingStarts,omissions),css=await assets(root);
+   if(queued||duplicateTimer!==null)return;
+   prepareManagementRows(root,css);clean();// Measure complete containers so incremental layout cannot skip later rows.
    engine=new window.PagedModule.Previewer({maxChars:Number.MAX_SAFE_INTEGER});
    expected=new Map();root.querySelectorAll('h1,h2,h3,h4,p,li,th,td,dt,dd,figcaption,.patient-block>strong,.report-meta>span').forEach((node,i)=>{if(node.closest('.report-toc')||node.querySelector('[data-management-page]'))return;node.dataset.printCheck=String(i);expected.set(String(i),node.textContent.replace(/\s+/g,''));});
    // Restore a continuation table's header before measuring the next overflow.
@@ -345,7 +410,7 @@
    const styles={};styles[settings.css]=css+'\n'+document.getElementById('report-page-style').textContent;
    flow=await engine.preview(root,[styles],pages);
    for(const page of flow.pages)page.removeListeners();
-   if(queued)return;
+   if(queued||duplicateTimer!==null)return;
    rendered=[...pages.querySelectorAll('.pagedjs_page')];if(!rendered.length||flow.total!==rendered.length)throw Error('페이지 수를 확인하지 못했습니다.');
    let relayout=false;
    // A sparse final table fragment borrows rows only from the same table.
@@ -389,10 +454,16 @@
     }
    }
    if(summaryEditing){pages.setAttribute('aria-busy','false');fitScreen();setStatus('요약 문구를 편집하고 있습니다. 입력을 마치고 다른 곳을 누르면 반영됩니다.');return;}
-   window.reportLayout={revision:token,pages:rendered.length,toc};document.body.dataset.reportReady='true';pages.setAttribute('aria-busy','false');printButton.disabled=false;fitScreen();setStatus('출력 준비 완료 · '+rendered.length+'쪽 · 목차 자동 생성');
-  }catch(e){clean();setStatus(e.message||'출력 준비에 실패했습니다. 다시 준비를 눌러주세요.',true);retry.hidden=false;pages.setAttribute('aria-busy','false');}
-  finally{busy=false;if(queued)void build();}
+   window.reportLayout={revision:token,pages:rendered.length,toc};document.body.dataset.reportReady='true';pages.setAttribute('aria-busy','false');printButton.disabled=false;fitScreen();
+   setStatus('출력 준비 완료 · '+rendered.length+'쪽'+(duplicateChoices.length?' · 중복 문단 '+omissions.length+'개 생략':''));
+  }catch(e){if(!queued&&duplicateTimer===null){clean();setStatus(e.message||'출력 준비에 실패했습니다. 다시 준비를 눌러주세요.',true);retry.hidden=false;pages.setAttribute('aria-busy','false');}}
+  finally{busy=false;if(queued&&duplicateTimer===null)void build();}
  }
- function schedule(){document.body.dataset.reportReady='false';printButton.disabled=true;void build();}
+ function schedule(){clearTimeout(duplicateTimer);duplicateTimer=null;document.body.dataset.reportReady='false';printButton.disabled=true;void build();}
+ function scheduleDuplicateBuild(){
+  clearTimeout(duplicateTimer);document.body.dataset.reportReady='false';printButton.disabled=true;
+  setStatus('선택한 중복 문단을 미리보기에 반영하고 있습니다.');
+  duplicateTimer=setTimeout(schedule,300);
+ }
  fitScreen();void build();
 })();
