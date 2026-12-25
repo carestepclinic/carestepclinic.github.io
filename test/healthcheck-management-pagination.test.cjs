@@ -19,6 +19,16 @@ function fixture(long=false){
 }
 async function ready(p){await p.waitForFunction(()=>document.body.dataset.reportReady==='true'||!document.querySelector('[data-rebuild]').hidden,null,{timeout:60000});assert.equal(await p.locator('body').getAttribute('data-report-ready'),'true',await p.locator('.print-state').innerText());}
 async function open(d,width){const p=await browser.newPage({viewport:{width,height:1100}});await routeReportAssets(p.context());await p.setContent(H.reportHTML(d,{name:'가상 환자',species:'dog'},[],{name:'가상 병원'}));await ready(p);return p;}
+async function expandPrintedActions(p,issues){
+ await p.locator('.report-review-options>summary').click();
+ for(const issue of issues){
+  const value=H.managementBrief(issue.action,'action');
+  const input=p.locator('[data-summary-edit="'+issue.id+'|action"]');
+  await input.fill(value);await input.blur();await ready(p);
+  const printed=p.locator('#report-pages [data-management-summary="'+issue.id+'|action"]');
+  assert.equal((await printed.allTextContents()).join(''),value);
+ }
+}
 async function inspect(p){
  return p.evaluate(()=>{
   const pages=[...document.querySelectorAll('#report-pages .pagedjs_page')],rows=[...document.querySelectorAll('#report-pages .management-table tbody tr')];
@@ -50,7 +60,11 @@ for(const width of [390,1200]){
   await p.close();
  });
  test('oversized summaries split at complete sentences, preserve all text and page starts '+width,async()=>{
-  const d=fixture(true),before=JSON.stringify(d),p=await open(d,width),x=await verify(p);
+  const d=fixture(true),before=JSON.stringify(d),p=await open(d,width);
+  assert.equal(await p.locator('#report-pages [data-management-summary="flow-0|action"]').textContent(),'상세 내용 참조');
+  await expandPrintedActions(p,d.managementIssues);
+  const x=await inspect(p);
+  assert.equal(x.headers,true);assert.equal(x.overflow,false);assert.equal(x.starts,true);
   assert.ok(x.continued>0);
   for(const value of x.values.filter(v=>v.key.endsWith('|action'))){
    for(const part of value.parts.filter(Boolean)){assert.match(part.trim(),/[.!?]$/);assert.doesNotMatch(part.trim(),/^[,.;]/);assert.ok(part.trim().length>100);}
@@ -61,7 +75,24 @@ for(const width of [390,1200]){
 }
 test('single extremely long word and decimal text remain complete without invented punctuation',async()=>{
  const d=fixture();d.managementIssues=d.managementIssues.slice(0,1);d.managementIssues[0].action='실천 방법: '+'가상확인'.repeat(480)+' 3.5 mg/dL 마지막 조건 보존.';
- const p=await open(d,1200),x=await verify(p);assert.ok(x.continued>0);await artifact(p,'unbroken',x);await p.close();
+ const p=await open(d,1200);
+ await expandPrintedActions(p,d.managementIssues);
+ const x=await inspect(p);
+ assert.ok(x.continued>0);assert.equal(x.overflow,false);
+ await artifact(p,'unbroken',x);await p.close();
+});
+test('a long merged overview can continue before the table without losing an edited summary',async()=>{
+ const d=fixture();d.managementIssues=d.managementIssues.slice(0,1);
+ d.overview=Array.from({length:60},(_,i)=>'가상 검진 요약 '+(i+1)+'번째 항목의 결과를 확인합니다.').join('\n');
+ d.managementIssues[0].basis=H.managementBasis(d);
+ const p=await open(d,1200);
+ assert.match((await p.locator('#report-pages .cover-summary').allTextContents()).join(''),/60번째 항목/);
+ await expandPrintedActions(p,d.managementIssues);
+ assert.equal((await p.locator('#report-pages [data-report-title="검진 결과 요약"] .management-table').count()),1);
+ const state=await inspect(p);
+ assert.equal(state.starts,true);
+ assert.equal(state.overflow,false);
+ await p.close();
 });
 test('preview editing, restore and report mode rebuilds use the current full text without changing chart',async()=>{
  const d=fixture(),before=JSON.stringify(d),p=await open(d,1200);
@@ -82,7 +113,10 @@ for(const width of [390,1200])test('mixed short tables and wide items retain ord
  for(const i of [0,2,4])d.managementIssues[i].action='실천 방법: 식사와 활동의 변화를 기록해 주십시오.';
  d.managementIssues[1].status='priority';d.managementIssues[3].status='care';
  d.managementIssues.push({...d.managementIssues[0],id:'not-confirmed',title:'확인 전 숨김 항목',confirmed:false});
- const before=JSON.stringify(d),p=await open(d,width),x=await verify(p);
+ const before=JSON.stringify(d),p=await open(d,width);
+ await expandPrintedActions(p,[d.managementIssues[1],d.managementIssues[3]]);
+ const x=await inspect(p);
+ assert.equal(x.headers,true);assert.equal(x.overflow,false);assert.equal(x.starts,true);
  assert.equal(await p.locator('#report-pages .management-wide-table').count(),2);
  const result=await p.evaluate(()=>{
   const tables=[...document.querySelectorAll('#report-pages .management-table')];

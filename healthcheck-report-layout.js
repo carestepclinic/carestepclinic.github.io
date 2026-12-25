@@ -54,22 +54,58 @@
   input.addEventListener('input',()=>{summaryEditing=true;document.body.dataset.reportReady='false';printButton.disabled=true;setStatus('요약 문구를 편집하고 있습니다. 입력을 마치고 다른 곳을 누르면 반영됩니다.');});input.addEventListener('blur',()=>{if(summaryEditing){summaryEditing=false;schedule();}});const reset=document.createElement('button');reset.type='button';reset.textContent='원래 요약 복원';reset.dataset.summaryReset=cell.dataset.managementSummary;summaryBox?.append(reset);reset.addEventListener('click',()=>{input.value=cell.textContent;summaryEditing=false;schedule();});
  }
  if(!summaryEdits.size&&summaryBox)summaryBox.textContent='의료진이 확인한 관리 항목이 있으면 요약 문구를 다듬을 수 있습니다.';
- const normalized=value=>String(value||'').replace(/\s+/g,'');
- const detailParagraphs=[...template.content.querySelectorAll('.management-detail p')].map(node=>({text:normalized(node.textContent),title:node.closest('.report-part').dataset.reportTitle}));
- for(const node of template.content.querySelectorAll('[data-report-legacy=true] .report-problem p')){
-  const value=normalized(node.textContent),match=value.length>=12&&detailParagraphs.find(x=>x.text.includes(value));if(!match)continue;
-  const key='duplicate-'+duplicateChoices.length;node.dataset.duplicateKey=key;
-  const field=document.createElement('fieldset'),legend=document.createElement('legend'),source=document.createElement('pre'),label=document.createElement('label'),input=document.createElement('input');legend.textContent='중복 후보 · '+node.closest('.report-part').dataset.reportTitle;source.textContent=node.textContent;input.type='checkbox';input.dataset.duplicateChoice=key;label.append(input,document.createTextNode('이번 출력에서 이 중복 문단 생략'));const hint=document.createElement('small');hint.textContent=match.title+'에 같은 내용이 포함되어 있습니다. 상세 관리 내용은 유지됩니다.';field.append(legend,source,hint,label);duplicateBox?.append(field);duplicateChoices.push({key,input});input.addEventListener('change',schedule);
+ const normalized=value=>String(value||'').trim().replace(/\s+/g,' ');
+ const detailsByIssue=new Map();
+ for(const heading of template.content.querySelectorAll('[data-management-issue]')){
+  const part=heading.closest('.report-part');
+  detailsByIssue.set(heading.dataset.managementIssue,[...part.querySelectorAll('[data-management-detail]')]);
  }
- if(!duplicateChoices.length&&duplicateBox)duplicateBox.textContent='상세 관리 내용과 일치하는 중복 문단이 없습니다.';
+ const detailFields={summary:['finding','meaning'],management:['action'],followup:['timing','tests']};
+ const primaryLabels={action:'실천 방법',timing:'권고 시점',tests:'예정 검사·진료'};
+ function matchesDetail(node,detail){
+  const label=node.dataset.reportPlanLabel;
+  const value=normalized((label?node.querySelector('span'):null)?.textContent??node.textContent);
+  const original=detail.querySelector('p')?.textContent||'';
+  if(!value)return false;
+  if(!label)return value===normalized(original);
+  const sameLabel=original.split(/\r?\n/).map(line=>line.match(/^\s*([^:：]+?)\s*[:：]\s*(.*)$/)).filter(parts=>parts?.[1]===label);
+  if(sameLabel.length)return sameLabel.length===1&&value===normalized(sameLabel[0][2]);
+  return primaryLabels[detail.dataset.managementDetail]===label&&value===normalized(original);
+ }
+ for(const node of template.content.querySelectorAll('[data-report-management-id] p:not(.plan-topic)')){
+  const article=node.closest('[data-report-management-id]');
+  const allowed=detailFields[article.dataset.reportProseField]||[];
+  const matches=(detailsByIssue.get(article.dataset.reportManagementId)||[]).filter(detail=>allowed.includes(detail.dataset.managementDetail)&&matchesDetail(node,detail));
+  if(matches.length!==1)continue;
+  const [match]=matches;
+  const key='duplicate-'+duplicateChoices.length;node.dataset.duplicateKey=key;
+  const field=document.createElement('fieldset'),legend=document.createElement('legend'),original=document.createElement('pre');
+  const row=document.createElement('label'),input=document.createElement('input'),hint=document.createElement('small'),location=document.createElement('a');
+  const destination=match.closest('.report-part').dataset.reportTitle+' · '+match.querySelector('h3').textContent;
+  legend.textContent='중복 후보 · '+node.closest('.report-part').dataset.reportTitle;
+  original.textContent=node.dataset.reportPlanLabel?node.dataset.reportPlanLabel+': '+(node.querySelector('span')?.textContent??node.textContent):node.textContent;
+  input.type='checkbox';input.dataset.duplicateChoice=key;
+  row.append(input,document.createTextNode('이번 출력에서 이 중복 문단 생략'));
+  location.href='#'+match.id;location.textContent=destination;
+  hint.append('원문이 남는 위치 · ',location);
+  field.append(legend,original,hint,row);duplicateBox?.append(field);
+  duplicateChoices.push({key,input,location,destination,target:match.id});
+  input.addEventListener('change',schedule);
+ }
+ if(!duplicateChoices.length&&duplicateBox)duplicateBox.textContent='같은 관리 항목의 상세와 완전히 일치하는 중복 문단이 없습니다.';
  if(reviewToggle)reviewToggle.textContent='출력 전 확인 · 요약 문구'+(duplicateChoices.length?' · 중복 후보 '+duplicateChoices.length+'개':'')+(settings.missing?.length?' · 정보 확인 '+settings.missing.length+'개':'');
 
  function source(balanceStarts=new Set(),headingStarts=new Set()){
   const root=document.createElement('div');root.append(template.content.cloneNode(true));
   for(const cell of root.querySelectorAll('[data-management-summary]')){const input=summaryEdits.get(cell.dataset.managementSummary);if(input)cell.textContent=input.value.trim()||'상세 페이지에서 확인';}
-  for(const choice of duplicateChoices)if(choice.input.checked)root.querySelector('[data-duplicate-key="'+choice.key+'"]')?.remove();
+  for(const choice of duplicateChoices){
+   if(!choice.input.checked)continue;
+   const node=root.querySelector('[data-duplicate-key="'+choice.key+'"]');
+   (node?.closest('.plan-long')||node)?.remove();
+  }
   for(const part of root.querySelectorAll('[data-report-legacy=true]')){
    for(const article of part.querySelectorAll('.report-problem'))if(!article.querySelector('p:not(.plan-topic)'))article.remove();
+   for(const block of part.querySelectorAll('.report-legacy-block'))if(!block.querySelector('.report-problem'))block.remove();
    if(!part.querySelector('.report-problem'))part.remove();
   }
   if(mode.value==='summary'){root.querySelectorAll('.report-part:not([data-report-summary=true])').forEach(x=>x.remove());root.querySelectorAll('.report-part').forEach(x=>x.dataset.compact='true');}
@@ -128,6 +164,8 @@
    for(const table of tables){
     const part=document.createElement('section');part.className='report-part';shadow.append(part);
     const range=document.createRange();range.selectNodeContents(table.closest('.report-part'));range.setEndBefore(table);part.append(range.cloneContents());
+     // The leading overview can fill pages of its own before the table.
+     part.querySelectorAll('.cover-summary,.cover-actions,.report-coverage,.report-prior').forEach(node=>node.remove());
     const measure=table.cloneNode(false);for(const child of table.children)if(child.matches('thead,colgroup'))measure.append(child.cloneNode(true));
     const body=document.createElement('tbody');measure.append(body);part.append(measure);
     const leadHeight=measure.getBoundingClientRect().top-host.getBoundingClientRect().top;
@@ -256,7 +294,12 @@
     if(!n)throw Error('목차의 페이지를 확인하지 못했습니다.');link.querySelector('.toc-page').textContent=String(n);toc.push({title:heading.textContent,page:n,id});
    }
    for(const link of pages.querySelectorAll('.management-page-link,[data-management-ref]')){const id=link.getAttribute('href').slice(1),target=pages.querySelector('[id="'+CSS.escape(id)+'"]');const n=rendered.indexOf(target?.closest('.pagedjs_page'))+1;if(!n)throw Error('관리 항목의 상세 페이지를 확인하지 못했습니다.');link.querySelector('[data-management-page]').textContent=String(n);}
-   const actual=new Map();for(const node of pages.querySelectorAll('[data-print-check]'))actual.set(node.dataset.printCheck,(actual.get(node.dataset.printCheck)||'')+node.textContent.replace(/\s+/g,''));
+   for(const choice of duplicateChoices){
+     const detail=pages.querySelector('#'+CSS.escape(choice.target));
+     const page=rendered.indexOf(detail?.closest('.pagedjs_page'))+1;
+     choice.location.textContent=choice.destination+(page?' · '+page+'쪽':'');
+    }
+    const actual=new Map();for(const node of pages.querySelectorAll('[data-print-check]'))actual.set(node.dataset.printCheck,(actual.get(node.dataset.printCheck)||'')+node.textContent.replace(/\s+/g,''));
    for(const [key,value] of expected)if(value&&!(actual.get(key)||'').includes(value)){throw Error('내용 누락이 확인되어 출력을 중단했습니다. 다시 준비를 눌러주세요.');}
    for(const area of pages.querySelectorAll('.pagedjs_page_content')){
     const box=area.getBoundingClientRect(),walker=document.createTreeWalker(area,NodeFilter.SHOW_TEXT),range=document.createRange();let node;
