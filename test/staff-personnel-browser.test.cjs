@@ -5449,6 +5449,64 @@ for(const width of [320,390,1440])test('wage ledger finds rows by name or employ
  assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
 });
 
+for(const width of [320,390,1440])test('wage ledger search labels a corrected name and keeps the confirmed name in outputs '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,month='2026-11',id='account:vet';
+ const oldName='가상 정정 전 이름',currentName='가상 정정 후 이름';
+ await f.post({action:'save',id,person:{name:oldName,job:'수의사'}});
+ const prep=await f.api('GET',null,f.owner,'id='+id+'&payroll=1&month='+month);
+ await f.post({action:'payroll.finalize',id,month,payrollRevision:prep.revision,sourceToken:prep.preparation.token,
+  confirmed:true,reason:'가상 이름 표시 검증',draft:{employer:'가상 병원',payDate:month+'-25',earnings:[{name:'기본급',amount:3100000,calculation:'가상 급여 기준'}],deductions:[]}});
+ await f.post({action:'save',id,person:{name:currentName,job:'수의사'}});
+ await f.post({action:'save',id:'account:staff',person:{name:currentName,job:'진료 보조'}});
+ await p.reload();
+ await p.locator('[data-people]').waitFor();
+ const panel=p.locator('[data-staff-export=ledger]');
+ await panel.locator(':scope > summary').click();
+ await panel.locator('[data-staff-field=ledgerMonth]').fill(month);
+ await panel.locator('caption strong').filter({hasText:month}).waitFor();
+ const search=panel.locator('[data-staff-field=ledgerSearch]'),row=panel.locator('[data-ledger-employee="'+id+'"]');
+ const details=row.locator('[data-ledger-details-toggle]'),note=row.locator('[data-ledger-find-name]');
+ const names='현재 이름 '+currentName+' · 급여 확정 당시 이름 '+oldName;
+ await search.fill(currentName);
+ await search.press('Enter');
+ const choices=panel.locator('[data-ledger-find-results] button');
+ assert.equal(await choices.count(),2);
+ assert.doesNotMatch(await choices.filter({hasText:'account:staff'}).innerText(),/급여 확정 당시 이름/);
+ const renamed=choices.filter({hasText:'account:vet'});
+ assert.ok((await renamed.innerText()).startsWith(names));
+ await renamed.click();
+ assert.equal(await details.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await note.innerText(),'검색 결과 · '+names);
+ assert.equal(await details.getAttribute('aria-describedby'),await note.getAttribute('id'));
+ assert.equal(await row.locator('strong').first().innerText(),oldName);
+ await search.fill(id);
+ assert.equal(await note.count(),0);
+ assert.equal(await details.getAttribute('aria-describedby'),null);
+ await search.press('Enter');
+ assert.equal(await choices.count(),0);
+ assert.equal(await details.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await note.innerText(),'검색 결과 · '+names);
+ const [file]=await Promise.all([p.waitForEvent('download'),panel.locator('[data-staff-action=downloadMonth]').click()]);
+ const csv=fs.readFileSync(await file.path(),'utf8');
+ assert.ok(csv.includes('"'+month+'","'+oldName+'"'));
+ assert.doesNotMatch(csv,/현재 이름|급여 확정 당시 이름/);
+ await p.evaluate(id=>{
+  const create=document.createElement.bind(document);
+  document.createElement=(tag,...args)=>{
+   const el=create(tag,...args);
+   if(tag==='iframe')queueMicrotask(()=>{el.contentWindow.print=()=>{
+    const employee=[...el.contentDocument.querySelectorAll('.ledger-person')].find(section=>section.textContent.includes('식별번호 '+id));
+    window.printedLedgerName=employee?.querySelector('h2')?.textContent;
+    el.contentWindow.dispatchEvent(new Event('afterprint'));
+   };});
+   return el;
+  };
+ },id);
+ await panel.locator('[data-staff-action=print]').click();
+ await p.waitForFunction(name=>window.printedLedgerName===name,oldName);
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x[1]==='POST').length),0);
+});
+
 for(const width of [390,1440])for(const matchingDates of [false,true])test('wage ledger distinguishes same-name employees in the summary and button labels '+width+' '+matchingDates,async t=>{
  const f=await fixture(t,width),p=f.p,month='2026-11',name='가상 동명 직원';
  const first='2024-02-10',second=matchingDates?first:'2025-06-20';

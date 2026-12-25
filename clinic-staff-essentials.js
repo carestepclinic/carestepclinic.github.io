@@ -219,21 +219,38 @@
   const input=panel.querySelector('[data-staff-field=ledgerSearch]'),button=panel.querySelector('[data-staff-action=find]');
   const notice=panel.querySelector('[data-ledger-find-status]'),list=panel.querySelector('[data-ledger-find-results]');
   const normalize=value=>String(value??'').normalize('NFKC').toLocaleLowerCase('ko-KR').replace(/\s+/g,'');
+  const displayName=value=>String(value??'').normalize('NFC').trim().replace(/\s+/g,' ');
+  let nameNotice=null;
   function clear(){
    notice.textContent='';
    list.hidden=true;
    list.replaceChildren();
+   if(nameNotice){
+    const row=nameNotice.closest('[data-ledger-row]');
+    row?.querySelector('[data-ledger-details-toggle]').removeAttribute('aria-describedby');
+    nameNotice.remove();
+    nameNotice=null;
+   }
   }
   function setReady(ready){
    input.disabled=!ready;
    button.disabled=!ready||!normalize(input.value);
    if(!ready)clear();
   }
-  function goTo(row){
+  function goTo({row,nameChange}){
    if(!row.isConnected||!readyReport())return;
    clear();
+   const target=row.querySelector('[data-ledger-details-toggle]');
+   if(nameChange){
+    nameNotice=document.createElement('small');
+    nameNotice.id=target.getAttribute('aria-controls')+'-search-name';
+    nameNotice.dataset.ledgerFindName='';
+    nameNotice.textContent='검색 결과 · '+nameChange;
+    row.querySelector('.personnel-ledger-employee').append(nameNotice);
+    target.setAttribute('aria-describedby',nameNotice.id);
+   }
    row.scrollIntoView({block:'nearest',inline:'nearest'});
-   row.querySelector('[data-ledger-details-toggle]').focus({preventScroll:true});
+   target.focus({preventScroll:true});
   }
   function find(){
    const report=readyReport(),term=normalize(input.value);
@@ -243,21 +260,24 @@
    const entries=report.items.map((item,index)=>{
     const identity=item.versions.at(-1)?.identity;
     const numbers=[...new Set([item.employeeNumber,identity?.identifier].filter(Boolean))];
-    return {row:rows[index],names:[item.name,identity?.name],job:identity?.job||item.job,numbers};
+    const current=displayName(item.name),confirmed=displayName(identity?.name);
+    const nameChange=current&&confirmed&&current!==confirmed?'현재 이름 '+current+' · 급여 확정 당시 이름 '+confirmed:'';
+    return {row:rows[index],names:[current,confirmed],nameChange,job:identity?.job||item.job,numbers};
    });
    const exact=entries.filter(entry=>entry.numbers.some(number=>normalize(number)===term));
    const matches=exact.length?exact:entries.filter(entry=>[...entry.names,...entry.numbers].some(value=>normalize(value).includes(term)));
-   if(matches.length===1){goTo(matches[0].row);return;}
+   if(matches.length===1){goTo(matches[0]);return;}
    notice.textContent=matches.length?'직원 '+matches.length+'명 · 이동할 직원을 선택해주세요.':'일치하는 직원이 없습니다.';
    if(!matches.length)return;
    list.hidden=false;
-   for(const {row,job,numbers} of matches){
+   for(const match of matches){
+    const {row,nameChange,job,numbers}=match;
     const item=document.createElement('li'),link=document.createElement('button');
     link.type='button';
-    const label=row.dataset.ledgerRow;
-    const identifiers=numbers.filter(number=>!label.includes('직원번호 '+number));
-    link.textContent=[label,job,...identifiers.map(number=>'직원번호 '+number)].filter(Boolean).join(' · ');
-    link.onclick=()=>goTo(row);
+    const distinction=row.querySelector('[data-ledger-distinction]')?.textContent||'';
+    const identifiers=numbers.filter(number=>distinction!=='직원번호 '+number);
+    link.textContent=[nameChange||row.dataset.ledgerRow,nameChange&&distinction,job,...identifiers.map(number=>'직원번호 '+number)].filter(Boolean).join(' · ');
+    link.onclick=()=>goTo(match);
     item.append(link);
     list.append(item);
    }
