@@ -234,10 +234,10 @@ for(const width of [390,1200])test('duplicate points to the actual sentence on a
  await p.close();
 });
 
-function manyDuplicates(){
+function manyDuplicates(fourthTitle='가상 관리 항목 4'){
  const d=fixture(),unique='별도로 작성한 가상 재검 메모입니다.',anotherCondition='별도로 지정한 관찰 조건에서만 확인합니다.';
  const rows=Array.from({length:9},(_,index)=>{
-  const n=index+1,title='가상 관리 항목 '+n;
+  const n=index+1,title=n===4?fourthTitle:'가상 관리 항목 '+n;
   const finding='가상 소견 '+n+'번을 기록합니다.';
   const action=['목표: 가상 기록 '+n+'번을 확인합니다.','실천 방법: 가상 방법 '+n+'번을 확인합니다.'];
   const observation='관찰 항목: 가상 관찰 '+n+'번을 확인합니다.';
@@ -258,7 +258,8 @@ function manyDuplicates(){
 }
 
 for(const width of [320,1200])test('selected omissions can be checked and removed beside print '+width,async t=>{
- const {d,unique,anotherCondition}=manyDuplicates(),saved=JSON.stringify(d),p=await open(d,width,width===320?640:1000);
+ const longTitle='가상 관리 항목 4 보호자 상담과 장기 기록 정리';
+ const {d,unique,anotherCondition}=manyDuplicates(longTitle),saved=JSON.stringify(d),p=await open(d,width,width===320?640:1000);
  t.after(()=>p.close());
  const review=p.locator('.report-review-options'),search=review.locator('[data-duplicate-search]');
  const print=p.locator('[data-print]'),status=p.locator('.print-state'),toggle=p.locator('[data-selected-duplicates]');
@@ -280,9 +281,24 @@ for(const width of [320,1200])test('selected omissions can be checked and remove
  await toggle.click();
  assert.equal(await toggle.getAttribute('aria-expanded'),'true');
  assert.equal(await items.count(),2);
- assert.match(await items.nth(0).innerText(),/가상 관리 항목 4 · 관찰 항목\s+가상 관찰 4번/);
+ assert.match(await items.nth(0).innerText(),/가상 관리 항목 4 보호자 상담과 장기 기록 정리 · 관찰 항목\s+가상 관찰 4번/);
  assert.match(await items.nth(1).innerText(),/가상 관리 항목 9 · 조기 상담 기준\s+가상 상담 9번/);
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+ if(width===320){
+  const layout=await items.evaluateAll(rows=>rows.map(row=>{
+   const title=row.querySelector('strong'),excerpt=row.querySelector('p'),button=row.querySelector('button');
+   const box=row.closest('[data-selected-duplicate-panel]').getBoundingClientRect();
+   const range=document.createRange(),node=title.firstChild;
+   const wordIntact=[...node.textContent.matchAll(/\S+/g)].every(word=>{
+    range.setStart(node,word.index);range.setEnd(node,word.index+word[0].length);
+    return new Set([...range.getClientRects()].map(rect=>rect.top)).size===1;
+   });
+   const excerptRect=excerpt.getBoundingClientRect(),buttonRect=button.getBoundingClientRect();
+   const withinPanel=rect=>rect.top>=box.top&&rect.bottom<=box.bottom&&rect.left>=box.left&&rect.right<=box.right;
+   return {wordIntact,excerptVisible:withinPanel(excerptRect),buttonVisible:withinPanel(buttonRect),excerptFullWidth:excerptRect.right>=buttonRect.right-1};
+  }));
+  assert.deepEqual(layout,Array.from({length:2},()=>({wordIntact:true,excerptVisible:true,buttonVisible:true,excerptFullWidth:true})));
+ }
  assert.equal(await pages.locator('[data-duplicate-key]').count(),58);
  const pending=await p.evaluate(key=>{
   const status=document.querySelector('.print-state'),print=document.querySelector('[data-print]');
