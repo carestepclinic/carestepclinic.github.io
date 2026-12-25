@@ -268,6 +268,23 @@ function fillManagementDrafts(chart,drafts){
  }
  return filled;
 }
+function readManagementReviewFields(chart){
+ return new Map((chart.managementReviewFields||[]).map(row=>[row.id,new Set(row.fields)]));
+}
+function packManagementReviewFields(chart,review=readManagementReviewFields(chart)){
+ return (chart.managementIssues||[]).flatMap(issue=>{
+  const fields=Object.keys(managementDraftFields).filter(key=>review.get(issue.id)?.has(key)&&!String(issue[key]||'').trim());
+  return fields.length?[{id:issue.id,fields}]:[];
+ });
+}
+function rememberManagementReviewFields(chart,drafts){
+ const review=readManagementReviewFields(chart);
+ for(const draft of drafts)if(draft.id)review.set(draft.id,new Set(Object.keys(managementDraftFields).filter(key=>!draft.fields[key])));
+ const next=packManagementReviewFields(chart,review);
+ if(JSON.stringify(next)===JSON.stringify(chart.managementReviewFields||[]))return false;
+ chart.managementReviewFields=next;
+ return true;
+}
 function managementBasis(d){
  const text=JSON.stringify([d.date,d.weight??'',String(d.history||'').trim(),String(d.medications||'').trim(),d.bcs||'',d.mcs||'',Object.entries(d.exams||{}).map(([k,v])=>[k,String(v||'').trim()]).sort(),(d.labs||[]).map(r=>['id','name','group','value','unit','reference','source','confirmed'].map(k=>typeof r[k]==='boolean'?r[k]:String(r[k]??'').trim())).sort(),(d.images||[]).map(r=>[r.id,r.kind,String(r.caption||'').trim(),r.includeInPrint!==false]).sort(),...['summary','management','followup'].map(k=>String(d[k]||'').trim())]);
  let hash=2166136261;for(let i=0;i<text.length;i++)hash=Math.imul(hash^text.charCodeAt(i),16777619);return (hash>>>0).toString(16);
@@ -823,13 +840,21 @@ function mergeHealthcheck(base,local,remote,choices={}){
  const labels={...texts,date:'검사일',time:'검사 시각',weight:'체중',veterinarian:'담당 수의사',history:'문진·과거력',medications:'현재 약물',bcs:'BCS',mcs:'MCS',examSelection:'표시 검사',patient:'환자 정보',comparisonRecordId:'이전 검사 연결',managementSummaries:'관리 요약 문구'};
  const choose=(b,l,r,key,label)=>{if(same(l,r)||same(b,r))return clone(l);if(same(b,l))return clone(r);conflicts.push({key,label,local:clone(l),remote:clone(r)});return clone(choices[key]==='remote'?r:l);};
  const result={};for(const key of new Set([...Object.keys(base),...Object.keys(local),...Object.keys(remote)])){
-  if(['reviewed','clinicalStatus','aiSource'].includes(key))continue;
+  if(['reviewed','clinicalStatus','aiSource','managementReviewFields'].includes(key))continue;
   if(['labs','images','managementIssues'].includes(key)){
    const b=new Map((base[key]||[]).map(r=>[r.id,r])),l=new Map((local[key]||[]).map(r=>[r.id,r])),r=new Map((remote[key]||[]).map(r=>[r.id,r]));
    result[key]=[...new Set([...r.keys(),...l.keys(),...b.keys()])].map(id=>{const row=l.get(id)||r.get(id)||b.get(id);return choose(b.get(id),l.get(id),r.get(id),key+'.'+id,(key==='managementIssues'?'관리 항목 · '+row.title:key==='labs'?'검사 · '+row.name:'사진 · '+(row.caption||kinds[row.kind]||'첨부 사진')));}).filter(Boolean);
   }else if(['exams','patient'].includes(key)){
    result[key]={};for(const sub of new Set([...Object.keys(base[key]||{}),...Object.keys(local[key]||{}),...Object.keys(remote[key]||{})])){const value=choose(base[key]?.[sub],local[key]?.[sub],remote[key]?.[sub],key+'.'+sub,exams[sub]||sub);if(value!==undefined)result[key][sub]=value;}
   }else{const value=choose(base[key],local[key],remote[key],key,labels[key]||key);if(value!==undefined)result[key]=value;}
+ }
+ if([base,local,remote].some(chart=>Object.hasOwn(chart,'managementReviewFields'))){
+  const [original,mine,latest]=[base,local,remote].map(readManagementReviewFields);
+  const review=new Map((result.managementIssues||[]).map(issue=>[issue.id,new Set(Object.keys(managementDraftFields).filter(key=>{
+   const prior=original.get(issue.id)?.has(key)??false,current=mine.get(issue.id)?.has(key)??false;
+   return prior===current?latest.get(issue.id)?.has(key):current;
+  }))]));
+  result.managementReviewFields=packManagementReviewFields(result,review);
  }
  result.reviewed=false;result.aiSource='';result.clinicalStatus=[local.clinicalStatus,remote.clinicalStatus].some(x=>['complete','amended'].includes(x))?'amended':'inProgress';
  return {chart:result,conflicts};
@@ -1100,7 +1125,7 @@ function mount(root,a){
   }
   state.host.scrollTop=state.top;state.host.scrollLeft=state.left;
  }
- async function save(complete=false,start=false,automatic=false){if(complete&&g.CarestepClinicalRights&&!g.CarestepClinicalRights.approve()){status('최종 검토·확정 권한이 필요합니다. 초안 저장은 가능합니다.');return false;}if(busy||!edit()||conflict)return false;if(!complete&&!start&&!saveNeeded())return true;stopAutosave();const invalidInput=inputIssue();if(invalidInput){saveIssue=invalidInput;locateIssue(invalidInput,true);status('저장 전 확인 · '+invalidInput.label+'을 확인해주세요. 입력은 유지됩니다.');return false;}if(complete){const issue=completionIssue();if(issue){saveIssue=issue;locateIssue(issue);status('완료 전 확인이 필요합니다: '+completionIssues().map(x=>x.label).join(', '));return false;}}rememberImport();rememberProposal();const invalid=root.querySelector('[data-vital]:invalid,[data-eye-value]:invalid,[data-radiograph-value]:invalid,[data-exam=radiograph]:invalid');if(invalid){invalid.reportValidity();invalid.focus();return false;}const position=start?null:captureEditor(),n=epoch;let keepEditor=false,photosChanged=false;saveIssue=null;busy=true;status('저장 중…');buttons();const finishAutosave=automatic&&position?trackAutosaveEditor(position):null;try{let again=true;while(again){if(!pending){const chart=copy(d),uploads=chart.images.filter(im=>im.dataUrl),batch=new Set(uploads.slice(0,4).map(im=>im.id));again=uploads.length>4;chart.images=chart.images.filter(im=>!im.dataUrl||batch.has(im.id));chart.clinicalStatus=again?(d.clinicalStatus==='complete'?'amended':'inProgress'):complete?'complete':d.clinicalStatus;const body=item.id?{revision:item.revision,requestKey:uid(),kind:'healthcheck.chart',data:chart}:{requestKey:uid(),category:'healthcheck',kind:'consult',species:item.body.species,title:'건강검진',healthcheckChart:chart,...(item.patient_id?{patientId:item.patient_id}:{quickPatient:{name:item.patient.name,guardianName:item.patient.guardianName||'',chartNumber:item.patient.chartNumber||''}})};pending={path:'/cases'+(item.id?'/'+item.id+'/events':''),body,complete};}const origin=item.patient?.connectionContext,creating=pending.path==='/cases',pid=item.patient_id;const r=await request(pending.path,{method:'POST',body:pending.body});if(!live(n))return false;if(creating){const connectionSaved=await g.ClinicConnections?.created('healthcheck',r.id,pid,origin);if(connectionSaved?.revision)r.revision=connectionSaved.revision;}if(r.healthcheckChart&&item.id===r.id&&!r.replayed){item={...item,revision:r.revision,body:{...item.body,healthcheckChart:r.healthcheckChart}};}else{const full=await request('/cases/'+r.id+'?view=healthcheck');if(!live(n))return false;item=full.item;}const stored=item.body.healthcheckChart,refs=new Map(stored.images.map(im=>[im.id,im]));d.images=d.images.map(im=>{const ref=refs.get(im.id);if(ref){if(sameSavedValue(im,ref))return im;photosChanged=true;if(im.dataUrl)imageCache.set(im.id,im.dataUrl);return copy(ref);}return im;});complete=pending.complete;pending=null;again=d.images.some(im=>im.dataUrl&&!refs.has(im.id));if(!again){keepEditor=!start&&!importOpen&&!photosChanged&&!!root.querySelector('[data-hc-editor]')&&sameSavedValue({...d,clinicalStatus:stored.clinicalStatus},stored);if(keepEditor)d.clinicalStatus=stored.clinicalStatus;else d=copy(stored);}else status('사진 저장 중 · '+stored.images.length+' / '+d.images.length+'장');}dirty=false;savedBase=copy(d);persistUndo();autosavePaused=false;error=automatic?'자동 저장 완료':'저장 완료';saveMark=new Date().toLocaleTimeString('ko-KR');screen='record';if(start)step='exams';if(a.demo)a.demoEvent?.('saved',{id:item?.id,patientId:item?.patient_id});return true;}catch(e){if(live(n)){autosavePaused=true;saveIssue=complete&&(e.status===400||e.statusCode===400)?completionIssue():null;error='저장 실패 · 입력 유지 · 저장을 다시 누르면 남은 내용부터 이어갑니다. '+e.message;if(e.status===400||e.statusCode===400||e.status===409||e.statusCode===409)pending=null;if(e.status===409||e.statusCode===409){conflict={revision:item.revision};error='다른 사용자가 수정했습니다. 내 입력을 유지했습니다. 최신 기록과 비교해주세요.';}}return false;}finally{const current=live(n),state=finishAutosave?finishAutosave(current&&screen==='record'&&!conflict):position;busy=false;if(current){if(screen==='record'){if(keepEditor&&!conflict)refreshSavedEditor();else render();if(!conflict)restoreEditor(state);}else status(error==='저장 완료'?'':error);}}}
+ async function save(complete=false,start=false,automatic=false){if(complete&&g.CarestepClinicalRights&&!g.CarestepClinicalRights.approve()){status('최종 검토·확정 권한이 필요합니다. 초안 저장은 가능합니다.');return false;}if(busy||!edit()||conflict)return false;if(!complete&&!start&&!saveNeeded())return true;stopAutosave();const invalidInput=inputIssue();if(invalidInput){saveIssue=invalidInput;locateIssue(invalidInput,true);status('저장 전 확인 · '+invalidInput.label+'을 확인해주세요. 입력은 유지됩니다.');return false;}if(complete){const issue=completionIssue();if(issue){saveIssue=issue;locateIssue(issue);status('완료 전 확인이 필요합니다: '+completionIssues().map(x=>x.label).join(', '));return false;}}rememberImport();rememberProposal();const invalid=root.querySelector('[data-vital]:invalid,[data-eye-value]:invalid,[data-radiograph-value]:invalid,[data-exam=radiograph]:invalid');if(invalid){invalid.reportValidity();invalid.focus();return false;}const position=start?null:captureEditor(),n=epoch;let keepEditor=false,photosChanged=false;saveIssue=null;busy=true;status('저장 중…');buttons();const finishAutosave=automatic&&position?trackAutosaveEditor(position):null;try{let again=true;while(again){if(!pending){const chart=copy(d);if(Object.hasOwn(chart,"managementReviewFields"))chart.managementReviewFields=packManagementReviewFields(chart);const uploads=chart.images.filter(im=>im.dataUrl),batch=new Set(uploads.slice(0,4).map(im=>im.id));again=uploads.length>4;chart.images=chart.images.filter(im=>!im.dataUrl||batch.has(im.id));chart.clinicalStatus=again?(d.clinicalStatus==='complete'?'amended':'inProgress'):complete?'complete':d.clinicalStatus;const body=item.id?{revision:item.revision,requestKey:uid(),kind:'healthcheck.chart',data:chart}:{requestKey:uid(),category:'healthcheck',kind:'consult',species:item.body.species,title:'건강검진',healthcheckChart:chart,...(item.patient_id?{patientId:item.patient_id}:{quickPatient:{name:item.patient.name,guardianName:item.patient.guardianName||'',chartNumber:item.patient.chartNumber||''}})};pending={path:'/cases'+(item.id?'/'+item.id+'/events':''),body,complete};}const origin=item.patient?.connectionContext,creating=pending.path==='/cases',pid=item.patient_id;const r=await request(pending.path,{method:'POST',body:pending.body});if(!live(n))return false;if(creating){const connectionSaved=await g.ClinicConnections?.created('healthcheck',r.id,pid,origin);if(connectionSaved?.revision)r.revision=connectionSaved.revision;}if(r.healthcheckChart&&item.id===r.id&&!r.replayed){item={...item,revision:r.revision,body:{...item.body,healthcheckChart:r.healthcheckChart}};}else{const full=await request('/cases/'+r.id+'?view=healthcheck');if(!live(n))return false;item=full.item;}const stored=item.body.healthcheckChart,refs=new Map(stored.images.map(im=>[im.id,im]));d.images=d.images.map(im=>{const ref=refs.get(im.id);if(ref){if(sameSavedValue(im,ref))return im;photosChanged=true;if(im.dataUrl)imageCache.set(im.id,im.dataUrl);return copy(ref);}return im;});complete=pending.complete;pending=null;again=d.images.some(im=>im.dataUrl&&!refs.has(im.id));if(!again){keepEditor=!start&&!importOpen&&!photosChanged&&!!root.querySelector('[data-hc-editor]')&&sameSavedValue({...d,clinicalStatus:stored.clinicalStatus},stored);if(keepEditor)d.clinicalStatus=stored.clinicalStatus;else d=copy(stored);}else status('사진 저장 중 · '+stored.images.length+' / '+d.images.length+'장');}dirty=false;savedBase=copy(d);persistUndo();autosavePaused=false;error=automatic?'자동 저장 완료':'저장 완료';saveMark=new Date().toLocaleTimeString('ko-KR');screen='record';if(start)step='exams';if(a.demo)a.demoEvent?.('saved',{id:item?.id,patientId:item?.patient_id});return true;}catch(e){if(live(n)){autosavePaused=true;saveIssue=complete&&(e.status===400||e.statusCode===400)?completionIssue():null;error='저장 실패 · 입력 유지 · 저장을 다시 누르면 남은 내용부터 이어갑니다. '+e.message;if(e.status===400||e.statusCode===400||e.status===409||e.statusCode===409)pending=null;if(e.status===409||e.statusCode===409){conflict={revision:item.revision};error='다른 사용자가 수정했습니다. 내 입력을 유지했습니다. 최신 기록과 비교해주세요.';}}return false;}finally{const current=live(n),state=finishAutosave?finishAutosave(current&&screen==='record'&&!conflict):position;busy=false;if(current){if(screen==='record'){if(keepEditor&&!conflict)refreshSavedEditor();else render();if(!conflict)restoreEditor(state);}else status(error==='저장 완료'?'':error);}}}
  function render(){if(!d)return;if(a.demo)a.demoEvent?.('context',{id:item?.id,patientId:item?.patient_id});rememberImport();rememberProposal();photoObserver?.disconnect();root.className='hc-record'+(compact?' hc-scrolled':'');root.innerHTML='<section data-hc-editor><div class="hc-sticky"><header class="hc-toolbar"><div><strong>'+esc(item.patient.name)+'</strong><small class="hc-patient-meta">'+esc(patientDetail(d,item.patient))+'</small><small class="hc-patient-identity">'+esc([item.patient.guardianName?'보호자 '+item.patient.guardianName:'',item.patient.chartNumber||item.patient.externalPatientId?'차트 '+(item.patient.chartNumber||item.patient.externalPatientId):''].filter(Boolean).join(' · '))+'</small><span data-record-state>'+esc(d.date)+' · '+(d.clinicalStatus==='complete'?'검토 완료':d.clinicalStatus==='amended'?'검토 후 수정':'작성 중')+'</span></div><div class="hc-main-actions"><details class="hc-linked-tools"><summary>자료·연결 도구</summary><div data-hc-linked-tools></div></details><button data-action="back">목록으로</button>'+(edit()?'<details class="hc-record-menu"><summary>더보기</summary><button data-action="delete" class="hc-delete">기록 삭제</button></details>':'')+'<button data-action="save" class="pt-primary">지금 저장</button><button data-action="print">'+(dirty?'저장 후 미리보기':'보고서 미리보기')+'</button></div></header>'+nav()+'<div class="hc-compact-nav"><select data-compact-nav aria-label="현재 검사 구역">'+steps.map(([k,l])=>'<option value="'+k+'" '+(step===k?'selected':'')+'>'+l+'</option>').join('')+'</select></div><small data-save-state role="status" aria-live="polite">'+esc(busy?'처리 중…':error.startsWith('저장 실패')?'저장 실패 · 입력 유지':dirty?'변경 있음 · 자동 저장 대기':saveMark?'저장 완료 · '+saveMark:'변경 없음 · 저장된 기록')+'</small><span data-current-step-state></span><div class="hc-save-feedback"><p data-hc-status role="status">'+esc(error)+'</p><button type=button data-save-target hidden>확인할 항목으로</button><button type=button data-save-retry hidden>저장 다시 시도</button></div></div>'+(conflict?'<aside class="hc-conflict-banner"><strong>동시 수정 확인 필요 · 내 입력 유지</strong><button data-conflict-load>최신 기록과 비교</button></aside>':'')+(removed.length?'<aside class="hc-undo-banner" role=status>삭제한 '+(removed.at(-1).kind==='labs'?'검사':'사진')+' '+removed.at(-1).rows.length+'개 <button data-undo-remove>삭제 되돌리기</button></aside>':'')+(aiBusy?'<div class="hc-progress" role=status>'+esc(summaryPhaseText())+' · 다른 검사 내용을 확인할 수 있습니다.</div>':'')+(fileQueue.length?'<aside class="hc-import-resume"><span>미반영 검사 파일 '+fileQueue.length+'개 · 반영 전 파일은 이 창에서만 유지됩니다.</span><button data-action="resume-import">파일 검토 이어가기</button></aside>':'')+'<div data-panel></div><div class="hc-step-footer"><details class="hc-input-help"><summary>입력·저장 도움말</summary><p>입력을 멈추면 15초 후 자동 저장합니다. 바로 저장하려면 상단의 ‘지금 저장’을 누르세요. 저장 실패 시 입력은 유지되며 다시 시도할 수 있습니다.</p><p>필요한 검사만 입력하세요. 미검사·결과 대기는 정상으로 처리하지 않습니다. 참고범위가 없는 결과도 원본 대조 완료로 기록할 수 있습니다. 범위 이탈은 화면과 보고서에 붉게 표시됩니다.</p></details><button data-next-step>다음 단계</button></div></section>';const panel=root.querySelector('[data-panel]');if(importOpen){const message=error;importScreen();watchHeader();refreshProgress();status(message);return;}if(step==='exams')renderExams(panel);else if(['cbc','labs','urine','additional'].includes(step))renderLabs(panel);else if(step==='images'||imageStep(step))renderImages(panel);else renderSummary(panel);attachUsage();g.RecordHandoff?.attach(root,{kind:'healthcheck',allowed:()=>edit()&&!busy&&!pending&&!conflict&&!aiBusy,get:()=>({item,chart:d}),apply:chart=>{d=chart;changed();render();}});const linked=root.querySelector('.hc-linked-tools');if(linked)linked.hidden=!linked.querySelector('[data-handoff-import]');
  root.querySelectorAll('[data-field]').forEach(e=>{if(e.dataset.field==='history')return;e.oninput=()=>{d[e.dataset.field]=e.dataset.field==='weight'?(e.value===''?null:Number(e.value)):e.value;changed(!['veterinarian','time'].includes(e.dataset.field));};});root.querySelectorAll('[data-step]').forEach(b=>b.onclick=()=>{if(b.dataset.step==='images'){photoReturn=step==='images'?photoReturn:step;photoFilter='';}goStep(b.dataset.step);});bind();bindExams();bindExamFields();organizeEditor(panel);const history=root.querySelector('.hc-history');if(history)history.ontoggle=()=>{historyOpen=history.open;};const nextButton=root.querySelector('[data-next-step]');nextButton.hidden=step==='summary';const nextKey=step==='images'?photoReturn:steps[steps.findIndex(([k])=>k===step)+1]?.[0]||'summary';nextButton.textContent=step==='images'?'이전 검사로 돌아가기':'다음: '+steps.find(([k])=>k===nextKey)[1];nextButton.onclick=()=>goStep(nextKey);buttons();refreshProgress();root.querySelector('[data-save-retry]').onclick=()=>void save();watchHeader();status(error==='저장 완료'?'':error);}
 
@@ -1437,17 +1462,18 @@ function mount(root,a){
   card.refreshComparison=()=>{refreshSource();refresh();};
  }
 
- function attachManagementAI(card,x,paint){
-  if(managementAI?.recordId!==item.id)return;
-  const draft=managementAI.drafts.find(row=>row.id===x.id);if(!draft)return;
-  const stale=managementAI.basis!==managementDraftBasis(d),box=document.createElement('div');
+ function attachManagementAI(card,x,paint,recorded){
+  const draft=managementAI?.recordId===item.id?managementAI.drafts.find(row=>row.id===x.id):null;
+  const stale=!!draft&&managementAI.basis!==managementDraftBasis(d);
   for(const [key] of Object.entries(managementDraftFields)){
-   if(!stale&&draft.fields[key])continue;
+   if(!recorded?.has(key)&&!(draft&&(stale||!draft.fields[key])))continue;
    const input=card.querySelector('[data-management-field="'+key+'"]'),label=input?.closest('label');
    if(!label)continue;
    const hint=document.createElement('small');hint.dataset.managementAiMissing='';hint.className='hc-field-help';
    hint.textContent='수의사 확인 필요';hint.hidden=!!String(x[key]||'').trim();label.append(hint);
   }
+  if(!draft)return;
+  const box=document.createElement('div');
   const rows=Object.entries(draft.fields).map(([key,field])=>({key,field,current:String(x[key]||'').trim()}));
   if(!rows.length&&!stale)return;
   card.querySelector('[data-management-comparison]').after(box);
@@ -1487,7 +1513,7 @@ function mount(root,a){
    const draft=candidates[+button.dataset.managementAiAdd],id=uid();
    const x={id,title:draft.title,links:[...draft.links],status:'',confirmed:false,basis:''};
    for(const key of Object.keys(managementDraftFields))x[key]=draft.fields[key]?.text||'';
-   d.managementIssues.push(x);draft.id=id;managementAI.basis=managementDraftBasis(d);changed(false);paint();
+   d.managementIssues.push(x);draft.id=id;rememberManagementReviewFields(d,[draft]);managementAI.basis=managementDraftBasis(d);changed(false);paint();
    box.querySelector('[data-management-card="'+(d.managementIssues.length-1)+'"] [data-management-field=status]')?.focus({preventScroll:true});
   });
  }
@@ -1503,9 +1529,10 @@ function mount(root,a){
    attachManagementAICandidates(box,paint);
    const examAdd=box.querySelector('[data-management-exam-add]');if(examAdd)examAdd.onclick=()=>{if(!edit()||busy)return;const pick=box.querySelector('[data-management-exam-pick]').value,row=pick===''?null:examEvidence[+pick];if(!row)return;const existing=list.findIndex(x=>x.finding===row.line&&(x.links||[]).includes('exam:'+row.kind));if(existing>=0){const card=box.querySelector('[data-management-card="'+existing+'"]');card.open=true;card.scrollIntoView({block:'nearest'});return;}if(list.length>=30){status('관리 항목은 30개까지 작성할 수 있습니다.');return;}d.managementIssues=[...list,{id:uid(),title:row.label.slice(0,80),status:'',finding:row.line,meaning:'',action:'',timing:'',tests:'',links:['exam:'+row.kind],confirmed:false,basis:''}];changed(false);paint();box.querySelectorAll('[data-management-field=status]')[list.length].focus();};
    box.querySelector('[data-management-add]').onclick=()=>{if(!edit()||busy)return;if(list.length>=30){status('관리 항목은 30개까지 작성할 수 있습니다.');return;}d.managementIssues=[...list,{id:uid(),title:'',status:'',finding:'',meaning:'',action:'',timing:'',tests:'',links:[],confirmed:false,basis:''}];changed(false);paint();box.querySelectorAll('[data-management-field=title]')[list.length].focus();};
+   const recordedReview=readManagementReviewFields(d);
    box.querySelectorAll('[data-management-card]').forEach(card=>{const x=d.managementIssues[+card.dataset.managementCard],check=card.querySelector('[data-management-confirm]');
     attachManagementComparison(card,x,paint);
-    attachManagementAI(card,x,paint);
+    attachManagementAI(card,x,paint,recordedReview.get(x.id));
     // A normalized save can replace the chart objects while retaining the same issue IDs.
     const selection=managementProseSelections.get(x.id)||{selected:new Map(),reselect:new Set()};
     managementProseSelections.set(x.id,selection);
@@ -1538,6 +1565,7 @@ function mount(root,a){
   const appliedKeys=keys.filter(key=>checked&&!before[key].trim()&&!!after[key].trim());
   for(const key of appliedKeys)editManagementProse(d,key,after[key]);
   const filled=fillManagementDrafts(d,drafts);
+  const reviewChanged=rememberManagementReviewFields(d,drafts);
   managementAI={recordId:item.id,basis:managementDraftBasis(d),drafts};
   if(checked&&r.managementSummaries?.length&&appliedKeys.length)d.managementSummaries=mergeManagementSummaries(d.managementSummaries,r.managementSummaries);
   if(pendingKeys.length){
@@ -1547,6 +1575,7 @@ function mount(root,a){
   undoAI=appliedKeys.length?{automatic:true,structured:true,edited:[],values:before,after:Object.fromEntries(keys.map(k=>[k,d[k]||''])),source,
    review:copy(r.review||null),proposal:copy({...r,...after}),basis,stale:false,selection:[],applied:[]}:null;
   if(filled||appliedKeys.length){changed(false);d.aiSource=r.source||'';}
+  else if(reviewChanged){dirty=true;scheduleAutosave();}
   error=checked?'AI 초안 작성 완료 · 관리 항목 '+filled+'개 빈칸 반영'+(pendingKeys.length?' · 기존 내용은 비교에서 확인하세요.':'.'):
    'AI 근거 대조 미완료 · 관리 항목은 수의사 확인이 필요합니다.';
  }

@@ -51,6 +51,61 @@ for(const width of [390,1440])test('management AI fills only supported blanks, p
  assert.equal(saved.managementIssues[0].status,'care');
  assert.equal(saved.managementIssues[0].confirmed,false);
  assert.equal(saved.reviewed,false);
+ assert.deepEqual(saved.managementReviewFields,[{id:'management-one',fields:['timing','tests']}]);
+ const fresh=await setup(width);
+ t.after(async()=>{assert.deepEqual(fresh.errors,[]);await fresh.p.close();});
+ const record=await p.evaluate(()=>structuredClone(stored));
+ await fresh.p.evaluate(async record=>{window.stored=record;await view.openRecord('record-1');},record);
+ await go(fresh.p);
+ const reopened=fresh.p.locator('[data-management-card]'),reminders=reopened.locator('[data-management-ai-missing]:visible');
+ assert.equal(await reminders.count(),2);
+ assert.equal(await reopened.locator('[data-management-field=meaning]').inputValue(),'가상 제안 해석');
+ assert.equal(await reopened.locator('[data-management-field=status]').inputValue(),'care');
+ assert.equal(await fresh.p.locator('[data-review]').isChecked(),false);
+ await reopened.locator('[data-management-field=timing]').fill('직접 확인한 가상 재검 안내');
+ assert.equal(await reminders.count(),1);
+ await fresh.p.locator('[data-action=save]').click();
+ await fresh.p.waitForFunction(()=>stored.body.healthcheckChart.managementReviewFields[0].fields.length===1);
+ assert.deepEqual(await fresh.p.evaluate(()=>stored.body.healthcheckChart.managementReviewFields),[{id:'management-one',fields:['tests']}]);
+});
+
+test('a marker-only AI response is saved without invalidating an existing review',async t=>{
+ const {p,errors}=await setup();t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});
+ await start(p);
+ await p.evaluate(async()=>{
+  const d=stored.body.healthcheckChart;
+  d.veterinarian='가상 수의사';d.summary='기존 소견';d.exams.physical='가상 기록';d.reviewed=true;d.clinicalStatus='complete';
+  d.managementIssues=[{id:'reviewed-card',title:'가상 관리',status:'care',finding:'가상 기록',meaning:'',action:'',timing:'',tests:'',
+   links:['exam:physical'],confirmed:true,basis:HealthcheckRecord.managementBasis(d)}];
+  window.aiFixture={overview:d.overview,summary:d.summary,management:d.management,followup:d.followup,questions:d.questions,
+   review:{status:'completed',notes:[],references:[]},source:'d'.repeat(64),managementDrafts:[{id:'reviewed-card',title:'가상 관리',links:['exam:physical'],fields:{}}]};
+  await view.openRecord('record-1');
+ });
+ await go(p);
+ const tool=p.locator('.hc-ai-tools');if(await tool.getAttribute('open')===null)await tool.locator(':scope>summary').click();
+ await p.locator('[data-action=ai]').click();
+ await p.getByText('AI 초안 작성 완료 · 관리 항목 0개 빈칸 반영',{exact:false}).waitFor();
+ assert.equal(await p.locator('[data-review]').isChecked(),true);
+ await p.locator('[data-action=save]').click();
+ await p.waitForFunction(()=>stored.body.healthcheckChart.managementReviewFields?.length===1);
+ const saved=await p.evaluate(()=>stored.body.healthcheckChart);
+ assert.equal(saved.reviewed,true);
+ assert.equal(saved.clinicalStatus,'complete');
+ assert.equal(saved.managementIssues[0].confirmed,true);
+ assert.deepEqual(saved.managementReviewFields,[{id:'reviewed-card',fields:['meaning','action','timing','tests']}]);
+ assert.doesNotMatch(H.reportHTML(saved,{name:'가상 환자',species:'dog'},[]),/수의사 확인 필요/);
+});
+
+test('concurrent reminder updates merge without keeping a marker on a filled or removed field',()=>{
+ const base={...H.blank(),managementIssues:[{id:'first',title:'가상 관리 첫째',timing:'',tests:''},{id:'second',title:'가상 관리 둘째',timing:''}],
+  managementReviewFields:[{id:'first',fields:['timing']},{id:'second',fields:['timing']}]};
+ const mine=structuredClone(base),latest=structuredClone(base);
+ mine.managementReviewFields[0].fields.push('tests');
+ latest.managementIssues[0].timing='최신 가상 일정';latest.managementIssues.pop();
+ const merged=H.mergeHealthcheck(base,mine,latest);
+ assert.equal(merged.conflicts.length,0);
+ assert.equal(merged.chart.managementIssues[0].timing,'최신 가상 일정');
+ assert.deepEqual(merged.chart.managementReviewFields,[{id:'first',fields:['tests']}]);
 });
 const go=async p=>{if(await p.locator('[data-step=summary]').isVisible())await p.locator('[data-step=summary]').click();else await p.locator('[data-compact-nav]').selectOption('summary');};
 async function generate(p){const tool=p.locator('.hc-ai-tools');if(await tool.getAttribute('open')===null)await tool.locator(':scope>summary').click();await p.locator('[data-action=ai]').click();await p.locator('.hc-ai-applied-panel').waitFor();}
