@@ -124,6 +124,7 @@
    if(label===observationLabel&&index<paragraphs.length-1){
     context.push(observationContext(value));continue;
    }
+   if(node.hasAttribute('data-report-plan-continued'))continue;
    const preceding=context.join(' ');
    const matches=details.flatMap(original=>{
     const range=matchingRange(value,label,preceding,original);
@@ -187,10 +188,9 @@
    const node=root.querySelector('[data-duplicate-key="'+choice.key+'"]');
    (node?.closest('.plan-long')||node)?.remove();
   }
-  for(const part of root.querySelectorAll('[data-report-legacy=true]')){
-   for(const article of part.querySelectorAll('.report-problem'))if(!article.querySelector('p:not(.plan-topic)'))article.remove();
-   for(const block of part.querySelectorAll('.report-legacy-block'))if(!block.querySelector('.report-problem'))block.remove();
-   if(!part.querySelector('.report-problem'))part.remove();
+  for(const article of root.querySelectorAll('.report-problem'))if(!article.querySelector('p:not(.plan-topic)'))article.remove();
+  for(const block of root.querySelectorAll('.report-legacy-block,.report-linked-prose,[data-report-legacy=true]')){
+   if(!block.querySelector('.report-problem'))block.remove();
   }
   if(mode.value==='summary'){root.querySelectorAll('.report-part:not([data-report-summary=true])').forEach(x=>x.remove());root.querySelectorAll('.report-part').forEach(x=>x.dataset.compact='true');}
   if(!include.checked)root.querySelectorAll('[data-report-appendix=true]').forEach(x=>x.remove());

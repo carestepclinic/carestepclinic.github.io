@@ -426,13 +426,14 @@ function managementProseChanges(d,x){
  });
 }
 
-function managementParts(d,issues,overview){
+function managementParts(d,issues,overview,linkedProse=new Map()){
  const parts=[],table=issues.length?managementSummaryTable(d,issues):'';
  if(overview||table)parts.push({title:'검진 결과 요약',summary:true,body:overview+table});
  for(const issue of issues){
   const fields=[['finding','확인한 소견'],['meaning','소견의 의미'],['action','집에서 실천할 일'],['timing','재검 시점'],['tests','예정 검사·진료']];
   const details=fields.filter(([key])=>issue[key]).map(([key,label])=>'<article id="management-detail-'+esc(issue.id)+'-'+key+'" class="management-detail" data-management-detail="'+key+'"><h3>'+label+'</h3><p>'+esc(issue[key])+'</p></article>').join('');
-  parts.push({title:'소견·계획 · '+issue.title,summary:true,body:'<div id="management-issue-'+esc(issue.id)+'" class="management-issue-heading" data-management-issue="'+esc(issue.id)+'">'+managementBadge(issue)+'</div>'+details});
+  const extra=linkedProse.get(issue.id);
+  parts.push({title:'소견·계획 · '+issue.title,summary:true,body:'<div id="management-issue-'+esc(issue.id)+'" class="management-issue-heading" data-management-issue="'+esc(issue.id)+'">'+managementBadge(issue)+'</div>'+details+(extra?'<div class="report-linked-prose"><h3 class="plan-section-title">추가 소견·계획</h3>'+extra+'</div>':'')});
  }
  return parts;
 }
@@ -641,14 +642,18 @@ function reportPlanLine(line){
  return match?{label:match[1],text:match[2]}:null;
 }
 
+const reportTopicKey=title=>String(title||'').trim().replace(/\s+/g,' ');
 function reportManagementTopics(chart,confirmed){
  const confirmedIds=new Set(confirmed.map(issue=>issue.id));
  const result=new Map();
  for(const [field] of managementProseFields){
   const scope=new Map(),counts=new Map();
-  for(const section of reportSections(chart[field]))counts.set(section.title,(counts.get(section.title)||0)+1);
+  for(const section of reportSections(chart[field])){
+   const topic=reportTopicKey(section.title);
+   counts.set(topic,(counts.get(topic)||0)+1);
+  }
   for(const issue of chart.managementIssues||[]){
-   const topic=managementSourceTitle(issue['source'+field])||String(issue.title||'').trim();
+   const topic=reportTopicKey(managementSourceTitle(issue['source'+field])||issue.title);
    if(!topic||counts.get(topic)!==1)continue;
    const ids=scope.get(topic)||new Set();ids.add(issue.id);scope.set(topic,ids);
   }
@@ -660,44 +665,64 @@ function reportManagementTopics(chart,confirmed){
  return result;
 }
 
-function reportProse(sections,field,topics,showTitle=true){
+const reportProseFields=['summary','management','followup'];
+const reportProseLabels=['소견·의미','관리 계획','재검 계획'];
+function reportProse(sections,field,issueId='',omitTitle=''){
  const plan=field!=='summary';
  return sections.map(section=>{
-  const id=topics.get(field)?.get(section.title);
-  const header=showTitle&&section.title?(plan?'<p class="plan-topic">'+esc(section.title)+'</p>':'<h3>'+esc(section.title)+'</h3>'):'';
-  const body=plan?section.lines.filter(line=>line.trim()).map(line=>{
+  const header=section.title&&reportTopicKey(section.title)!==reportTopicKey(omitTitle)?(plan?'<p class="plan-topic">'+esc(section.title)+'</p>':'<h3>'+esc(section.title)+'</h3>'):'';
+  const body=plan?section.lines.map((line,index)=>{
+   if(!line.trim())return '';
    const entry=reportPlanLine(line);
    if(!entry)return '<p>'+esc(line)+'</p>';
    const caption=({ '권고 시점':'재검 시점','조기 상담 기준':'병원에 연락할 때' })[entry.label]||entry.label;
-   const tagged=' data-report-plan-label="'+esc(entry.label)+'"';
+   const next=section.lines[index+1];
+   const tagged=' data-report-plan-label="'+esc(entry.label)+'"'+(next?.trim()&&!reportPlanLine(next)?' data-report-plan-continued':'');
    return entry.text.length>320?'<div class="plan-long"><h4>'+caption+'</h4><p'+tagged+'>'+esc(entry.text)+'</p></div>':'<p class="plan-row"'+tagged+'><b>'+caption+'</b><span>'+esc(entry.text)+'</span></p>';
   }).join(''):section.lines.join('\n').trim().split(/\n\s*\n/).filter(Boolean).map(text=>'<p>'+esc(text)+'</p>').join('');
-  return '<article class="report-problem"'+(id?' data-report-management-id="'+esc(id)+'" data-report-prose-field="'+field+'"':'')+'>'+header+body+'</article>';
+  return '<article class="report-problem"'+(issueId?' data-report-management-id="'+esc(issueId)+'" data-report-prose-field="'+field+'"':'')+'>'+header+body+'</article>';
  }).join('');
 }
 
-function reportPlanBlock(label,sections,field,topics,showTitle=true){
- return sections.length?'<div class="report-legacy-block"><h3 class="plan-section-title">'+label+'</h3>'+reportProse(sections,field,topics,showTitle)+'</div>':'';
+function reportPlanBlock(label,sections,field,issueId='',omitTitle=''){
+ return sections.length?'<div class="report-legacy-block"><h3 class="plan-section-title">'+label+'</h3>'+reportProse(sections,field,issueId,omitTitle)+'</div>':'';
 }
 
-// Keep distinct or untitled prose in its own category. The print review uses an
-// unambiguous saved management topic to compare legacy paragraphs to details.
-function problemParts(d,topics){
- const fields=['summary','management','followup'],groups=fields.map(key=>reportSections(d[key]));
- const key=s=>s.title.trim().replace(/\s+/g,' ');
+function managementReportParts(d,issues,overview){
+ const topics=reportManagementTopics(d,issues),byIssue=new Map();
+ const groups=reportProseFields.map((field,index)=>reportSections(d[field]).filter(section=>{
+  const id=topics.get(field).get(reportTopicKey(section.title));
+  if(!id)return true;
+  const sections=byIssue.get(id)||reportProseFields.map(()=>[]);
+  sections[index].push(section);
+  byIssue.set(id,sections);
+  return false;
+ }));
+ const linkedProse=new Map(issues.map(issue=>[
+  issue.id,(byIssue.get(issue.id)||[]).map((sections,index)=>
+   reportPlanBlock(reportProseLabels[index],sections,reportProseFields[index],issue.id,issue.title)
+  ).join('')
+ ]));
+ return [...managementParts(d,issues,overview,linkedProse),...problemParts(d,groups,issues)];
+}
+
+// Keep unmatched prose, including ambiguous titles, apart from confirmed items.
+function problemParts(d,groups,issues){
+ const key=s=>reportTopicKey(s.title);
+ const reserved=new Set(issues.map(key));
  const counts=groups.map(list=>{const map=new Map();for(const s of list)if(key(s))map.set(key(s),(map.get(key(s))||0)+1);return map;});
- const matched=groups[0].filter(s=>key(s)&&counts.every(map=>(map.get(key(s))||0)<=1)&&(counts[1].has(key(s))||counts[2].has(key(s))));
+ const matched=groups[0].filter(s=>key(s)&&!reserved.has(key(s))&&counts.every(map=>(map.get(key(s))||0)<=1)&&(counts[1].has(key(s))||counts[2].has(key(s))));
  const used=new Set(matched.map(key));
  const parts=matched.map(s=>{
   const values=groups.map(list=>list.filter(x=>key(x)===key(s)));
-  const body=values.map((value,i)=>reportPlanBlock(['소견·의미','관리 계획','재검 계획'][i],value,fields[i],topics,false)).join('');
+  const body=values.map((value,i)=>reportPlanBlock(reportProseLabels[i],value,reportProseFields[i],'',value[0]?.title)).join('');
   return {title:'소견·계획 · '+s.title,summary:true,keepTogether:values.flat().map(x=>x.lines.join('\n')).join('').length<600,body};
  });
  const rest=groups.map(list=>list.filter(s=>!used.has(key(s))));
- if(rest[0].length)parts.unshift({title:'종합소견',summary:true,keepTogether:d.summary.length<600,body:reportProse(rest[0],'summary',topics)});
+ if(rest[0].length)parts.unshift({title:'종합소견',summary:true,keepTogether:d.summary.length<600,body:reportProse(rest[0],'summary')});
  if(rest[1].length||rest[2].length)parts.push({
   title:'관리·재검 계획',summary:true,keepTogether:(d.management||'').length+(d.followup||'').length<600,
-  body:reportPlanBlock(matched.length?'기타 관리 계획':'집에서 관리할 내용',rest[1],'management',topics)+reportPlanBlock(matched.length?'기타 재검 계획':'재검 계획',rest[2],'followup',topics)
+  body:reportPlanBlock(matched.length?'기타 관리 계획':'집에서 관리할 내용',rest[1],'management')+reportPlanBlock(matched.length?'기타 재검 계획':'재검 계획',rest[2],'followup')
  });
  return parts.map(part=>({...part,legacy:true}));
 }
@@ -821,7 +846,7 @@ function reportHTML(d,p,images,hospital={},options={}){
  const photos=(images||[]).filter(im=>im.includeInPrint!==false),parts=[],previous=options.previous||null;
  const reviewed=d.clinicalStatus==='complete'&&d.reviewed&&d.veterinarian;
  const assetBase=typeof location==='object'&&/^https?:$/.test(location.protocol)?new URL('.',location.href).href:'https://carestepclinic.com/';
- const asset=name=>new URL(name,assetBase).href,version='20261225-healthcheck-report-continuation';
+ const asset=name=>new URL(name,assetBase).href,version='20261225-healthcheck-report-topics';
  const note=(label,value)=>value?'<article class="report-note"><h3>'+esc(label)+'</h3><p>'+esc(value)+'</p></article>':'';
  const logo=String(hospital.logo||'').trim(),safeLogo=/^(?:data:image\/(?:png|jpeg|webp|gif);base64,|https?:\/\/)/i.test(logo);
  const hospitalCover='<div class="hospital-cover">'+(safeLogo?'<img src="'+esc(logo)+'" alt="병원 로고" onerror="this.hidden=true">':'')+'<div><strong>'+esc(hospital.name||'')+'</strong>'+(hospital.address?'<p>'+esc(hospital.address)+'</p>':'')+(hospital.phone?'<p>전화 '+esc(hospital.phone)+'</p>':'')+'</div></div>';
@@ -834,8 +859,7 @@ function reportHTML(d,p,images,hospital={},options={}){
  const summary=overview+(action||followup?'<div class="cover-actions">'+note('집에서 할 일',action)+note('다음 재검',followup)+'</div>':'')+(coverage.length?'<p class="report-coverage">'+coverage.map(([label,n])=>label+' '+n+(label==='영상·사진'?'장':'항목')).join(' · ')+'</p>':'')+(previous?'<p class="report-prior">비교 검사일 '+esc(previous.date)+'</p>':'');
  parts.push({title:'표지',cover:true,body:'<div class="cover-sheet"><div class="cover-heading"><p class="report-kicker">CARESTEP · HEALTH EXAMINATION</p><h1 id="report-cover">건강검진 보고서</h1><p class="cover-subtitle">건강 상태와 앞으로의 관리 계획을 담았습니다.</p></div>'+identity+'<div class="report-meta cover-meta"><span>건강검진일 <b>'+esc(d.date||'미입력')+'</b></span><span>담당 수의사 <b>'+esc(d.veterinarian||'미입력')+'</b></span><span>발행일 <b>'+esc(options.issuedDate||today())+'</b></span></div>'+(reviewed?'':'<p class="draft">검토 중 초안 · 확정 전</p>')+hospitalCover+'</div>'});
  parts.push({title:'목차',contents:true,body:'<div class="cover-navigation"><nav class="report-toc" aria-label="보고서 목차"><h2>목차</h2><table><tbody data-toc-rows></tbody></table></nav><p class="report-guide">미검사·평가 불가 항목은 정상 판정에 포함되지 않으며, 참고범위 이탈만으로 질환을 확정하지 않습니다.</p></div>'});
- parts.push(...managementParts(d,confirmedIssues,summary));
- parts.push(...problemParts(d,reportManagementTopics(d,confirmedIssues)));
+ parts.push(...managementReportParts(d,confirmedIssues,summary));
  const findingRows=[];if(d.bcs||d.mcs)findingRows.push(['체형·근육 상태',[d.bcs?'BCS '+d.bcs+'/9':'',d.mcs?'MCS '+d.mcs:''].filter(Boolean).join(' · ')]);
  for(const [k,l] of Object.entries(exams))if(!imageStep(k)&&String(d.exams?.[k]||'').trim())findingRows.push([l,d.exams[k]]);
  const physicalTable=reportExamTable(d.exams?.physical,'physical',reportExamHighlights(d,'physical'));

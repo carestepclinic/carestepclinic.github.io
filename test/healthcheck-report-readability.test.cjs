@@ -8,8 +8,17 @@ async function ready(p){await p.waitForFunction(()=>document.body.dataset.report
 async function open(d=fixture(),width=1200){const p=await browser.newPage({viewport:{width,height:1000}});await routeReportAssets(p.context());await p.setContent(h.reportHTML(d,{name:'가상 환자',species:'cat',guardianName:'가상 보호자'},[],{name:'가상 동물병원'}));await ready(p);return p;}
 async function boundaries(p){assert.ok(await p.locator('#report-pages .report-part').evaluateAll(parts=>{const seen=new Set();return parts.every(part=>{const key=part.dataset.reportPart;if(seen.has(key))return true;seen.add(key);return part.dataset.newPage!=='true'||part.closest('.pagedjs_page').querySelector('.report-part')===part;});}));assert.ok(await p.locator('#report-pages .toc-link').evaluateAll(links=>{const pages=[...document.querySelectorAll('.pagedjs_page')];return links.every(a=>Number(a.querySelector('.toc-page').textContent)===pages.indexOf(document.querySelector(a.getAttribute('href')).closest('.pagedjs_page'))+1);}));}
 for(const width of [390,1200])test('preview summary edits are isolated, reversible and do not cut long clinical sentences '+width,async()=>{const d=fixture();d.managementIssues[0].finding='안내 조건을 확인하는 긴 가상 문장입니다. '.repeat(12)+'원문 마지막 보존';const original=JSON.stringify(d),p=await open(d,width);const printed=p.locator('#report-pages [data-management-summary="issue-one|finding"]');assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));assert.match(await p.locator('#report-pages').innerText(),/원문 마지막 보존/);await p.locator('.report-review-options>summary').click();const input=p.locator('[data-summary-edit="issue-one|finding"]');await input.fill('확인할 핵심 내용');await input.blur();await ready(p);assert.equal(await printed.innerText(),'확인할 핵심 내용');assert.match(await p.locator('#report-pages').innerText(),/원문 마지막 보존/);assert.equal(JSON.stringify(d),original);await p.locator('[data-summary-reset="issue-one|finding"]').click();await ready(p);assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));await input.fill('잠시 편집');await input.fill(h.managementBrief(d.managementIssues[0].finding));await input.blur();await ready(p);assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));await boundaries(p);assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await p.close();});
-test('duplicate paragraphs require explicit choice; unique content and original template survive rebuild',async()=>{const p=await open();await p.locator('.report-review-options>summary').click();assert.equal(await p.locator('[data-duplicate-choice]').count(),1);assert.equal(await p.locator('[data-duplicate-choice]').isChecked(),false);const legacy=p.locator('#report-pages [data-report-legacy=true]');assert.match(await legacy.innerText(),/추가 확인 사항/);await p.locator('[data-duplicate-choice]').check();await ready(p);assert.doesNotMatch(await legacy.innerText(),/추가 확인 사항/);assert.match(await legacy.innerText(),/고유 안내 문장은 계속 보존/);assert.match(await p.locator('#report-pages .management-detail').first().innerText(),/추가 확인 사항/);await boundaries(p);await p.locator('[data-duplicate-choice]').uncheck();await ready(p);assert.match(await legacy.innerText(),/추가 확인 사항/);await p.close();});
-test('removing the only duplicate paragraph removes an empty legacy page and keeps contents accurate',async()=>{const d=fixture();d.summary='[기존 종합소견]\n'+finding;d.managementIssues[0].basis=h.managementBasis(d);const p=await open(d);await p.locator('.report-review-options>summary').click();await p.locator('[data-duplicate-choice]').check();await ready(p);assert.equal(await p.locator('#report-pages [data-report-legacy=true]').count(),0);assert.equal(await p.locator('#report-pages .toc-link').filter({hasText:'종합소견'}).count(),0);await boundaries(p);await p.close();});
+test('duplicate paragraphs require explicit choice; unique content and original template survive rebuild',async()=>{const p=await open();await p.locator('.report-review-options>summary').click();assert.equal(await p.locator('[data-duplicate-choice]').count(),1);assert.equal(await p.locator('[data-duplicate-choice]').isChecked(),false);const prose=p.locator('#report-pages .report-linked-prose');assert.match(await prose.innerText(),/추가 확인 사항/);await p.locator('[data-duplicate-choice]').check();await ready(p);assert.doesNotMatch(await prose.innerText(),/추가 확인 사항/);assert.match(await prose.innerText(),/고유 안내 문장은 계속 보존/);assert.match(await p.locator('#report-pages .management-detail').first().innerText(),/추가 확인 사항/);await boundaries(p);await p.locator('[data-duplicate-choice]').uncheck();await ready(p);assert.match(await prose.innerText(),/추가 확인 사항/);await p.close();});
+test('removing the only duplicate paragraph removes the empty additional section and keeps its main topic',async()=>{
+ const d=fixture();d.summary='[기존 종합소견]\n'+finding;d.managementIssues[0].basis=h.managementBasis(d);
+ const p=await open(d),report=p.locator('#report-pages');
+ await p.locator('.report-review-options>summary').click();
+ await p.locator('[data-duplicate-choice]').check();await ready(p);
+ assert.equal(await report.locator('.report-linked-prose').count(),0);
+ assert.equal(await report.locator('.toc-link').filter({hasText:'소견·계획 · 가상 관찰 관리'}).count(),1);
+ assert.match(await report.locator('#management-detail-issue-one-finding').innerText(),/추가 확인 사항/);
+ await boundaries(p);await p.close();
+});
 test('cover omits optional missing fields; grouped one-column contents, legible linked badges and A4 pages remain',async()=>{const p=await open();assert.doesNotMatch(await p.locator('#report-pages .report-cover-page').innerText(),/나이 미입력|품종 미입력|성별 미입력|체중 미입력/);assert.deepEqual(await p.locator('#report-pages .toc-group').allTextContents(),['관리 요약·계획','상세 검사 결과']);assert.ok(await p.locator('#report-pages .report-toc tr').evaluateAll(rows=>rows.every(r=>r.children.length===1)));const evidence=p.locator('#report-pages .finding-row .management-evidence');assert.equal(await evidence.count(),1);assert.ok(await evidence.evaluate(e=>e.parentElement.getAttribute('role')==='cell'&&parseFloat(getComputedStyle(e.querySelector('.management-badge')).fontSize)>=12.6));assert.ok(await p.locator('#report-pages [data-management-ref]').evaluateAll(links=>links.every(a=>/^관리 계획 \d+쪽$/.test(a.textContent))));await boundaries(p);await p.pdf({path:path.join(out,'readability.pdf'),preferCSSPageSize:true,printBackground:true});await p.pdf({path:path.join(out,'readability-no-background.pdf'),preferCSSPageSize:true,printBackground:false});await p.locator('.print-tools').evaluate(e=>e.style.display='none');for(const [title,name] of [['표지','cover'],['목차','contents'],['검진 결과 요약','summary'],['신체검사·진료 소견','findings'],['혈액검사 · 생화학','labs']])await p.locator('.pagedjs_page').filter({has:p.locator('[data-report-title="'+title+'"]')}).first().screenshot({path:path.join(out,name+'.png')});await p.close();});
 test('missing required report identity is announced before printing and does not fabricate data',async()=>{const d=fixture();d.veterinarian='';const p=await open(d);await p.locator('.report-review-options>summary').click();assert.match(await p.locator('[data-report-missing]').innerText(),/담당 수의사/);assert.match(await p.locator('.report-review-options>summary').innerText(),/정보 확인 1개/);assert.match(await p.locator('#report-pages .draft').innerText(),/확정 전/);await p.close();});
 
@@ -28,6 +37,10 @@ test('exact duplicates must have the same management topic and plan field, with 
  issue.basis=h.managementBasis(d);
  const original=JSON.stringify(d),p=await open(d);
  const report=p.locator('#report-pages'),review=p.locator('.report-review-options');
+ const title='소견·계획 · '+issue.title;
+ assert.equal(await report.locator('.part-title').getByText(title,{exact:true}).count(),1);
+ assert.equal(await report.locator('.toc-link').filter({hasText:title}).count(),1);
+ assert.match((await report.locator('[data-report-title="'+title+'"] .report-linked-prose').allTextContents()).join(' '),new RegExp(warning));
  await review.locator(':scope>summary').click();
  const choices=review.locator('fieldset').filter({has:p.locator('[data-duplicate-choice]')});
  assert.deepEqual(await choices.locator('pre').allTextContents(),[finding,'실천 방법: '+action,'권고 시점: '+timing,'조기 상담 기준: '+warning]);
@@ -40,7 +53,7 @@ test('exact duplicates must have the same management topic and plan field, with 
  assert.equal(await link.getAttribute('href'),'#management-detail-issue-one-action');
  await choice.locator('[data-duplicate-choice]').check();
  await ready(p);
- const legacy=report.locator('[data-report-legacy=true]');
+ const legacy=report.locator('.report-problem');
  assert.doesNotMatch((await legacy.allTextContents()).join(' '),new RegExp(action));
  assert.match((await legacy.allTextContents()).join(' '),new RegExp(warning));
  assert.match((await legacy.allTextContents()).join(' '),new RegExp(different));
@@ -48,7 +61,8 @@ test('exact duplicates must have the same management topic and plan field, with 
  assert.equal(await report.locator('#management-detail-issue-one-action p').textContent(),action);
  assert.equal(await report.locator('#management-detail-issue-one-timing p').textContent(),issue.timing);
  assert.equal(await report.locator('[data-report-title="검진 결과 요약"] .management-table').count(),1);
- assert.equal(await report.locator('[data-report-legacy=true][data-report-title="소견·계획 · 가상 관찰 관리"] .plan-section-title').filter({hasText:'관리 계획'}).count(),0);
+ assert.equal(await report.locator('[data-report-title="소견·계획 · 가상 관찰 관리"] .report-legacy-block .plan-section-title').getByText('관리 계획',{exact:true}).count(),0);
+ assert.equal(await report.locator('.toc-link').filter({hasText:title}).count(),1);
  await boundaries(p);
  await p.evaluate(()=>{window.printCalls=0;window.print=()=>window.printCalls++;});
  await p.locator('[data-print]').click();
@@ -103,8 +117,21 @@ test('a continued condition is part of the detailed instruction and prevents a p
  const p=await open(d);
  assert.ok((await p.locator('[data-duplicate-options] pre').allTextContents()).every(text=>!text.includes('가상 일정 E')));
  assert.match(await p.locator('#report-pages [data-management-detail=timing] p').innerText(),/확인된 경우에만 적용합니다/);
- assert.match((await p.locator('#report-pages [data-report-legacy=true]').allTextContents()).join(' '),/가상 일정 E를 확인합니다/);
+ assert.match((await p.locator('#report-pages .report-linked-prose').allTextContents()).join(' '),/가상 일정 E를 확인합니다/);
  await p.close();
+});
+
+test('a followup with a continuation in the saved prose stays together in the same report topic',async()=>{
+ const d=fixture(),issue=d.managementIssues[0],timing='가상 일정 F를 확인합니다.';
+ const condition='보호자 일정이 확인된 경우에만 적용합니다.';
+ d.followup='['+issue.title+']\n권고 시점: '+timing+'\n'+condition;
+ issue.timing=timing;issue.basis=h.managementBasis(d);
+ const p=await open(d),report=p.locator('#report-pages');
+ assert.ok((await p.locator('[data-duplicate-options] pre').allTextContents()).every(text=>!text.includes(timing)));
+ const linked=(await report.locator('[data-report-prose-field="followup"]').allTextContents()).join(' ');
+ assert.ok(linked.includes(timing)&&linked.includes(condition));
+ assert.equal(await report.locator('.toc-link').filter({hasText:issue.title}).count(),1);
+ await boundaries(p);await p.close();
 });
 
 for(const label of ['','관찰 항목'])test('separate preceding conditions must match before a plan paragraph can be omitted '+(label||'plain text'),async()=>{
@@ -133,10 +160,10 @@ for(const label of ['','관찰 항목'])test('separate preceding conditions must
  assert.match(await p.locator('[data-duplicate-options] a').textContent(),/같은 앞줄/);
  await selection.check();
  await ready(p);
- const plans=p.locator('#report-pages [data-report-legacy=true] .report-problem');
- assert.equal(await plans.filter({hasText:'같은 앞줄'}).getByText(sentence,{exact:true}).count(),0);
- assert.match(await plans.filter({hasText:'같은 앞줄'}).textContent(),new RegExp(condition));
- for(const row of rows.slice(1))assert.equal(await plans.filter({hasText:row.title}).getByText(sentence,{exact:true}).count(),1);
+ const plan=title=>p.locator('#report-pages [data-report-title="소견·계획 · '+title+'"] .report-problem');
+ assert.equal(await plan('같은 앞줄').getByText(sentence,{exact:true}).count(),0);
+ assert.match((await plan('같은 앞줄').allTextContents()).join(' '),new RegExp(condition));
+ for(const row of rows.slice(1))assert.equal(await plan(row.title).getByText(sentence,{exact:true}).count(),1);
  for(const [index,row] of rows.entries()){
   assert.equal(await p.locator('#report-pages #management-detail-condition-'+index+'-action p').textContent(),fieldText(row.detail));
  }
@@ -186,7 +213,7 @@ for(const width of [390,1200])test('duplicate points to the actual sentence on a
  await ready(p);
  const selected=await actual();
  assert.ok((await link.textContent()).endsWith(' · '+selected.warningPage+'쪽'));
- assert.doesNotMatch((await report.locator('[data-report-legacy=true]').allTextContents()).join(''),new RegExp(warning));
+ assert.doesNotMatch((await report.locator('.report-problem').allTextContents()).join(''),new RegExp(warning));
  assert.match((await report.locator('[data-report-legacy=true]').allTextContents()).join(''),/고유한 재검 안내/);
  assert.match((await report.locator('.management-detail[data-management-detail=finding] p').allTextContents()).join(''),/장문 소견의 마지막 문장/);
  await boundaries(p);
@@ -244,7 +271,7 @@ for(const width of [390,1200])test('a 5400-character detailed finding stays with
  assert.equal(selected.first,preview.first);
  assert.equal(selected.last,preview.last);
  assert.equal((await fragments.allTextContents()).join(''),long);
- const legacy=report.locator('[data-report-legacy=true]');
+ const legacy=report.locator('.report-linked-prose');
  assert.doesNotMatch((await legacy.allTextContents()).join(''),new RegExp(start));
  assert.match((await legacy.allTextContents()).join(''),/따로 작성한 가상 종합소견/);
  await boundaries(p);
