@@ -49,6 +49,7 @@
  const summaryBox=document.querySelector('[data-summary-options]'),duplicateBox=document.querySelector('[data-duplicate-options]');
  const search=document.querySelector('[data-duplicate-search]'),searchStatus=document.querySelector('[data-duplicate-search-status]');
  const toolbar=document.querySelector('.print-tools'),review=document.querySelector('.report-review-options'),returnButton=document.querySelector('[data-duplicate-return]');
+ const reviewOptions=review.querySelector('.report-options'),duplicateTools=search.closest('[data-duplicate-tools]');
  const missing=document.querySelector('[data-report-missing]');if(missing&&settings.missing?.length)missing.textContent='출력 전 정보 확인: '+settings.missing.join(' · ');
  const reviewToggle=review.querySelector(':scope>summary');
  for(const cell of template.content.querySelectorAll('[data-management-summary]')){
@@ -146,7 +147,7 @@
    input.type='checkbox';input.dataset.duplicateChoice=key;
    row.append(input,document.createTextNode('이번 출력에서 이 중복 문단 생략'));
    location.textContent=destination;hint.append('원문이 남는 위치 · ',location);
-   field.append(legend,original,hint,row);
+   field.append(legend,hint,row,original);
    const issueId=article.dataset.reportManagementId;
    let group=duplicateGroups.get(issueId);
    if(!group){
@@ -159,7 +160,7 @@
    }
    group.section.append(field);
    const choice={
-    key,field,input,location,destination,target:detail.id,
+    key,field,legend,original,input,location,destination,target:detail.id,
     searchText:normalized(title+' '+original.textContent).toLowerCase(),
     start:compactText(text.slice(0,start)).length,end:compactText(text.slice(0,end)).length
    };
@@ -169,7 +170,7 @@
   }
  }
  if(duplicateChoices.length){
-  search.closest('[data-duplicate-tools]').hidden=false;
+  duplicateTools.hidden=false;
   search.addEventListener('input',filterDuplicates);filterDuplicates();
  }else duplicateBox.textContent='같은 관리 항목의 상세와 완전히 일치하는 중복 문단이 없습니다.';
  reviewToggle.textContent='출력 전 확인'+(duplicateChoices.length?' · 중복 후보 '+duplicateChoices.length+'개':'')+(settings.missing?.length?' · 정보 확인 '+settings.missing.length+'개':'');
@@ -208,7 +209,10 @@
   target.removeAttribute('tabindex');returnButton.hidden=true;review.open=true;
   if(choice.field.hidden){search.value=query;filterDuplicates();}
   const control=choice.location.hasAttribute('href')?choice.location:choice.input;
-  control.scrollIntoView({block:'center',inline:'nearest'});
+  // The search stays pinned inside this pane. Restore the start of the candidate below it.
+  choice.original.scrollTop=0;
+  const visibleTop=reviewOptions.getBoundingClientRect().top+reviewOptions.clientTop+duplicateTools.offsetHeight+8;
+  reviewOptions.scrollTop+=choice.legend.getBoundingClientRect().top-visibleTop;
   control.focus({preventScroll:true});
  }
  returnButton.addEventListener('click',returnToCandidate);

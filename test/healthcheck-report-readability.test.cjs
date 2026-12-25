@@ -5,7 +5,7 @@ before(async()=>{browser=await chromium.launch({headless:true,executablePath:pro
 const finding='의료진이 확인한 가상 관찰 내용입니다. 추가 확인 사항은 진료 계획을 따릅니다.';
 function fixture(){const d={...h.blank(),date:'2026-11-17',veterinarian:'가상 수의사',summary:'[기존 종합소견]\n'+finding+'\n\n고유 안내 문장은 계속 보존합니다.',exams:{cardiac:'확인한 가상 청진 소견입니다.'},labs:[h.row({id:'lab-1',name:'CREA',value:'2.4',reference:'0.5–1.8',unit:'mg/dL',confirmed:true})],reviewed:true,clinicalStatus:'complete'};d.managementIssues=[{id:'issue-one',title:'가상 관찰 관리',sourcesummary:'[기존 종합소견]\n'+finding,finding,status:'followup',meaning:'판단한 내용의 의미를 설명하는 합성 문장입니다.',action:'안내받은 내용을 기록합니다.',timing:'2026-12-01',tests:'예약 검사',links:['exam:cardiac','lab:lab-1'],confirmed:true,basis:h.managementBasis(d)}];return d;}
 async function ready(p){await p.waitForFunction(()=>document.body.dataset.reportReady==='true'||!document.querySelector('[data-rebuild]').hidden);assert.equal(await p.locator('body').getAttribute('data-report-ready'),'true',await p.locator('.print-state').innerText());}
-async function open(d=fixture(),width=1200){const p=await browser.newPage({viewport:{width,height:1000}});await routeReportAssets(p.context());await p.setContent(h.reportHTML(d,{name:'가상 환자',species:'cat',guardianName:'가상 보호자'},[],{name:'가상 동물병원'}));await ready(p);return p;}
+async function open(d=fixture(),width=1200,height=1000){const p=await browser.newPage({viewport:{width,height}});await routeReportAssets(p.context());await p.setContent(h.reportHTML(d,{name:'가상 환자',species:'cat',guardianName:'가상 보호자'},[],{name:'가상 동물병원'}));await ready(p);return p;}
 async function boundaries(p){assert.ok(await p.locator('#report-pages .report-part').evaluateAll(parts=>{const seen=new Set();return parts.every(part=>{const key=part.dataset.reportPart;if(seen.has(key))return true;seen.add(key);return part.dataset.newPage!=='true'||part.closest('.pagedjs_page').querySelector('.report-part')===part;});}));assert.ok(await p.locator('#report-pages .toc-link').evaluateAll(links=>{const pages=[...document.querySelectorAll('.pagedjs_page')];return links.every(a=>Number(a.querySelector('.toc-page').textContent)===pages.indexOf(document.querySelector(a.getAttribute('href')).closest('.pagedjs_page'))+1);}));}
 for(const width of [390,1200])test('preview summary edits are isolated, reversible and do not cut long clinical sentences '+width,async()=>{const d=fixture();d.managementIssues[0].finding='안내 조건을 확인하는 긴 가상 문장입니다. '.repeat(12)+'원문 마지막 보존';const original=JSON.stringify(d),p=await open(d,width);const printed=p.locator('#report-pages [data-management-summary="issue-one|finding"]');assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));assert.match(await p.locator('#report-pages').innerText(),/원문 마지막 보존/);await p.locator('.report-review-options>summary').click();await p.locator('.report-summary-review>summary').click();const input=p.locator('[data-summary-edit="issue-one|finding"]');await input.fill('확인할 핵심 내용');await input.blur();await ready(p);assert.equal(await printed.innerText(),'확인할 핵심 내용');assert.match(await p.locator('#report-pages').innerText(),/원문 마지막 보존/);assert.equal(JSON.stringify(d),original);await p.locator('[data-summary-reset="issue-one|finding"]').click();await ready(p);assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));await input.fill('잠시 편집');await input.fill(h.managementBrief(d.managementIssues[0].finding));await input.blur();await ready(p);assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));await boundaries(p);assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await p.close();});
 test('duplicate paragraphs require explicit choice; unique content and original template survive rebuild',async()=>{const p=await open();await p.locator('.report-review-options>summary').click();assert.equal(await p.locator('[data-duplicate-choice]').count(),1);assert.equal(await p.locator('[data-duplicate-choice]').isChecked(),false);const prose=p.locator('#report-pages .report-linked-prose');assert.match(await prose.innerText(),/추가 확인 사항/);await p.locator('[data-duplicate-choice]').check();await ready(p);assert.doesNotMatch(await prose.innerText(),/추가 확인 사항/);assert.match(await prose.innerText(),/고유 안내 문장은 계속 보존/);assert.match(await p.locator('#report-pages .management-detail').first().innerText(),/추가 확인 사항/);await boundaries(p);await p.locator('[data-duplicate-choice]').uncheck();await ready(p);assert.match(await prose.innerText(),/추가 확인 사항/);await p.close();});
@@ -241,7 +241,9 @@ function manyDuplicates(){
   const finding='가상 소견 '+n+'번을 기록합니다.';
   const action=['목표: 가상 기록 '+n+'번을 확인합니다.','실천 방법: 가상 방법 '+n+'번을 확인합니다.'];
   const observation='관찰 항목: 가상 관찰 '+n+'번을 확인합니다.';
-  const timing=['목적: 가상 재검 '+n+'번을 확인합니다.','권고 시점: 가상 일정 '+n+'번을 확인합니다.','조기 상담 기준: 가상 상담 '+n+'번을 확인합니다.'].join('\n');
+  const earlyConsultation='가상 상담 '+n+'번을 확인합니다.'+
+   (n===9?' 초기에 확인할 가상 상담 내용을 기록합니다.'.repeat(26):'');
+  const timing=['목적: 가상 재검 '+n+'번을 확인합니다.','권고 시점: 가상 일정 '+n+'번을 확인합니다.','조기 상담 기준: '+earlyConsultation].join('\n');
   return {
    id:'topic-'+n,title,finding,action:[...action,observation].join('\n'),timing,
    savedAction:[...action,index<3?'관찰 항목: '+anotherCondition:observation].join('\n')
@@ -255,8 +257,8 @@ function manyDuplicates(){
  return {d,unique,anotherCondition};
 }
 
-for(const width of [390,1200])test('reviewing 60 duplicate candidates keeps search, returns to the candidate and batches printing '+width,async t=>{
- const {d,unique,anotherCondition}=manyDuplicates(),snapshot=JSON.stringify(d),p=await open(d,width);
+for(const width of [320,390,1200])test('reviewing 60 duplicate candidates keeps search, returns to the candidate and batches printing '+width,async t=>{
+ const {d,unique,anotherCondition}=manyDuplicates(),snapshot=JSON.stringify(d),p=await open(d,width,width<=390?640:1000);
  t.after(()=>p.close());
  const review=p.locator('.report-review-options'),report=p.locator('#report-pages');
  const groups=review.locator('.report-duplicate-group'),search=review.locator('[data-duplicate-search]');
@@ -286,11 +288,34 @@ for(const width of [390,1200])test('reviewing 60 duplicate candidates keeps sear
  assert.equal(await back.isVisible(),false);
  assert.equal(await search.inputValue(),'가상 관리 항목 9 상담');
  assert.ok(await original.evaluate(link=>link===document.activeElement));
+ const candidateVisibility=()=>visible.evaluate(field=>{
+  const pane=field.closest('.report-options').getBoundingClientRect();
+  const search=field.closest('.report-options').querySelector('[data-duplicate-tools]').getBoundingClientRect();
+  const title=field.querySelector('legend').getBoundingClientRect();
+  const paragraph=field.querySelector('pre');
+  const range=document.createRange();
+  range.setStart(paragraph.firstChild,0);range.setEnd(paragraph.firstChild,1);
+  const firstLine=range.getBoundingClientRect(),link=field.querySelector('a').getBoundingClientRect();
+  const top=Math.max(pane.top,search.bottom),bottom=Math.min(pane.bottom,innerHeight);
+  return {
+   title:title.top>=top&&title.bottom<=bottom,
+   firstLine:firstLine.top>=Math.max(top,paragraph.getBoundingClientRect().top)&&firstLine.bottom<=bottom,
+   focusedLink:link.top>=top&&link.bottom<=bottom
+  };
+ });
+ assert.deepEqual(await candidateVisibility(),{title:true,firstLine:true,focusedLink:true});
  await p.keyboard.press('Tab');
  const choice=visible.locator('[data-duplicate-choice]');
  assert.ok(await choice.evaluate(input=>input===document.activeElement));
  await p.keyboard.press('Space');await ready(p);
  assert.equal(await choice.isChecked(),true);
+ await visible.locator('pre').evaluate(paragraph=>{paragraph.scrollTop=paragraph.scrollHeight;});
+ await original.press('Enter');
+ await target.press('Escape');
+ assert.equal(await search.inputValue(),'가상 관리 항목 9 상담');
+ assert.equal(await choice.isChecked(),true);
+ assert.ok(await original.evaluate(link=>link===document.activeElement));
+ assert.deepEqual(await candidateVisibility(),{title:true,firstLine:true,focusedLink:true});
  await search.fill('가상 관리 항목 8');
  const revision=await p.evaluate(()=>window.reportLayout.revision);
  const pending=await p.evaluate(()=>{
