@@ -95,6 +95,18 @@ test('an explicit source topic takes precedence over a different topic with the 
  await p.close();
 });
 
+test('a continued condition is part of the detailed instruction and prevents a partial match',async()=>{
+ const d=fixture(),issue=d.managementIssues[0];
+ d.followup='[가상 관찰 관리]\n권고 시점: 가상 일정 E를 확인합니다.';
+ issue.timing='권고 시점: 가상 일정 E를 확인합니다.\n보호자 일정이 확인된 경우에만 적용합니다.';
+ issue.basis=h.managementBasis(d);
+ const p=await open(d);
+ assert.ok((await p.locator('[data-duplicate-options] pre').allTextContents()).every(text=>!text.includes('가상 일정 E')));
+ assert.match(await p.locator('#report-pages [data-management-detail=timing] p').innerText(),/확인된 경우에만 적용합니다/);
+ assert.match((await p.locator('#report-pages [data-report-legacy=true]').allTextContents()).join(' '),/가상 일정 E를 확인합니다/);
+ await p.close();
+});
+
 test('lab default-fill audit is hidden only in reports, including shared source and prior results',async()=>{
  for(const shared of [true,false]){
   const d=fixture();d.labs=[h.row({id:'urine-color',group:'요검사',name:'요색',value:'yellow',unit:'정성',reference:'색·농축도 함께 해석',source:'가상 요검사실\n[기본값 보완: 공개 기본값 요검사 해석 기준 · 고양이; 단위·참고범위]',confirmed:true}),h.row({id:'urine-blood',group:'요검사',name:'요잠혈',value:'음성',unit:'정성',reference:'음성',source:(shared?'가상 요검사실':'다른 검사실')+'\n[기본값 수정: 공개 기본값 요검사 해석 기준 · 고양이; 단위]',confirmed:true})];

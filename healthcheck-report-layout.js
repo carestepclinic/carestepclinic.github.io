@@ -62,14 +62,26 @@
  }
  const detailFields={summary:['finding','meaning'],management:['action'],followup:['timing','tests']};
  const primaryLabels={action:'실천 방법',timing:'권고 시점',tests:'예정 검사·진료'};
+ const planLabels=new Set(['목표','실천 방법','관찰 항목','목적','권고 시점','조기 상담 기준','예정 검사·진료']);
+ function labeledDetailText(original,label){
+  const sections=[];
+  let current;
+  for(const line of original.split(/\r?\n/)){
+   const parts=line.match(/^\s*([^:：]+?)\s*[:：]\s*(.*)$/);
+   if(parts&&planLabels.has(parts[1])){
+    current={label:parts[1],lines:[parts[2]]};sections.push(current);
+   }else if(current)current.lines.push(line);
+  }
+  return sections.filter(section=>section.label===label).map(section=>normalized(section.lines.join('\n')));
+ }
  function matchesDetail(node,detail){
   const label=node.dataset.reportPlanLabel;
   const value=normalized((label?node.querySelector('span'):null)?.textContent??node.textContent);
   const original=detail.querySelector('p')?.textContent||'';
   if(!value)return false;
   if(!label)return value===normalized(original);
-  const sameLabel=original.split(/\r?\n/).map(line=>line.match(/^\s*([^:：]+?)\s*[:：]\s*(.*)$/)).filter(parts=>parts?.[1]===label);
-  if(sameLabel.length)return sameLabel.length===1&&value===normalized(sameLabel[0][2]);
+  const sameLabel=labeledDetailText(original,label);
+  if(sameLabel.length)return sameLabel.length===1&&value===sameLabel[0];
   return primaryLabels[detail.dataset.managementDetail]===label&&value===normalized(original);
  }
  for(const node of template.content.querySelectorAll('[data-report-management-id] p:not(.plan-topic)')){
