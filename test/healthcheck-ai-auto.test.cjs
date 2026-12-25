@@ -1,6 +1,57 @@
 const {test,before,after}=require('node:test'),assert=require('node:assert/strict'),path=require('node:path');
 const {chromium}=require('playwright'),H=require('../healthcheck-record.js');let browser;const {setup,start}=require('./helpers/healthcheck-ui.cjs')(()=>browser);
 before(async()=>browser=await chromium.launch({headless:true,executablePath:process.env.HQ_TEST_BROWSER}));after(()=>browser?.close());
+for(const width of [390,1440])test('management AI fills only supported blanks, preserves written fields and applies selected changes '+width,async t=>{
+ const {p,errors}=await setup(width);t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});
+ await start(p);
+ await p.evaluate(async()=>{
+  const d=stored.body.healthcheckChart;
+  d.veterinarian='가상 수의사';d.summary='직접 작성한 종합소견';d.overview='직접 작성한 요약';
+  d.management='직접 작성한 공통계획';d.followup='재검 날짜: 2027-01-11\n예정 검사: 기존 지정 검사';
+  d.exams.physical='가상 기록에서 확인한 소견';d.reviewed=true;d.clinicalStatus='complete';
+  d.managementIssues=[{id:'management-one',title:'가상 관리',status:'care',finding:'직접 작성한 소견',action:'직접 작성한 관리',meaning:'',timing:'',tests:'',
+   links:['exam:physical'],confirmed:true,basis:HealthcheckRecord.managementBasis(d)}];
+  window.aiFixture={overview:'AI 요약',summary:'AI 소견',management:'AI 공통계획',followup:'AI 재검',questions:'',
+   review:{status:'completed',notes:[],references:[]},source:'b'.repeat(64),
+   managementDrafts:[{id:'management-one',title:'가상 관리',links:['exam:physical'],fields:{
+    finding:{text:'가상 기록에서 확인한 소견',evidence:'가상 기록에서 확인한 소견'},
+    meaning:{text:'가상 제안 해석',evidence:'가상 기록에서 확인한 소견'},
+    action:{text:'기록에서 확인한 가상 관리',evidence:'기록에서 확인한 가상 관리'}
+   }}]};
+  await view.openRecord('record-1');
+ });
+ await go(p);
+ const tool=p.locator('.hc-ai-tools');if(await tool.getAttribute('open')===null)await tool.locator(':scope>summary').click();
+ await p.locator('[data-action=ai]').click();
+ await p.getByText('AI 초안 작성 완료 · 관리 항목 1개 빈칸 반영',{exact:false}).waitFor();
+ const card=p.locator('[data-management-card]'),field=key=>card.locator('[data-management-field="'+key+'"]');
+ assert.equal(await field('meaning').inputValue(),'가상 제안 해석');
+ assert.equal(await field('finding').inputValue(),'직접 작성한 소견');
+ assert.equal(await field('action').inputValue(),'직접 작성한 관리');
+ assert.equal(await field('timing').inputValue(),'');
+ assert.equal(await field('tests').inputValue(),'');
+ assert.equal(await card.getByText('수의사 확인 필요',{exact:true}).count(),2);
+ assert.equal(await field('status').inputValue(),'care');
+ assert.equal(await card.locator('[data-management-confirm]').isChecked(),false);
+ assert.equal(await p.locator('[data-review]').isChecked(),false);
+ assert.equal(await p.locator('[data-prose=summary]').inputValue(),'직접 작성한 종합소견');
+ assert.equal(await p.locator('[data-followup-date]').inputValue(),'2027-01-11');
+ assert.equal(await p.locator('[data-followup-tests]').inputValue(),'기존 지정 검사');
+ assert.equal(await p.evaluate(()=>calls.find(x=>x.url.endsWith('/healthcheck-summary')).b.includeManagementDrafts),true);
+ await card.getByText(/AI 관리 항목 초안·근거/).click();
+ assert.equal(await card.locator('[data-management-ai-pick=finding]').isChecked(),false);
+ await card.locator('[data-management-ai-pick=action]').check();
+ await card.locator('[data-management-ai-apply]').click();
+ assert.equal(await field('action').inputValue(),'기록에서 확인한 가상 관리');
+ assert.equal(await field('finding').inputValue(),'직접 작성한 소견');
+ await p.locator('[data-action=save]').click();
+ await p.waitForFunction(()=>stored.body.healthcheckChart.managementIssues[0].action==='기록에서 확인한 가상 관리');
+ const saved=await p.evaluate(()=>stored.body.healthcheckChart);
+ assert.equal(saved.exams.physical,'가상 기록에서 확인한 소견');
+ assert.equal(saved.managementIssues[0].status,'care');
+ assert.equal(saved.managementIssues[0].confirmed,false);
+ assert.equal(saved.reviewed,false);
+});
 const go=async p=>{if(await p.locator('[data-step=summary]').isVisible())await p.locator('[data-step=summary]').click();else await p.locator('[data-compact-nav]').selectOption('summary');};
 async function generate(p){const tool=p.locator('.hc-ai-tools');if(await tool.getAttribute('open')===null)await tool.locator(':scope>summary').click();await p.locator('[data-action=ai]').click();await p.locator('.hc-ai-applied-panel').waitFor();}
 async function fixture(t,width=1440,status='completed'){const {p,errors}=await setup(width);t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});await start(p);await p.evaluate(async status=>{const d=stored.body.healthcheckChart;d.veterinarian='가상 수의사';d.overview='기존 요약';d.summary='[유지]\n동일 문장.\n[변경]\n기존 소견.';d.management='기존 관리';d.followup='재검 날짜: 2026-12-15\n예정 검사: 기존 지정 검사\n기존 재검 안내';d.questions='기존 검토';d.exams.physical='가상 관찰';d.labs=[HealthcheckRecord.row({name:'CREA',value:'2.4',unit:'직접 단위',reference:'직접 참고범위',confirmed:true})];d.managementIssues=[{id:'confirmed',title:'가상 관리',status:'followup',confirmed:true,basis:HealthcheckRecord.managementBasis(d)}];window.original=structuredClone(d);window.aiFixture={overview:'새 요약',summary:'[유지]\n동일 문장.\n[변경]\n새 소견.',management:'새 관리',followup:'새 재검 안내',questions:'의료진 확인 항목',source:'b'.repeat(64),review:{status,notes:[{field:'questions',note:'의료진 확인 항목',evidenceQuote:''}],completedChecks:[{field:'summary',note:'가상 대조 메모',evidenceQuote:''}],references:[]}};await view.openRecord('record-1');},status);await go(p);return p;}
