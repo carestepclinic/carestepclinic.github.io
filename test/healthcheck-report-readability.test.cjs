@@ -257,6 +257,65 @@ function manyDuplicates(){
  return {d,unique,anotherCondition};
 }
 
+for(const width of [320,1200])test('selected omissions can be checked and removed beside print '+width,async t=>{
+ const {d,unique,anotherCondition}=manyDuplicates(),saved=JSON.stringify(d),p=await open(d,width,width===320?640:1000);
+ t.after(()=>p.close());
+ const review=p.locator('.report-review-options'),search=review.locator('[data-duplicate-search]');
+ const print=p.locator('[data-print]'),status=p.locator('.print-state'),toggle=p.locator('[data-selected-duplicates]');
+ const panel=p.locator('[data-selected-duplicate-panel]'),items=panel.locator('li'),pages=p.locator('#report-pages');
+ const choose=async query=>{
+  await search.fill(query);
+  const input=review.locator('fieldset:visible input[data-duplicate-choice]');
+  assert.equal(await input.count(),1);
+  const key=await input.getAttribute('data-duplicate-choice');
+  await input.check();
+  await ready(p);
+  return key;
+ };
+ await review.locator(':scope>summary').click();
+ const first=await choose('가상 관리 항목 4 관찰');
+ const second=await choose('가상 관리 항목 9 상담');
+ await search.fill('보이는 후보 없음');
+ assert.equal(await review.locator('fieldset:visible').count(),0);
+ await toggle.click();
+ assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+ assert.equal(await items.count(),2);
+ assert.match(await items.nth(0).innerText(),/가상 관리 항목 4 · 관찰 항목\s+가상 관찰 4번/);
+ assert.match(await items.nth(1).innerText(),/가상 관리 항목 9 · 조기 상담 기준\s+가상 상담 9번/);
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+ assert.equal(await pages.locator('[data-duplicate-key]').count(),58);
+ const pending=await p.evaluate(key=>{
+  const status=document.querySelector('.print-state'),print=document.querySelector('[data-print]');
+  window.printCalls=0;window.print=()=>window.printCalls++;
+  window.omissionStatuses=[];
+  new MutationObserver(()=>window.omissionStatuses.push(status.textContent)).observe(status,{childList:true});
+  const button=document.querySelector('[data-remove-duplicate="'+key+'"]');
+  button.focus();button.click();print.click();
+  return {disabled:print.disabled,printed:window.printCalls,text:status.textContent,choice:document.activeElement.dataset.removeDuplicate};
+ },first);
+ assert.deepEqual(pending,{disabled:true,printed:0,text:'중복 문단 1개 생략 · 미리보기에 반영 중',choice:second});
+ assert.equal(await items.count(),1);
+ assert.match(await toggle.innerText(),/생략 선택 1개/);
+ assert.equal(await search.inputValue(),'보이는 후보 없음');
+ await ready(p);
+ assert.ok((await p.evaluate(()=>window.omissionStatuses)).every(text=>/중복 문단 1개 생략/.test(text)));
+ assert.match(await status.innerText(),/출력 준비 완료 · \d+쪽 · 중복 문단 1개 생략/);
+ assert.equal(await pages.locator('[data-duplicate-key="'+first+'"]').count(),1);
+ assert.equal(await pages.locator('[data-duplicate-key="'+second+'"]').count(),0);
+ assert.ok((await pages.innerText()).includes(unique)&&(await pages.innerText()).includes(anotherCondition));
+ await print.click();
+ assert.equal(await p.evaluate(()=>window.printCalls),1);
+ await items.getByRole('button').press('Enter');
+ assert.equal(await items.count(),0);
+ assert.match(await panel.innerText(),/생략할 문단을 선택하지 않았습니다/);
+ assert.ok(await toggle.evaluate(button=>button===document.activeElement));
+ await ready(p);
+ assert.equal(await print.isEnabled(),true);
+ assert.equal(await pages.locator('[data-duplicate-key]').count(),60);
+ assert.equal(await search.inputValue(),'보이는 후보 없음');
+ assert.equal(JSON.stringify(d),saved);
+});
+
 for(const width of [320,390,1200])test('reviewing 60 duplicate candidates keeps search, returns to the candidate and batches printing '+width,async t=>{
  const {d,unique,anotherCondition}=manyDuplicates(),snapshot=JSON.stringify(d),p=await open(d,width,width<=390?640:1000);
  t.after(()=>p.close());
