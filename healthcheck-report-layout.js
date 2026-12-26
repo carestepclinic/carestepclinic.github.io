@@ -4,6 +4,10 @@
  const settings=JSON.parse(document.getElementById('report-settings').textContent),template=document.getElementById('report-source'),pages=document.getElementById('report-pages');
  const printButton=document.querySelector('[data-print]'),retry=document.querySelector('[data-rebuild]'),status=document.querySelector('.print-state'),include=document.querySelector('[data-include-guides]');
  const guideOptions=document.querySelector('[data-guide-options]'),photoOptions=document.querySelector('[data-photo-options]'),mode=document.querySelector('[data-report-mode]');
+ const toolbar=document.querySelector('.print-tools'),viewport=pages.closest('.report-viewport');
+ const zoomButtons=[...document.querySelectorAll('[data-report-view]')],panHint=document.querySelector('[data-report-pan-hint]');
+ const sheetWidth=210*96/25.4;
+ let previewMode='fit';
  let engine=null,cssPromise=null,busy=false,queued=false,revision=0,duplicateTimer=null;
  const guideChoices=[],photoChoices=new Map();
  const setStatus=(text,error=false)=>{status.textContent=text;status.classList.toggle('print-error',error);};
@@ -31,10 +35,37 @@
  document.querySelector('[data-report-mono]')?.addEventListener('change',e=>{pages.style.filter=e.target.checked?'grayscale(1)':'';});
  retry.addEventListener('click',()=>{cssPromise=null;schedule();});
  printButton.addEventListener('click',()=>{if(document.body.dataset.reportReady==='true')window.print();});
+ for(const button of zoomButtons)button.addEventListener('click',()=>setPreviewMode(button.dataset.reportView));
  window.addEventListener('resize',fitScreen);
+ const updateToolbarHeight=()=>document.documentElement.style.setProperty('--report-toolbar-height',toolbar.offsetHeight+'px');
+ new ResizeObserver(updateToolbarHeight).observe(toolbar);
+ updateToolbarHeight();
+ function setPreviewMode(next){
+  if(next===previewMode)return;
+  const readingTop=Math.max(0,toolbar.getBoundingClientRect().bottom)+10;
+  const sheet=!busy&&window.scrollY>0&&[...pages.querySelectorAll('.pagedjs_page')].find(page=>page.getBoundingClientRect().bottom>readingTop);
+  const previous=sheet?.getBoundingClientRect();
+  previewMode=next;
+  for(const button of zoomButtons)button.setAttribute('aria-pressed',String(button.dataset.reportView===next));
+  fitScreen();
+  if(next==='fit'&&viewport)viewport.scrollLeft=0;
+  if(previous?.height){
+   const current=sheet.getBoundingClientRect();
+   const offset=readingTop-previous.top;
+   const newOffset=offset<0?offset:offset*current.height/previous.height;
+   const nextTop=Math.max(0,toolbar.getBoundingClientRect().bottom)+10;
+   window.scrollBy({top:current.top+newOffset-nextTop,behavior:'instant'});
+  }
+ }
  function fitScreen(){
- const scale=Math.min(1,document.documentElement.clientWidth/(210*96/25.4));
+ const width=viewport?.clientWidth||document.documentElement.clientWidth;
+ const scale=previewMode==='enlarged'?1.25:Math.min(1,width/sheetWidth);
  document.documentElement.style.setProperty('--report-zoom',String(scale));
+ if(panHint)panHint.hidden=previewMode!=='enlarged'||scale*sheetWidth<=width;
+ if(viewport){
+  if(panHint&&!panHint.hidden)viewport.tabIndex=0;
+  else viewport.removeAttribute('tabindex');
+ }
  // Transform the finished dental pages instead of reflowing rounded table rows with CSS zoom.
  const dental=!!pages.querySelector('.dental-diagram'),sheet=pages.querySelector('.pagedjs_pages');
  pages.classList.toggle('dental-scaled',dental);
@@ -48,7 +79,7 @@
  let summaryEditing=false,originalView=null,duplicateChangesPending=false;
  const summaryBox=document.querySelector('[data-summary-options]'),duplicateBox=document.querySelector('[data-duplicate-options]');
  const search=document.querySelector('[data-duplicate-search]'),searchStatus=document.querySelector('[data-duplicate-search-status]');
- const toolbar=document.querySelector('.print-tools'),review=document.querySelector('.report-review-options'),returnButton=document.querySelector('[data-duplicate-return]');
+ const review=document.querySelector('.report-review-options'),returnButton=document.querySelector('[data-duplicate-return]');
  const reviewOptions=review.querySelector('.report-options'),duplicateTools=search.closest('[data-duplicate-tools]');
  const selectedToggle=document.querySelector('[data-selected-duplicates]'), selectedPanel=document.querySelector('[data-selected-duplicate-panel]');
  const selectedList=selectedPanel.querySelector('ul'),selectedEmpty=selectedPanel.querySelector('p');
@@ -238,6 +269,7 @@
   review.open=false;returnButton.hidden=false;
   target.setAttribute('data-original-view','');
   target.tabIndex=-1;target.focus({preventScroll:true});
+  if(viewport)viewport.scrollLeft=0;
   window.scrollBy({top:target.getBoundingClientRect().top-toolbar.getBoundingClientRect().bottom-12,behavior:'instant'});
  }
 

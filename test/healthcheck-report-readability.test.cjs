@@ -9,6 +9,68 @@ async function open(d=fixture(),width=1200,height=1000){const p=await browser.ne
 async function boundaries(p){assert.ok(await p.locator('#report-pages .report-part').evaluateAll(parts=>{const seen=new Set();return parts.every(part=>{const key=part.dataset.reportPart;if(seen.has(key))return true;seen.add(key);return part.dataset.newPage!=='true'||part.closest('.pagedjs_page').querySelector('.report-part')===part;});}));assert.ok(await p.locator('#report-pages .toc-link').evaluateAll(links=>{const pages=[...document.querySelectorAll('.pagedjs_page')];return links.every(a=>Number(a.querySelector('.toc-page').textContent)===pages.indexOf(document.querySelector(a.getAttribute('href')).closest('.pagedjs_page'))+1);}));}
 for(const width of [390,1200])test('preview summary edits are isolated, reversible and do not cut long clinical sentences '+width,async()=>{const d=fixture();d.managementIssues[0].finding='안내 조건을 확인하는 긴 가상 문장입니다. '.repeat(12)+'원문 마지막 보존';const original=JSON.stringify(d),p=await open(d,width);const printed=p.locator('#report-pages [data-management-summary="issue-one|finding"]');assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));assert.match(await p.locator('#report-pages').innerText(),/원문 마지막 보존/);await p.locator('.report-review-options>summary').click();await p.locator('.report-summary-review>summary').click();const input=p.locator('[data-summary-edit="issue-one|finding"]');await input.fill('확인할 핵심 내용');await input.blur();await ready(p);assert.equal(await printed.innerText(),'확인할 핵심 내용');assert.match(await p.locator('#report-pages').innerText(),/원문 마지막 보존/);assert.equal(JSON.stringify(d),original);await p.locator('[data-summary-reset="issue-one|finding"]').click();await ready(p);assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));await input.fill('잠시 편집');await input.fill(h.managementBrief(d.managementIssues[0].finding));await input.blur();await ready(p);assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));await boundaries(p);assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await p.close();});
 test('duplicate paragraphs require explicit choice; unique content and original template survive rebuild',async()=>{const p=await open();await p.locator('.report-review-options>summary').click();assert.equal(await p.locator('[data-duplicate-choice]').count(),1);assert.equal(await p.locator('[data-duplicate-choice]').isChecked(),false);const prose=p.locator('#report-pages .report-linked-prose');assert.match(await prose.innerText(),/추가 확인 사항/);await p.locator('[data-duplicate-choice]').check();await ready(p);assert.doesNotMatch(await prose.innerText(),/추가 확인 사항/);assert.match(await prose.innerText(),/고유 안내 문장은 계속 보존/);assert.match(await p.locator('#report-pages .management-detail').first().innerText(),/추가 확인 사항/);await boundaries(p);await p.locator('[data-duplicate-choice]').uncheck();await ready(p);assert.match(await prose.innerText(),/추가 확인 사항/);await p.close();});
+test('320px preview size changes preserve the reading position, omission and A4 output',async()=>{
+ const chart=fixture(),original=JSON.stringify(chart),page=await open(chart,320,820);
+ const fit=page.getByRole('button',{name:'페이지 맞춤'}),enlarge=page.getByRole('button',{name:'확대',exact:true});
+ const viewport=page.locator('#report-viewport'),hint=page.locator('[data-report-pan-hint]');
+ const summary=page.locator('#report-pages .management-wide-table');
+ const prose=page.locator('#report-pages .report-linked-prose');
+ await page.locator('.report-review-options>summary').click();
+ const duplicate=page.locator('[data-duplicate-choice]');
+ await duplicate.check();await ready(page);
+ await page.locator('.report-review-options>summary').click();
+ await summary.scrollIntoViewIfNeeded();
+ const sizes=()=>viewport.evaluate(node=>({view:node.clientWidth,content:node.scrollWidth,left:node.scrollLeft,body:document.documentElement.scrollWidth,sheet:node.querySelector('.pagedjs_page').getBoundingClientRect().width}));
+ const readingPage=()=>page.evaluate(()=>{
+  const toolbar=document.querySelector('.print-tools');
+  return [...document.querySelectorAll('#report-pages .pagedjs_page')].find(sheet=>sheet.getBoundingClientRect().bottom>toolbar.getBoundingClientRect().bottom+10)?.dataset.pageNumber;
+ });
+ const cardLocation=()=>summary.locator('.management-page-link').evaluate(link=>{
+  const target=document.querySelector(link.getAttribute('href'));
+  return [Number(link.querySelector('[data-management-page]').textContent),Number(target.closest('.pagedjs_page').dataset.pageNumber)];
+ });
+ const before=await sizes(),position=await readingPage(),originalLocation=await cardLocation();
+ const layout=await page.evaluate(()=>window.reportLayout);
+ assert.equal(await fit.getAttribute('aria-pressed'),'true');
+ assert.equal(before.body,320);assert.ok(before.sheet<=321&&before.content<=321);
+ assert.equal(await hint.isVisible(),false);
+ await enlarge.evaluate(button=>button.focus({preventScroll:true}));
+ await page.keyboard.press('Enter');
+ assert.equal(await enlarge.getAttribute('aria-pressed'),'true');
+ assert.equal(await hint.isVisible(),true);
+ const larger=await sizes();
+ assert.ok(larger.sheet>before.sheet*2&&larger.content>larger.view);
+ assert.equal(larger.body,320);assert.equal(await readingPage(),position);
+ assert.equal(await viewport.getAttribute('tabindex'),'0');
+ await viewport.evaluate(node=>{node.scrollLeft=150;});
+ assert.ok((await sizes()).left>0);
+ assert.deepEqual(await cardLocation(),originalLocation);
+ assert.equal(originalLocation[0],originalLocation[1]);
+ assert.equal(await duplicate.isChecked(),true);
+ assert.doesNotMatch(await prose.innerText(),/추가 확인 사항/);
+ assert.match(await prose.innerText(),/고유 안내 문장/);
+ assert.match(await page.locator('#report-pages .management-detail').first().innerText(),/추가 확인 사항/);
+ const printLayout=async()=>{
+  await page.emulateMedia({media:'print'});
+  assert.equal(await enlarge.isVisible(),false);
+  await boundaries(page);
+  const result=await viewport.evaluate(node=>[...node.querySelectorAll('.pagedjs_page')].map(sheet=>{
+   const {width,height}=sheet.getBoundingClientRect();
+   return {width,height,text:sheet.textContent};
+  }));
+  await page.emulateMedia({media:'screen'});
+  return result;
+ };
+ const enlargedPrint=await printLayout();
+ await fit.click();
+ assert.equal(await fit.getAttribute('aria-pressed'),'true');
+ assert.equal((await sizes()).left,0);
+ assert.equal(await readingPage(),position);
+ assert.deepEqual(await page.evaluate(()=>window.reportLayout),layout);
+ assert.deepEqual(await printLayout(),enlargedPrint);
+ assert.equal(JSON.stringify(chart),original);
+ await page.close();
+});
 test('removing the only duplicate paragraph removes the empty additional section and keeps its main topic',async()=>{
  const d=fixture();d.summary='[기존 종합소견]\n'+finding;d.managementIssues[0].basis=h.managementBasis(d);
  const p=await open(d),report=p.locator('#report-pages');
