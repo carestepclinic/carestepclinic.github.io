@@ -37,7 +37,7 @@ async function inspect(p){
   const seen=new Set();
   return {rows:rows.length,continued:rows.filter(r=>r.classList.contains('management-summary-continuation')).length,
    values:expected.map(x=>({...x,parts:[...document.querySelectorAll('#report-pages [data-management-summary="'+x.key+'"]')].map(y=>y.textContent)})),
-   headers:[...document.querySelectorAll('#report-pages .management-table')].every(t=>t.querySelector('thead')&&t.querySelector('tbody tr')),
+   headers:[...document.querySelectorAll('#report-pages .management-table')].every(t=>t.matches('.management-wide-table')&&t.querySelectorAll('thead th').length===1&&t.querySelector('tbody tr')),
    cover:document.querySelectorAll('#report-pages .report-cover-page').length,
    starts:[...document.querySelectorAll('#report-pages .report-part')].filter(x=>{if(seen.has(x.dataset.reportPart))return false;seen.add(x.dataset.reportPart);return true;}).every(x=>x.closest('.pagedjs_page').querySelector('.report-part')===x),
    overflow:rows.some(r=>{const a=r.getBoundingClientRect(),b=r.closest('.pagedjs_page_content').getBoundingClientRect();return a.bottom>b.bottom+3||a.right>b.right+3||a.top<b.top-3;}),
@@ -110,39 +110,56 @@ test('preview editing, restore and report mode rebuilds use the current full tex
  await p.locator('[data-summary-reset="flow-0|action"]').click();await ready(p);await verify(p);
  assert.equal(JSON.stringify(d),before);await p.close();
 });
-for(const width of [390,1200])test('mixed short tables and wide items retain order, confirmed badges and detail links '+width,async()=>{
+for(const width of [390,1200])test('short and long summaries use the same cards in preview and print '+width,async()=>{
  const d=fixture();d.managementIssues=d.managementIssues.slice(0,5);
  for(const i of [0,2,4])d.managementIssues[i].action='실천 방법: 식사와 활동의 변화를 기록해 주십시오.';
  d.managementIssues[1].status='priority';d.managementIssues[3].status='care';
+ d.managementIssues[3].title='가상 관리 항목 4 보호자가 확인할 장기 관리와 일상 관찰 기록';
  d.managementIssues.push({...d.managementIssues[0],id:'not-confirmed',title:'확인 전 숨김 항목',confirmed:false});
  const before=JSON.stringify(d),p=await open(d,width);
  await expandPrintedActions(p,[d.managementIssues[1],d.managementIssues[3]]);
  const x=await inspect(p);
  assert.equal(x.headers,true);assert.equal(x.overflow,false);assert.equal(x.starts,true);
- assert.equal(await p.locator('#report-pages .management-wide-table').count(),2);
- const result=await p.evaluate(()=>{
-  const tables=[...document.querySelectorAll('#report-pages .management-table')];
-  return {order:tables.flatMap(t=>t.classList.contains('management-wide-table')?[t.querySelector('.management-wide-heading>strong').textContent]:[...t.querySelectorAll('tbody tr')].map(r=>r.cells[0].querySelector('strong').textContent)),
-   compact:tables.filter(t=>!t.classList.contains('management-wide-table')).every(t=>t.querySelectorAll('thead th').length===5&&[...t.querySelectorAll('tbody tr')].every(r=>r.cells.length===5)),
-   wide:tables.filter(t=>t.classList.contains('management-wide-table')).map(t=>({labels:[...t.querySelectorAll('.management-summary-label')].map(e=>e.textContent),ratio:t.querySelector('[data-management-summary]').getBoundingClientRect().width/t.getBoundingClientRect().width,status:t.querySelector('.management-badge').textContent,link:t.querySelector('.management-page-link').getAttribute('href')}))
-  };
+ const result=await p.locator('#report-pages .management-table').evaluateAll(cards=>{
+  const pages=[...document.querySelectorAll('#report-pages .pagedjs_page')];
+  return cards.map(card=>{
+   const heading=card.querySelector('.management-wide-heading');
+   const [name,badge,link]=heading.children;
+   const value=card.querySelector('[data-management-summary]');
+   const headerBox=heading.getBoundingClientRect(),titleBox=name.getBoundingClientRect(),linkBox=link.getBoundingClientRect();
+   return {
+    title:name.textContent,status:badge.textContent,link:link.getAttribute('href'),
+    fieldNames:[...card.querySelectorAll('.management-summary-label')].map(label=>label.textContent),
+    bodyWidth:value.getBoundingClientRect().width/card.getBoundingClientRect().width,
+    aligned:Math.abs(titleBox.left-headerBox.left)<1&&Math.abs(linkBox.right-headerBox.right)<1,
+    detailPage:pages.indexOf(document.querySelector(link.getAttribute('href')).closest('.pagedjs_page'))+1,
+    printedPage:Number(link.querySelector('[data-management-page]').textContent)
+   };
+  });
  });
- assert.deepEqual(result.order,[1,0,2,4,3].map(i=>d.managementIssues[i].title));assert.equal(result.compact,true);
- assert.deepEqual(result.wide.map(x=>x.status),['우선 진료 필요','생활 관리']);
- for(const item of result.wide){assert.deepEqual(item.labels,['핵심 소견','실천할 일','재검·예정 검사']);assert.ok(item.ratio>.9);assert.match(item.link,/^#management-issue-flow-/);}
+ assert.deepEqual(result.map(item=>item.title),[1,0,2,4,3].map(i=>d.managementIssues[i].title));
+ assert.deepEqual(result.map(item=>item.status),['우선 진료 필요','재검·추적관찰','재검·추적관찰','재검·추적관찰','생활 관리']);
+ for(const item of result){
+  assert.deepEqual(item.fieldNames,['핵심 소견','실천할 일','재검·예정 검사']);
+  assert.ok(item.bodyWidth>.9&&item.aligned);
+  assert.match(item.link,/^#management-issue-flow-/);
+  assert.equal(item.printedPage,item.detailPage);
+ }
  assert.doesNotMatch(await p.locator('#report-pages .management-table').allTextContents().then(x=>x.join('')),/확인 전 숨김 항목/);
- assert.equal(JSON.stringify(d),before);if(width===1200)await artifact(p,'mixed',x);await p.close();
+ await p.emulateMedia({media:'print'});
+ assert.deepEqual((await inspect(p)).pdf,x.pdf);
+ assert.equal(JSON.stringify(d),before);if(width===1200)await artifact(p,'uniform-cards',x);await p.close();
 });
-test('editing a summary between short and long layouts and resetting preserves source text',async()=>{
+test('editing a summary from short to long and resetting keeps its card and source text',async()=>{
  const d=fixture();d.managementIssues=d.managementIssues.slice(0,1);d.managementIssues[0].action='실천 방법: 변화를 기록합니다.';
- const before=JSON.stringify(d),p=await open(d,1200);assert.equal(await p.locator('#report-pages .management-wide-table').count(),0);
+ const before=JSON.stringify(d),p=await open(d,1200);assert.equal(await p.locator('#report-pages .management-wide-table').count(),1);
  await p.locator('.report-review-options>summary').click();
  await p.locator('.report-summary-review>summary').click();
  const input=p.locator('[data-summary-edit="flow-0|action"]');
  const long='식사와 활동 변화를 기록해 주십시오. '.repeat(20);await input.fill(long);await input.blur();await ready(p);
  assert.equal(await p.locator('#report-pages .management-wide-table').count(),1);
  assert.equal((await p.locator('#report-pages [data-management-summary="flow-0|action"]').allTextContents()).join(''),long.trim());
- await p.locator('[data-summary-reset="flow-0|action"]').click();await ready(p);assert.equal(await p.locator('#report-pages .management-wide-table').count(),0);
+ await p.locator('[data-summary-reset="flow-0|action"]').click();await ready(p);assert.equal(await p.locator('#report-pages .management-wide-table').count(),1);
  await verify(p);assert.equal(JSON.stringify(d),before);await p.close();
 });
 

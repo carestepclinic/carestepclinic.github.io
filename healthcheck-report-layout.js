@@ -331,9 +331,8 @@
   if(!headings.length)root.querySelector('.report-toc')?.remove();
   return root;
  }
- // Choose the summary presentation from its rendered height, never from chart data.
- // All layout changes operate on a fresh print-only clone.
- function prepareManagementRows(root,css){
+ // Every management item uses the same card. Measure only to paginate long text.
+ function prepareManagementCards(root,css){
   const tables=[...root.querySelectorAll('.management-table')];if(!tables.length)return;
   const host=document.createElement('div'),shadow=host.attachShadow({mode:'closed'}),style=document.createElement('style');
   host.setAttribute('aria-hidden','true');
@@ -353,22 +352,10 @@
    for(const table of tables){
     const part=document.createElement('section');part.className='report-part';shadow.append(part);
     const range=document.createRange();range.selectNodeContents(table.closest('.report-part'));range.setEndBefore(table);part.append(range.cloneContents());
-     // The leading overview can fill pages of its own before the table.
-     part.querySelectorAll('.cover-summary,.cover-actions,.report-coverage,.report-prior').forEach(node=>node.remove());
-    const measure=table.cloneNode(false);for(const child of table.children)if(child.matches('thead,colgroup'))measure.append(child.cloneNode(true));
-    const body=document.createElement('tbody');measure.append(body);part.append(measure);
-    const leadHeight=measure.getBoundingClientRect().top-host.getBoundingClientRect().top;
-    const output=document.createDocumentFragment();let compact=null;
-    for(const row of [...table.querySelectorAll('tbody tr')]){
-     const probe=row.cloneNode(true);body.replaceChildren(probe);
-     const cell=probe.querySelector('[data-management-summary]'),format=getComputedStyle(cell);
-     const compactLimit=8*parseFloat(format.lineHeight)+parseFloat(format.paddingTop)+parseFloat(format.paddingBottom);
-     if(probe.getBoundingClientRect().height<=compactLimit){
-      if(!compact){compact=measure.cloneNode(true);compact.querySelector('tbody').replaceChildren();output.append(compact);}
-      compact.querySelector('tbody').append(row.cloneNode(true));continue;
-     }
-     compact=null;
-     // A long item gets its own wide heading and three labelled full-width fields.
+    // The leading overview can occupy its own pages before the cards.
+    part.querySelectorAll('.cover-summary,.cover-actions,.report-coverage,.report-prior').forEach(node=>node.remove());
+    const output=document.createDocumentFragment();
+    for(const row of table.querySelectorAll('tbody tr')){
      const wide=table.cloneNode(false);wide.classList.add('management-wide-table');
      const head=document.createElement('thead'),headRow=document.createElement('tr'),heading=document.createElement('th');
      heading.scope='col';const headingBox=document.createElement('div');headingBox.className='management-wide-heading';
@@ -381,7 +368,8 @@
       const value=document.createElement('p');for(const attr of cell.attributes)if(attr.name.startsWith('data-'))value.setAttribute(attr.name,attr.value);
       value.textContent=cell.textContent;field.append(label,value);content.append(field);return value.textContent;
      });
-     part.append(wide);measure.hidden=true;
+     part.append(wide);
+     const leadHeight=wide.getBoundingClientRect().top-host.getBoundingClientRect().top;
      const limit=pageHeight-leadHeight-head.getBoundingClientRect().height-8;
      const fullHeight=full.getBoundingClientRect().height;
      if(fullHeight>limit){
@@ -414,7 +402,7 @@
      }
      // Remove unused fields so continued pages cannot show misleading empty labels.
      for(const field of wide.querySelectorAll('.management-summary-field[hidden]'))field.remove();
-     output.append(wide);measure.hidden=false;
+     output.append(wide);
     }
     [...output.children].forEach((item,i)=>{item.dataset.printTable=table.dataset.printTable+'-summary-'+i;item.querySelectorAll('tbody tr').forEach((row,j)=>row.dataset.printRow=item.dataset.printTable+'-'+j);});
     table.replaceWith(output);part.remove();
@@ -440,7 +428,7 @@
    for(let pass=0;pass<3;pass++){
    const root=source(balanceStarts,headingStarts,omissions),css=await assets(root);
    if(queued||duplicateTimer!==null)return;
-   prepareManagementRows(root,css);clean();// Measure complete containers so incremental layout cannot skip later rows.
+   prepareManagementCards(root,css);clean();// Measure complete containers so incremental layout cannot skip later rows.
    engine=new window.PagedModule.Previewer({maxChars:Number.MAX_SAFE_INTEGER});
    expected=new Map();root.querySelectorAll('h1,h2,h3,h4,p,li,th,td,dt,dd,figcaption,.patient-block>strong,.report-meta>span').forEach((node,i)=>{if(node.closest('.report-toc')||node.querySelector('[data-management-page]'))return;node.dataset.printCheck=String(i);expected.set(String(i),node.textContent.replace(/\s+/g,''));});
    // Restore a continuation table's header before measuring the next overflow.

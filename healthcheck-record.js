@@ -445,7 +445,7 @@ function managementSummaryTable(d,issues){
   const cells=fields.map(([key,value])=>'<td data-management-summary="'+esc(issue.id)+'|'+key+'" data-summary-label="'+esc(issue.title)+' · '+labels[key]+'" data-summary-original="'+esc(value)+'">'+esc(managementPrintBrief(d,issue,key,value))+'</td>').join('');
   return '<tr><td><strong>'+esc(issue.title)+'</strong>'+managementBadge(issue)+'</td>'+cells+'<td><a class="management-page-link" href="#management-issue-'+esc(issue.id)+'"><span data-management-page>—</span>쪽</a></td></tr>';
  }).join('');
- return '<p class="management-intro">담당 수의사가 확인한 관리 계획입니다. 참고범위 이탈과 진료 우선순위는 서로 다를 수 있습니다.</p><div class="management-counts">'+counts+'</div><table class="management-table"><thead><tr><th>관리 항목·상태</th><th>핵심 소견</th><th>실천할 일</th><th>재검·예정 검사</th><th>상세</th></tr></thead><tbody>'+rows+'</tbody></table><p class="management-reading-note">자세한 안내와 조기 상담 기준은 오른쪽 상세 쪽수에서 확인해주세요.</p>';
+ return '<p class="management-intro">담당 수의사가 확인한 관리 계획입니다. 참고범위 이탈과 진료 우선순위는 서로 다를 수 있습니다.</p><div class="management-counts">'+counts+'</div><table class="management-table"><thead><tr><th>관리 항목·상태</th><th>핵심 소견</th><th>실천할 일</th><th>재검·예정 검사</th><th>상세</th></tr></thead><tbody>'+rows+'</tbody></table><p class="management-reading-note">자세한 안내와 조기 상담 기준은 각 카드 상단의 상세 쪽수에서 확인해 주세요.</p>';
 }
 
 function blank(){return {date:today(),time:'',patient:{sex:'unknown',neutered:'unknown'},weight:null,veterinarian:'',history:'',medications:'',clinicalStatus:'inProgress',bcs:null,mcs:'',examSelection:['physical','nutrition'],exams:{},labs:[],images:[],managementIssues:[],overview:'',comparisonRecordId:'',summary:'',management:'',followup:'',questions:'',aiSource:'',reviewed:false};}
@@ -846,7 +846,7 @@ function reportHTML(d,p,images,hospital={},options={}){
  const photos=(images||[]).filter(im=>im.includeInPrint!==false),parts=[],previous=options.previous||null;
  const reviewed=d.clinicalStatus==='complete'&&d.reviewed&&d.veterinarian;
  const assetBase=typeof location==='object'&&/^https?:$/.test(location.protocol)?new URL('.',location.href).href:'https://carestepclinic.com/';
- const asset=name=>new URL(name,assetBase).href,version='20261225-healthcheck-selected-review';
+ const asset=name=>new URL(name,assetBase).href,version='20261226-healthcheck-summary-cards';
  const note=(label,value)=>value?'<article class="report-note"><h3>'+esc(label)+'</h3><p>'+esc(value)+'</p></article>':'';
  const logo=String(hospital.logo||'').trim(),safeLogo=/^(?:data:image\/(?:png|jpeg|webp|gif);base64,|https?:\/\/)/i.test(logo);
  const hospitalCover='<div class="hospital-cover">'+(safeLogo?'<img src="'+esc(logo)+'" alt="병원 로고" onerror="this.hidden=true">':'')+'<div><strong>'+esc(hospital.name||'')+'</strong>'+(hospital.address?'<p>'+esc(hospital.address)+'</p>':'')+(hospital.phone?'<p>전화 '+esc(hospital.phone)+'</p>':'')+'</div></div>';

@@ -320,13 +320,12 @@ thead{break-after:avoid}
 .dental-result-table tr{break-inside:avoid}
 .dental-result-table tr>:nth-child(n+2):nth-child(-n+5){width:11%}.dental-result-table tr>:last-child{width:44%}
 
-/* Wide management items keep the same confirmed status and full summary text. */
+/* Management summary cards repeat this header when their content spans pages. */
 .management-wide-table{margin:0 0 5mm}
 .management-wide-table thead th{width:100%!important;padding:3mm;border:1px solid #c5d8d1;background:#e8f2ef}
-.management-wide-heading{display:flex;align-items:center;flex-wrap:wrap;gap:2mm 3mm}
-.management-wide-heading>strong{font-size:11pt;flex:1 1 45%;min-width:0}
-.management-wide-heading>.management-badge{flex:none}
-.management-wide-heading>.management-page-link{margin-left:auto;white-space:nowrap}
+.management-wide-heading{display:grid;grid-template-columns:minmax(0,1fr) max-content 12mm;align-items:start;gap:3mm}
+.management-wide-heading>strong{min-width:0;font-size:11pt;word-break:keep-all;overflow-wrap:anywhere}
+.management-wide-heading>.management-page-link{text-align:right}
 .management-wide-table tbody td{width:100%;padding:3mm;border:1px solid #d6e1dc;white-space:normal}
 .management-summary-field{margin:0 0 3mm}
 .management-summary-field:last-child{margin-bottom:0}
