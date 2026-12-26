@@ -83,6 +83,8 @@
  const search=document.querySelector('[data-comparison-search]'),searchStatus=document.querySelector('[data-comparison-search-status]');
  const comparisonFilter=document.querySelector('[data-comparison-filter]');
  const review=document.querySelector('.report-review-options'),returnButton=document.querySelector('[data-comparison-return]');
+ const reportReturn=document.querySelector('[data-report-navigation-return]');
+ let reportOrigin=null;
  const reviewOptions=review.querySelector('.report-options'),comparisonTools=search.closest('[data-comparison-tools]');
  const selectedToggle=document.querySelector('[data-selected-comparisons]'), selectedPanel=document.querySelector('[data-selected-comparison-panel]');
  const selectedList=selectedPanel.querySelector('ul'),selectedEmpty=selectedPanel.querySelector('p');
@@ -288,13 +290,18 @@
   searchStatus.textContent=count?'비교 대상 '+count+'개'+(query.length||filter?' · 전체 '+comparisonChoices.length+'개':''):'검색 조건에 맞는 비교 항목이 없습니다.';
  }
 
+ function clearComparisonTarget(){
+  if(!originalView)return;
+  originalView.target.removeAttribute('data-original-view');
+  originalView.target.removeAttribute('tabindex');
+  originalView=null;returnButton.hidden=true;
+ }
+
  function showComparisonTarget(choice,target,selected){
   if(document.body.dataset.reportReady!=='true')return;
-  if(originalView){
-   originalView.target.removeAttribute('data-original-view');
-   originalView.target.removeAttribute('tabindex');
-  }
+  clearComparisonTarget();
   originalView={choice,target,query:search.value,filter:comparisonFilter.value,selected};
+  if(reportReturn)reportReturn.hidden=true;
   if(!selectedPanel.hidden)toggleSelectedPanel(false);
   review.open=false;returnButton.hidden=false;
   returnButton.textContent=(selected?'선택 목록':'비교 목록')+'으로 돌아가기 · Esc';
@@ -306,9 +313,9 @@
 
  function returnToComparison(){
   if(!originalView)return;
-  const {choice,target,query,filter,selected}=originalView;
-  originalView=null;target.removeAttribute('data-original-view');
-  target.removeAttribute('tabindex');returnButton.hidden=true;
+  const {choice,query,filter,selected}=originalView;
+  clearComparisonTarget();
+  if(reportReturn)reportReturn.hidden=!reportOrigin;
   if(selected){
    toggleSelectedPanel(true);
    const link=selectedList.querySelector('[data-view-comparison="'+choice.key+'"][href]');
@@ -325,8 +332,66 @@
   control.focus({preventScroll:true});
  }
  returnButton.addEventListener('click',returnToComparison);
+
+ const reportLinkSelector='.toc-link[href],.management-page-link[href],[data-report-card-title]';
+ const reportHref=control=>control.dataset.reportCardTitle||control.getAttribute('href');
+ const matchingReportLinks=(selector,href)=>[...pages.querySelectorAll(selector)].filter(control=>reportHref(control)===href);
+
+ function openReportDetail(event){
+  if(!reportReturn||event.defaultPrevented||event.button!==0||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+  const control=event.target.closest(reportLinkSelector);
+  if(!control||document.body.dataset.reportReady!=='true')return;
+  const href=reportHref(control),target=pages.querySelector('#'+CSS.escape(href.slice(1)));
+  const heading=target?.matches('.part-title')?target:target?.closest('.report-part')?.querySelector('.part-title');
+  if(!heading)return;
+  event.preventDefault();
+  const fromToc=control.matches('.toc-link');
+  const selector=fromToc?'.toc-link':control.matches('.management-page-link')?'.management-page-link':'[data-report-card-title]';
+  const usesHistory=!!reportOrigin?.usesHistory||location.hash!==href;
+  if(reportOrigin?.usesHistory)history.replaceState(history.state,'',href);
+  else if(usesHistory)history.pushState(history.state,'',href);
+  reportOrigin?.heading.removeAttribute('tabindex');
+  reportOrigin={
+   control,heading,selector,href,usesHistory,index:matchingReportLinks(selector,href).indexOf(control),
+   left:viewport.scrollLeft,gap:control.getBoundingClientRect().top-toolbar.getBoundingClientRect().bottom
+  };
+  clearComparisonTarget();
+  reportReturn.textContent=fromToc?'보던 목차로 돌아가기':'보던 카드로 돌아가기';
+  reportReturn.hidden=false;
+  heading.tabIndex=-1;heading.focus({preventScroll:true});
+  viewport.scrollLeft=0;
+  window.scrollBy({top:heading.getBoundingClientRect().top-toolbar.getBoundingClientRect().bottom-12,behavior:'instant'});
+ }
+
+ function restoreReportOrigin(){
+  if(!reportOrigin)return;
+  const {control,heading,selector,href,index,left,gap}=reportOrigin;
+  reportOrigin=null;heading.removeAttribute('tabindex');
+  reportReturn.hidden=true;reportReturn.disabled=false;
+  const links=control.isConnected?[]:matchingReportLinks(selector,href);
+  const source=control.isConnected?control:links[index]||links[0];
+  if(!source){pages.querySelector('.toc-link')?.focus();return;}
+  viewport.scrollLeft=left;
+  const bounds=viewport.getBoundingClientRect(),rect=source.getBoundingClientRect();
+  if(rect.right<=bounds.left||rect.left>=bounds.right)viewport.scrollLeft+=rect.left-bounds.left-12;
+  source.focus({preventScroll:true});
+  const visibleTop=toolbar.getBoundingClientRect().bottom;
+  const visibleGap=Math.max(10,Math.min(gap,innerHeight-visibleTop-source.getBoundingClientRect().height-10));
+  window.scrollBy({top:source.getBoundingClientRect().top-visibleTop-visibleGap,behavior:'instant'});
+ }
+
+ function returnToReportOrigin(){
+  if(!reportOrigin||reportReturn.disabled)return;
+  if(!reportOrigin.usesHistory){restoreReportOrigin();return;}
+  reportReturn.disabled=true;history.back();
+ }
+ reportReturn?.addEventListener('click',returnToReportOrigin);
+ pages.addEventListener('click',openReportDetail);
+ window.addEventListener('popstate',()=>{if(reportOrigin)requestAnimationFrame(restoreReportOrigin);});
  pages.addEventListener('keydown',event=>{
-  if(event.key==='Escape'&&originalView){event.preventDefault();returnToComparison();}
+  if(event.key!=='Escape')return;
+  if(originalView){event.preventDefault();returnToComparison();}
+  else if(reportOrigin){event.preventDefault();returnToReportOrigin();}
  });
 
 
@@ -594,6 +659,15 @@
    }
    if(summaryEditing){pages.setAttribute('aria-busy','false');fitScreen();setStatus('요약 문구를 편집하고 있습니다. 입력을 마치고 다른 곳을 누르면 반영됩니다.');return;}
    comparisonChangesPending=false;
+   if(reportReturn)for(const card of pages.querySelectorAll('.management-wide-heading')){
+    const title=card.querySelector(':scope>strong'),link=card.querySelector('.management-page-link[href]');
+    if(!title||!link)continue;
+    // Overlay the existing title in preview without changing the printed card.
+    const button=document.createElement('button');button.type='button';
+    button.dataset.reportCardTitle=link.getAttribute('href');
+    button.setAttribute('aria-label',title.textContent+' 상세 보기');
+    title.append(button);
+   }
    window.reportLayout={revision:token,pages:rendered.length,toc};document.body.dataset.reportReady='true';pages.setAttribute('aria-busy','false');printButton.disabled=false;fitScreen();
    updateSelectedLinks();
    setStatus('출력 준비 완료 · '+rendered.length+'쪽'+(comparisonChoices.length?' · 추가 반영 '+additions.length+'건 · 미반영 '+(comparisonChoices.length-additions.length)+'건':''));

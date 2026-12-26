@@ -51,12 +51,53 @@ for(const width of [1200,320])test('report titles match across cover, contents, 
  await ready(p);
  assert.match(await report.locator('#report-plan-renamed-summary').innerText(),/선택할 가상 추가 설명/);
  assert.deepEqual((await assertToc(p)).toc.map(item=>item.label),expected);
+ await p.locator('.report-review-options > summary').click();
+ const sectionTitle=report.locator('[data-report-topic][data-report-title="'+confirmed+'"] .part-title');
+ const cardTitle=report.getByRole('button',{name:confirmed+' 상세 보기',exact:true});
+ const cardPage=report.locator('.management-page-link[href]');
+ const tocLink=report.locator('.toc-topic .toc-link').filter({hasText:confirmed});
+ const back=p.locator('[data-report-navigation-return]');
+ const headingIsVisible=el=>el===document.activeElement
+  &&el.getBoundingClientRect().top>=document.querySelector('.print-tools').getBoundingClientRect().bottom
+  &&el.getBoundingClientRect().bottom<innerHeight;
+ await tocLink.evaluate(link=>link.scrollIntoView({block:'center'}));
+ await tocLink.press('Enter');
+ assert.equal(await sectionTitle.evaluate(headingIsVisible),true);
+ assert.equal(await back.innerText(),'보던 목차로 돌아가기');
+ await back.click();
+ await p.waitForFunction(()=>document.activeElement.matches('.toc-link')&&!location.hash);
+ await cardPage.click();
+ assert.equal(await sectionTitle.evaluate(headingIsVisible),true);
+ assert.equal(await back.innerText(),'보던 카드로 돌아가기');
+ await p.keyboard.press('Escape');
+ await p.waitForFunction(()=>document.activeElement.matches('.management-page-link')&&!location.hash);
+ if(width===320){
+  await p.getByRole('button',{name:'확대',exact:true}).click();
+  await cardTitle.evaluate(control=>{
+   const pane=document.querySelector('.report-viewport');
+   pane.scrollLeft=0;
+   const toolbar=document.querySelector('.print-tools');
+   scrollBy({top:control.getBoundingClientRect().top-toolbar.getBoundingClientRect().bottom-20,behavior:'instant'});
+  });
+  assert.equal(await cardTitle.evaluate(control=>{
+   const link=control.closest('thead').querySelector('.management-page-link');
+   return control.getBoundingClientRect().left<innerWidth&&link.getBoundingClientRect().left>innerWidth;
+  }),true);
+  await cardTitle.click({position:{x:25,y:6}});
+  assert.equal(await sectionTitle.evaluate(headingIsVisible),true);
+  await back.click();
+  await p.waitForFunction(()=>document.activeElement.matches('[data-report-card-title]')&&!location.hash);
+  assert.equal(await p.locator('.report-viewport').evaluate(pane=>pane.scrollLeft),0);
+  await p.getByRole('button',{name:'페이지 맞춤',exact:true}).click();
+ }
+ assert.equal(await report.locator('[data-comparison-included]').count(),1);
  const preview=await report.locator('.pagedjs_page').allTextContents();
  await p.evaluate(()=>{window.printCount=0;window.print=()=>window.printCount++;});
  await p.getByRole('button',{name:'인쇄·PDF 저장',exact:true}).click();
  assert.equal(await p.evaluate(()=>window.printCount),1);
  await p.emulateMedia({media:'print'});
  assert.equal(await p.locator('.print-tools').isVisible(),false);
+ assert.equal(await cardTitle.isVisible(),false);
  assert.deepEqual(await report.locator('.pagedjs_page').allTextContents(),preview);
  await p.pdf({path:path.join(out,'report-titles-'+width+'.pdf'),preferCSSPageSize:true,printBackground:true});
  assert.equal(JSON.stringify(d),baseline);
