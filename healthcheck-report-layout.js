@@ -40,10 +40,10 @@
  const updateToolbarHeight=()=>document.documentElement.style.setProperty('--report-toolbar-height',toolbar.offsetHeight+'px');
  new ResizeObserver(updateToolbarHeight).observe(toolbar);
  updateToolbarHeight();
- function setPreviewMode(next){
+ function setPreviewMode(next,keepPosition=true){
   if(next===previewMode)return;
   const readingTop=Math.max(0,toolbar.getBoundingClientRect().bottom)+10;
-  const sheet=!busy&&window.scrollY>0
+  const sheet=keepPosition&&!busy&&window.scrollY>0
    ?[...pages.querySelectorAll('.pagedjs_page')].find(page=>page.getBoundingClientRect().bottom>readingTop)
    :null;
   const previous=sheet?.getBoundingClientRect();
@@ -83,8 +83,13 @@
  const search=document.querySelector('[data-comparison-search]'),searchStatus=document.querySelector('[data-comparison-search-status]');
  const comparisonFilter=document.querySelector('[data-comparison-filter]');
  const review=document.querySelector('.report-review-options'),returnButton=document.querySelector('[data-comparison-return]');
+ const reportNavigation=document.querySelector('[data-report-navigation]');
  const reportReturn=document.querySelector('[data-report-navigation-return]');
- let reportOrigin=null;
+ const reportTocReturn=document.querySelector('[data-report-navigation-toc]');
+ const reportSteps=document.querySelector('[data-report-navigation-steps]');
+ const reportPrev=document.querySelector('[data-report-previous]'),reportNext=document.querySelector('[data-report-next]');
+ const reportVisits=new Map();
+ let reportVisit=null,reportVisitNumber=0,reportHeading=null,returningToReport=false;
  const reviewOptions=review.querySelector('.report-options'),comparisonTools=search.closest('[data-comparison-tools]');
  const selectedToggle=document.querySelector('[data-selected-comparisons]'), selectedPanel=document.querySelector('[data-selected-comparison-panel]');
  const selectedList=selectedPanel.querySelector('ul'),selectedEmpty=selectedPanel.querySelector('p');
@@ -301,7 +306,7 @@
   if(document.body.dataset.reportReady!=='true')return;
   clearComparisonTarget();
   originalView={choice,target,query:search.value,filter:comparisonFilter.value,selected};
-  if(reportReturn)reportReturn.hidden=true;
+  updateReportNavigation();
   if(!selectedPanel.hidden)toggleSelectedPanel(false);
   review.open=false;returnButton.hidden=false;
   returnButton.textContent=(selected?'선택 목록':'비교 목록')+'으로 돌아가기 · Esc';
@@ -315,7 +320,7 @@
   if(!originalView)return;
   const {choice,query,filter,selected}=originalView;
   clearComparisonTarget();
-  if(reportReturn)reportReturn.hidden=!reportOrigin;
+  updateReportNavigation();
   if(selected){
    toggleSelectedPanel(true);
    const link=selectedList.querySelector('[data-view-comparison="'+choice.key+'"][href]');
@@ -337,37 +342,95 @@
  const reportHref=control=>control.dataset.reportCardTitle||control.getAttribute('href');
  const matchingReportLinks=(selector,href)=>[...pages.querySelectorAll(selector)].filter(control=>reportHref(control)===href);
 
- function openReportDetail(event){
-  if(!reportReturn||event.defaultPrevented||event.button!==0||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
-  const control=event.target.closest(reportLinkSelector);
-  if(!control||document.body.dataset.reportReady!=='true')return;
-  const href=reportHref(control),target=pages.querySelector('#'+CSS.escape(href.slice(1)));
-  const heading=target?.matches('.part-title')?target:target?.closest('.report-part')?.querySelector('.part-title');
-  if(!heading)return;
-  event.preventDefault();
-  const fromToc=control.matches('.toc-link');
-  const selector=fromToc?'.toc-link':control.matches('.management-page-link')?'.management-page-link':'[data-report-card-title]';
-  const usesHistory=!!reportOrigin?.usesHistory||location.hash!==href;
-  if(reportOrigin?.usesHistory)history.replaceState(history.state,'',href);
-  else if(usesHistory)history.pushState(history.state,'',href);
-  reportOrigin?.heading.removeAttribute('tabindex');
-  reportOrigin={
-   control,heading,selector,href,usesHistory,index:matchingReportLinks(selector,href).indexOf(control),
-   left:viewport.scrollLeft,gap:control.getBoundingClientRect().top-toolbar.getBoundingClientRect().bottom
-  };
-  clearComparisonTarget();
-  reportReturn.textContent=fromToc?'보던 목차로 돌아가기':'보던 카드로 돌아가기';
-  reportReturn.hidden=false;
+ function detailHeading(href){
+  const target=pages.querySelector('#'+CSS.escape(href.slice(1)));
+  return target?.matches('.part-title')?target:target?.closest('.report-part')?.querySelector('.part-title');
+ }
+
+ function neighboringSections(){
+  if(!reportVisit||document.body.dataset.reportReady!=='true')return [];
+  const currentHeading=detailHeading(reportVisit.href);
+  const section=currentHeading?.closest('.report-part');
+  if(!section)return [];
+  const group=section.dataset.reportGroup;
+  const fromCard=reportVisit.origin.selector!=='.toc-link';
+  const byTopic=section.hasAttribute('data-report-topic');
+  // The summary is a list. Step through linked cards, topics, or items in the same exam or guide group.
+  if(!fromCard&&!byTopic&&group==='plan')return [];
+  const selector=fromCard?'.management-page-link[href]':byTopic?'.toc-topic .toc-link[href]':'.toc-link[href]';
+  const hrefs=[...new Set([...pages.querySelectorAll(selector)].map(reportHref))];
+  const entries=hrefs.map(href=>({href,heading:detailHeading(href)}))
+   .filter(({heading})=>heading?.closest('.report-part')?.dataset.reportGroup===group);
+  const current=entries.findIndex(({heading})=>heading===currentHeading);
+  return current<0?[]:[entries[current-1],entries[current+1]];
+ }
+
+ function stepsBackToToc(){
+  let steps=1;
+  for(let visit=reportVisit;visit;visit=visit.parent,steps++)if(visit.origin.selector==='.toc-link')return steps;
+  return 0;
+ }
+
+ function updateReportNavigation(){
+  if(!reportReturn)return;
+  const show=!!reportVisit&&!originalView;
+  if(reportNavigation)reportNavigation.hidden=!show;
+  reportReturn.hidden=!show;
+  reportReturn.disabled=returningToReport;
+  if(show)reportReturn.textContent=reportVisit.origin.selector==='.toc-link'?'보던 목차로 돌아가기':'보던 카드로 돌아가기';
+  if(reportTocReturn){
+   reportTocReturn.hidden=!show||stepsBackToToc()<=1;
+   reportTocReturn.disabled=returningToReport;
+  }
+  if(reportSteps){
+   const [previous,next]=show?neighboringSections():[];
+   reportSteps.hidden=!previous&&!next;
+   for(const [button,entry] of [[reportPrev,previous],[reportNext,next]]){
+    button.disabled=!entry||returningToReport;
+    button.title=entry?.heading.textContent||'';
+   }
+  }
+ }
+
+ function focusReportHeading(heading){
+  reportHeading?.removeAttribute('tabindex');
+  reportHeading=heading;
+  updateReportNavigation();
   heading.tabIndex=-1;heading.focus({preventScroll:true});
   viewport.scrollLeft=0;
   window.scrollBy({top:heading.getBoundingClientRect().top-toolbar.getBoundingClientRect().bottom-12,behavior:'instant'});
  }
 
- function restoreReportOrigin(){
-  if(!reportOrigin)return;
-  const {control,heading,selector,href,index,left,gap}=reportOrigin;
-  reportOrigin=null;heading.removeAttribute('tabindex');
-  reportReturn.hidden=true;reportReturn.disabled=false;
+ function openReportDetail(event){
+  if(!reportReturn||returningToReport||event.defaultPrevented||event.button!==0||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+  const control=event.target.closest(reportLinkSelector);
+  if(!control||document.body.dataset.reportReady!=='true')return;
+  const href=reportHref(control),heading=detailHeading(href);
+  if(!heading)return;
+  event.preventDefault();
+  const selector=control.matches('.toc-link')?'.toc-link':control.matches('.management-page-link')?'.management-page-link':'[data-report-card-title]';
+  const origin={control,selector,href,index:matchingReportLinks(selector,href).indexOf(control),mode:previewMode,
+   left:viewport.scrollLeft,gap:control.getBoundingClientRect().top-toolbar.getBoundingClientRect().bottom};
+  // A new link after going back replaces any discarded forward entries.
+  for(const id of reportVisits.keys())if(id>(reportVisit?.id||0))reportVisits.delete(id);
+  const id=++reportVisitNumber;
+  history.pushState({reportVisit:id},'',href);
+  reportVisit={id,href,parent:reportVisit,origin};
+  reportVisits.set(id,reportVisit);
+  clearComparisonTarget();
+  focusReportHeading(heading);
+ }
+
+ function stepToReportSection(index){
+  const entry=neighboringSections()[index];
+  if(!entry||returningToReport)return;
+  history.replaceState(history.state,'',entry.href);
+  reportVisit.href=entry.href;
+  focusReportHeading(entry.heading);
+ }
+
+ function restoreReportOrigin({control,selector,href,index,mode,left,gap}){
+  setPreviewMode(mode,false);
   const links=control.isConnected?[]:matchingReportLinks(selector,href);
   const source=control.isConnected?control:links[index]||links[0];
   if(!source){pages.querySelector('.toc-link')?.focus();return;}
@@ -380,18 +443,36 @@
   window.scrollBy({top:source.getBoundingClientRect().top-visibleTop-visibleGap,behavior:'instant'});
  }
 
- function returnToReportOrigin(){
-  if(!reportOrigin||reportReturn.disabled)return;
-  if(!reportOrigin.usesHistory){restoreReportOrigin();return;}
-  reportReturn.disabled=true;history.back();
+ function returnToReportOrigin(steps=1){
+  if(!reportVisit||returningToReport||steps<1)return;
+  returningToReport=true;updateReportNavigation();
+  history.go(-steps);
  }
- reportReturn?.addEventListener('click',returnToReportOrigin);
+ reportReturn?.addEventListener('click',()=>returnToReportOrigin());
+ reportTocReturn?.addEventListener('click',()=>returnToReportOrigin(stepsBackToToc()));
+ reportPrev?.addEventListener('click',()=>stepToReportSection(0));
+ reportNext?.addEventListener('click',()=>stepToReportSection(1));
  pages.addEventListener('click',openReportDetail);
- window.addEventListener('popstate',()=>{if(reportOrigin)requestAnimationFrame(restoreReportOrigin);});
+ window.addEventListener('popstate',event=>{
+  const destination=reportVisits.get(event.state?.reportVisit)||null;
+  if(destination===reportVisit)return;
+  // Returning past a card visit restores the earlier list that was actually requested.
+  let departed=reportVisit;
+  while(departed&&departed.parent!==destination)departed=departed.parent;
+  reportVisit=destination;returningToReport=false;
+  reportHeading?.removeAttribute('tabindex');reportHeading=null;
+  clearComparisonTarget();updateReportNavigation();
+  requestAnimationFrame(()=>{
+   if(reportVisit!==destination)return;
+   if(departed){restoreReportOrigin(departed.origin);return;}
+   const heading=destination&&detailHeading(destination.href);
+   if(heading)focusReportHeading(heading);
+  });
+ });
  pages.addEventListener('keydown',event=>{
   if(event.key!=='Escape')return;
   if(originalView){event.preventDefault();returnToComparison();}
-  else if(reportOrigin){event.preventDefault();returnToReportOrigin();}
+  else if(reportVisit){event.preventDefault();returnToReportOrigin();}
  });
 
 
@@ -669,6 +750,7 @@
     title.append(button);
    }
    window.reportLayout={revision:token,pages:rendered.length,toc};document.body.dataset.reportReady='true';pages.setAttribute('aria-busy','false');printButton.disabled=false;fitScreen();
+   updateReportNavigation();
    updateSelectedLinks();
    setStatus('출력 준비 완료 · '+rendered.length+'쪽'+(comparisonChoices.length?' · 추가 반영 '+additions.length+'건 · 미반영 '+(comparisonChoices.length-additions.length)+'건':''));
   }catch(e){if(!queued&&comparisonTimer===null){clean();setStatus(e.message||'출력 준비에 실패했습니다. 다시 준비를 눌러주세요.',true);retry.hidden=false;pages.setAttribute('aria-busy','false');}}

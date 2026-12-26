@@ -104,6 +104,119 @@ for(const width of [1200,320])test('report titles match across cover, contents, 
  assert.deepEqual(errors,[]);
 });
 
+for(const width of [1200,320])test('linked report sections keep both list positions through stepping and zoom changes '+width,async t=>{
+ const titles=['가상 경과 확인','가상 식사 관찰','가상 재검 안내'];
+ const issues=titles.map((title,index)=>({id:'sequence-'+index,title,
+  finding:'저장된 가상 소견 '+index,action:'실천 방법: 가상 관찰 '+index,
+  timing:'권고 시점: 가상 재검 '+index,status:'followup',confirmed:true,links:[]}));
+ const d=fixture();
+ for(const [field,key] of [['summary','finding'],['management','action'],['followup','timing']]){
+  d[field]=issues.map(issue=>'['+issue.title+']\n'+issue[key]).join('\n\n');
+ }
+ const basis=h.managementBasis(d);
+ d.managementIssues=issues.map((issue,index)=>({...issue,basis,meaning:index===0?'출력에 선택할 가상 소견':''}));
+ const record=JSON.stringify(d),{p,errors}=await open(d,{},width);
+ t.after(()=>p.close());
+ const report=p.locator('#report-pages'),toolbar=p.locator('.print-tools');
+ const review=p.locator('.report-review-options > summary');
+ await review.click();
+ await p.locator('[data-comparison-choice]').check();
+ await ready(p);await review.click();
+ const output=await report.locator('.pagedjs_page').allTextContents();
+ const previous=toolbar.getByRole('button',{name:'이전 항목',exact:true});
+ const next=toolbar.getByRole('button',{name:'다음 항목',exact:true});
+ const toCard=toolbar.getByRole('button',{name:'보던 카드로 돌아가기',exact:true});
+ const toToc=toolbar.getByRole('button',{name:'보던 목차로 돌아가기',exact:true});
+ const zoom=toolbar.getByRole('button',{name:'확대',exact:true});
+ const fit=toolbar.getByRole('button',{name:'페이지 맞춤',exact:true});
+ const toc=title=>report.locator('.toc-link').filter({hasText:title});
+ const heading=title=>report.locator('.part-title').filter({hasText:title});
+
+ async function place(control,left,gap){
+  await control.evaluate((node,{left,gap})=>{
+   const pane=document.querySelector('.report-viewport'),toolbar=document.querySelector('.print-tools');
+   pane.scrollLeft=left===-1?pane.scrollWidth:left;
+   scrollBy({top:node.getBoundingClientRect().top-toolbar.getBoundingClientRect().bottom-gap,behavior:'instant'});
+   node.focus({preventScroll:true});
+  },{left,gap});
+ }
+ async function position(){
+  return await p.evaluate(()=>({
+   mode:document.querySelector('[data-report-view=enlarged]').getAttribute('aria-pressed'),
+   x:document.querySelector('.report-viewport').scrollLeft,y:window.scrollY
+  }));
+ }
+ async function assertHeading(title){
+  assert.equal(await heading(title).evaluate(node=>node===document.activeElement&&
+   node.getBoundingClientRect().top>=document.querySelector('.print-tools').getBoundingClientRect().bottom),true);
+ }
+ async function assertReturn(control,origin){
+  const focused=await control.elementHandle();
+  await p.waitForFunction(node=>node===document.activeElement,focused);
+  const returned=await position();
+  assert.equal(returned.mode,origin.mode);
+  assert.ok(Math.abs(returned.x-origin.x)<=1,JSON.stringify({origin,returned}));
+  assert.ok(Math.abs(returned.y-origin.y)<=2,JSON.stringify({origin,returned}));
+ }
+
+ const middleToc=toc(titles[1]);
+ await place(middleToc,0,125);
+ const topicOrigin=await position();
+ await p.keyboard.press('Enter');
+ await assertHeading(titles[1]);
+ const historyLength=await p.evaluate(()=>history.length);
+ await next.click();
+ await assertHeading(titles[2]);
+ assert.equal(await next.isDisabled(),true);
+ await previous.click();
+ await previous.click();
+ await assertHeading(titles[0]);
+ assert.equal(await previous.isDisabled(),true);
+ assert.equal(await p.evaluate(()=>history.length),historyLength);
+ await toToc.click();
+ await assertReturn(middleToc,topicOrigin);
+
+ await zoom.click();
+ const summaryToc=toc('검진 결과 요약');
+ await place(summaryToc,width===320?90:0,145);
+ const summaryOrigin=await position();
+ await p.keyboard.press('Enter');
+ await assertHeading('검진 결과 요약');
+ const pageLink=report.locator('.management-wide-table').filter({hasText:titles[1]}).locator('.management-page-link[href]');
+ await place(pageLink,width===320?-1:0,165);
+ const cardOrigin=await position();
+ if(width===320)assert.ok(cardOrigin.x>summaryOrigin.x&&summaryOrigin.x>0);
+ await p.keyboard.press('Enter');
+ await assertHeading(titles[1]);
+ assert.equal(await toCard.isVisible(),true);
+ assert.equal(await toToc.isVisible(),true);
+ await next.click();
+ await assertHeading(titles[2]);
+ await fit.click();
+ await toCard.click();
+ await assertReturn(pageLink,cardOrigin);
+ assert.equal(await toToc.isVisible(),true);
+ await p.keyboard.press('Enter');
+ await assertHeading(titles[1]);
+ await fit.click();
+ await toToc.click();
+ await assertReturn(summaryToc,summaryOrigin);
+ assert.equal(await toToc.isVisible(),false);
+
+ await place(middleToc,width===320?85:0,120);
+ const browserOrigin=await position();
+ await p.keyboard.press('Enter');
+ await assertHeading(titles[1]);
+ await fit.click();await p.goBack();
+ await assertReturn(middleToc,browserOrigin);
+ assert.match(await report.locator('[data-comparison-included]').innerText(),/출력에 선택할 가상 소견/);
+ await p.emulateMedia({media:'print'});
+ assert.equal(await toolbar.isVisible(),false);
+ assert.deepEqual(await report.locator('.pagedjs_page').allTextContents(),output);
+ assert.equal(JSON.stringify(d),record);
+ assert.deepEqual(errors,[]);
+});
+
 test('contents and reading note stay together across cover overflow boundaries',async()=>{
  for(const lines of Array.from({length:20},(_,i)=>i+1)){
   const d=fixture();d.overview=Array.from({length:lines},(_,i)=>'관찰 '+(i+1)+': 입력한 검사 결과와 관찰 내용을 함께 검토합니다.').join('\n');
