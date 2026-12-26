@@ -13,8 +13,12 @@ async function preview(page){
  await page.locator('[data-action=print]').click();
  const report=await opened;
  await report.waitForURL('blob:**');
- await report.waitForFunction(()=>document.body?.dataset.reportReady==='true',null,{timeout:25000});
+ await waitForReport(report);
  return report;
+}
+
+async function waitForReport(report){
+ await report.waitForFunction(()=>document.body?.dataset.reportReady==='true',null,{timeout:25000});
 }
 
 for(const width of [320,390,1440])test('management reminders reach the matching field and report exclusions track confirmation '+width,async t=>{
@@ -73,10 +77,18 @@ for(const width of [320,390,1440])test('management reminders reach the matching 
  assert.equal(await p.evaluate(()=>document.activeElement.id),'hc-management-second-meaning');
 
  const initial=await preview(p);
- const draftText=await initial.locator('.report-pages').textContent();
+ const draftPages=initial.locator('.report-pages');
+ const draftText=await draftPages.textContent();
  assert.match(draftText,/검토 중 초안 · 확정 전/);
- assert.match(draftText,/별도 관리 항목 전용 소견/);
- assert.doesNotMatch(draftText,/첫 관리 항목 전용 소견|둘째 관리 항목 전용 소견|수의사 확인 필요/);
+ assert.match(draftText,/직접 작성한 가상 종합소견/);
+ assert.deepEqual(await draftPages.locator('.management-wide-heading > strong').allTextContents(),['별도 관리 항목명']);
+ assert.doesNotMatch(draftText,/별도 관리 항목 전용 소견|첫 관리 항목 전용 소견|둘째 관리 항목 전용 소견|수의사 확인 필요/);
+ await initial.locator('.report-review-options > summary').click();
+ const draftCandidate=initial.locator('[data-comparison-options] fieldset');
+ assert.equal(await draftCandidate.count(),1);
+ assert.match(await draftCandidate.locator('legend').innerText(),/관리 항목에만 있음/);
+ assert.match(await draftCandidate.locator('pre').last().innerText(),/별도 관리 항목 전용 소견/);
+ assert.equal(await draftCandidate.getByRole('checkbox').isChecked(),false);
  await initial.close();
 
  await jumps.first().click();
@@ -109,11 +121,39 @@ for(const width of [320,390,1440])test('management reminders reach the matching 
  assert.equal(saved.exams.physical,'기존 가상 검사');
  assert.equal(saved.summary,'직접 작성한 가상 종합소견');
  assert.equal(saved.managementIssues[0].action,'직접 작성한 관리 계획');
+ assert.equal(saved.reviewed,true);
  assert.deepEqual(saved.managementIssues.map(row=>row.status),['care','followup','clear']);
  const final=await preview(p);
- const finalText=await final.locator('.report-pages').textContent();
- assert.match(finalText,/첫 관리 항목 전용 소견/);
- assert.match(finalText,/둘째 관리 항목 전용 소견/);
+ const finalPages=final.locator('.report-pages');
+ const finalText=await finalPages.textContent();
+ assert.match(finalText,/직접 작성한 가상 종합소견/);
  assert.doesNotMatch(finalText,/검토 중 초안 · 확정 전|수의사 확인 필요/);
+ assert.doesNotMatch(finalText,/첫 관리 항목 전용 소견|둘째 관리 항목 전용 소견|별도 관리 항목 전용 소견|직접 작성한 관리 계획/);
+ assert.equal(await finalPages.locator('.management-wide-table').count(),3);
+ await final.locator('.report-review-options > summary').click();
+ const candidates=final.locator('[data-comparison-options] fieldset');
+ const firstFinding=candidates.filter({hasText:'첫 관리 항목 전용 소견'});
+ const secondFinding=candidates.filter({hasText:'둘째 관리 항목 전용 소견'});
+ const otherFinding=candidates.filter({hasText:'별도 관리 항목 전용 소견'});
+ for(const candidate of [firstFinding,secondFinding,otherFinding]){
+  assert.equal(await candidate.count(),1);
+  assert.equal(await candidate.getByRole('checkbox').isChecked(),false);
+ }
+ await firstFinding.getByRole('checkbox').check();
+ await waitForReport(final);
+ assert.match(await finalPages.locator('[data-management-summary="first|finding"]').innerText(),/첫 관리 항목 전용 소견/);
+ assert.equal(await finalPages.locator('#report-plan-first-summary [data-comparison-included]').innerText(),'첫 관리 항목 전용 소견');
+ assert.doesNotMatch(await finalPages.innerText(),/둘째 관리 항목 전용 소견|별도 관리 항목 전용 소견|직접 작성한 관리 계획/);
+ await firstFinding.getByRole('checkbox').uncheck();
+ await secondFinding.getByRole('checkbox').check();
+ await waitForReport(final);
+ assert.match(await finalPages.locator('[data-management-summary="second|finding"]').innerText(),/둘째 관리 항목 전용 소견/);
+ assert.equal(await finalPages.locator('#report-plan-second-summary [data-comparison-included]').innerText(),'둘째 관리 항목 전용 소견');
+ assert.doesNotMatch(await finalPages.innerText(),/첫 관리 항목 전용 소견|별도 관리 항목 전용 소견|직접 작성한 관리 계획/);
+ const selectedPages=await finalPages.locator('.pagedjs_page').allTextContents();
+ await final.emulateMedia({media:'print'});
+ assert.equal(await final.locator('.print-tools').isVisible(),false);
+ assert.deepEqual(await finalPages.locator('.pagedjs_page').allTextContents(),selectedPages);
+ assert.deepEqual(await p.evaluate(()=>stored.body.healthcheckChart),saved);
  await final.close();
 });
