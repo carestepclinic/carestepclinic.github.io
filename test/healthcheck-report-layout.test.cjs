@@ -1,5 +1,6 @@
 const {test,before,after}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {chromium}=require('playwright'),h=require('../healthcheck-record.js'),{routeReportAssets}=require('./report-assets.cjs');
+const {PDFDocument,PDFName}=require('../pdf-lib-1.17.1.min.js');
 const out=process.env.HEALTHCHECK_REPORT_OUT||'/tmp/healthcheck-report-layout';fs.mkdirSync(out,{recursive:true});
 let browser;before(async()=>{browser=await chromium.launch({executablePath:process.env.HQ_TEST_BROWSER,headless:true});});after(async()=>{await browser?.close();});
 const patient={name:'가상 환자',species:'cat',guardianName:'가상 보호자',chartNumber:'DESIGN-TEST'};
@@ -93,6 +94,39 @@ for(const width of [1200,320])test('report titles match across cover, contents, 
  assert.equal(await report.locator('[data-comparison-included]').count(),1);
  const preview=await report.locator('.pagedjs_page').allTextContents();
  await p.evaluate(()=>{window.printCount=0;window.print=()=>window.printCount++;});
+ if(width===320)await p.getByRole('button',{name:'확대',exact:true}).click();
+ const pdfButton=p.getByRole('button',{name:'PDF 다운로드',exact:true});
+ const expectedTargets=await p.evaluate(()=>{
+  const pages=[...document.querySelectorAll('.pagedjs_page')];
+  return pages.map(sheet=>[...sheet.querySelectorAll('a[href^="#"]')].flatMap(link=>{
+   const target=document.getElementById(link.hash.slice(1));
+   const index=pages.indexOf(target?.closest('.pagedjs_page'));
+   return index<0?[]:Array.from(link.getClientRects(),()=>index);
+  }));
+ });
+ const downloadEvent=p.waitForEvent('download',{timeout:40000});
+ const [download]=await Promise.all([downloadEvent,(async()=>{
+  await pdfButton.click();
+  const pdfStatus=p.locator('[data-report-pdf-status]');
+  await p.waitForFunction(()=>/다운로드를 시작|^PDF[^\n]*못했습니다|^PDF[^\n]*없습니다/.test(document.querySelector('[data-report-pdf-status]').textContent));
+  assert.match(await pdfStatus.innerText(),/PDF 다운로드를 시작했습니다/);
+ })()]);
+ assert.equal(await p.evaluate(()=>window.printCount),0);
+ assert.equal(download.suggestedFilename(),'가상 환자-건강검진-2026-11-13.pdf');
+ const saved=path.join(out,'report-download-'+width+'.pdf');
+ await download.saveAs(saved);
+ const pdf=await PDFDocument.load(fs.readFileSync(saved));
+ const pdfPages=pdf.getPages();
+ assert.equal(pdfPages.length,preview.length);
+ for(const [index,page] of pdfPages.entries()){
+  const dimensions=page.getSize();
+  assert.ok(Math.abs(dimensions.width-210*72/25.4)<.01);
+  assert.ok(Math.abs(dimensions.height-297*72/25.4)<.01);
+  const links=page.node.Annots()?.asArray()||[];
+  const destinations=links.map(link=>pdf.context.lookup(link).get(PDFName.of('Dest')).get(0).toString());
+  assert.deepEqual(destinations,expectedTargets[index].map(target=>pdfPages[target].ref.toString()));
+ }
+ assert.ok(expectedTargets.flat().length>expected.length,'card link included in the PDF');
  await p.getByRole('button',{name:'인쇄·PDF 저장',exact:true}).click();
  assert.equal(await p.evaluate(()=>window.printCount),1);
  await p.emulateMedia({media:'print'});

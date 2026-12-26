@@ -3,6 +3,7 @@
  'use strict';
  const settings=JSON.parse(document.getElementById('report-settings').textContent),template=document.getElementById('report-source'),pages=document.getElementById('report-pages');
  const printButton=document.querySelector('[data-print]'),retry=document.querySelector('[data-rebuild]'),status=document.querySelector('.print-state'),include=document.querySelector('[data-include-guides]');
+ const pdfButton=document.querySelector('[data-report-pdf]'),pdfStatus=document.querySelector('[data-report-pdf-status]'),monochrome=document.querySelector('[data-report-mono]');
  const guideOptions=document.querySelector('[data-guide-options]'),photoOptions=document.querySelector('[data-photo-options]'),mode=document.querySelector('[data-report-mode]');
  const toolbar=document.querySelector('.print-tools'),viewport=pages.closest('.report-viewport');
  const zoomButtons=[...document.querySelectorAll('[data-report-view]')],panHint=document.querySelector('[data-report-pan-hint]');
@@ -10,7 +11,64 @@
  let previewMode='fit';
  let engine=null,cssPromise=null,busy=false,queued=false,revision=0,comparisonTimer=null;
  const guideChoices=[],photoChoices=new Map();
- const setStatus=(text,error=false)=>{status.textContent=text;status.classList.toggle('print-error',error);};
+ const pdfScripts=new Map();
+ let downloading=false;
+ const isReady=()=>document.body.dataset.reportReady==='true';
+ const syncPdfButton=()=>{if(pdfButton)pdfButton.disabled=downloading||!isReady();};
+ const setStatus=(text,error=false)=>{status.textContent=text;status.classList.toggle('print-error',error);syncPdfButton();};
+ function setPdfStatus(text,error=false){
+  pdfStatus.hidden=false;
+  pdfStatus.textContent=text;
+  pdfStatus.classList.toggle('print-error',error);
+ }
+ function loadPdfScript(url,globalName){
+  if(window[globalName])return Promise.resolve(window[globalName]);
+  if(!pdfScripts.has(url)){
+   pdfScripts.set(url,new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    const finish=()=>{
+     clearTimeout(timer);
+     script.remove();
+     if(window[globalName])resolve(window[globalName]);
+     else reject(Error('PDF 다운로드 기능을 불러오지 못했습니다. 다시 시도해주세요.'));
+    };
+    const timer=setTimeout(finish,20000);
+    script.onload=script.onerror=finish;
+    script.src=url;
+    document.head.append(script);
+   }).catch(error=>{pdfScripts.delete(url);throw error;}));
+  }
+  return pdfScripts.get(url);
+ }
+ async function downloadReport(){
+  if(downloading||!isReady())return;
+  const report=window.reportLayout,gray=!!monochrome?.checked;
+  const current=()=>isReady()&&window.reportLayout===report&&!!monochrome?.checked===gray;
+  const changed='보고서 구성이 바뀌었습니다. 최신 미리보기를 확인하고 다시 다운로드해주세요.';
+  downloading=true;syncPdfButton();
+  setPdfStatus('PDF를 준비하고 있습니다.');
+  try{
+   const [renderer,P]=await Promise.all([
+    loadPdfScript(settings.pdfScript,'CarestepHealthcheckPDF'),
+    loadPdfScript(new URL('pdf-lib-1.17.1.min.js',settings.assetBase).href,'PDFLib')
+   ]);
+   if(!current())throw Error(changed);
+   const bytes=await renderer.create(P,{
+    pages,fontUrl:new URL('pretendard-variable-1.3.9.woff2',settings.assetBase).href,
+    title:document.title,monochrome:gray,current,
+    progress:(page,total)=>{pdfStatus.textContent='PDF 준비 중 · '+page+'/'+total+'쪽';}
+   });
+   if(!current())throw Error(changed);
+   const link=document.createElement('a'),url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
+   link.href=url;link.download=settings.pdfFileName;link.hidden=true;
+   document.body.append(link);link.click();link.remove();
+   setTimeout(()=>URL.revokeObjectURL(url),60000);
+   setPdfStatus('PDF 다운로드를 시작했습니다 · '+report.pages+'쪽');
+  }catch(error){
+   const message=error instanceof Error&&/[가-힣]/.test(error.message)?error.message:'PDF를 다운로드하지 못했습니다. 다시 시도해주세요.';
+   setPdfStatus(message,true);
+  }finally{downloading=false;syncPdfButton();}
+ }
  function checkbox(label,key){const wrapper=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=true;input.dataset.guideChoice=key;wrapper.append(input,document.createTextNode(' '+label));guideOptions.append(wrapper);input.addEventListener('change',()=>{mode.value='custom';schedule();});return input;}
  for(const [partIndex,part] of [...template.content.querySelectorAll('[data-report-appendix=true]')].entries()){
   const cards=part.querySelector('.bcs-grid')?[]:[...part.querySelectorAll('.lab-guide,.exam-guide')];
@@ -32,9 +90,10 @@
  mode.addEventListener('change',()=>{include.checked=!['concise','summary'].includes(mode.value)&&guideChoices.length>0;guideOptions.querySelectorAll('input').forEach(x=>{x.disabled=!include.checked;if(mode.value==='detailed')x.checked=true;});schedule();});
  guideOptions.querySelectorAll('input').forEach(x=>x.disabled=!include.checked);
  document.querySelector('[data-photo-layout]').addEventListener('change',schedule);
- document.querySelector('[data-report-mono]')?.addEventListener('change',e=>{pages.style.filter=e.target.checked?'grayscale(1)':'';});
+ monochrome?.addEventListener('change',e=>{pages.style.filter=e.target.checked?'grayscale(1)':'';});
  retry.addEventListener('click',()=>{cssPromise=null;schedule();});
  printButton.addEventListener('click',()=>{if(document.body.dataset.reportReady==='true')window.print();});
+ pdfButton?.addEventListener('click',downloadReport);
  for(const button of zoomButtons)button.addEventListener('click',()=>setPreviewMode(button.dataset.reportView));
  window.addEventListener('resize',fitScreen);
  const updateToolbarHeight=()=>document.documentElement.style.setProperty('--report-toolbar-height',toolbar.offsetHeight+'px');
