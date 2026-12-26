@@ -7,7 +7,7 @@ function fixture(){const d={...h.blank(),date:'2026-11-17',veterinarian:'가상 
 async function ready(p){await p.waitForFunction(()=>document.body.dataset.reportReady==='true'||!document.querySelector('[data-rebuild]').hidden);assert.equal(await p.locator('body').getAttribute('data-report-ready'),'true',await p.locator('.print-state').innerText());}
 async function open(d=fixture(),width=1200,height=1000){const p=await browser.newPage({viewport:{width,height}});await routeReportAssets(p.context());await p.setContent(h.reportHTML(d,{name:'가상 환자',species:'cat',guardianName:'가상 보호자'},[],{name:'가상 동물병원'}));await ready(p);return p;}
 async function boundaries(p){assert.ok(await p.locator('#report-pages .report-part').evaluateAll(parts=>{const seen=new Set();return parts.every(part=>{const key=part.dataset.reportPart;if(seen.has(key))return true;seen.add(key);return part.dataset.newPage!=='true'||part.closest('.pagedjs_page').querySelector('.report-part')===part;});}));assert.ok(await p.locator('#report-pages .toc-link').evaluateAll(links=>{const pages=[...document.querySelectorAll('.pagedjs_page')];return links.every(a=>Number(a.querySelector('.toc-page').textContent)===pages.indexOf(document.querySelector(a.getAttribute('href')).closest('.pagedjs_page'))+1);}));}
-for(const width of [390,1200])test('preview summary edits are isolated, reversible and do not cut long clinical sentences '+width,async()=>{const d=fixture();d.managementIssues[0].finding='안내 조건을 확인하는 긴 가상 문장입니다. '.repeat(12)+'원문 마지막 보존';d.summary='[기존 종합소견]\n'+d.managementIssues[0].finding;d.managementIssues[0].basis=h.managementBasis(d);const original=JSON.stringify(d),p=await open(d,width);const printed=p.locator('#report-pages [data-management-summary="issue-one|finding"]');assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));assert.match(await p.locator('#report-pages').innerText(),/원문 마지막 보존/);await p.locator('.report-review-options>summary').click();await p.locator('.report-summary-review>summary').click();const input=p.locator('[data-summary-edit="issue-one|finding"]');await input.fill('확인할 핵심 내용');await input.blur();await ready(p);assert.equal(await printed.innerText(),'확인할 핵심 내용');assert.match(await p.locator('#report-pages').innerText(),/원문 마지막 보존/);assert.equal(JSON.stringify(d),original);await p.locator('[data-summary-reset="issue-one|finding"]').click();await ready(p);assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));await input.fill('잠시 편집');await input.fill(h.managementBrief(d.managementIssues[0].finding));await input.blur();await ready(p);assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));await boundaries(p);assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await p.close();});
+for(const width of [390,1200])test('preview summary edits are isolated, reversible and do not cut long clinical sentences '+width,async()=>{const d=fixture();d.managementIssues[0].finding='안내 조건을 확인하는 긴 가상 문장입니다. '.repeat(12)+'원문 마지막 보존';d.summary='[기존 종합소견]\n'+d.managementIssues[0].finding;d.managementIssues[0].meaning='';d.managementIssues[0].basis=h.managementBasis(d);const original=JSON.stringify(d),p=await open(d,width);const printed=p.locator('#report-pages [data-management-summary="issue-one|finding"]');assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));assert.match(await p.locator('#report-pages').innerText(),/원문 마지막 보존/);await p.locator('.report-review-options>summary').click();await p.locator('.report-summary-review>summary').click();const input=p.locator('[data-summary-edit="issue-one|finding"]');await input.fill('확인할 핵심 내용');await input.blur();await ready(p);assert.equal(await printed.innerText(),'확인할 핵심 내용');assert.match(await p.locator('#report-pages').innerText(),/원문 마지막 보존/);assert.equal(JSON.stringify(d),original);await p.locator('[data-summary-reset="issue-one|finding"]').click();await ready(p);assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));await input.fill('잠시 편집');await input.fill(h.managementBrief(d.managementIssues[0].finding));await input.blur();await ready(p);assert.equal(await printed.innerText(),h.managementBrief(d.managementIssues[0].finding));await boundaries(p);assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await p.close();});
 
 test('linked saved sections print once and preserve separately written notes',async()=>{
  const d=fixture(),issue=d.managementIssues[0],originalTitle='기존 종합소견';
@@ -170,6 +170,107 @@ for(const width of [320,1200])test('preview sizing and selecting between sixty c
  assert.deepEqual(await report.locator('.pagedjs_page').allTextContents(),beforePrint);
  assert.equal(await toggle.isVisible(),false);
  await boundaries(p);assert.equal(JSON.stringify(d),snapshot);
+});
+
+for(const width of [320,1200])test('comparison types, cards and exact printed locations follow the same choices '+width,async t=>{
+ const d=fixture(),issue=d.managementIssues[0];
+ const linked='[기존 종합소견]';
+ const condition='관찰 항목: REVIEW_SAME_SCOPE 같은 조건';
+ const action='실천 방법: REVIEW_SAME_ACTION 기존 안내';
+ d.management=linked+'\n'+condition+'\n'+action;
+ d.followup=linked+'\n권고 시점: REVIEW_ORIGINAL_DATE 기존 일정\n예정 검사·진료: REVIEW_ORIGINAL_TEST 기존 검사';
+ // A second topic has an explicit, different condition. A third only exists in the management cards.
+ const changedTitle='조건을 비교할 가상 소견';
+ d.summary+='\n\n['+changedTitle+']\n가상 진료 기록입니다.';
+ d.management+='\n\n['+changedTitle+']\n적용 조건: REVIEW_PRIOR_SCOPE 기존 적용 조건\n실천 방법: REVIEW_SHARED_STEP 같은 행동';
+ issue.meaning='';
+ issue.action=condition+'\n목표: REVIEW_ADDED_GOAL 새 목표\n'+action;
+ issue.sourcemanagement=linked;
+ issue.timing='권고 시점: REVIEW_ORIGINAL_DATE 기존 일정';
+ issue.tests='REVIEW_PENDING_TEST 추가 검사';
+ issue.sourcefollowup=linked;
+ const basis=h.managementBasis(d);
+ issue.basis=basis;
+ d.managementIssues.push(
+  {id:'changed-scope',title:changedTitle,status:'care',confirmed:true,basis,links:[],finding:'가상 진료 기록입니다.',
+   action:'적용 조건: REVIEW_NEW_SCOPE 별도 적용 조건\n실천 방법: REVIEW_SHARED_STEP 같은 행동'},
+  {id:'only-card',title:'연결되지 않은 가상 소견',status:'care',confirmed:true,basis,links:[],finding:'REVIEW_CARD_ONLY 가상 안내'}
+ );
+ const before=JSON.stringify(d),p=await open(d,width,760);
+ t.after(()=>p.close());
+ const report=p.locator('#report-pages'),review=p.locator('.report-review-options');
+ const toggle=review.locator(':scope>summary'),group=review.locator('fieldset');
+ const filter=review.getByLabel('비교 유형'),search=review.locator('[data-comparison-search]');
+ const care=report.locator('#report-plan-issue-one-management'),scope=report.locator('#report-plan-changed-scope-management');
+ const originalCard=report.locator('[data-management-summary="issue-one|timing"]');
+ const onlyCard=report.locator('[data-management-summary="only-card|finding"]');
+ const print=p.getByRole('button',{name:'인쇄·PDF 저장'});
+ assert.equal(await report.locator('.management-wide-table').count(),3);
+ assert.match(await originalCard.innerText(),/REVIEW_ORIGINAL_TEST/);
+ assert.doesNotMatch(await report.innerText(),/REVIEW_PENDING_TEST|REVIEW_ADDED_GOAL|REVIEW_NEW_SCOPE|REVIEW_CARD_ONLY/);
+ await toggle.click();
+ assert.equal(await group.count(),4);
+ const extra=group.filter({hasText:'REVIEW_ADDED_GOAL'});
+ const alternate=group.filter({hasText:'REVIEW_NEW_SCOPE'});
+ const withheld=group.filter({hasText:'REVIEW_PENDING_TEST'});
+ const unlinked=group.filter({hasText:'REVIEW_CARD_ONLY'});
+ assert.match(await extra.locator('legend').innerText(),/관리 항목에만 있음/);
+ assert.equal(await extra.locator('pre').last().innerText(),'목표: REVIEW_ADDED_GOAL 새 목표');
+ assert.match(await alternate.locator('legend').innerText(),/적용 조건 다름/);
+ assert.match(await alternate.locator('pre').last().innerText(),/REVIEW_NEW_SCOPE[\s\S]*REVIEW_SHARED_STEP/);
+ await filter.selectOption('condition');
+ assert.equal(await group.filter({visible:true}).count(),1);
+ await alternate.getByRole('checkbox').check();
+ assert.equal(await print.isDisabled(),true);
+ await ready(p);
+ await filter.selectOption('only');
+ assert.equal(await group.filter({visible:true}).count(),2);
+ await extra.getByRole('checkbox').check();
+ await ready(p);
+ await unlinked.getByRole('checkbox').check();
+ await ready(p);
+ await filter.selectOption('');
+ assert.equal(await alternate.getByRole('checkbox').isChecked(),true);
+ assert.equal(await withheld.getByRole('checkbox').isChecked(),false);
+ assert.equal((await care.innerText()).match(/REVIEW_SAME_SCOPE/g).length,1);
+ assert.equal((await care.innerText()).match(/REVIEW_SAME_ACTION/g).length,1);
+ assert.match(await care.innerText(),/REVIEW_ADDED_GOAL/);
+ assert.match(await scope.innerText(),/REVIEW_PRIOR_SCOPE[\s\S]*REVIEW_NEW_SCOPE/);
+ assert.match(await onlyCard.innerText(),/REVIEW_CARD_ONLY/);
+ assert.doesNotMatch(await report.innerText(),/REVIEW_PENDING_TEST/);
+ await search.fill('연결되지 않은 가상 소견');
+ await toggle.click();
+ const selected=p.locator('[data-selected-comparison-panel]');
+ await p.locator('[data-selected-comparisons]').click();
+ const links=selected.getByRole('link');
+ assert.equal(await links.count(),3);
+ for(const link of await links.all()){
+  const selector=await link.getAttribute('href');
+  const body=report.locator(selector);
+  const number=await body.evaluate(node=>Number(node.closest('.pagedjs_page').dataset.pageNumber));
+  assert.match(await link.innerText(),new RegExp(' · '+number+'쪽$'));
+  assert.ok(await body.getAttribute('data-comparison-included'));
+ }
+ const unlinkedLink=links.filter({hasText:/본문에서 보기/}).and(selected.getByRole('link',{name:/연결되지 않은 가상 소견/}));
+ await unlinkedLink.click();
+ assert.equal(await report.locator('[data-original-view]').innerText(),'REVIEW_CARD_ONLY 가상 안내');
+ await p.getByRole('button',{name:/선택 목록으로 돌아가기/}).click();
+ assert.equal(await unlinkedLink.evaluate(node=>document.activeElement===node),true);
+ assert.equal(await search.inputValue(),'연결되지 않은 가상 소견');
+ await selected.getByRole('button',{name:/반영 취소 · 연결되지 않은/}).click();
+ await ready(p);
+ assert.doesNotMatch(await report.innerText(),/REVIEW_CARD_ONLY/);
+ assert.match(await originalCard.innerText(),/REVIEW_ORIGINAL_TEST/);
+ const preview=await report.locator('.pagedjs_page').allTextContents();
+ await p.evaluate(()=>{window.printChecks=0;window.print=()=>window.printChecks++;});
+ await print.click();
+ assert.equal(await p.evaluate(()=>window.printChecks),1);
+ await p.emulateMedia({media:'print'});
+ assert.equal(await selected.isVisible(),false);
+ assert.deepEqual(await report.locator('.pagedjs_page').allTextContents(),preview);
+ await boundaries(p);
+ await p.pdf({path:path.join(out,'comparison-selection-'+width+'.pdf'),preferCSSPageSize:true,printBackground:true});
+ assert.equal(JSON.stringify(d),before);
 });
 
 test('cover omits optional missing fields; grouped one-column contents, legible linked badges and A4 pages remain',async()=>{const p=await open();assert.doesNotMatch(await p.locator('#report-pages .report-cover-page').innerText(),/나이 미입력|품종 미입력|성별 미입력|체중 미입력/);assert.deepEqual(await p.locator('#report-pages .toc-group').allTextContents(),['관리 요약·계획','상세 검사 결과']);assert.ok(await p.locator('#report-pages .report-toc tr').evaluateAll(rows=>rows.every(r=>r.children.length===1)));const evidence=p.locator('#report-pages .finding-row .management-evidence');assert.equal(await evidence.count(),1);assert.ok(await evidence.evaluate(e=>e.parentElement.getAttribute('role')==='cell'&&parseFloat(getComputedStyle(e.querySelector('.management-badge')).fontSize)>=12.6));assert.ok(await p.locator('#report-pages [data-management-ref]').evaluateAll(links=>links.every(a=>/^관리 계획 \d+쪽$/.test(a.textContent))));await boundaries(p);await p.pdf({path:path.join(out,'readability.pdf'),preferCSSPageSize:true,printBackground:true});await p.pdf({path:path.join(out,'readability-no-background.pdf'),preferCSSPageSize:true,printBackground:false});await p.locator('.print-tools').evaluate(e=>e.style.display='none');for(const [title,name] of [['표지','cover'],['목차','contents'],['검진 결과 요약','summary'],['신체검사·진료 소견','findings'],['혈액검사 · 생화학','labs']])await p.locator('.pagedjs_page').filter({has:p.locator('[data-report-title="'+title+'"]')}).first().screenshot({path:path.join(out,name+'.png')});await p.close();});

@@ -14,8 +14,16 @@ function fixture(long=false){
   status:'followup',confirmed:true,links:[],basis:H.managementBasis(d)
  }));
  d.labs=[H.row({group:'생화학',name:'가상 검사',value:'3.5',unit:'mg/dL',reference:'1.0 - 4.0',confirmed:true})];
- d.managementIssues.forEach(x=>x.basis=H.managementBasis(d));
+ linkSavedPlans(d);
  return d;
+}
+function linkSavedPlans(d){
+ const issues=d.managementIssues.filter(issue=>issue.confirmed);
+ for(const [field,key] of [['summary','finding'],['management','action'],['followup','timing']]){
+  d[field]=issues.map(issue=>'['+issue.title+']\n'+issue[key]).join('\n\n');
+ }
+ const basis=H.managementBasis(d);
+ issues.forEach(issue=>issue.basis=basis);
 }
 async function ready(p){await p.waitForFunction(()=>document.body.dataset.reportReady==='true'||!document.querySelector('[data-rebuild]').hidden,null,{timeout:60000});assert.equal(await p.locator('body').getAttribute('data-report-ready'),'true',await p.locator('.print-state').innerText());}
 async function open(d,width){const p=await browser.newPage({viewport:{width,height:1100}});await routeReportAssets(p.context());await p.setContent(H.reportHTML(d,{name:'가상 환자',species:'dog'},[],{name:'가상 병원'}));await ready(p);return p;}
@@ -116,8 +124,7 @@ for(const width of [390,1200])test('short and long summaries use the same cards 
  d.managementIssues[1].status='priority';d.managementIssues[3].status='care';
  d.managementIssues[3].title='가상 관리 항목 4 보호자가 확인할 장기 관리와 일상 관찰 기록';
  d.managementIssues.push({...d.managementIssues[0],id:'not-confirmed',title:'확인 전 숨김 항목',confirmed:false});
- d.summary=d.managementIssues.filter(issue=>issue.confirmed).map(issue=>'['+issue.title+']\n'+issue.finding).join('\n\n');
- d.managementIssues.forEach(issue=>issue.basis=H.managementBasis(d));
+ linkSavedPlans(d);
  const before=JSON.stringify(d),p=await open(d,width);
  await expandPrintedActions(p,[d.managementIssues[1],d.managementIssues[3]]);
  const x=await inspect(p);
@@ -154,6 +161,7 @@ for(const width of [390,1200])test('short and long summaries use the same cards 
 });
 test('editing a summary from short to long and resetting keeps its card and source text',async()=>{
  const d=fixture();d.managementIssues=d.managementIssues.slice(0,1);d.managementIssues[0].action='실천 방법: 변화를 기록합니다.';
+ linkSavedPlans(d);
  const before=JSON.stringify(d),p=await open(d,1200);assert.equal(await p.locator('#report-pages .management-wide-table').count(),1);
  await p.locator('.report-review-options>summary').click();
  await p.locator('.report-summary-review>summary').click();

@@ -81,39 +81,50 @@
  let summaryEditing=false,originalView=null,comparisonChangesPending=false;
  const summaryBox=document.querySelector('[data-summary-options]'),comparisonBox=document.querySelector('[data-comparison-options]');
  const search=document.querySelector('[data-comparison-search]'),searchStatus=document.querySelector('[data-comparison-search-status]');
+ const comparisonFilter=document.querySelector('[data-comparison-filter]');
  const review=document.querySelector('.report-review-options'),returnButton=document.querySelector('[data-comparison-return]');
  const reviewOptions=review.querySelector('.report-options'),comparisonTools=search.closest('[data-comparison-tools]');
  const selectedToggle=document.querySelector('[data-selected-comparisons]'), selectedPanel=document.querySelector('[data-selected-comparison-panel]');
  const selectedList=selectedPanel.querySelector('ul'),selectedEmpty=selectedPanel.querySelector('p');
  const missing=document.querySelector('[data-report-missing]');if(missing&&settings.missing?.length)missing.textContent='출력 전 정보 확인: '+settings.missing.join(' · ');
  const reviewToggle=review.querySelector(':scope>summary');
- for(const cell of template.content.querySelectorAll('[data-management-summary]')){
-  const label=document.createElement('label'),input=document.createElement('textarea');label.textContent=cell.dataset.summaryLabel;input.value=cell.textContent;input.maxLength=8000;input.dataset.summaryEdit=cell.dataset.managementSummary;input.rows=2;label.append(input);summaryBox?.append(label);summaryEdits.set(cell.dataset.managementSummary,input);
-  const original=document.createElement('details'),title=document.createElement('summary'),text=document.createElement('pre');title.textContent='원문 확인';text.textContent=cell.dataset.summaryOriginal;original.append(title,text);summaryBox?.append(original);
-  input.addEventListener('input',()=>{summaryEditing=true;document.body.dataset.reportReady='false';printButton.disabled=true;setStatus('요약 문구를 편집하고 있습니다. 입력을 마치고 다른 곳을 누르면 반영됩니다.');});input.addEventListener('blur',()=>{if(summaryEditing){summaryEditing=false;schedule();}});const reset=document.createElement('button');reset.type='button';reset.textContent='원래 요약 복원';reset.dataset.summaryReset=cell.dataset.managementSummary;summaryBox?.append(reset);reset.addEventListener('click',()=>{input.value=cell.textContent;summaryEditing=false;schedule();});
- }
- if(!summaryEdits.size&&summaryBox)summaryBox.textContent='의료진이 확인한 관리 항목이 있으면 요약 문구를 다듬을 수 있습니다.';
-
  const normalized=value=>String(value||'').trim().replace(/\s+/g,' ');
  const planFields={
   summary:[['finding'],['meaning','소견의 의미']],
   management:[['action']],
   followup:[['timing'],['tests','예정 검사·진료']]
  };
- const planLine=/^\s*(목표|실천 방법|목적|권고 시점|조기 상담 기준|예정 검사·진료)\s*[:：]\s*\S/;
+ const comparisonTypes={only:'관리 항목에만 있음',condition:'적용 조건 다름',different:'내용 다름'};
+ const planLine=/^(목표|실천 방법|관찰 항목|적용 조건|시행 조건|목적|권고 시점|조기 상담 기준|예정 검사·진료)\s*[:：]\s*(\S.*)$/;
+ const scopeLabels=['관찰 항목','적용 조건','시행 조건'];
+ const conditionLabels=[...scopeLabels,'권고 시점','조기 상담 기준'];
+ const summaryChoices=new Map(),printedChoices=new Map();
 
  function contentToCompare(current,proposed,field){
-  if(normalized(current)===normalized(proposed))return '';
+  if(normalized(current)===normalized(proposed))return null;
+  if(!current)return {type:'only',addition:proposed};
   const separator=field==='summary'?/\r?\n\s*\r?\n/:/\r?\n/;
   const original=current.split(separator).map(value=>value.trim()).filter(Boolean);
   const additions=proposed.split(separator).map(value=>value.trim()).filter(Boolean);
-  if(field!=='summary'&&![...original,...additions].every(line=>planLine.test(line)))return proposed;
-  let shared=0;
-  while(shared<original.length&&shared<additions.length&&normalized(original[shared])===normalized(additions[shared]))shared++;
-  if(shared===additions.length)return '';
-  // If a preceding condition differs, compare the complete alternative with its own context.
-  if(!shared||field!=='summary'&&shared<original.length)return proposed;
-  return additions.slice(shared).join(field==='summary'?'\n\n':'\n');
+  if(field==='summary'){
+   let shared=0;
+   while(shared<original.length&&shared<additions.length&&normalized(original[shared])===normalized(additions[shared]))shared++;
+   if(shared===additions.length)return null;
+   return {type:shared===original.length?'only':'different',addition:additions.slice(shared).join('\n\n')};
+  }
+  const previousLines=original.map(line=>line.match(planLine));
+  const nextLines=additions.map(line=>line.match(planLine));
+  const values=lines=>lines.filter(Boolean).map(([,label,value])=>[label,normalized(value)]);
+  const previous=new Map(values(previousLines)),next=new Map(values(nextLines));
+  const scoped=scopeLabels.some(label=>previous.has(label)!==next.has(label));
+  const changedCondition=conditionLabels.some(label=>previous.has(label)&&next.has(label)&&previous.get(label)!==next.get(label));
+  // Preserve each instruction's scope when conditions change or the lines cannot be paired safely.
+  if(scoped||changedCondition)return {type:'condition',addition:proposed};
+  if(previous.size!==original.length||next.size!==additions.length)return {type:'different',addition:proposed};
+  const changed=nextLines.filter(([,label,value])=>previous.get(label)!==normalized(value));
+  if(!changed.length)return null;
+  const type=changed.some(([,label])=>previous.has(label))?'different':'only';
+  return {type,addition:changed.map(([line])=>line).join('\n')};
  }
 
  for(const heading of template.content.querySelectorAll('[data-management-issue]')){
@@ -130,15 +141,16 @@
    }).join(field==='summary'?'\n\n':'\n');
    if(!proposed)continue;
    const current=[...block.querySelectorAll('[data-report-prose-source]')].map(node=>node.dataset.reportProseSource).join('\n\n');
-   const addition=contentToCompare(current,proposed,field);
-   if(!addition)continue;
+   const comparison=contentToCompare(current,proposed,field);
+   if(!comparison)continue;
+   const {type,addition}=comparison;
    const issueId=heading.dataset.managementIssue,key='comparison-'+comparisonChoices.length;
    const option=document.createElement('fieldset'),legend=document.createElement('legend');
    const currentLabel=document.createElement('strong'),currentText=document.createElement('pre');
    const proposedLabel=document.createElement('strong'),proposedText=document.createElement('pre');
    const row=document.createElement('label'),input=document.createElement('input'),location=document.createElement('a');
    const category=block.querySelector('h3').textContent;
-   legend.textContent=category+' · '+(current?'저장 문단과 비교':'관리 항목에만 있음');
+   legend.textContent=category+' · '+comparisonTypes[type];
    currentLabel.textContent='현재 보고서';
    currentText.textContent=current||'이 관리 항목에 연결된 문단이 없습니다.';
    location.className='report-comparison-location';location.hidden=true;
@@ -158,21 +170,55 @@
    }
    group.section.append(option);
    const choice={
-    key,field:option,legend,input,location,category,addition,target:block.id,hasCurrent:!!current,
+    key,field:option,legend,input,location,category,type,addition,target:block.id,current,
     topic:title,firstLine:addition.trim().split(/\r?\n/,1)[0],
-    searchText:normalized(title+' '+category+' '+current+' '+addition).toLowerCase()
+    searchText:normalized(title+' '+legend.textContent+' '+current+' '+addition).toLowerCase()
    };
+   const summaryField={summary:'finding',management:'action',followup:'timing'}[field];
+   summaryChoices.set(issueId+'|'+summaryField,choice);
+   printedChoices.set(key,choice);
    group.choices.push(choice);comparisonChoices.push(choice);
-   location.addEventListener('click',event=>{event.preventDefault();showOriginal(choice);});
+   location.addEventListener('click',event=>{
+    event.preventDefault();
+    const target=pages.querySelector('#'+CSS.escape(choice.target));
+    if(target)showComparisonTarget(choice,target,false);
+   });
    input.addEventListener('change',scheduleComparisonBuild);
   }
  }
  if(comparisonChoices.length){
   comparisonTools.hidden=false;
   selectedToggle.hidden=false;
+  for(const option of comparisonFilter.options){
+   if(!option.value)continue;
+   const count=comparisonChoices.filter(choice=>choice.type===option.value).length;
+   option.textContent=comparisonTypes[option.value]+' · '+count+'건';
+   option.hidden=count===0;
+  }
+  comparisonFilter.addEventListener('change',filterComparisons);
   search.addEventListener('input',filterComparisons);filterComparisons();
  }else comparisonBox.textContent='비교할 관리 항목 내용이 없습니다.';
  reviewToggle.textContent='출력 전 확인'+(comparisonChoices.length?' · 내용 비교 '+comparisonChoices.length+'건':'')+(settings.missing?.length?' · 정보 확인 '+settings.missing.length+'개':'');
+
+ function cardExcerpt(value){
+  const text=value.trim().replace(/\s*\n\s*/g,' · ');
+  return text.length<=140?text:'상세 내용 참조';
+ }
+ for(const cell of template.content.querySelectorAll('[data-management-summary]')){
+  const key=cell.dataset.managementSummary,choice=summaryChoices.get(key);
+  const baseline=choice?cardExcerpt(choice.current):cell.textContent;
+  const label=document.createElement('label'),input=document.createElement('textarea');
+  label.textContent=cell.dataset.summaryLabel;input.value=baseline;input.maxLength=8000;input.dataset.summaryEdit=key;input.rows=2;
+  label.append(input);summaryBox.append(label);summaryEdits.set(key,input);
+  const original=document.createElement('details'),title=document.createElement('summary'),text=document.createElement('pre');
+  title.textContent='원문 확인';text.textContent=choice?choice.current||'연결된 문단이 없습니다.':cell.dataset.summaryOriginal;
+  original.append(title,text);summaryBox.append(original);
+  input.addEventListener('input',()=>{summaryEditing=true;document.body.dataset.reportReady='false';printButton.disabled=true;setStatus('요약 문구를 편집하고 있습니다. 입력을 마치고 다른 곳을 누르면 반영됩니다.');});
+  input.addEventListener('blur',()=>{if(summaryEditing){summaryEditing=false;schedule();}});
+  const reset=document.createElement('button');reset.type='button';reset.textContent='원래 요약 복원';reset.dataset.summaryReset=key;
+  reset.addEventListener('click',()=>{input.value=baseline;summaryEditing=false;schedule();});summaryBox.append(reset);
+ }
+ if(!summaryEdits.size)summaryBox.textContent='의료진이 확인한 관리 항목이 있으면 요약 문구를 다듬을 수 있습니다.';
 
  function checkedComparisons(){return comparisonChoices.filter(choice=>choice.input.checked);}
  function renderSelectedComparisons(selected){
@@ -181,9 +227,14 @@
   selectedEmpty.hidden=selected.length>0;
   selectedList.replaceChildren(...selected.map((choice,index)=>{
    const item=document.createElement('li'), heading=document.createElement('strong');
-   const firstLine=document.createElement('p'),remove=document.createElement('button');
-   heading.textContent=choice.topic+' · '+choice.category;
+   const firstLine=document.createElement('p'),link=document.createElement('a'),remove=document.createElement('button');
+   heading.textContent=choice.topic+' · '+choice.category+' · '+comparisonTypes[choice.type];
    firstLine.textContent=choice.firstLine;firstLine.id='report-selected-'+choice.key;
+   link.dataset.viewComparison=choice.key;
+   link.addEventListener('click',event=>{
+    event.preventDefault();
+    if(choice.printed)showComparisonTarget(choice,choice.printed.target,true);
+   });
    remove.type='button';remove.dataset.removeComparison=choice.key;remove.textContent='반영 취소';
    remove.setAttribute('aria-label','반영 취소 · '+heading.textContent);
    remove.setAttribute('aria-describedby',firstLine.id);
@@ -193,9 +244,25 @@
     const controls=selectedList.querySelectorAll('[data-remove-comparison]');
     (controls[index]||controls[index-1]||selectedToggle).focus();
    });
-   item.append(heading,firstLine,remove);
+   item.append(heading,firstLine,link,remove);
    return item;
   }));
+  updateSelectedLinks();
+ }
+
+ function updateSelectedLinks(){
+  for(const choice of checkedComparisons()){
+   const link=selectedList.querySelector('[data-view-comparison="'+choice.key+'"]');
+   if(!link)continue;
+   const printed=document.body.dataset.reportReady==='true'?choice.printed:null;
+   link.textContent=printed?'본문에서 보기 · '+printed.page+'쪽':'쪽수 확인 중';
+   if(printed){
+    link.href='#'+printed.target.id;
+    link.setAttribute('aria-label',link.textContent+' · '+choice.topic+' · '+choice.category);
+   }else{
+    link.removeAttribute('href');link.removeAttribute('aria-label');
+   }
+  }
  }
  function toggleSelectedPanel(open){
   selectedPanel.hidden=!open;
@@ -209,39 +276,47 @@
 
  function filterComparisons(){
   const query=normalized(search.value).toLowerCase().split(' ').filter(Boolean);
+  const filter=comparisonFilter.value;
   let count=0;
   for(const {section,choices} of comparisonGroups.values()){
-   for(const choice of choices)choice.field.hidden=!query.every(word=>choice.searchText.includes(word));
+   for(const choice of choices){
+    choice.field.hidden=(!!filter&&choice.type!==filter)||!query.every(word=>choice.searchText.includes(word));
+   }
    const visible=choices.filter(choice=>!choice.field.hidden).length;
    section.hidden=!visible;count+=visible;
   }
-  searchStatus.textContent=count?'비교 대상 '+count+'개'+(query.length?' · 전체 '+comparisonChoices.length+'개':''):'검색 조건에 맞는 비교 항목이 없습니다.';
+  searchStatus.textContent=count?'비교 대상 '+count+'개'+(query.length||filter?' · 전체 '+comparisonChoices.length+'개':''):'검색 조건에 맞는 비교 항목이 없습니다.';
  }
 
- function showOriginal(choice){
-  const href=choice.location.getAttribute('href');
-  if(document.body.dataset.reportReady!=='true'||!href)return;
-  const target=pages.querySelector('#'+CSS.escape(href.slice(1)));
-  if(!target)return;
+ function showComparisonTarget(choice,target,selected){
+  if(document.body.dataset.reportReady!=='true')return;
   if(originalView){
    originalView.target.removeAttribute('data-original-view');
    originalView.target.removeAttribute('tabindex');
   }
-  originalView={choice,target,query:search.value};
+  originalView={choice,target,query:search.value,filter:comparisonFilter.value,selected};
   if(!selectedPanel.hidden)toggleSelectedPanel(false);
   review.open=false;returnButton.hidden=false;
+  returnButton.textContent=(selected?'선택 목록':'비교 목록')+'으로 돌아가기 · Esc';
   target.setAttribute('data-original-view','');
   target.tabIndex=-1;target.focus({preventScroll:true});
   if(viewport)viewport.scrollLeft=0;
   window.scrollBy({top:target.getBoundingClientRect().top-toolbar.getBoundingClientRect().bottom-12,behavior:'instant'});
  }
 
- function returnToCandidate(){
+ function returnToComparison(){
   if(!originalView)return;
-  const {choice,target,query}=originalView;
+  const {choice,target,query,filter,selected}=originalView;
   originalView=null;target.removeAttribute('data-original-view');
-  target.removeAttribute('tabindex');returnButton.hidden=true;review.open=true;
-  if(choice.field.hidden){search.value=query;filterComparisons();}
+  target.removeAttribute('tabindex');returnButton.hidden=true;
+  if(selected){
+   toggleSelectedPanel(true);
+   const link=selectedList.querySelector('[data-view-comparison="'+choice.key+'"][href]');
+   (link||selectedToggle).focus();
+   return;
+  }
+  review.open=true;
+  if(choice.field.hidden){search.value=query;comparisonFilter.value=filter;filterComparisons();}
   const control=choice.location.hasAttribute('href')?choice.location:choice.input;
   // The search stays pinned inside this pane. Restore the start of the candidate below it.
   choice.field.querySelectorAll('pre').forEach(text=>{text.scrollTop=0;});
@@ -249,15 +324,23 @@
   reviewOptions.scrollTop+=choice.legend.getBoundingClientRect().top-visibleTop;
   control.focus({preventScroll:true});
  }
- returnButton.addEventListener('click',returnToCandidate);
+ returnButton.addEventListener('click',returnToComparison);
  pages.addEventListener('keydown',event=>{
-  if(event.key==='Escape'&&originalView){event.preventDefault();returnToCandidate();}
+  if(event.key==='Escape'&&originalView){event.preventDefault();returnToComparison();}
  });
 
 
  function updateComparisonLocations(rendered){
+  for(const choice of comparisonChoices)choice.printed=null;
+  for(const node of pages.querySelectorAll('[data-comparison-included]')){
+   if(!node.textContent.trim())continue;
+   const choice=printedChoices.get(node.dataset.comparisonIncluded);
+   if(!choice||choice.printed)continue;
+   node.id='report-added-'+choice.key;
+   choice.printed={target:node,page:rendered.indexOf(node.closest('.pagedjs_page'))+1};
+  }
   for(const choice of comparisonChoices){
-   const target=choice.hasCurrent?pages.querySelector('#'+CSS.escape(choice.target)):null;
+   const target=choice.current?pages.querySelector('#'+CSS.escape(choice.target)):null;
    const number=target?rendered.indexOf(target.closest('.pagedjs_page'))+1:0;
    if(!number){
     choice.location.hidden=true;choice.location.removeAttribute('href');continue;
@@ -269,7 +352,13 @@
 
  function source(balanceStarts,headingStarts,additions){
   const root=document.createElement('div');root.append(template.content.cloneNode(true));
-  for(const cell of root.querySelectorAll('[data-management-summary]')){const input=summaryEdits.get(cell.dataset.managementSummary);if(input)cell.textContent=input.value.trim()||'상세 페이지에서 확인';}
+  const selected=new Set(additions);
+  for(const cell of root.querySelectorAll('[data-management-summary]')){
+   const key=cell.dataset.managementSummary,choice=summaryChoices.get(key);
+   const baseline=summaryEdits.get(key).value.trim();
+   const addition=selected.has(choice)?'추가 반영: '+cardExcerpt(choice.addition):'';
+   cell.textContent=[baseline,addition].filter(Boolean).join(' · ')||(choice&&!choice.current?'반영된 내용 없음':'상세 페이지에서 확인');
+  }
 
   for(const choice of additions){
    const target=root.querySelector('#'+CSS.escape(choice.target));
@@ -489,11 +578,12 @@
    if(summaryEditing){pages.setAttribute('aria-busy','false');fitScreen();setStatus('요약 문구를 편집하고 있습니다. 입력을 마치고 다른 곳을 누르면 반영됩니다.');return;}
    comparisonChangesPending=false;
    window.reportLayout={revision:token,pages:rendered.length,toc};document.body.dataset.reportReady='true';pages.setAttribute('aria-busy','false');printButton.disabled=false;fitScreen();
+   updateSelectedLinks();
    setStatus('출력 준비 완료 · '+rendered.length+'쪽'+(comparisonChoices.length?' · 추가 반영 '+additions.length+'건 · 미반영 '+(comparisonChoices.length-additions.length)+'건':''));
   }catch(e){if(!queued&&comparisonTimer===null){clean();setStatus(e.message||'출력 준비에 실패했습니다. 다시 준비를 눌러주세요.',true);retry.hidden=false;pages.setAttribute('aria-busy','false');}}
   finally{busy=false;if(queued&&comparisonTimer===null)void build();}
  }
- function schedule(){clearTimeout(comparisonTimer);comparisonTimer=null;document.body.dataset.reportReady='false';printButton.disabled=true;void build();}
+ function schedule(){clearTimeout(comparisonTimer);comparisonTimer=null;document.body.dataset.reportReady='false';printButton.disabled=true;updateSelectedLinks();void build();}
  function comparisonProgress(count){return '추가 반영 '+count+'건 · 미리보기에 반영 중';}
  function scheduleComparisonBuild(){
   clearTimeout(comparisonTimer);document.body.dataset.reportReady='false';printButton.disabled=true;
