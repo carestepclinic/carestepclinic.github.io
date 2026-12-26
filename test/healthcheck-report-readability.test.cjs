@@ -15,6 +15,12 @@ test('320px preview size changes preserve the reading position, omission and A4 
  const viewport=page.locator('#report-viewport'),hint=page.locator('[data-report-pan-hint]');
  const summary=page.locator('#report-pages .management-wide-table');
  const prose=page.locator('#report-pages .report-linked-prose');
+ assert.equal(await page.evaluate(()=>window.scrollY),0);
+ await enlarge.click();
+ assert.equal(await enlarge.getAttribute('aria-pressed'),'true');
+ await fit.click();
+ assert.equal(await fit.getAttribute('aria-pressed'),'true');
+ assert.equal(await page.evaluate(()=>window.scrollY),0);
  await page.locator('.report-review-options>summary').click();
  const duplicate=page.locator('[data-duplicate-choice]');
  await duplicate.check();await ready(page);

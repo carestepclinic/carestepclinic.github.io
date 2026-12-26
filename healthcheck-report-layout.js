@@ -43,7 +43,9 @@
  function setPreviewMode(next){
   if(next===previewMode)return;
   const readingTop=Math.max(0,toolbar.getBoundingClientRect().bottom)+10;
-  const sheet=!busy&&window.scrollY>0&&[...pages.querySelectorAll('.pagedjs_page')].find(page=>page.getBoundingClientRect().bottom>readingTop);
+  const sheet=!busy&&window.scrollY>0
+   ?[...pages.querySelectorAll('.pagedjs_page')].find(page=>page.getBoundingClientRect().bottom>readingTop)
+   :null;
   const previous=sheet?.getBoundingClientRect();
   previewMode=next;
   for(const button of zoomButtons)button.setAttribute('aria-pressed',String(button.dataset.reportView===next));
