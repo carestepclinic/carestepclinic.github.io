@@ -116,6 +116,8 @@ for(const width of [390,1200])test('short and long summaries use the same cards 
  d.managementIssues[1].status='priority';d.managementIssues[3].status='care';
  d.managementIssues[3].title='가상 관리 항목 4 보호자가 확인할 장기 관리와 일상 관찰 기록';
  d.managementIssues.push({...d.managementIssues[0],id:'not-confirmed',title:'확인 전 숨김 항목',confirmed:false});
+ d.summary=d.managementIssues.filter(issue=>issue.confirmed).map(issue=>'['+issue.title+']\n'+issue.finding).join('\n\n');
+ d.managementIssues.forEach(issue=>issue.basis=H.managementBasis(d));
  const before=JSON.stringify(d),p=await open(d,width);
  await expandPrintedActions(p,[d.managementIssues[1],d.managementIssues[3]]);
  const x=await inspect(p);

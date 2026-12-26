@@ -215,7 +215,7 @@ thead{break-after:avoid}
 .management-table th:nth-child(1){width:24%}.management-table th:nth-child(2){width:23%}.management-table th:nth-child(3){width:23%}.management-table th:nth-child(4){width:23%}.management-table th:last-child{width:7%}
 .management-table td>strong,.management-table td>.management-badge{display:block;margin-bottom:1.5mm}.management-table tr{break-inside:avoid}.management-table thead{display:table-header-group}
 .management-page-link{font-variant-numeric:tabular-nums;white-space:nowrap;font-size:8.5pt}
-.management-issue-heading{margin:0 0 5mm;break-after:avoid}.management-detail{margin:0 0 5mm}.management-detail h3{font-size:11pt;border-left:2pt solid #4b8176;padding-left:2.5mm;margin-bottom:2mm}.management-detail p{font-size:10.5pt;line-height:1.6;orphans:3;widows:3}
+.management-issue-heading{margin:0 0 5mm;break-after:avoid}
 .management-evidence{display:block;margin-top:1.5mm;font-size:8pt;font-weight:400;line-height:1.45}.management-evidence .management-badge{font-size:8pt}
 
 /* Readable A4 hierarchy. Every report part retains its own starting sheet. */
@@ -223,10 +223,7 @@ thead{break-after:avoid}
 .part-title{margin:2mm 0 6mm;padding-bottom:3mm;line-height:1.4}
 .report-note,.report-problem{margin-bottom:6mm}
 .report-problem h3{padding-bottom:2mm;margin-bottom:3mm}
-/* Keep the detail box intact at each print fragment boundary. */
-.management-detail{padding:3mm 4mm;margin:0 0 5mm;border-left:1pt solid #b7ceca;background:#f8faf9;-webkit-box-decoration-break:clone;box-decoration-break:clone}
-.management-detail h3{border:0;padding:0;font-size:11pt;margin-bottom:2mm}
-.management-detail p{font-size:11pt;line-height:1.6}
+.report-problem .report-added-plan{white-space:pre-wrap;overflow-wrap:anywhere;orphans:3;widows:3}
 .management-issue-heading{margin-bottom:6mm}
 .management-badge,.management-evidence .management-badge{font-size:9.5pt;font-weight:600;line-height:1.45;padding:.7mm 1.6mm;width:auto}
 .management-counts{line-height:2.6;margin-bottom:5mm}

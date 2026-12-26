@@ -8,7 +8,7 @@
  const zoomButtons=[...document.querySelectorAll('[data-report-view]')],panHint=document.querySelector('[data-report-pan-hint]');
  const sheetWidth=210*96/25.4;
  let previewMode='fit';
- let engine=null,cssPromise=null,busy=false,queued=false,revision=0,duplicateTimer=null;
+ let engine=null,cssPromise=null,busy=false,queued=false,revision=0,comparisonTimer=null;
  const guideChoices=[],photoChoices=new Map();
  const setStatus=(text,error=false)=>{status.textContent=text;status.classList.toggle('print-error',error);};
  function checkbox(label,key){const wrapper=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=true;input.dataset.guideChoice=key;wrapper.append(input,document.createTextNode(' '+label));guideOptions.append(wrapper);input.addEventListener('change',()=>{mode.value='custom';schedule();});return input;}
@@ -77,13 +77,13 @@
  }else{pages.style.width='';pages.style.height='';}
 }
  // Review-only overrides stay in this window; no chart data is sent or overwritten.
- const summaryEdits=new Map(),duplicateChoices=[],duplicateGroups=new Map();
- let summaryEditing=false,originalView=null,duplicateChangesPending=false;
- const summaryBox=document.querySelector('[data-summary-options]'),duplicateBox=document.querySelector('[data-duplicate-options]');
- const search=document.querySelector('[data-duplicate-search]'),searchStatus=document.querySelector('[data-duplicate-search-status]');
- const review=document.querySelector('.report-review-options'),returnButton=document.querySelector('[data-duplicate-return]');
- const reviewOptions=review.querySelector('.report-options'),duplicateTools=search.closest('[data-duplicate-tools]');
- const selectedToggle=document.querySelector('[data-selected-duplicates]'), selectedPanel=document.querySelector('[data-selected-duplicate-panel]');
+ const summaryEdits=new Map(),comparisonChoices=[],comparisonGroups=new Map();
+ let summaryEditing=false,originalView=null,comparisonChangesPending=false;
+ const summaryBox=document.querySelector('[data-summary-options]'),comparisonBox=document.querySelector('[data-comparison-options]');
+ const search=document.querySelector('[data-comparison-search]'),searchStatus=document.querySelector('[data-comparison-search-status]');
+ const review=document.querySelector('.report-review-options'),returnButton=document.querySelector('[data-comparison-return]');
+ const reviewOptions=review.querySelector('.report-options'),comparisonTools=search.closest('[data-comparison-tools]');
+ const selectedToggle=document.querySelector('[data-selected-comparisons]'), selectedPanel=document.querySelector('[data-selected-comparison-panel]');
  const selectedList=selectedPanel.querySelector('ul'),selectedEmpty=selectedPanel.querySelector('p');
  const missing=document.querySelector('[data-report-missing]');if(missing&&settings.missing?.length)missing.textContent='출력 전 정보 확인: '+settings.missing.join(' · ');
  const reviewToggle=review.querySelector(':scope>summary');
@@ -93,143 +93,104 @@
   input.addEventListener('input',()=>{summaryEditing=true;document.body.dataset.reportReady='false';printButton.disabled=true;setStatus('요약 문구를 편집하고 있습니다. 입력을 마치고 다른 곳을 누르면 반영됩니다.');});input.addEventListener('blur',()=>{if(summaryEditing){summaryEditing=false;schedule();}});const reset=document.createElement('button');reset.type='button';reset.textContent='원래 요약 복원';reset.dataset.summaryReset=cell.dataset.managementSummary;summaryBox?.append(reset);reset.addEventListener('click',()=>{input.value=cell.textContent;summaryEditing=false;schedule();});
  }
  if(!summaryEdits.size&&summaryBox)summaryBox.textContent='의료진이 확인한 관리 항목이 있으면 요약 문구를 다듬을 수 있습니다.';
+
  const normalized=value=>String(value||'').trim().replace(/\s+/g,' ');
- const compactText=value=>value.replace(/\s+/g,'');
- const detailFields={summary:['finding','meaning'],management:['action'],followup:['timing','tests']};
- const primaryLabels={action:'실천 방법',timing:'권고 시점',tests:'예정 검사·진료'};
- const planLabels=new Set(['목표','실천 방법','관찰 항목','목적','권고 시점','조기 상담 기준','예정 검사·진료']);
- const observationLabel='관찰 항목';
- const observationContext=value=>observationLabel+': '+normalized(value);
+ const planFields={
+  summary:[['finding'],['meaning','소견의 의미']],
+  management:[['action']],
+  followup:[['timing'],['tests','예정 검사·진료']]
+ };
+ const planLine=/^\s*(목표|실천 방법|목적|권고 시점|조기 상담 기준|예정 검사·진료)\s*[:：]\s*\S/;
 
- function readDetail(detail){
-  const body=detail.querySelector('p');
-  body.dataset.duplicateOriginal=detail.id;
-  const text=body.textContent,lines=[],sections=[],context=[];
-  let current,contextLength=0;
-  const keepContext=value=>{
-   contextLength+=value.length+(context.length?1:0);
-   context.push(value);
-  };
-  for(const line of text.matchAll(/[^\r\n]+/g)){
-   if(!line[0].trim())continue;
-   const end=line.index+line[0].length;
-   const parts=line[0].match(/^\s*([^:：]+?)\s*[:：]\s*(.*)$/);
-   if(parts&&planLabels.has(parts[1])){
-    current={label:parts[1],contextLength,start:end-parts[2].length,end};
-    sections.push(current);
-    if(current.label===observationLabel)keepContext(observationContext(parts[2]));
-   }else{
-    lines.push({contextLength,start:line.index});
-    keepContext(normalized(line[0]));
-    if(current)current.end=end;
-   }
-  }
-  return {detail,text,lines,sections,context:context.join(' ')};
+ function contentToCompare(current,proposed,field){
+  if(normalized(current)===normalized(proposed))return '';
+  const separator=field==='summary'?/\r?\n\s*\r?\n/:/\r?\n/;
+  const original=current.split(separator).map(value=>value.trim()).filter(Boolean);
+  const additions=proposed.split(separator).map(value=>value.trim()).filter(Boolean);
+  if(field!=='summary'&&![...original,...additions].every(line=>planLine.test(line)))return proposed;
+  let shared=0;
+  while(shared<original.length&&shared<additions.length&&normalized(original[shared])===normalized(additions[shared]))shared++;
+  if(shared===additions.length)return '';
+  // If a preceding condition differs, compare the complete alternative with its own context.
+  if(!shared||field!=='summary'&&shared<original.length)return proposed;
+  return additions.slice(shared).join(field==='summary'?'\n\n':'\n');
  }
 
- function matchingRange(value,label,context,original){
-  const {detail,text,lines,sections}=original;
-  if(!original.context.startsWith(context))return null;
-  if(label){
-   const entries=sections.filter(section=>section.label===label);
-   if(entries.length){
-    if(entries.length!==1)return null;
-    const [entry]=entries;
-    return entry.contextLength===context.length&&normalized(text.slice(entry.start,entry.end))===value?entry:null;
-   }
-   if(primaryLabels[detail.dataset.managementDetail]!==label)return null;
-  }
-  // For plain prose, only take a complete field or its complete text after the same preceding lines.
-  if(!context&&normalized(text)===value)return {start:0,end:text.length};
-  if(sections.length)return null;
-  const line=lines.find(row=>row.contextLength===context.length&&normalized(text.slice(row.start))===value);
-  return line?{start:line.start,end:text.length}:null;
- }
-
- const detailsByIssue=new Map();
  for(const heading of template.content.querySelectorAll('[data-management-issue]')){
-  const part=heading.closest('.report-part');
-  detailsByIssue.set(heading.dataset.managementIssue,[...part.querySelectorAll('[data-management-detail]')].map(readDetail));
- }
- for(const article of template.content.querySelectorAll('[data-report-management-id]')){
-  const allowed=detailFields[article.dataset.reportProseField]||[];
-  const details=(detailsByIssue.get(article.dataset.reportManagementId)||[]).filter(({detail})=>allowed.includes(detail.dataset.managementDetail));
-  const context=[],paragraphs=[...article.querySelectorAll('p:not(.plan-topic)')];
-  for(const [index,node] of paragraphs.entries()){
-   const label=node.dataset.reportPlanLabel;
-   const value=normalized((label?node.querySelector('span'):null)?.textContent??node.textContent);
-   if(!value)continue;
-   // A leading observation can qualify a later instruction. Keep it with the remaining plan.
-   if(label===observationLabel&&index<paragraphs.length-1){
-    context.push(observationContext(value));continue;
-   }
-   if(node.hasAttribute('data-report-plan-continued'))continue;
-   const preceding=context.join(' ');
-   const matches=details.flatMap(original=>{
-    const range=matchingRange(value,label,preceding,original);
-    return range?[{...original,...range}]:[];
-   });
-   if(!label)context.push(value);
-   if(matches.length!==1)continue;
-   const [{detail,text,start,end}]=matches;
-   const key='duplicate-'+duplicateChoices.length;node.dataset.duplicateKey=key;
-   const field=document.createElement('fieldset'),legend=document.createElement('legend'),original=document.createElement('pre');
-   const row=document.createElement('label'),input=document.createElement('input'),hint=document.createElement('small'),location=document.createElement('a');
-   const part=detail.closest('.report-part'),title=part.dataset.reportTitle;
-   const destination=title+' · '+detail.querySelector('h3').textContent;
-   const paragraph=(label?node.querySelector('span'):node)?.textContent??node.textContent;
-   legend.textContent=label||article.closest('.report-legacy-block')?.querySelector('h3')?.textContent||'설명 문단';
-   original.textContent=label?label+': '+paragraph:paragraph;
-   input.type='checkbox';input.dataset.duplicateChoice=key;
-   row.append(input,document.createTextNode('이번 출력에서 이 중복 문단 생략'));
-   location.textContent=destination;hint.append('원문이 남는 위치 · ',location);
-   field.append(legend,hint,row,original);
-   const issueId=article.dataset.reportManagementId;
-   let group=duplicateGroups.get(issueId);
+  const part=heading.closest('.report-part'),title=part.dataset.reportTitle.replace(/^소견·계획 · /,'');
+  const details=new Map([...part.querySelectorAll('[data-management-detail]')].map(node=>[node.dataset.managementDetail,node.querySelector('p').textContent.trim()]));
+  for(const block of part.querySelectorAll('[data-report-plan-field]')){
+   const field=block.dataset.reportPlanField;
+   const labels=planFields[field];
+   const main=details.get(labels[0][0]);
+   const proposed=labels.flatMap(([key,label])=>{
+    const value=details.get(key);
+    if(!value||label&&normalized(value)===normalized(main))return [];
+    return [label?label+': '+value:value];
+   }).join(field==='summary'?'\n\n':'\n');
+   if(!proposed)continue;
+   const current=[...block.querySelectorAll('[data-report-prose-source]')].map(node=>node.dataset.reportProseSource).join('\n\n');
+   const addition=contentToCompare(current,proposed,field);
+   if(!addition)continue;
+   const issueId=heading.dataset.managementIssue,key='comparison-'+comparisonChoices.length;
+   const option=document.createElement('fieldset'),legend=document.createElement('legend');
+   const currentLabel=document.createElement('strong'),currentText=document.createElement('pre');
+   const proposedLabel=document.createElement('strong'),proposedText=document.createElement('pre');
+   const row=document.createElement('label'),input=document.createElement('input'),location=document.createElement('a');
+   const category=block.querySelector('h3').textContent;
+   legend.textContent=category+' · '+(current?'저장 문단과 비교':'관리 항목에만 있음');
+   currentLabel.textContent='현재 보고서';
+   currentText.textContent=current||'이 관리 항목에 연결된 문단이 없습니다.';
+   location.className='report-comparison-location';location.hidden=true;
+   proposedLabel.textContent=addition===proposed?'관리 항목 내용':'아직 반영되지 않은 내용';
+   proposedText.textContent=addition;
+   input.type='checkbox';input.dataset.comparisonChoice=key;
+   row.append(input,document.createTextNode(' 이번 보고서에 반영'));
+   option.append(legend,currentLabel,currentText,location,proposedLabel,proposedText,row);
+   let group=comparisonGroups.get(issueId);
    if(!group){
-    const section=document.createElement('section'),heading=document.createElement('h3');
-    section.className='report-duplicate-group';heading.textContent=title.replace(/^소견·계획 · /,'');
-    heading.id='report-duplicate-topic-'+duplicateGroups.size;
-    section.setAttribute('aria-labelledby',heading.id);
-    section.append(heading);duplicateBox.append(section);
-    group={section,choices:[]};duplicateGroups.set(issueId,group);
+    const section=document.createElement('section'),name=document.createElement('h3');
+    section.className='report-comparison-group';name.textContent=title;
+    name.id='report-comparison-topic-'+comparisonGroups.size;
+    section.setAttribute('aria-labelledby',name.id);
+    section.append(name);comparisonBox.append(section);
+    group={section,choices:[]};comparisonGroups.set(issueId,group);
    }
-   group.section.append(field);
+   group.section.append(option);
    const choice={
-    key,field,legend,original,input,location,destination,target:detail.id,
-    topic:group.section.firstElementChild.textContent,firstLine:paragraph.trim().split(/\r\n?|\n/,1)[0],
-    searchText:normalized(title+' '+original.textContent).toLowerCase(),
-    start:compactText(text.slice(0,start)).length,end:compactText(text.slice(0,end)).length
+    key,field:option,legend,input,location,category,addition,target:block.id,hasCurrent:!!current,
+    topic:title,firstLine:addition.trim().split(/\r?\n/,1)[0],
+    searchText:normalized(title+' '+category+' '+current+' '+addition).toLowerCase()
    };
-   group.choices.push(choice);duplicateChoices.push(choice);
+   group.choices.push(choice);comparisonChoices.push(choice);
    location.addEventListener('click',event=>{event.preventDefault();showOriginal(choice);});
-   input.addEventListener('change',scheduleDuplicateBuild);
+   input.addEventListener('change',scheduleComparisonBuild);
   }
  }
- if(duplicateChoices.length){
-  duplicateTools.hidden=false;
+ if(comparisonChoices.length){
+  comparisonTools.hidden=false;
   selectedToggle.hidden=false;
-  search.addEventListener('input',filterDuplicates);filterDuplicates();
- }else duplicateBox.textContent='같은 관리 항목의 상세와 완전히 일치하는 중복 문단이 없습니다.';
- reviewToggle.textContent='출력 전 확인'+(duplicateChoices.length?' · 중복 후보 '+duplicateChoices.length+'개':'')+(settings.missing?.length?' · 정보 확인 '+settings.missing.length+'개':'');
+  search.addEventListener('input',filterComparisons);filterComparisons();
+ }else comparisonBox.textContent='비교할 관리 항목 내용이 없습니다.';
+ reviewToggle.textContent='출력 전 확인'+(comparisonChoices.length?' · 내용 비교 '+comparisonChoices.length+'건':'')+(settings.missing?.length?' · 정보 확인 '+settings.missing.length+'개':'');
 
- function checkedDuplicates(){return duplicateChoices.filter(choice=>choice.input.checked);}
- function renderSelectedDuplicates(selected){
-  selectedToggle.textContent='생략 선택 '+selected.length+'개 '+(selectedPanel.hidden?'보기':'접기');
+ function checkedComparisons(){return comparisonChoices.filter(choice=>choice.input.checked);}
+ function renderSelectedComparisons(selected){
+  selectedToggle.textContent='반영 선택 '+selected.length+'개 '+(selectedPanel.hidden?'보기':'접기');
   if(selectedPanel.hidden)return;
   selectedEmpty.hidden=selected.length>0;
   selectedList.replaceChildren(...selected.map((choice,index)=>{
    const item=document.createElement('li'), heading=document.createElement('strong');
    const firstLine=document.createElement('p'),remove=document.createElement('button');
-   heading.textContent=choice.topic+' · '+choice.legend.textContent;
+   heading.textContent=choice.topic+' · '+choice.category;
    firstLine.textContent=choice.firstLine;firstLine.id='report-selected-'+choice.key;
-   remove.type='button';remove.dataset.removeDuplicate=choice.key;remove.textContent='생략 해제';
-   remove.setAttribute('aria-label','생략 해제 · '+heading.textContent);
+   remove.type='button';remove.dataset.removeComparison=choice.key;remove.textContent='반영 취소';
+   remove.setAttribute('aria-label','반영 취소 · '+heading.textContent);
    remove.setAttribute('aria-describedby',firstLine.id);
    remove.addEventListener('click',()=>{
     choice.input.checked=false;
-    scheduleDuplicateBuild();
-    const controls=selectedList.querySelectorAll('[data-remove-duplicate]');
+    scheduleComparisonBuild();
+    const controls=selectedList.querySelectorAll('[data-remove-comparison]');
     (controls[index]||controls[index-1]||selectedToggle).focus();
    });
    item.append(heading,firstLine,remove);
@@ -239,22 +200,22 @@
  function toggleSelectedPanel(open){
   selectedPanel.hidden=!open;
   selectedToggle.setAttribute('aria-expanded',String(open));
-  renderSelectedDuplicates(checkedDuplicates());
+  renderSelectedComparisons(checkedComparisons());
  }
  selectedToggle.addEventListener('click',()=>toggleSelectedPanel(selectedPanel.hidden));
  selectedPanel.addEventListener('keydown',event=>{
   if(event.key==='Escape'){event.preventDefault();toggleSelectedPanel(false);selectedToggle.focus();}
  });
 
- function filterDuplicates(){
+ function filterComparisons(){
   const query=normalized(search.value).toLowerCase().split(' ').filter(Boolean);
   let count=0;
-  for(const {section,choices} of duplicateGroups.values()){
+  for(const {section,choices} of comparisonGroups.values()){
    for(const choice of choices)choice.field.hidden=!query.every(word=>choice.searchText.includes(word));
    const visible=choices.filter(choice=>!choice.field.hidden).length;
    section.hidden=!visible;count+=visible;
   }
-  searchStatus.textContent=count?'중복 후보 '+count+'개'+(query.length?' · 전체 '+duplicateChoices.length+'개':''):'검색 조건에 맞는 중복 문단이 없습니다.';
+  searchStatus.textContent=count?'비교 대상 '+count+'개'+(query.length?' · 전체 '+comparisonChoices.length+'개':''):'검색 조건에 맞는 비교 항목이 없습니다.';
  }
 
  function showOriginal(choice){
@@ -280,11 +241,11 @@
   const {choice,target,query}=originalView;
   originalView=null;target.removeAttribute('data-original-view');
   target.removeAttribute('tabindex');returnButton.hidden=true;review.open=true;
-  if(choice.field.hidden){search.value=query;filterDuplicates();}
+  if(choice.field.hidden){search.value=query;filterComparisons();}
   const control=choice.location.hasAttribute('href')?choice.location:choice.input;
   // The search stays pinned inside this pane. Restore the start of the candidate below it.
-  choice.original.scrollTop=0;
-  const visibleTop=reviewOptions.getBoundingClientRect().top+reviewOptions.clientTop+duplicateTools.offsetHeight+8;
+  choice.field.querySelectorAll('pre').forEach(text=>{text.scrollTop=0;});
+  const visibleTop=reviewOptions.getBoundingClientRect().top+reviewOptions.clientTop+comparisonTools.offsetHeight+8;
   reviewOptions.scrollTop+=choice.legend.getBoundingClientRect().top-visibleTop;
   control.focus({preventScroll:true});
  }
@@ -293,40 +254,46 @@
   if(event.key==='Escape'&&originalView){event.preventDefault();returnToCandidate();}
  });
 
- function updateDuplicateLocations(rendered){
-  const pageNumbers=new Map(rendered.map((page,index)=>[page,index+1]));
-  const originals=new Map();
-  for(const node of pages.querySelectorAll('[data-duplicate-original]')){
-   const id=node.dataset.duplicateOriginal,value=compactText(node.textContent);
-   if(!value)continue;
-   const original=originals.get(id)||{length:0,fragments:[]};
-   const start=original.length;original.length+=value.length;
-   original.fragments.push({node,start,end:original.length,page:pageNumbers.get(node.closest('.pagedjs_page'))});
-   originals.set(id,original);
-  }
-  for(const choice of duplicateChoices){
-   const fragments=originals.get(choice.target)?.fragments||[];
-   const first=fragments.find(fragment=>fragment.start<=choice.start&&choice.start<fragment.end);
-   const last=fragments.find(fragment=>fragment.start<choice.end&&choice.end<=fragment.end);
-   if(!first?.page||!last?.page){
-    choice.location.removeAttribute('href');choice.location.textContent=choice.destination+' · 쪽수 확인 필요';continue;
+
+ function updateComparisonLocations(rendered){
+  for(const choice of comparisonChoices){
+   const target=choice.hasCurrent?pages.querySelector('#'+CSS.escape(choice.target)):null;
+   const number=target?rendered.indexOf(target.closest('.pagedjs_page'))+1:0;
+   if(!number){
+    choice.location.hidden=true;choice.location.removeAttribute('href');continue;
    }
-   const detail=pages.querySelector('#'+CSS.escape(choice.target));
-   const anchor=detail?.closest('.pagedjs_page')===first.node.closest('.pagedjs_page')?detail:first.node;
-   if(!anchor.id)anchor.id='report-original-'+choice.key;
-   choice.location.href='#'+anchor.id;
-   const number=first.page===last.page?first.page:first.page+'~'+last.page;
-   choice.location.textContent=choice.destination+' · '+number+'쪽';
+   choice.location.hidden=false;choice.location.href='#'+choice.target;
+   choice.location.textContent='현재 보고서의 '+choice.category+' · '+number+'쪽';
   }
  }
 
- function source(balanceStarts,headingStarts,omissions){
+ function source(balanceStarts,headingStarts,additions){
   const root=document.createElement('div');root.append(template.content.cloneNode(true));
   for(const cell of root.querySelectorAll('[data-management-summary]')){const input=summaryEdits.get(cell.dataset.managementSummary);if(input)cell.textContent=input.value.trim()||'상세 페이지에서 확인';}
-  for(const key of omissions){
-   const node=root.querySelector('[data-duplicate-key="'+key+'"]');
-   (node?.closest('.plan-long')||node)?.remove();
+
+  for(const choice of additions){
+   const target=root.querySelector('#'+CSS.escape(choice.target));
+   const article=document.createElement('article'),text=document.createElement('p');
+   article.className='report-problem';
+   article.dataset.comparisonIncluded=choice.key;
+   text.className='report-added-plan';
+   text.textContent=choice.addition;
+   article.append(text);target?.append(article);
   }
+  for(const data of root.querySelectorAll('[data-management-detail]'))data.remove();
+  for(const field of root.querySelectorAll('[data-report-plan-field]')){
+   if(!field.querySelector('.report-problem p:not(.plan-topic)'))field.remove();
+  }
+  for(const anchor of root.querySelectorAll('[data-management-issue]')){
+   const part=anchor.closest('.report-part');
+   if(part.querySelector('[data-report-plan-field]'))continue;
+   for(const link of root.querySelectorAll('a[href="#'+CSS.escape(anchor.id)+'"]')){
+    if(link.matches('[data-management-ref]'))link.remove();
+    else{link.removeAttribute('href');link.textContent='—';link.setAttribute('aria-label','반영한 상세 문단 없음');}
+   }
+   part.remove();
+  }
+
   for(const article of root.querySelectorAll('.report-problem'))if(!article.querySelector('p:not(.plan-topic)'))article.remove();
   for(const block of root.querySelectorAll('.report-legacy-block,.report-linked-prose,[data-report-legacy=true]')){
    if(!block.querySelector('.report-problem'))block.remove();
@@ -352,7 +319,7 @@
   root.querySelectorAll('table').forEach((table,i)=>{table.dataset.printTable=String(i);table.querySelectorAll('tbody tr').forEach((row,j)=>{row.dataset.printRow=i+'-'+j;if(balanceStarts.has(row.dataset.printRow))row.classList.add('report-balance-start');});});
   for(const part of root.querySelectorAll('.report-part:not(.report-cover-page):not(.report-contents-page)')){
    const bodies=[...part.querySelectorAll('p:not(.plan-topic)')];bodies.forEach((body,i)=>body.dataset.flowBody=part.dataset.reportPart+'-body-'+i);
-   part.querySelectorAll('.report-problem h3,.report-problem h4,.report-problem .plan-topic,.plan-section-title,.report-note h3,.management-detail h3').forEach((heading,i)=>{
+    part.querySelectorAll('.report-problem h3,.report-problem h4,.report-problem .plan-topic,.plan-section-title,.report-note h3').forEach((heading,i)=>{
     const target=bodies.find(body=>!!(heading.compareDocumentPosition(body)&Node.DOCUMENT_POSITION_FOLLOWING));if(!target)return;
     heading.dataset.flowHeading=part.dataset.reportPart+'-heading-'+i;heading.dataset.flowTarget=target.dataset.flowBody;
     if(headingStarts.has(heading.dataset.flowHeading))heading.classList.add('report-heading-start');
@@ -454,14 +421,14 @@
  function clean(){if(engine){engine.chunker.removePages();engine.chunker.pagesArea?.remove();engine.chunker.pageTemplate?.remove();engine.polisher.styleEl?.remove();engine.polisher.inserted?.forEach(s=>s.remove());engine=null;}pages.replaceChildren();}
  async function build(){
   if(busy){queued=true;return;}busy=true;queued=false;const token=++revision;
-  const omissions=checkedDuplicates().map(choice=>choice.key);
+  const additions=checkedComparisons();
   document.body.dataset.reportReady='false';pages.setAttribute('aria-busy','true');printButton.disabled=true;retry.hidden=true;
-  setStatus(duplicateChangesPending?duplicateProgress(omissions.length):'글꼴·사진·목차를 준비하고 있습니다.');
+  setStatus(comparisonChangesPending?comparisonProgress(additions.length):'글꼴·사진·목차를 준비하고 있습니다.');
   try{
    let flow,rendered,expected;const balanceStarts=new Set(),headingStarts=new Set();
    for(let pass=0;pass<3;pass++){
-   const root=source(balanceStarts,headingStarts,omissions),css=await assets(root);
-   if(queued||duplicateTimer!==null)return;
+   const root=source(balanceStarts,headingStarts,additions),css=await assets(root);
+   if(queued||comparisonTimer!==null)return;
    prepareManagementCards(root,css);clean();// Measure complete containers so incremental layout cannot skip later rows.
    engine=new window.PagedModule.Previewer({maxChars:Number.MAX_SAFE_INTEGER});
    expected=new Map();root.querySelectorAll('h1,h2,h3,h4,p,li,th,td,dt,dd,figcaption,.patient-block>strong,.report-meta>span').forEach((node,i)=>{if(node.closest('.report-toc')||node.querySelector('[data-management-page]'))return;node.dataset.printCheck=String(i);expected.set(String(i),node.textContent.replace(/\s+/g,''));});
@@ -476,7 +443,7 @@
    const styles={};styles[settings.css]=css+'\n'+document.getElementById('report-page-style').textContent;
    flow=await engine.preview(root,[styles],pages);
    for(const page of flow.pages)page.removeListeners();
-   if(queued||duplicateTimer!==null)return;
+   if(queued||comparisonTimer!==null)return;
    rendered=[...pages.querySelectorAll('.pagedjs_page')];if(!rendered.length||flow.total!==rendered.length)throw Error('페이지 수를 확인하지 못했습니다.');
    let relayout=false;
    // A sparse final table fragment borrows rows only from the same table.
@@ -508,8 +475,8 @@
     const id=link.getAttribute('href').slice(1),heading=pages.querySelector('[id="'+id+'"]'),page=heading?.closest('.pagedjs_page'),n=rendered.indexOf(page)+1;
     if(!n)throw Error('목차의 페이지를 확인하지 못했습니다.');link.querySelector('.toc-page').textContent=String(n);toc.push({title:heading.textContent,page:n,id});
    }
-   for(const link of pages.querySelectorAll('.management-page-link,[data-management-ref]')){const id=link.getAttribute('href').slice(1),target=pages.querySelector('[id="'+CSS.escape(id)+'"]');const n=rendered.indexOf(target?.closest('.pagedjs_page'))+1;if(!n)throw Error('관리 항목의 상세 페이지를 확인하지 못했습니다.');link.querySelector('[data-management-page]').textContent=String(n);}
-    updateDuplicateLocations(rendered);
+   for(const link of pages.querySelectorAll('.management-page-link[href],[data-management-ref][href]')){const id=link.getAttribute('href').slice(1),target=pages.querySelector('[id="'+CSS.escape(id)+'"]');const n=rendered.indexOf(target?.closest('.pagedjs_page'))+1;if(!n)throw Error('관리 항목의 상세 페이지를 확인하지 못했습니다.');link.querySelector('[data-management-page]').textContent=String(n);}
+    updateComparisonLocations(rendered);
     const actual=new Map();for(const node of pages.querySelectorAll('[data-print-check]'))actual.set(node.dataset.printCheck,(actual.get(node.dataset.printCheck)||'')+node.textContent.replace(/\s+/g,''));
    for(const [key,value] of expected)if(value&&!(actual.get(key)||'').includes(value)){throw Error('내용 누락이 확인되어 출력을 중단했습니다. 다시 준비를 눌러주세요.');}
    for(const area of pages.querySelectorAll('.pagedjs_page_content')){
@@ -520,20 +487,20 @@
     }
    }
    if(summaryEditing){pages.setAttribute('aria-busy','false');fitScreen();setStatus('요약 문구를 편집하고 있습니다. 입력을 마치고 다른 곳을 누르면 반영됩니다.');return;}
-   duplicateChangesPending=false;
+   comparisonChangesPending=false;
    window.reportLayout={revision:token,pages:rendered.length,toc};document.body.dataset.reportReady='true';pages.setAttribute('aria-busy','false');printButton.disabled=false;fitScreen();
-   setStatus('출력 준비 완료 · '+rendered.length+'쪽'+(duplicateChoices.length?' · 중복 문단 '+omissions.length+'개 생략':''));
-  }catch(e){if(!queued&&duplicateTimer===null){clean();setStatus(e.message||'출력 준비에 실패했습니다. 다시 준비를 눌러주세요.',true);retry.hidden=false;pages.setAttribute('aria-busy','false');}}
-  finally{busy=false;if(queued&&duplicateTimer===null)void build();}
+   setStatus('출력 준비 완료 · '+rendered.length+'쪽'+(comparisonChoices.length?' · 추가 반영 '+additions.length+'건 · 미반영 '+(comparisonChoices.length-additions.length)+'건':''));
+  }catch(e){if(!queued&&comparisonTimer===null){clean();setStatus(e.message||'출력 준비에 실패했습니다. 다시 준비를 눌러주세요.',true);retry.hidden=false;pages.setAttribute('aria-busy','false');}}
+  finally{busy=false;if(queued&&comparisonTimer===null)void build();}
  }
- function schedule(){clearTimeout(duplicateTimer);duplicateTimer=null;document.body.dataset.reportReady='false';printButton.disabled=true;void build();}
- function duplicateProgress(count){return '중복 문단 '+count+'개 생략 · 미리보기에 반영 중';}
- function scheduleDuplicateBuild(){
-  clearTimeout(duplicateTimer);document.body.dataset.reportReady='false';printButton.disabled=true;
-  duplicateChangesPending=true;
-  const selected=checkedDuplicates();
-  renderSelectedDuplicates(selected);setStatus(duplicateProgress(selected.length));
-  duplicateTimer=setTimeout(schedule,300);
+ function schedule(){clearTimeout(comparisonTimer);comparisonTimer=null;document.body.dataset.reportReady='false';printButton.disabled=true;void build();}
+ function comparisonProgress(count){return '추가 반영 '+count+'건 · 미리보기에 반영 중';}
+ function scheduleComparisonBuild(){
+  clearTimeout(comparisonTimer);document.body.dataset.reportReady='false';printButton.disabled=true;
+  comparisonChangesPending=true;
+  const selected=checkedComparisons();
+  renderSelectedComparisons(selected);setStatus(comparisonProgress(selected.length));
+  comparisonTimer=setTimeout(schedule,300);
  }
  fitScreen();void build();
 })();

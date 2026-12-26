@@ -31,9 +31,11 @@ async function open(d,width){const p=await browser.newPage({viewport:{width,heig
 for(const width of [390,1200])test('summary and details stay on independent readable pages '+width,async()=>{const d=fixture(),p=await open(d,width);assert.ok(!(await p.locator('#report-pages .management-table').innerText()).includes('상세 페이지에서 확인'));assert.equal(await p.locator('.report-cover-page').count(),1);const state=await p.evaluate(()=>{const seen=new Set();return {starts:[...document.querySelectorAll('#report-pages .report-part')].filter(x=>{if(seen.has(x.dataset.reportPart))return false;seen.add(x.dataset.reportPart);return true;}).every(x=>x.closest('.pagedjs_page').querySelector('.report-part')===x),overflow:[...document.querySelectorAll('#report-pages .management-table tr')].some(x=>{const a=x.getBoundingClientRect(),b=x.closest('.pagedjs_page_content').getBoundingClientRect();return a.bottom>b.bottom+2||a.right>b.right+2;})};});assert.equal(state.starts,true);assert.equal(state.overflow,false);if(width===1200){await p.pdf({path:path.join(out,'management-summary.pdf'),preferCSSPageSize:true,printBackground:true});await p.locator('.print-tools').evaluate(e=>e.style.display='none');await p.locator('.pagedjs_page').filter({has:p.locator('.management-table')}).first().screenshot({path:path.join(out,'summary.png')});}await p.close();});
 test('an unusually long conditional sentence stays complete in the detailed section',async()=>{
  const d=fixture();d.managementIssues[0].finding='긴 조건부 설명 '.repeat(200)+'정상이라고 단정하지 않습니다.';
+ d.summary='[가상 관리 항목]\n'+d.managementIssues[0].finding;
+ d.managementIssues[0].basis=H.managementBasis(d);
  const p=await open(d,1200);
  assert.equal(await p.locator('#report-pages [data-management-summary="one|finding"]').textContent(),'상세 내용 참조');
- assert.equal((await p.locator('#report-pages [data-management-detail="finding"] p').allTextContents()).join(''),d.managementIssues[0].finding);
+ assert.equal((await p.locator('#report-pages #report-plan-one-summary .report-problem p').allTextContents()).join(''),d.managementIssues[0].finding);
  assert.ok(await p.locator('#report-pages .management-table').evaluateAll(ts=>ts.every(t=>t.querySelector('thead'))));
  await p.close();
 });
