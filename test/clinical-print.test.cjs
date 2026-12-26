@@ -34,7 +34,7 @@ test('technician and veterinarian remain distinct and safely escaped in print id
  const html=P.identity({veterinarian:'수의사',technician:'<검증>',patient:{name:'가상 환자'}});assert.ok(html.includes('수의사 · 테크니션 &lt;검증&gt;'));assert.ok(!html.includes('<검증>'));
 });
 test('health contents and every section start on a new page even for short reports',()=>{
- const d=H.blank({name:'가상 환자'});Object.assign(d,{summary:'짧은 소견',management:'집에서 관리',followup:'재검 일정',exams:{physical:'신체 소견'}});const html=H.reportHTML(d,{name:'가상 환자'},[]);for(const title of ['종합소견','관리·재검 계획'])assert.ok(html.includes('data-report-title="'+title+'" data-new-page="true" data-compact="true" data-keep-together="true"'));assert.ok(html.includes('data-report-title="신체검사·진료 소견" data-new-page="true"'));
+ const d=H.blank({name:'가상 환자'});Object.assign(d,{summary:'짧은 소견',management:'집에서 관리',followup:'재검 일정',exams:{physical:'신체 소견'}});const html=H.reportHTML(d,{name:'가상 환자'},[]);for(const title of ['종합소견','공통 관리 및 재검 계획'])assert.ok(html.includes('data-report-title="'+title+'" data-new-page="true" data-compact="true" data-keep-together="true"'));assert.ok(html.includes('data-report-title="신체검사·진료 소견" data-new-page="true"'));
 });
 test('ward planned date stays in column while next-day actual timestamp remains explicit',()=>{
  const html=P.wardHTML([{at:'2026-11-15T23:50:00+09:00',actualAt:'2026-11-16T00:10:00+09:00',title:'자정 처치',dose:'0.25 mL',state:'완료',recorder:'담당자'}],['2026-11-15']);assert.ok(html.includes('예정 23:50'));assert.ok(html.includes('실시 2026-11-16 00:10'));assert.ok(html.includes('지시량 0.25 mL'));assert.ok(html.includes('수행 담당자'));
@@ -56,11 +56,11 @@ test('anesthesia interval events precede their graphs and all boundary measureme
 });
 test('health problems group only unique exact headings and retain unmatched and ambiguous originals',()=>{
  const d=H.blank({name:'합성 환자'});Object.assign(d,{summary:'일반 소견 ROOT\n[항목 A]\n소견 A_FIND\n[항목 B]\n소견 B_FIND',management:'[항목 A]\n실천 방법: A_MANAGE\n[다른 항목]\n실천 방법: UNMATCHED',followup:'[항목 A]\n권고 시점: A_RECHECK\n[항목 B]\n권고 시점: B_RECHECK'});
- const before=JSON.stringify(d),html=H.reportHTML(d,{name:'합성 환자'},[]),part=html.match(/<section[^>]*data-report-title="소견·계획 · 항목 A"[\s\S]*?<\/section>/)[0];
+ const before=JSON.stringify(d),html=H.reportHTML(d,{name:'합성 환자'},[]),part=html.match(/<section[^>]*data-report-title="항목 A"[\s\S]*?<\/section>/)[0];
  for(const value of ['A_FIND','A_MANAGE','A_RECHECK'])assert.ok(part.includes(value));assert.ok(part.includes('data-report-summary="true"'));
  for(const value of ['ROOT','B_FIND','B_RECHECK','UNMATCHED'])assert.ok(html.includes(value));assert.equal(JSON.stringify(d),before);
- d.management='[항목 A]\nFIRST\n[항목 A]\nSECOND';d.followup='';const ambiguous=H.reportHTML(d,{name:'합성 환자'},[]);assert.ok(!ambiguous.includes('data-report-title="소견·계획'));assert.ok(ambiguous.includes('FIRST'));assert.ok(ambiguous.includes('SECOND'));
- d.management='[항목 A와 유사]\nDO_NOT_INFER';const unpaired=H.reportHTML(d,{name:'합성 환자'},[]);assert.ok(!unpaired.includes('data-report-title="소견·계획'));
+ d.management='[항목 A]\nFIRST\n[항목 A]\nSECOND';d.followup='';const ambiguous=H.reportHTML(d,{name:'합성 환자'},[]);assert.ok(!ambiguous.includes('data-report-topic'));assert.ok(ambiguous.includes('FIRST'));assert.ok(ambiguous.includes('SECOND'));
+ d.management='[항목 A와 유사]\nDO_NOT_INFER';const unpaired=H.reportHTML(d,{name:'합성 환자'},[]);assert.ok(!unpaired.includes('data-report-topic'));
 });
 
 test('anesthesia event-only records do not add an empty numeric appendix',()=>{

@@ -128,7 +128,7 @@
  }
 
  for(const heading of template.content.querySelectorAll('[data-management-issue]')){
-  const part=heading.closest('.report-part'),title=part.dataset.reportTitle.replace(/^소견·계획 · /,'');
+  const part=heading.closest('.report-part'),title=part.dataset.reportTitle;
   const details=new Map([...part.querySelectorAll('[data-management-detail]')].map(node=>[node.dataset.managementDetail,node.querySelector('p').textContent.trim()]));
   for(const block of part.querySelectorAll('[data-report-plan-field]')){
    const field=block.dataset.reportPlanField;
@@ -172,7 +172,7 @@
    const choice={
     key,field:option,legend,input,location,category,type,addition,target:block.id,current,
     topic:title,firstLine:addition.trim().split(/\r?\n/,1)[0],
-    searchText:normalized(title+' '+legend.textContent+' '+current+' '+addition).toLowerCase()
+    searchText:normalized([title,legend.textContent,category.replace(/\s/g,''),field==='summary'?'종합소견':'',current,addition].join(' ')).toLowerCase()
    };
    const summaryField={summary:'finding',management:'action',followup:'timing'}[field];
    summaryChoices.set(issueId+'|'+summaryField,choice);
@@ -416,8 +416,25 @@
   }
   const rows=root.querySelector('[data-toc-rows]'),headings=[...root.querySelectorAll('.part-title')];
   headings.forEach((heading,i)=>{heading.dataset.sectionNumber=String(i+1).padStart(2,'0');});
-  let previousGroup='';
-  for(const heading of headings){const group=heading.closest('.report-part').dataset.reportGroup;if(rows&&group!==previousGroup){const tr=document.createElement('tr'),td=document.createElement('td');tr.className='toc-group';td.textContent=({plan:'관리 요약·계획',exam:'상세 검사 결과',guide:'참고 안내'})[group]||'보고서';tr.append(td);rows.append(tr);previousGroup=group;}const tr=document.createElement('tr');{const td=document.createElement('td'),a=document.createElement('a'),label=document.createElement('span'),number=document.createElement('span');a.className='toc-link';a.setAttribute('href','#'+heading.id);label.className='toc-label';label.textContent=heading.textContent;number.className='toc-page';number.textContent='—';a.append(label,number);td.append(a);tr.append(td);}if(rows)rows.append(tr);}
+  const groupLabels={plan:'검진 소견 및 관리 계획',exam:'상세 검사 결과',guide:'참고 안내'};
+  let previousGroup='',previousTopic=false;
+  const addGroup=(className,title)=>{
+   const row=document.createElement('tr'),cell=document.createElement('td');
+   row.className=className;cell.textContent=title;row.append(cell);rows.append(row);
+  };
+  if(rows)for(const heading of headings){
+   const part=heading.closest('.report-part'),group=part.dataset.reportGroup,topic=part.hasAttribute('data-report-topic');
+   if(group!==previousGroup)addGroup('toc-group',groupLabels[group]||'보고서');
+   if(topic&&!previousTopic)addGroup('toc-subgroup','항목별 소견 및 관리 계획');
+   previousGroup=group;previousTopic=topic;
+   const row=document.createElement('tr'),cell=document.createElement('td'),link=document.createElement('a');
+   const label=document.createElement('span'),number=document.createElement('span');
+   if(topic)row.className='toc-topic';
+   link.className='toc-link';link.setAttribute('href','#'+heading.id);
+   label.className='toc-label';label.textContent=heading.textContent;
+   number.className='toc-page';number.textContent='—';
+   link.append(label,number);cell.append(link);row.append(cell);rows.append(row);
+  }
   if(!headings.length)root.querySelector('.report-toc')?.remove();
   return root;
  }

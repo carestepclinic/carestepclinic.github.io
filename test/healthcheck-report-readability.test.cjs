@@ -20,7 +20,7 @@ test('linked saved sections print once and preserve separately written notes',as
  d.followup='['+originalTitle+']\n'+issue.timing+'\n\n[별도 일정]\n직접 작성한 별도 일정';
  issue.basis=h.managementBasis(d);
  const snapshot=JSON.stringify(d),p=await open(d),report=p.locator('#report-pages');
- const body=report.locator('[data-report-title="소견·계획 · 가상 관찰 관리"]');
+ const body=report.locator('[data-report-title="가상 관찰 관리"]');
  assert.equal(await p.locator('[data-comparison-choice]').count(),0);
  assert.equal(await body.locator('.report-problem').count(),3);
  assert.equal(await body.getByText(finding,{exact:true}).count(),1);
@@ -68,7 +68,7 @@ test('shared findings stay once, unlinked, unrelated and conditioned paragraphs 
  d.followup='[기존 종합소견]\n목적: 다음 방문에 대조합니다.\n권고 시점: 2개월 후\n\n[다른 주제]\n권고 시점: 3개월 후';
  issue.basis=h.managementBasis(d);
  const snapshot=JSON.stringify(d),p=await open(d),report=p.locator('#report-pages');
- const body=report.locator('[data-report-title="소견·계획 · '+title+'"]');
+ const body=report.locator('[data-report-title="'+title+'"]');
  await p.locator('.report-review-options>summary').click();
  const choices=p.locator('.report-comparison-group fieldset');
  assert.equal(await choices.count(),3);
@@ -273,7 +273,7 @@ for(const width of [320,1200])test('comparison types, cards and exact printed lo
  assert.equal(JSON.stringify(d),before);
 });
 
-test('cover omits optional missing fields; grouped one-column contents, legible linked badges and A4 pages remain',async()=>{const p=await open();assert.doesNotMatch(await p.locator('#report-pages .report-cover-page').innerText(),/나이 미입력|품종 미입력|성별 미입력|체중 미입력/);assert.deepEqual(await p.locator('#report-pages .toc-group').allTextContents(),['관리 요약·계획','상세 검사 결과']);assert.ok(await p.locator('#report-pages .report-toc tr').evaluateAll(rows=>rows.every(r=>r.children.length===1)));const evidence=p.locator('#report-pages .finding-row .management-evidence');assert.equal(await evidence.count(),1);assert.ok(await evidence.evaluate(e=>e.parentElement.getAttribute('role')==='cell'&&parseFloat(getComputedStyle(e.querySelector('.management-badge')).fontSize)>=12.6));assert.ok(await p.locator('#report-pages [data-management-ref]').evaluateAll(links=>links.every(a=>/^관리 계획 \d+쪽$/.test(a.textContent))));await boundaries(p);await p.pdf({path:path.join(out,'readability.pdf'),preferCSSPageSize:true,printBackground:true});await p.pdf({path:path.join(out,'readability-no-background.pdf'),preferCSSPageSize:true,printBackground:false});await p.locator('.print-tools').evaluate(e=>e.style.display='none');for(const [title,name] of [['표지','cover'],['목차','contents'],['검진 결과 요약','summary'],['신체검사·진료 소견','findings'],['혈액검사 · 생화학','labs']])await p.locator('.pagedjs_page').filter({has:p.locator('[data-report-title="'+title+'"]')}).first().screenshot({path:path.join(out,name+'.png')});await p.close();});
+test('cover omits optional missing fields; grouped one-column contents, legible linked badges and A4 pages remain',async()=>{const p=await open();assert.doesNotMatch(await p.locator('#report-pages .report-cover-page').innerText(),/나이 미입력|품종 미입력|성별 미입력|체중 미입력/);assert.deepEqual(await p.locator('#report-pages .toc-group').allTextContents(),['검진 소견 및 관리 계획','상세 검사 결과']);assert.ok(await p.locator('#report-pages .report-toc tr').evaluateAll(rows=>rows.every(r=>r.children.length===1)));const evidence=p.locator('#report-pages .finding-row .management-evidence');assert.equal(await evidence.count(),1);assert.ok(await evidence.evaluate(e=>e.parentElement.getAttribute('role')==='cell'&&parseFloat(getComputedStyle(e.querySelector('.management-badge')).fontSize)>=12.6));assert.ok(await p.locator('#report-pages [data-management-ref]').evaluateAll(links=>links.every(a=>/^관리 계획 \d+쪽$/.test(a.textContent))));await boundaries(p);await p.pdf({path:path.join(out,'readability.pdf'),preferCSSPageSize:true,printBackground:true});await p.pdf({path:path.join(out,'readability-no-background.pdf'),preferCSSPageSize:true,printBackground:false});await p.locator('.print-tools').evaluate(e=>e.style.display='none');for(const [title,name] of [['표지','cover'],['목차','contents'],['검진 결과 요약','summary'],['신체검사·진료 소견','findings'],['혈액검사 · 생화학','labs']])await p.locator('.pagedjs_page').filter({has:p.locator('[data-report-title="'+title+'"]')}).first().screenshot({path:path.join(out,name+'.png')});await p.close();});
 test('missing required report identity is announced before printing and does not fabricate data',async()=>{const d=fixture();d.veterinarian='';const p=await open(d);await p.locator('.report-review-options>summary').click();assert.match(await p.locator('[data-report-missing]').innerText(),/담당 수의사/);assert.match(await p.locator('.report-review-options>summary').innerText(),/정보 확인 1개/);assert.match(await p.locator('#report-pages .draft').innerText(),/확정 전/);await p.close();});
 
 test('lab default-fill audit is hidden only in reports, including shared source and prior results',async()=>{

@@ -14,7 +14,7 @@ test('the merged overview shows concise key actions and timing but leaves comple
  assert.match(summary.querySelector('.cover-summary').textContent,/직접 작성한 검진 요약/);
  assert.equal(root.querySelector('[data-report-title="이번 검진 관리 요약"]'),null);
  assert.equal(summary.querySelector('.cover-actions'),null);
- assert.match(root.querySelector('[data-report-title="관리·재검 계획"]').textContent,/상세의 별도 계획으로 남는 고유한 문장/);
+ assert.match(root.querySelector('[data-report-title="공통 관리 및 재검 계획"]').textContent,/상세의 별도 계획으로 남는 고유한 문장/);
  assert.ok(table.textContent.includes('확정할 수 없습니다'));
  assert.equal(table.querySelector('[data-management-summary="one|action"]').textContent,'식사와 활동 변화를 기록해주세요.');
  assert.equal(table.querySelector('[data-management-summary="one|timing"]').textContent,'2주 후');

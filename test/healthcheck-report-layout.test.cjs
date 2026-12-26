@@ -9,6 +9,60 @@ async function ready(p){await p.waitForFunction(()=>document.body.dataset.report
 async function open(d,options={},width=1100){const p=await browser.newPage({viewport:{width,height:1100}});await routeReportAssets(p.context());const errors=[];p.on('pageerror',e=>errors.push(e.message));await p.setContent(h.reportHTML(d,patient,d.images||[],brand,{...options,issuedDate:'2026-11-13'}));await ready(p);return {p,errors};}
 async function assertToc(p){const data=await p.evaluate(()=>{const pages=[...document.querySelectorAll('.pagedjs_page')];return {pages:pages.length,toc:[...document.querySelectorAll('.toc-link')].map(a=>({label:a.querySelector('.toc-label').textContent,shown:Number(a.querySelector('.toc-page').textContent),actual:pages.indexOf(document.querySelector(a.getAttribute('href')).closest('.pagedjs_page'))+1})),layout:window.reportLayout};});assert.equal(data.pages,data.layout.pages);for(const x of data.toc)assert.equal(x.shown,x.actual,x.label);return data;}
 
+for(const width of [1200,320])test('report titles match across cover, contents, linked topics and print '+width,async t=>{
+ const cover='건강검진 결과 및 관리 안내';
+ const confirmed='가상 경과 관찰';
+ const older='가상 검사 결과와 생활 습관 변화에 관한 장기 관리 및 추적 기록을 함께 살펴보는 방문 요약 항목';
+ const finding='저장된 검진 소견입니다.';
+ const followup='권고 시점: 가상 재검 일정';
+ const action='실천 방법: 보존할 가상 관리 계획';
+ const d={...h.blank(),date:'2026-11-13',veterinarian:'가상 수의사',reviewed:true,clinicalStatus:'complete',
+  overview:'표지와 목차를 확인할 가상 기록입니다.',
+  summary:'['+confirmed+']\n'+finding+'\n\n['+older+']\n기존 입력의 소견을 유지합니다.',
+  management:'공통으로 확인할 가상 관리 안내입니다.\n\n['+confirmed+']\n'+action+'\n\n['+older+']\n실천 방법: 이전 입력의 관리 내용을 유지합니다.',
+  followup:'공통으로 확인할 가상 재검 안내입니다.\n\n['+confirmed+']\n'+followup+'\n\n['+older+']\n권고 시점: 이전 입력의 재검 시점을 유지합니다.',
+  exams:{physical:'유지할 가상 신체검사 소견'}};
+ d.managementIssues=[{id:'renamed',title:confirmed,finding,action,timing:followup,meaning:'선택할 가상 추가 설명입니다.',
+  status:'followup',confirmed:true,basis:h.managementBasis(d),links:['exam:physical']}];
+ const baseline=JSON.stringify(d),{p,errors}=await open(d,{},width);
+ t.after(()=>p.close());
+ const report=p.locator('#report-pages');
+ const expected=['검진 결과 요약',confirmed,older,'공통 관리 및 재검 계획','신체검사·진료 소견'];
+ assert.equal(await p.title(),cover);
+ assert.equal(await report.locator('#report-cover').innerText(),cover);
+ assert.equal(await report.locator('.draft').count(),0);
+ assert.equal(await report.locator('.management-wide-table').count(),1);
+ assert.deepEqual(await report.locator('.toc-group').allTextContents(),['검진 소견 및 관리 계획','상세 검사 결과']);
+ assert.equal(await report.locator('.toc-subgroup').innerText(),'항목별 소견 및 관리 계획');
+ assert.deepEqual(await report.locator('.toc-topic .toc-label').allTextContents(),[confirmed,older]);
+ for(const title of [confirmed,older]){
+  const topic=report.locator('[data-report-topic][data-report-title="'+title+'"]');
+  assert.equal(await topic.locator('.part-title').innerText(),title);
+  assert.deepEqual(await topic.locator('.plan-section-title').allTextContents(),['검진 소견','관리 계획','재검 계획']);
+ }
+ const original=await assertToc(p);
+ assert.deepEqual(original.toc.map(record=>record.label),expected);
+ assert.equal(await report.locator('.management-page-link').innerText(),original.toc[1].actual+'쪽');
+ assert.doesNotMatch(await report.innerText(),/선택할 가상 추가 설명/);
+ await p.locator('.report-review-options > summary').click();
+ const comparison=p.locator('.report-comparison-group');
+ assert.equal(await comparison.locator('h3').innerText(),confirmed);
+ await comparison.getByRole('checkbox').check();
+ await ready(p);
+ assert.match(await report.locator('#report-plan-renamed-summary').innerText(),/선택할 가상 추가 설명/);
+ assert.deepEqual((await assertToc(p)).toc.map(item=>item.label),expected);
+ const preview=await report.locator('.pagedjs_page').allTextContents();
+ await p.evaluate(()=>{window.printCount=0;window.print=()=>window.printCount++;});
+ await p.getByRole('button',{name:'인쇄·PDF 저장',exact:true}).click();
+ assert.equal(await p.evaluate(()=>window.printCount),1);
+ await p.emulateMedia({media:'print'});
+ assert.equal(await p.locator('.print-tools').isVisible(),false);
+ assert.deepEqual(await report.locator('.pagedjs_page').allTextContents(),preview);
+ await p.pdf({path:path.join(out,'report-titles-'+width+'.pdf'),preferCSSPageSize:true,printBackground:true});
+ assert.equal(JSON.stringify(d),baseline);
+ assert.deepEqual(errors,[]);
+});
+
 test('contents and reading note stay together across cover overflow boundaries',async()=>{
  for(const lines of Array.from({length:20},(_,i)=>i+1)){
   const d=fixture();d.overview=Array.from({length:lines},(_,i)=>'관찰 '+(i+1)+': 입력한 검사 결과와 관찰 내용을 함께 검토합니다.').join('\n');
@@ -21,7 +75,7 @@ test('contents and reading note stay together across cover overflow boundaries',
   await p.close();
  }
 });
-test('A4 report has matching automatic contents, bundled fonts and one comparison table',async()=>{const d=fixture(),previous={...d,date:'2025-11-13',labs:d.labs.map(r=>({...r,value:'10'}))};const {p,errors}=await open(d,{previous});const data=await assertToc(p);assert.ok(data.toc.some(x=>x.label==='관리·재검 계획'));assert.equal(await p.locator('.lab-guide').count(),0);assert.doesNotMatch(await p.locator('#report-pages').innerText(),/PRIVATE_REVIEW_NOT_FOR_PRINT|의료진 검토 완료|의료진 종합소견|대조 상태/);assert.equal(await p.locator('.lab-table .lab-result').count(),d.labs.length);for(const value of Object.values(d.exams))assert.ok((await p.locator('#report-pages').innerText()).includes(value));assert.equal(await p.locator('.lab-table').evaluateAll(ts=>ts.every(t=>!!t.querySelector('thead'))),true);assert.ok(await p.evaluate(()=>document.fonts.check('600 11pt CarestepReport')));await p.pdf({path:path.join(out,'standard.pdf'),preferCSSPageSize:true,printBackground:true});await p.pdf({path:path.join(out,'no-background.pdf'),preferCSSPageSize:true,printBackground:false});fs.writeFileSync(path.join(out,'standard.json'),JSON.stringify(data));await p.locator('.pagedjs_page').first().screenshot({path:path.join(out,'cover.png')});assert.deepEqual(errors,[]);await p.close();});
+test('A4 report has matching automatic contents, bundled fonts and one comparison table',async()=>{const d=fixture(),previous={...d,date:'2025-11-13',labs:d.labs.map(r=>({...r,value:'10'}))};const {p,errors}=await open(d,{previous});const data=await assertToc(p);assert.ok(data.toc.some(x=>x.label==='관리 및 재검 계획'));assert.equal(await p.locator('.lab-guide').count(),0);assert.doesNotMatch(await p.locator('#report-pages').innerText(),/PRIVATE_REVIEW_NOT_FOR_PRINT|의료진 검토 완료|의료진 종합소견|대조 상태/);assert.equal(await p.locator('.lab-table .lab-result').count(),d.labs.length);for(const value of Object.values(d.exams))assert.ok((await p.locator('#report-pages').innerText()).includes(value));assert.equal(await p.locator('.lab-table').evaluateAll(ts=>ts.every(t=>!!t.querySelector('thead'))),true);assert.ok(await p.evaluate(()=>document.fonts.check('600 11pt CarestepReport')));await p.pdf({path:path.join(out,'standard.pdf'),preferCSSPageSize:true,printBackground:true});await p.pdf({path:path.join(out,'no-background.pdf'),preferCSSPageSize:true,printBackground:false});fs.writeFileSync(path.join(out,'standard.json'),JSON.stringify(data));await p.locator('.pagedjs_page').first().screenshot({path:path.join(out,'cover.png')});assert.deepEqual(errors,[]);await p.close();});
 test('guide selection and representative image changes rebuild contents without losing photos',async()=>{const d=fixture();const data='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDasAAAAASUVORK5CYII=';d.images=Array.from({length:5},(_,i)=>({id:'image-'+i,kind:'ultrasound',caption:'가상 영상 '+i,dataUrl:data,includeInPrint:true}));const {p,errors}=await open(d);assert.equal(await p.locator('.photo-row.featured figure').getAttribute('data-photo-id'),'image-0');await p.locator('details').first().evaluate(e=>e.open=true);await p.locator('[data-featured-kind=ultrasound]').selectOption('image-3');await ready(p);assert.equal(await p.locator('.photo-row.featured figure').getAttribute('data-photo-id'),'image-3');assert.equal(await p.locator('.photo-row figure').count(),5);await p.locator('[data-include-guides]').check();await ready(p);assert.ok(await p.locator('.lab-guide').count()>0);await assertToc(p);await p.pdf({path:path.join(out,'guides-photos.pdf'),preferCSSPageSize:true,printBackground:true});const choice=p.locator('[data-guide-choice]').first();const label=await choice.evaluate(e=>e.parentElement.textContent.trim());await choice.uncheck();await ready(p);assert.ok(!(await p.locator('[data-guide-key] h3').allTextContents()).includes(label));await p.locator('[data-photo-layout]').selectOption('paired');await ready(p);assert.equal(await p.locator('.photo-row.featured').count(),0);assert.equal(await p.locator('.photo-row figure').count(),5);await p.locator('[data-include-guides]').uncheck();await ready(p);assert.equal(await p.locator('[data-report-appendix=true]').count(),0);await assertToc(p);assert.deepEqual(errors,[]);await p.close();});
 test('long prose and 160 laboratory values retain every end marker and correct contents',async()=>{const d=fixture();d.overview='검증용 핵심 요약입니다. '.repeat(95);d.summary='[긴 종합소견]\n'+('가상 소견과 검사 조건을 확인합니다. '.repeat(230))+' SUMMARY_END_MARKER';d.management='[긴 관리계획]\n실천 방법: '+('관찰 내용을 날짜와 함께 기록합니다. '.repeat(225))+' MANAGEMENT_END_MARKER';d.followup='[긴 재검계획]\n목적: '+('기록된 변화를 담당 수의사와 확인합니다. '.repeat(215))+' FOLLOWUP_END_MARKER';d.labs=Array.from({length:160},(_,i)=>h.row({name:'LAB_'+String(i+1).padStart(3,'0'),value:String(i+1),unit:'U',reference:'1–100',source:'가상 검사실',confirmed:true}));const {p,errors}=await open(d);const data=await assertToc(p),text=await p.locator('#report-pages').innerText();assert.equal(await p.locator('.report-cover-page').count(),1);assert.equal(await p.locator('.report-contents-page').first().evaluate(e=>e.closest('.pagedjs_page').dataset.pageNumber),'2');assert.ok(await p.locator('[data-report-title="검진 결과 요약"]').count()>0);assert.equal((await p.locator('#report-pages .report-highlights').innerText()).replace(/\s/g,''),d.overview.replace(/\s/g,''));assert.ok(await p.locator('#report-pages .plan-topic').evaluateAll(nodes=>nodes.every(n=>!!n.nextElementSibling?.textContent.trim())),'subheading and first content share a page');for(const m of ['SUMMARY_END_MARKER','MANAGEMENT_END_MARKER','FOLLOWUP_END_MARKER'])assert.ok(text.includes(m),m);assert.equal(await p.locator('.lab-table .lab-result').count(),160);await p.pdf({path:path.join(out,'long.pdf'),preferCSSPageSize:true,printBackground:true});fs.writeFileSync(path.join(out,'long.json'),JSON.stringify(data));assert.deepEqual(errors,[]);await p.close();});
 test('short report keeps cover, contents and summary separate at all preview widths',async()=>{const d={...h.blank(),date:'2026-11-13',summary:'짧은 가상 종합소견',reviewed:true,clinicalStatus:'complete',veterinarian:'가상 수의사'};const {p}=await open(d,{},390);const original=await assertToc(p);assert.ok(original.pages===3);assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await p.setViewportSize({width:1200,height:1000});assert.equal((await assertToc(p)).pages,original.pages);await p.close();});
@@ -31,7 +85,7 @@ test('each examination section starts on its own page while biochemistry keeps o
  const d=fixture();d.labs.push(h.row({name:'USG',value:'1.03',group:'요검사',confirmed:true}),h.row({name:'Total T4',value:'2',group:'호르몬검사',confirmed:true}));d.exams.radiograph='가상 방사선 소견';d.exams.ultrasound='가상 초음파 소견';
  const {p,errors}=await open(d),toc=await assertToc(p);
  const sections=await p.locator('.report-part[data-new-page=true]:not([data-report-appendix=true])').evaluateAll(parts=>parts.map(part=>({title:part.dataset.reportTitle,page:part.closest('.pagedjs_page').dataset.pageNumber,first:part.closest('.pagedjs_page').querySelector('.report-part')===part})));
- assert.deepEqual(sections.map(s=>s.title),['목차','검진 결과 요약','종합소견','관리·재검 계획','신체검사·진료 소견','혈액검사 · CBC','혈액검사 · 생화학','요검사','추가 검사','방사선 검사','초음파 검사','구강·치아 검사']);assert.equal(new Set(sections.map(s=>s.page)).size,sections.length);assert.ok(sections.every(s=>s.first));
+ assert.deepEqual(sections.map(s=>s.title),['목차','검진 결과 요약','종합소견','관리 및 재검 계획','신체검사·진료 소견','혈액검사 · CBC','혈액검사 · 생화학','요검사','추가 검사','방사선 검사','초음파 검사','구강·치아 검사']);assert.equal(new Set(sections.map(s=>s.page)).size,sections.length);assert.ok(sections.every(s=>s.first));
  const bio=p.locator('[data-report-title="혈액검사 · 생화학"]');assert.equal(await bio.locator('table').count(),1);assert.equal(await bio.locator('.lab-source').count(),1);assert.equal(await bio.locator('thead').count(),1);assert.ok(await bio.locator('.lab-group-row').count()>3);
  assert.ok(await bio.locator('.lab-abnormal').count()>0);assert.ok(toc.pages>=8);assert.deepEqual(errors,[]);
  await p.pdf({path:path.join(out,'all-sections.pdf'),preferCSSPageSize:true,printBackground:true});await p.close();
@@ -63,7 +117,7 @@ test('first page is a dedicated identity-only cover with clinical content after 
  const {p,errors}=await open(fixture());
  const first=p.locator('.pagedjs_page').first();
  const text=await first.innerText();
- for(const expected of ['건강검진 보고서',brand.name,brand.address,brand.phone,patient.name,patient.guardianName,patient.chartNumber,'건강검진일','2026-11-13'])assert.ok(text.includes(expected),expected);
+ for(const expected of ['건강검진 결과 및 관리 안내',brand.name,brand.address,brand.phone,patient.name,patient.guardianName,patient.chartNumber,'건강검진일','2026-11-13'])assert.ok(text.includes(expected),expected);
  assert.equal(await first.locator('.report-toc,.part-title').count(),0);assert.equal(await first.locator('.cover-summary,.cover-actions,.report-coverage,.report-prior').count(),0);assert.doesNotMatch(text,/이번 검진의 핵심 소견|집에서 할 일|다음 재검/);
  assert.equal(await p.locator('.report-cover-page').count(),1);
  assert.equal(await p.locator('[data-report-title="검진 결과 요약"]').count(),1);assert.equal(await p.locator('[data-report-title="검진 결과 요약"]').evaluate(e=>e.closest('.pagedjs_page').dataset.pageNumber),'3');
