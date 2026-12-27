@@ -60,13 +60,38 @@ for(const width of [390,820,1440]){
   assert.equal(await p.locator('[data-hq-nav-group=clinic] [data-view=voice]').count(),1);
   assert.equal(await p.locator('[data-hq-nav-group=today] [data-view=surveys]').count(),1);
   assert.equal(await p.locator('.hq-nav-utilities #returnToClinic').count(),1);
-  for(const [key,group,view,hash] of [['payments','billing','billing','#billing/payments'],['cost','billing','usageBilling','#usageBilling/cost'],['storage','system','production','#production/storage']]){
-   await menu(p,true,width);await p.locator('[data-hq-nav-toggle='+group+']').click();await p.locator('[data-hq-shortcut='+key+']').click();await p.waitForFunction(v=>document.querySelector('.view.active').id===v,view);
-   assert.equal(await p.evaluate(()=>location.hash),hash);assert.equal(await p.locator('#nav [aria-current=page]').count(),1);assert.equal(await p.locator('[data-hq-shortcut='+key+']').getAttribute('aria-current'),'page');
-   if(key==='payments')assert.equal(await p.locator('#hqBillingpayments').isVisible(),true);
+  await p.locator('[data-hq-nav-toggle=billing]').click();
+  const billing=p.locator('#nav [data-view=billing]');
+  await billing.click();
+  await p.waitForFunction(()=>location.hash==='#billing/subscriptions');
+  const payments=p.locator('[data-billing-pane=payments]');
+  await payments.click();
+  assert.equal(await p.evaluate(()=>location.hash),'#billing/payments');
+  assert.equal(await payments.getAttribute('aria-selected'),'true');
+  assert.equal(await p.locator('#hqBillingpayments').isVisible(),true);
+  assert.equal(await billing.getAttribute('aria-current'),'page');
+  for(const [key,group,view] of [['cost','billing','aiCost'],['storage','system','storage']]){
+   await menu(p,true,width);
+   const toggle=p.locator('[data-hq-nav-toggle='+group+']');
+   if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+   const shortcut=p.locator('[data-hq-shortcut='+key+']');
+   await shortcut.click();
+   await p.waitForFunction(v=>document.querySelector('.view.active')?.id===v,view);
+   assert.equal(await p.evaluate(()=>location.hash),'#'+view);
+   assert.equal(await p.locator('#nav [aria-current=page]').count(),1);
+   assert.equal(await shortcut.getAttribute('aria-current'),'page');
   }
-  await p.goBack();await p.waitForFunction(()=>location.hash==='#usageBilling/cost');assert.equal(await p.locator('[data-hq-shortcut=cost]').getAttribute('aria-current'),'page');
-  await p.evaluate(()=>CarestepHqUX.restoreRoute());assert.equal(await p.locator('[data-hq-shortcut=cost]').getAttribute('aria-current'),'page');
+  await p.goBack();
+  await p.waitForFunction(()=>location.hash==='#aiCost'&&document.querySelector('#aiCost')?.classList.contains('active'));
+  assert.equal(await p.locator('[data-hq-shortcut=cost]').getAttribute('aria-current'),'page');
+  await p.goBack();
+  await p.waitForFunction(()=>location.hash==='#billing/payments'&&!document.getElementById('hqBillingpayments').hidden);
+  assert.equal(await payments.getAttribute('aria-selected'),'true');
+  for(const [oldRoute,currentRoute,key] of [['#usageBilling/cost','#aiCost','cost'],['#production/storage','#storage','storage']]){
+   await p.evaluate(hash=>{history.replaceState(null,'',hash);CarestepHqUX.restoreRoute();},oldRoute);
+   assert.equal(await p.evaluate(()=>location.hash),currentRoute);
+   assert.equal(await p.locator('[data-hq-shortcut='+key+']').getAttribute('aria-current'),'page');
+  }
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));assert.deepEqual(await p.evaluate(()=>writes),[]);
   await menu(p,true,width);if(process.env.MENU_SHOTS)await p.screenshot({path:path.join(process.env.MENU_SHOTS,'hq-'+width+'.png')});
  });

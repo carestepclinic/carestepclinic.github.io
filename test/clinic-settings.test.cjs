@@ -1,5 +1,5 @@
 const {test,before,after}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
-const {chromium}=require('playwright');const root=path.resolve(__dirname,'..');let browser,server,url;
+const {chromium}=require('playwright'),vm=require('node:vm');const root=path.resolve(__dirname,'..');let browser,server,url;
 before(async()=>{server=http.createServer((req,res)=>{const name=new URL(req.url,'http://local').pathname.slice(1),file=path.join(root,name||'index.html');if(!file.startsWith(root)||!fs.existsSync(file)){res.writeHead(404);return res.end();}res.setHeader('Content-Type',file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css':'application/javascript');res.end(fs.readFileSync(file));});await new Promise(r=>server.listen(0,'127.0.0.1',r));url='http://127.0.0.1:'+server.address().port;browser=await chromium.launch({executablePath:process.env.HQ_TEST_BROWSER,headless:true});});
 after(async()=>{await browser?.close();server?.closeAllConnections();await new Promise(r=>server.close(r));});
 
@@ -8,9 +8,39 @@ for(const width of [390,1440])test('seven settings categories retain all shortcu
 test('permission groups preview dependencies and make no save until employee save',async()=>{const {p,errors}=await open();await p.evaluate(()=>{const box=document.createElement('div');box.id='permissionTest';box.innerHTML='<div data-member-id="test"><select data-member-role><option value="staff">직원</option></select>'+permissionMemberEditor({role:'staff',permissions:{mode:'custom',keys:['clinical.scope']}},true)+'</div>';document.body.append(box);bindMemberPermissions(box);box.querySelector('details').open=true;box.querySelector('.cs-permission-details').open=true;});assert.equal(await p.locator('#permissionTest [data-permission-key]').count(),await p.evaluate(()=>CLINIC_PERMISSIONS.filter(x=>!CLINIC_PERMISSION_INTERNAL.includes(x[0])).length));await p.locator('#permissionTest [data-cs-module=dental]').selectOption('edit');assert.equal(await p.locator('#permissionTest [data-permission-key="clinical.dental.read"]').isChecked(),true);assert.equal(await p.locator('#permissionTest [data-permission-key="clinical.dental.delete"]').isChecked(),false);await p.locator('.cs-effective-details').evaluate(x=>x.open=true);assert.match(await p.locator('.cs-permission-preview').innerText(),/치과기록[\s\S]*작성·수정 가능/);await p.locator('#permissionTest [data-cs-module=dental]').selectOption('none');assert.equal(await p.locator('#permissionTest [data-permission-key="clinical.dental.edit"]').isChecked(),false);assert.deepEqual(await p.evaluate(()=>writes.filter(p=>!p.endsWith('/usage')&&!p.startsWith('/saas/edit-locks/'))),[]);assert.deepEqual(errors,[]);await p.close();});
 test('default staff access is retained and explicit read-only scopes hide unrelated modules',async()=>{const {p}=await open();const result=await p.evaluate(()=>{saasMe.role='staff';saasMe.permissions={mode:'default'};const d=ClinicSettings.access('dental','edit');saasMe.permissions={mode:'custom',keys:['clinical.scope',...clinicExpandPermissions(['clinical.dental.read'])]};return [d.allowed,ClinicSettings.access('dental','read').allowed,ClinicSettings.access('dental','edit').allowed,ClinicSettings.access('ward','read').allowed,saasPermission('clinical.dental.read'),saasPermission('clinical.ward.read')];});assert.deepEqual(result,[true,true,false,false,true,false]);await p.close();});
 test('contract exclusion gives a different reason and preserves historical record reads',async()=>{const {p}=await open();const result=await p.evaluate(()=>{saasMe.entitlements.plan.features.clinicalDental=false;return [ClinicSettings.access('dental','edit'),ClinicSettings.access('dental','read')];});assert.equal(result[0].allowed,false);assert.equal(result[0].code,'plan');assert.equal(result[1].allowed,true);await p.close();});
-test('current contract summary uses all shared feature names without creating writes',async()=>{const {p,errors}=await open();await p.evaluate(()=>{go('account');ClinicSettings.refresh();});assert.equal(await p.locator('[data-cs-contract] .cs-capabilities>div').count(),12);assert.match(await p.locator('[data-cs-contract]').innerText(),/SOLAPI/);assert.match(await p.locator('[data-cs-contract]').innerText(),/AI/);assert.deepEqual(await p.evaluate(()=>writes.filter(p=>!p.endsWith('/usage')&&!p.startsWith('/saas/edit-locks/'))),[]);assert.deepEqual(errors,[]);await p.close();});
+test('current contract summary uses all shared feature names without creating writes',async t=>{
+ const {p,errors}=await open();t.after(()=>p.close());
+ await p.evaluate(()=>{go('account');ClinicSettings.refresh();});
+ const expected=await p.evaluate(()=>ClinicCapabilities.features.map(feature=>feature.label));
+ assert.deepEqual(await p.locator('[data-cs-contract] .cs-capabilities>div>b').allTextContents(),expected);
+ assert.match(await p.locator('[data-cs-contract]').innerText(),/SOLAPI/);
+ assert.match(await p.locator('[data-cs-contract]').innerText(),/AI/);
+ assert.deepEqual(await p.evaluate(()=>writes.filter(p=>!p.endsWith('/usage')&&!p.startsWith('/saas/edit-locks/'))),[]);
+ assert.deepEqual(errors,[]);
+});
 for(const width of [390,1440])test('HQ recommended feature selection only previews; prices and core HOME stay unchanged '+width,async()=>{const {p,errors}=await open('hq',width);await p.evaluate(()=>{plans=[{planCode:'BASIC',displayName:'BASIC',monthlyPriceKrw:79000,annualPriceKrw:790000,foundingMonthlyPriceKrw:59000,isActive:true,features:{carestepHome:true,homePush:true,homeConsultation:true},limits:{members:5,packagesMonthly:500}}];renderPlans();document.querySelectorAll('.view').forEach(x=>x.classList.remove('active'));document.getElementById('billing')?.classList.add('active');});await p.locator('[data-recommended-plan]').evaluate(x=>x.click());assert.equal(await p.locator('[data-feature=clinicalWard]').isChecked(),true);assert.equal(await p.locator('[data-feature=clinicalDental]').isChecked(),true);assert.equal(await p.locator('[data-feature=carestepHome]').isChecked(),true);assert.equal(await p.locator('[data-plan=BASIC] .monthly').inputValue(),'79000');assert.equal(await p.locator('[data-plan=BASIC]').getAttribute('data-editing'),'true');assert.deepEqual(await p.evaluate(()=>writes.filter(p=>!p.endsWith('/usage')&&!p.startsWith('/saas/edit-locks/'))),[]);assert.match(await p.locator('[data-cs-preview]').innerText(),/아직 저장되지/);assert.deepEqual(errors,[]);await p.close();});
-test('CLINIC and worker permission definitions are byte-identical',()=>{const ui=fs.readFileSync(path.join(root,'index.html'),'utf8'),worker=fs.readFileSync(process.env.CARESTEP_WORKER_SOURCE||path.join(root,'../chronic-worker/worker.js'),'utf8'),block=s=>s.slice(s.indexOf('/* CLINIC_PERMISSION_POLICY_START'),s.indexOf('/* CLINIC_PERMISSION_POLICY_END */')).replace(/\r/g,'');assert.equal(block(ui),block(worker));});
+test('CLINIC and Worker agree on contract capability names and plan recommendations',{
+ skip:!process.env.CARESTEP_WORKER_SOURCE&&'Set CARESTEP_WORKER_SOURCE to the current Worker source for contract parity.'
+},()=>{
+ const worker=fs.readFileSync(process.env.CARESTEP_WORKER_SOURCE,'utf8');
+ const start='/* CLINIC_CAPABILITY_CATALOG_START */',end='/* CLINIC_CAPABILITY_CATALOG_END */';
+ const from=worker.indexOf(start),to=worker.indexOf(end);
+ assert.ok(from>=0&&to>from,'Worker capability catalog must exist');
+ const server=vm.createContext({});
+ vm.runInContext(worker.slice(from,to),server);
+ const frontend=vm.createContext({});
+ vm.runInContext(fs.readFileSync(path.join(root,'clinic-capabilities.js'),'utf8'),frontend);
+ const catalog=frontend.ClinicCapabilities;
+ const plain=value=>JSON.parse(JSON.stringify(value));
+ const serverFeatures=vm.runInContext('[...CLINIC_FEATURES,...CLINIC_PRO_FEATURES]',server);
+ assert.deepEqual(plain(catalog.features.map(({id,key,label})=>({id,key,label}))),plain(serverFeatures.map(({id,key,label})=>({id,key,label}))));
+ assert.deepEqual(plain(catalog.proFeatures.map(({key})=>key)),['clinicalVisitSummary','staffPersonnel','staffAttendance']);
+ for(const [plan,includesPro] of [['PILOT',false],['BASIC',false],['PRO',true],['ENTERPRISE',true]]){
+  const recommended=catalog.recommended(plan);
+  assert.deepEqual(plain(recommended),plain(vm.runInContext('clinicRecommendedFeatures('+JSON.stringify(plan)+')',server)),plan);
+  assert.ok(catalog.proFeatures.every(({key})=>recommended[key]===includesPro),plan);
+ }
+});
 
 test('automation summary distinguishes enabled disabled and failed reads without writes',async()=>{const {p,errors}=await open();await p.evaluate(()=>{saasRequest=async path=>{if(path==='/saas/r61/config')return {flags:{preventive_auto_delivery:true,efriends_home_visible_default:false},preventive:{reasons:['SENDER_NUMBER_REQUIRED']}};return {items:[],members:[]};};go('settings');});await p.waitForFunction(()=>document.querySelector('[data-cs-status-rows]').textContent.includes('켜짐'));assert.equal(await p.locator('.cs-state.is-on').count(),1);assert.equal(await p.locator('.cs-state.is-off').count(),1);assert.match(await p.locator('[data-cs-status-note]').innerText(),/같은 스위치.*발신번호 설정 필요/);await p.evaluate(()=>{saasRequest=async()=>{throw Error('연결 오류');};});await p.evaluate(()=>ClinicSettings.openSection(4));await p.locator('[data-cs-status-refresh]').click();await p.waitForFunction(()=>document.querySelector('[data-cs-status-rows]').textContent.includes('조회 실패'));assert.equal(await p.locator('.cs-state.is-off').count(),0);assert.deepEqual(errors,[]);await p.close();});
 
@@ -55,7 +85,22 @@ test('saving one employee retains every other card, input and revision',async()=
 
 test('failed employee save retains edits and old concurrency revision',async()=>{const {p,errors}=await open();await p.evaluate(()=>{renderSaasMembers([{membershipId:'a',userId:'a',displayName:'Test',role:'staff',status:'active',permissions:{mode:'custom',keys:['clinical.scope'],revision:'old'}}]);document.querySelector('[data-member-role]').value='vet';saasRequest=async()=>{throw Error('conflict');};});await p.evaluate(()=>saasSaveMember(document.querySelector('[data-member-id=a]')));assert.equal(await p.locator('[data-member-role]').inputValue(),'vet');assert.equal(await p.locator('[data-member-id=a]').getAttribute('data-permission-revision'),'old');assert.equal(await p.locator('[data-member-save]').isDisabled(),false);assert.deepEqual(errors,[]);await p.close();});
 
-test('missing contract data is unknown, never a difference or equality',async()=>{const {p}=await open();const html=await p.evaluate(()=>ClinicSettings.comparison(undefined,{}));assert.match(html,/다른 기능 0개/);assert.match(html,/확인 필요 12개/);assert.doesNotMatch(html,/기능이 같습니다/);assert.doesNotMatch(html,/class="cs-different"/);assert.match(html,/data-cs-contract-retry/);await p.close();});
+test('missing contract data is unknown, never a difference or equality',async t=>{
+ const {p}=await open();t.after(()=>p.close());
+ const result=await p.evaluate(()=>{
+  const html=ClinicSettings.comparison(undefined,{});
+  const doc=new DOMParser().parseFromString(html,'text/html');
+  return {
+   html,expected:ClinicCapabilities.features.map(feature=>feature.label),
+   rows:[...doc.querySelectorAll('.cs-contract-unknown tbody tr')].map(row=>[...row.cells].map(cell=>cell.textContent))
+  };
+ });
+ assert.match(result.html,/다른 기능 0개/);
+ assert.match(result.html,new RegExp('확인 필요 '+result.expected.length+'개'));
+ assert.deepEqual(result.rows,result.expected.map(label=>[label,'조회 필요','포함']));
+ assert.doesNotMatch(result.html,/기능이 같습니다|class="cs-different"/);
+ assert.match(result.html,/data-cs-contract-retry/);
+});
 
 test('schedule default undo restores unsaved values without saving',async()=>{const {p,errors}=await open();await p.evaluate(()=>{go('settings');ClinicSettings.openSection(2);});await p.waitForFunction(()=>!document.getElementById('clinicalProtocolStatus').textContent.includes('불러오는'));await p.locator('.cs-protocol-schedule').evaluate(x=>x.open=true);const input=p.locator('[data-protocol-path]').first();await input.fill('19');await p.getByRole('button',{name:'기본 일정 불러오기',exact:true}).click();assert.notEqual(await input.inputValue(),'19');await p.getByRole('button',{name:'불러오기 취소',exact:true}).click();assert.equal(await input.inputValue(),'19');assert.deepEqual(await p.evaluate(()=>writes.filter(x=>x==='/saas/clinical-protocols')),[]);assert.deepEqual(errors,[]);await p.close();});
 
