@@ -44,7 +44,7 @@
    return {kind:'empty',label:'기록 없음'};
   }
   function visibleStats(t){const opened=data.items.filter(r=>r.user_id===t.userId&&!r.out_at),running=opened.filter(r=>attendanceStatus(r,plan(r.user_id,r.work_date),r.work_date).kind==='running').length;return {...t,running,pending:Math.max(0,t.pending-opened.length),needsCheck:t.missing+opened.length-running};}
-  function dispose(){allInbox=allInboxOrigin=null;rosterReceipt=null;priorReturn=pendingIssue=ownReturn=reassignReturn=weeklyReturn=historyReturn=processedIssue=null;personnelLink=null;disposed=true;epoch++;seq++;pendingReads.clear();clearCalendarResults();calendarDates.clear();settlementFiltersByScope.clear();settlementDrafts.clear();allowanceDrafts.clear();historyFilters.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;dialog?.remove();dialog=null;data=null;retry=null;checkoutConfirmed=false;root.replaceChildren();}
+  function dispose(){allInbox=allInboxOrigin=null;rosterReceipt=null;priorReturn=pendingIssue=ownReturn=reassignReturn=weeklyReturn=historyReturn=processedIssue=null;personnelLink=null;disposed=true;epoch++;seq++;clearPendingReads();clearCalendarResults();calendarDates.clear();settlementFiltersByScope.clear();settlementDrafts.clear();allowanceDrafts.clear();historyFilters.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;dialog?.remove();dialog=null;data=null;retry=null;checkoutConfirmed=false;root.replaceChildren();}
   function close(force=false){if(busy&&!force)return false;if(dialog){dialog.remove();dialog=null;}return true;}
   function restoreDialogFocus(d){
    if(![document.body,document.documentElement].includes(document.activeElement))return;
@@ -61,7 +61,59 @@
    else (root.querySelector('[data-prior-return]:not(:disabled)')||root.querySelector('[data-day-heading]'))?.focus({preventScroll:true});
   }
   function leave(resume){if(busy)return false;if(dialog?.dataset.dirty==='true')return g.ClinicDialog.gate(dialog,'작성한 근태 정보가 아직 저장되지 않았습니다.',()=>{priorReturn=pendingIssue=ownReturn=reassignReturn=weeklyReturn=historyReturn=null;personnelLink=null;allInbox=allInboxOrigin=null;close(true);resume?.();},{valid:()=>valid(epoch)});priorReturn=pendingIssue=ownReturn=reassignReturn=weeklyReturn=historyReturn=null;personnelLink=null;allInbox=allInboxOrigin=null;close();return true;}
-  const pendingReads=new Map();
+  const pendingReads=new Map(),pendingMonthReads=new Map();
+  function clearPendingReads(){pendingReads.clear();pendingMonthReads.clear();}
+  async function parseMonthResponse(response,onCalendar){
+   if(!response.headers.get('Content-Type')?.startsWith('application/x-ndjson'))return response.json();
+   const reader=response.body.getReader(),decoder=new TextDecoder();
+   const interrupted=()=>Error('근태 상세 조회가 중단되었습니다. 다시 조회해주세요.');
+   let buffer='',detail;
+   try{
+    for(;;){
+     const {value,done}=await reader.read();
+     buffer+=decoder.decode(value,{stream:!done});
+     let newline;
+     while((newline=buffer.indexOf('\n'))!==-1){
+      const {type,data:result}=JSON.parse(buffer.slice(0,newline));
+      buffer=buffer.slice(newline+1);
+      if(type==='error')throw Object.assign(Error(result.message),{status:result.status});
+      if(detail)throw interrupted();
+      if(type==='calendar')onCalendar(result);
+      else if(type==='detail')detail=result;
+      else throw interrupted();
+     }
+     if(done){
+      if(buffer||!detail)throw interrupted();
+      return detail;
+     }
+    }
+   }finally{
+    void reader.cancel().catch(()=>{});
+    reader.releaseLock();
+   }
+  }
+  function readAttendanceMonth(path,onCalendar){
+   const key=epoch+'|'+path,inflight=pendingMonthReads.get(key);
+   if(inflight){
+    inflight.onCalendar=onCalendar;
+    if(inflight.calendar)onCalendar(inflight.calendar);
+    return inflight.promise;
+   }
+   const entry={onCalendar};
+   const publish=calendar=>{
+    if(pendingMonthReads.get(key)!==entry)return;
+    entry.calendar=calendar;
+    entry.onCalendar(calendar);
+   };
+   entry.promise=Promise.resolve().then(()=>a.request(path,{
+    headers:{Accept:'application/x-ndjson'},
+    readResponse:response=>parseMonthResponse(response,publish)
+   }));
+   pendingMonthReads.set(key,entry);
+   const cleanup=()=>{if(pendingMonthReads.get(key)===entry)pendingMonthReads.delete(key);};
+   entry.promise.then(cleanup,cleanup);
+   return entry.promise;
+  }
   function readAttendance(path){const key=epoch+'|'+path;if(pendingReads.has(key))return pendingReads.get(key);const request=Promise.resolve().then(()=>a.request(path));pendingReads.set(key,request);const cleanup=()=>{if(pendingReads.get(key)===request)pendingReads.delete(key);};request.then(cleanup,cleanup);return request;}
   async function load(part='both',focusDate='',{waitForClock=false}={}){
    if(!valid(epoch))return;
@@ -115,15 +167,14 @@
     error=e.message||'근태 기록을 조회할 권한이 없습니다.';
     return true;
    };
-   const full=readAttendance(path);
-   if(!previous){
-    void readAttendance(path+'&view=calendar').then(result=>{
-     if(!current()||!loading||deniedMonth===ticket||result.calendarOnly!==true||result.month!==queryMonth)return;
-     updateCalendarAccess(result.manager);monthPreview={source:result,previous:false};render();
-    }).catch(e=>{if(current()&&deny(e))render();});
-   }
    try{
-    const result=await full;
+    const result=await readAttendanceMonth(path,calendar=>{
+     if(!current()||!loading||calendar.calendarOnly!==true||calendar.month!==queryMonth)return;
+     if(previous&&calendar.manager===calendarManager)return;
+     updateCalendarAccess(calendar.manager);
+     monthPreview={source:calendar,previous:false};
+     render();
+    });
     if(!current()||deniedMonth===ticket)return;
     updateCalendarAccess(result.manager);
     data=result;dataUser=queryUser;if(!data.manager){rosterReceipt=null;allInbox=null;}
@@ -179,7 +230,7 @@
   const clockBlocked=()=>!selfClock||clockLoading||busy||!!clockError||clockRecovery;
   async function open(targetDate,targetUser,options={}){
    if(scope!==a.identity()){
-    epoch++;allInbox=allInboxOrigin=null;priorReturn=pendingIssue=ownReturn=reassignReturn=weeklyReturn=historyReturn=processedIssue=null;pendingReads.clear();clearCalendarResults();scope=a.identity();data=null;dataUser=ownAfterDenial='';
+    epoch++;allInbox=allInboxOrigin=null;priorReturn=pendingIssue=ownReturn=reassignReturn=weeklyReturn=historyReturn=processedIssue=null;clearPendingReads();clearCalendarResults();scope=a.identity();data=null;dataUser=ownAfterDenial='';
     selfToday=null;selfDate='';selfClock=null;clockChoice='';clockRecovery=false;clockStatus='';clockError='';clockLoading=checkoutConfirmed=false;
     retry=null;rosterReceipt=null;user='';rosterFilter='';inboxOpen=false;priorInboxOpen=false;calendarDates.clear();settlementFiltersByScope.clear();settlementDrafts.clear();allowanceDrafts.clear();historyFilters.clear();leavePanelStates.clear();pendingLeaveViews.clear();leavePanelView=processedLeave=null;month=day().slice(0,7);selected=day();close(true);
    }
@@ -208,7 +259,7 @@
    if(options.attendanceNotice)return valid(k)&&ticket===seq&&root.isConnected&&!loading&&!error&&
     selected===targetDate&&data?.month===month&&dataUser===user;
   }
-  async function send(body){const clean=JSON.stringify(body);if(!retry||retry.clean!==clean)retry={clean,key:crypto.randomUUID()};const k=epoch;const r=await a.request('/attendance',{method:'POST',body:JSON.stringify({...body,requestKey:retry.key})});if(!valid(k))throw Error('계정이 변경되었습니다.');retry=null;pendingReads.clear();return r;}
+  async function send(body){const clean=JSON.stringify(body);if(!retry||retry.clean!==clean)retry={clean,key:crypto.randomUUID()};const k=epoch;const r=await a.request('/attendance',{method:'POST',body:JSON.stringify({...body,requestKey:retry.key})});if(!valid(k))throw Error('계정이 변경되었습니다.');retry=null;clearPendingReads();return r;}
   function button(label,attrs='',kind=''){return '<button type="button" '+attrs+' class="'+kind+'">'+label+'</button>';}
   function renderClock(){
    const panel=root.querySelector('[data-clock-pane]');if(!panel)return;
@@ -2717,7 +2768,7 @@
     const status=Number(e.status||e.statusCode||0);
     if(!status||status>=500||status===409){
      clockRecovery=true;clockStatus='출근 저장 상태를 확인하고 있습니다.';
-     pendingReads.clear();
+     clearPendingReads();
      await load('both','',{waitForClock:true});
     }else clockStatus=e.message||'출근을 기록하지 못했습니다.';
    }finally{busy=false;if(valid(epoch))render();}
@@ -2779,7 +2830,7 @@
    }
    async function finishRecovered(){
     if(!valid(k))return;
-    pendingReads.clear();
+    clearPendingReads();
     checkoutConfirmed=true;
     await load('both','',{waitForClock:true});
     if(valid(k)&&!dialog&&!busy)restoreDialogFocus(d);

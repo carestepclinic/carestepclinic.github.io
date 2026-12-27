@@ -1,4 +1,4 @@
-const {test,before,after}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),http=require('node:http'),{createHash}=require('node:crypto'),{pathToFileURL}=require('node:url'),{chromium}=require('playwright');
+const {test,before,after}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),http=require('node:http'),{Readable}=require('node:stream'),{createHash}=require('node:crypto'),{pathToFileURL}=require('node:url'),{chromium}=require('playwright');
 const root=path.resolve(__dirname,'..'),apiRoot=process.env.TRAINING_WORKER_ROOT;let browser,server,url,base;const sessions=new Map();let serial=0;
 test('leave preview retry preserves reason and unselected unchanged dates; refreshed changed schedules require reselection',async t=>{
  const f=await fixture(t),p=f.p;await f.post(schedule('2026-12-10'));await f.post(schedule('2026-12-11'));await refreshDay(p,'2026-12-10');await p.locator('[data-leave-new]').click();await p.locator('[name=employee]').selectOption('staff');await p.locator('[name=to]').fill('2026-12-11');await p.locator('[name=to]').dispatchEvent('change');await p.locator('[data-leave-day="2026-12-11"]').waitFor();await p.locator('[data-leave-day="2026-12-11"]').uncheck();await p.locator('[name=leaveReason]').fill('입력 유지');await f.post({...schedule('2026-12-10'),revision:1,breakMinutes:30});await p.locator('dialog [type=submit]').click();await p.locator('[data-leave-load-error]').filter({hasText:'최신 상태'}).waitFor();assert.equal(await p.locator('[name=leaveReason]').inputValue(),'입력 유지');assert.equal(await p.locator('[data-leave-day]:checked').count(),0);assert.equal(await p.locator('dialog [type=submit]').isEnabled(),false);await p.locator('[data-leave-day="2026-12-10"]').check();await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>!document.querySelector('dialog'));assert.equal((await f.api()).leaves[0].minutes,510);
@@ -75,9 +75,9 @@ for(const width of [390,1440])test('correction decision requires rejection reaso
  await p.evaluate(()=>failPost=true);await save.click();await p.locator('[data-error]').filter({hasText:'시험 연결 실패'}).waitFor();assert.equal(await decision.inputValue(),'reject');assert.equal(await reason.inputValue(),'퇴근 시간 재확인 필요');assert.equal(await save.isEnabled(),true);assert.deepEqual(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all(),original);assert.equal(f.sqlite.prepare('SELECT status FROM care_staff_attendance_requests').get().status,'pending');
  await save.click();await p.waitForFunction(()=>!document.querySelector('dialog'));assert.equal(f.sqlite.prepare('SELECT status FROM care_staff_attendance_requests').get().status,'rejected');assert.deepEqual(f.sqlite.prepare('SELECT * FROM care_staff_attendance').all(),original);
 });
-before(async()=>{({fixture:base}=await import(pathToFileURL(path.join(apiRoot,'test/helpers/training-fixture.mjs')).href));server=http.createServer(async(req,res)=>{const u=new URL(req.url,'http://local');try{const match=u.pathname.match(/^\/test\/(\d+)\/attendance$/);if(match){const f=sessions.get(match[1]);if(!f)throw Error('session');let body='';for await(const chunk of req)body+=chunk;const result=await f.api(req.method,body?JSON.parse(body):null,u.search.slice(1));res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));return;}if(u.pathname==='/'){const id=u.searchParams.get('id');res.setHeader('Content-Type','text/html; charset=utf-8');res.end(`<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:8px;font-family:Arial,sans-serif}*{box-sizing:border-box}</style><link rel="stylesheet" href="/clinic-attendance.css"><div id="root"></div><script src="/clinic-dialog.js"></script><script src="/clinic-staff-essentials.js"></script><script src="/clinic-attendance.js"></script><script src="/practice-tools.js"></script><script>let identity='test',failPost=false,delayPost=0;const calls=[];const adapter={ready:()=>true,identity:()=>identity,can:()=>false,patient:()=>null,request:async(p,o={})=>{calls.push({p,o});if(o.method==='POST'){if(delayPost)await new Promise(r=>setTimeout(r,delayPost));if(failPost){failPost=false;throw Error('시험 연결 실패')}}const r=await fetch('/test/${id}'+p,o),d=await r.json();if(!r.ok)throw Object.assign(Error(d.error),{status:r.status});return d;}};const view=${u.searchParams.has('shell')?'PracticeTools':'ClinicAttendance'}.mount(document.getElementById('root'),adapter);view.open();</script></html>`);return;}const file=path.join(root,u.pathname.slice(1));if(!file.startsWith(root)||!fs.existsSync(file)){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',file.endsWith('.css')?'text/css':file.endsWith('.js')?'text/javascript':file.endsWith('.html')?'text/html; charset=utf-8':'text/plain');res.end(fs.readFileSync(file));}catch(e){res.writeHead(e.statusCode||500,{'Content-Type':'application/json'});res.end(JSON.stringify({error:e.message}));}});await new Promise(r=>server.listen(0,'127.0.0.1',r));url='http://127.0.0.1:'+server.address().port;browser=await chromium.launch({executablePath:process.env.HQ_TEST_BROWSER,headless:true});});
+before(async()=>{({fixture:base}=await import(pathToFileURL(path.join(apiRoot,'test/helpers/training-fixture.mjs')).href));server=http.createServer(async(req,res)=>{const u=new URL(req.url,'http://local');try{const match=u.pathname.match(/^\/test\/(\d+)\/attendance$/);if(match){const f=sessions.get(match[1]);if(!f)throw Error('session');let body='';for await(const chunk of req)body+=chunk;const result=await f.api(req.method,body?JSON.parse(body):null,u.search.slice(1),req.headers.accept);if(result instanceof Response){res.writeHead(result.status,Object.fromEntries(result.headers));Readable.fromWeb(result.body).pipe(res);return;}res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));return;}if(u.pathname==='/'){const id=u.searchParams.get('id');res.setHeader('Content-Type','text/html; charset=utf-8');res.end(`<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:8px;font-family:Arial,sans-serif}*{box-sizing:border-box}</style><link rel="stylesheet" href="/clinic-attendance.css"><div id="root"></div><script src="/clinic-dialog.js"></script><script src="/clinic-staff-essentials.js"></script><script src="/clinic-attendance.js"></script><script src="/practice-tools.js"></script><script>let identity='test',failPost=false,delayPost=0;const calls=[];const adapter={ready:()=>true,identity:()=>identity,can:()=>false,patient:()=>null,request:async(p,o={})=>{calls.push({p,o});if(o.method==='POST'){if(delayPost)await new Promise(r=>setTimeout(r,delayPost));if(failPost){failPost=false;throw Error('시험 연결 실패')}}const r=await fetch('/test/${id}'+p,o),d=r.ok&&o.readResponse?await o.readResponse(r):await r.json();if(!r.ok)throw Object.assign(Error(d.error),{status:r.status});return d;}};const view=${u.searchParams.has('shell')?'PracticeTools':'ClinicAttendance'}.mount(document.getElementById('root'),adapter);view.open();</script></html>`);return;}const file=path.join(root,u.pathname.slice(1));if(!file.startsWith(root)||!fs.existsSync(file)){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',file.endsWith('.css')?'text/css':file.endsWith('.js')?'text/javascript':file.endsWith('.html')?'text/html; charset=utf-8':'text/plain');res.end(fs.readFileSync(file));}catch(e){res.writeHead(e.statusCode||500,{'Content-Type':'application/json'});res.end(JSON.stringify({error:e.message}));}});await new Promise(r=>server.listen(0,'127.0.0.1',r));url='http://127.0.0.1:'+server.address().port;browser=await chromium.launch({executablePath:process.env.HQ_TEST_BROWSER,headless:true});});
 after(async()=>{await browser?.close();await new Promise(r=>server.close(r));});
-async function fixture(t,width=1440,role='owner',shell=false){const f=base(t),source=fs.readFileSync(path.join(apiRoot,'worker.js'),'utf8');f.sqlite.exec(fs.readFileSync(path.join(apiRoot,'migrations/20261208_staff_attendance.sql'),'utf8'));f.sqlite.exec(fs.readFileSync(path.join(apiRoot,'migrations/20261208_staff_leave.sql'),'utf8'));f.sqlite.exec(fs.readFileSync(path.join(apiRoot,'migrations/20261022_practice_upgrade.sql'),'utf8'));f.clock='2026-12-08T00:00:00.000Z';class Clock extends Date{constructor(...a){super(...(a.length?a:[f.clock]));}static now(){return Date.parse(f.clock);}}Object.assign(f.c,{Date:Clock,patientDataEncrypt:async(_,s)=>'enc:'+s,patientDataDecrypt:async(_,s)=>s.slice(4),patientDataDecryptSafe:async(_,s)=>s?s.slice(4):'',shaHex:async s=>createHash('sha256').update(s).digest('hex')});vm.runInContext(source.slice(source.indexOf('/* STAFF_ATTENDANCE_START */'),source.indexOf('/* STAFF_ATTENDANCE_END */')),f.c);f.actor=f[role];f.api=(method='GET',body,query='month=2026-12')=>f.c.staffAttendance(new Request('https://test.invalid/saas/attendance?'+query,{method,...(method==='POST'?{body:JSON.stringify(body)}:{})}),f.env,f.actor);f.post=body=>f.api('POST',{requestKey:'fixture-'+(++serial),...body});const id=String(++serial);sessions.set(id,f);t.after(()=>sessions.delete(id));const p=await browser.newPage({viewport:{width,height:960}});p.setDefaultTimeout(6000);await p.route('**/*',route=>new URL(route.request().url()).origin===url?route.continue():route.abort());await p.goto(url+'/?id='+id+(shell?'&shell=1':''));await p.locator('.att-calendar').waitFor();await p.locator('[data-month]').fill('2026-12');await p.locator('[data-month]').dispatchEvent('change');await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);t.after(()=>p.close());return {...f,p,setClock:clock=>f.clock=clock};}
+async function fixture(t,width=1440,role='owner',shell=false){const f=base(t),source=fs.readFileSync(path.join(apiRoot,'worker.js'),'utf8');f.sqlite.exec(fs.readFileSync(path.join(apiRoot,'migrations/20261208_staff_attendance.sql'),'utf8'));f.sqlite.exec(fs.readFileSync(path.join(apiRoot,'migrations/20261208_staff_leave.sql'),'utf8'));f.sqlite.exec(fs.readFileSync(path.join(apiRoot,'migrations/20261022_practice_upgrade.sql'),'utf8'));f.clock='2026-12-08T00:00:00.000Z';class Clock extends Date{constructor(...a){super(...(a.length?a:[f.clock]));}static now(){return Date.parse(f.clock);}}Object.assign(f.c,{Date:Clock,Response,ReadableStream,json:()=>new Response(),patientDataEncrypt:async(_,s)=>'enc:'+s,patientDataDecrypt:async(_,s)=>s.slice(4),patientDataDecryptSafe:async(_,s)=>s?s.slice(4):'',shaHex:async s=>createHash('sha256').update(s).digest('hex')});vm.runInContext(source.slice(source.indexOf('/* STAFF_ATTENDANCE_START */'),source.indexOf('/* STAFF_ATTENDANCE_END */')),f.c);f.actor=f[role];f.api=(method='GET',body,query='month=2026-12',accept='application/json')=>f.c.staffAttendance(new Request('https://test.invalid/saas/attendance?'+query,{method,headers:{Accept:accept},...(method==='POST'?{body:JSON.stringify(body)}:{})}),f.env,f.actor);f.post=body=>f.api('POST',{requestKey:'fixture-'+(++serial),...body});const id=String(++serial);sessions.set(id,f);t.after(()=>sessions.delete(id));const p=await browser.newPage({viewport:{width,height:960}});p.setDefaultTimeout(6000);await p.route('**/*',route=>new URL(route.request().url()).origin===url?route.continue():route.abort());await p.goto(url+'/?id='+id+(shell?'&shell=1':''));await p.locator('.att-calendar').waitFor();await p.locator('[data-month]').fill('2026-12');await p.locator('[data-month]').dispatchEvent('change');await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);t.after(()=>p.close());return {...f,p,setClock:clock=>f.clock=clock};}
 const schedule=(date='2026-12-07')=>({action:'schedule.save',userId:'staff',date,kind:'work',startAt:date+'T00:00:00.000Z',endAt:date+'T09:00:00.000Z',breakMinutes:60,revision:0});
 async function holdPlanHours(p,failFirst=false){await p.evaluate(failFirst=>{const original=adapter.request;window.heldHoursCalls=0;adapter.request=async(path,o={})=>{if(path==='/attendance?settings=hours'){window.heldHoursCalls++;if(failFirst&&window.heldHoursCalls===1)throw Error('시험 진료시간 조회 실패');await new Promise(resolve=>window.releasePlanHours=resolve);}return original(path,o);};},failFirst);}
 for(const width of [390,1440])test('plan hours delay permits manual editing and late result preserves draft and selected dates '+width,async t=>{
@@ -1159,11 +1159,16 @@ for(const width of [390,1440])test('the selected month appears read-only before 
   const request=adapter.request;
   window.blockCalendarDetails=true;
   adapter.request=async(p,o)=>{
-   if(p===path&&window.blockCalendarDetails)await new Promise((resolve,reject)=>{
-    window.finishCalendarDetails=resolve;
-    window.denyCalendarDetails=()=>reject(Object.assign(Error('근태 조회 권한이 없습니다.'),{status:403}));
-   });
-   return request(p,o);
+   if(p!==path||!window.blockCalendarDetails)return request(p,o);
+   window.finishCalendarDetails=window.denyCalendarDetails=null;
+   return request(p,{...o,readResponse:async response=>{
+    const details=await o.readResponse(response);
+    await new Promise((resolve,reject)=>{
+     window.finishCalendarDetails=resolve;
+     window.denyCalendarDetails=()=>reject(Object.assign(Error('근태 조회 권한이 없습니다.'),{status:403}));
+    });
+    return details;
+   }});
   };
  },november);
  const day=p.locator('[data-day="2026-11-26"]');
@@ -1172,6 +1177,8 @@ for(const width of [390,1440])test('the selected month appears read-only before 
  assert.equal(await day.isDisabled(),true);
  assert.equal(await p.locator('[data-clock]').isEnabled(),true);
  assert.equal(await p.locator('.att-summary').count(),0);
+ assert.equal(await p.evaluate(path=>calls.filter(x=>x.p.startsWith(path)).length,november),1);
+ await p.waitForFunction(()=>window.finishCalendarDetails);
  await p.evaluate(()=>finishCalendarDetails());
  await p.locator('.att-summary').waitFor();
  assert.equal(await day.isEnabled(),true);
@@ -1182,6 +1189,7 @@ for(const width of [390,1440])test('the selected month appears read-only before 
  assert.match(await p.locator('.att-status').innerText(),/이전 조회 결과 · 읽기 전용/);
  assert.equal(await day.isDisabled(),true);
  assert.equal(await p.locator('[data-plan]').isDisabled(),true);
+ await p.waitForFunction(()=>window.denyCalendarDetails);
  await p.evaluate(()=>denyCalendarDetails());
  await p.getByText(/근태 조회 권한이 없습니다/).waitFor();
  assert.equal(await p.locator('.att-calendar').count(),0);
@@ -1189,6 +1197,7 @@ for(const width of [390,1440])test('the selected month appears read-only before 
  await p.locator('[data-month-retry]').click();
  await p.locator('[data-month-preview="fresh"]').waitFor();
  assert.equal(await p.locator('[data-month-preview="previous"]').count(),0);
+ await p.waitForFunction(()=>window.finishCalendarDetails);
  await p.evaluate(()=>finishCalendarDetails());
  await p.locator('.att-summary').waitFor();
  assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
@@ -1301,12 +1310,11 @@ for(const width of [390,1440])test('calendar filters leave the verified clock av
  await p.locator('[data-day="2026-11-01"]').waitFor();
  await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
  assert.deepEqual(await p.evaluate(()=>calls.map(x=>x.p)),[
-  '/attendance?month=2026-11','/attendance?month=2026-11&view=calendar',
-  '/attendance?month=2026-11&userId=staff','/attendance?month=2026-11&userId=staff&view=calendar'
+  '/attendance?month=2026-11','/attendance?month=2026-11&userId=staff'
  ]);
  await p.locator('[data-refresh]').click();
  await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
- assert.deepEqual(await p.evaluate(()=>calls.slice(4).map(x=>x.p)),[
+ assert.deepEqual(await p.evaluate(()=>calls.slice(2).map(x=>x.p)),[
   '/attendance?month=2026-11&userId=staff','/attendance?month=2026-12&userId=owner&settings=clock'
  ]);
  assert.equal(statusSnapshot(f),before);
@@ -5053,12 +5061,18 @@ for(const width of [390,1440])test('CLINIC notice acknowledges only after its at
    if(path.startsWith('/saas/attendance?month=')){
     const query=new URL(path,location.origin).searchParams,month=query.get('month');
     if(query.get('settings')==='clock')return clock;
-    if(query.get('view')==='calendar')return {...calendar,month};
-    if(month==='2026-12'){
-     if(noticeMode==='fail')throw Object.assign(Error('가상 근태 조회 실패'),{status:503});
-     if(noticeMode==='hold')await new Promise(resolve=>window.releaseNoticeDate=resolve);
-    }
-    return {...payload,month};
+    if(month==='2026-12'&&noticeMode==='fail')throw Object.assign(Error('가상 근태 조회 실패'),{status:503});
+    const encoder=new TextEncoder();
+    const stream=new ReadableStream({
+     async start(controller){
+      const send=(type,data)=>controller.enqueue(encoder.encode(JSON.stringify({type,data})+'\n'));
+      send('calendar',{...calendar,month});
+      if(month==='2026-12'&&noticeMode==='hold')await new Promise(resolve=>window.releaseNoticeDate=resolve);
+      send('detail',{...payload,month});
+      controller.close();
+     }
+    });
+    return options.readResponse(new Response(stream,{headers:{'Content-Type':'application/x-ndjson'}}));
    }
    if(path==='/saas/attendance'&&options.method==='POST'){noticePosts.push(JSON.parse(options.body));return {ok:true};}
    return {ok:true,items:[],runs:[],members:[],templates:[]};

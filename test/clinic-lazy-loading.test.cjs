@@ -249,8 +249,15 @@ test('own clock is ready while the month is pending and annual leave tools load 
    if(settings==='allowance')return {accounts:[],unallocated:[],profiles:[],members,manager:true,userId:'owner',revision:0};
    const result={month:url.searchParams.get('month'),serverNow:new Date().toISOString(),items:[],plans:[],requests:[],stats:[],members,userId:'owner',manager:true,open:null,allowanceEnabled:true};
    if(settings==='clock')return result;
-   if(url.searchParams.get('view')==='calendar')return {...result,calendarOnly:true};
-   return new Promise(resolve=>{window.finishAuditMonth=()=>resolve(result);});
+   const encoder=new TextEncoder();
+   const stream=new ReadableStream({
+    start(controller){
+     const send=(type,data)=>controller.enqueue(encoder.encode(JSON.stringify({type,data})+'\n'));
+     send('calendar',{...result,calendarOnly:true});
+     window.finishAuditMonth=()=>{send('detail',result);controller.close();};
+    }
+   });
+   return options.readResponse(new Response(stream,{headers:{'Content-Type':'application/x-ndjson'}}));
   };
  });
  await goTab(p,'attendance');
