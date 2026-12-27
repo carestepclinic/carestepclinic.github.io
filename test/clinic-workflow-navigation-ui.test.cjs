@@ -41,7 +41,11 @@ for(const width of [390,1280])test('CARESTEP NOTE separates the screen title and
   assert.equal(await nav.locator('[data-favorite-route=estimate] .cs-nav-ai').count(),0);
   if(width===1280){
    await p.getByRole('button',{name:'메뉴 접기',exact:true}).click();
-   await p.locator('.cs-nav-rail [data-rail-favorite=healthcheck] .cs-nav-ai').waitFor();
+   const healthcheck=p.locator('.cs-nav-rail').getByRole('button',{name:'건강검진 기록',exact:true});
+   assert.equal(await healthcheck.count(),1);
+   assert.equal(await healthcheck.getAttribute('data-nav-pinned'),'');
+   assert.equal(await healthcheck.locator('.cs-nav-ai').innerText(),'AI');
+   assert.equal(await healthcheck.getAttribute('aria-description'),'AI 기능 포함');
    assert.equal(await p.locator('.cs-nav-rail [data-nav-source=\'[data-tab="calc"]\'] .cs-nav-ai').innerText(),'AI');
   }
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

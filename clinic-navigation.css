@@ -58,13 +58,13 @@
  font-display:swap;
 }
 .cs-mobile-shortcuts{display:none}
-.cs-mobile-shortcuts [hidden]{display:none!important}
+
 
 @media screen {
- .clinic-calm #appView .sidebar :is(.clinic-navigation,.cs-nav-rail,.cs-mobile-shortcuts) {
+ .clinic-calm #appView .sidebar :is(.clinic-navigation,.cs-nav-rail,.cs-compact-navigation,.cs-favorites-dialog) {
   font-family:"Carestep Menu","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;
  }
- .clinic-calm #appView .sidebar :is(.clinic-navigation,.cs-nav-rail,.cs-mobile-shortcuts) button{
+ .clinic-calm #appView .sidebar :is(.clinic-navigation,.cs-nav-rail,.cs-compact-navigation,.cs-favorites-dialog) button{
   font-family:inherit!important;
  }
  .clinic-calm #appView .sidebar .clinic-navigation .clinic-nav-group>summary{
@@ -79,12 +79,16 @@
   min-width:0;
  }
  .clinic-calm #appView .clinic-navigation .cs-nav-subgroup>.cs-nav-section-label{
-  margin:5px 9px 2px;
-  padding:0;
+  margin:7px 0 2px;
+  padding:7px 8px 0;
+  border-block-start:1px solid var(--cs-line);
   font-size:12px;
   font-weight:650;
   letter-spacing:normal;
   line-height:1.4;
+ }
+ .clinic-calm #appView .sidebar .clinic-navigation .cs-nav-subgroup>.nav-item{
+  padding-inline-start:20px;
  }
  .clinic-calm #appView .sidebar :is(.cs-nav-ai,.cs-nav-plan){
   font-size:11px;
@@ -94,12 +98,20 @@
 }
 
 @media screen and (max-width:760px){
- .clinic-calm.clinic-navigation-ready #appView .sidebar>.cs-mobile-shortcuts:not([hidden]){
+ .clinic-calm.clinic-navigation-ready #appView .sidebar>.cs-compact-navigation{
   display:flex;
+  justify-content:space-between;
+  align-items:center;
   flex:0 0 auto;
-  gap:6px;
+  gap:5px;
   min-width:0;
   margin:8px 0 0;
+ }
+ .clinic-calm #appView .cs-compact-navigation>.cs-mobile-shortcuts:not([hidden]){
+  display:flex;
+  flex:1 1 auto;
+  gap:6px;
+  min-width:0;
   padding:3px 2px 5px;
   overflow-x:auto;
   scrollbar-width:thin;
@@ -108,7 +120,7 @@
   flex:0 0 auto;
   min-height:44px;
   max-width:150px;
-  padding:5px 11px;
+  padding:5px 9px;
   border:1px solid var(--cs-line);
   border-radius:8px;
   background:var(--cs-paper);
@@ -132,3 +144,128 @@
   outline-offset:-3px;
  }
 }
+
+/* Compact favorites share the existing list and settings with the full menu. */
+.cs-compact-navigation{display:none}
+.cs-favorite-empty,.cs-favorite-result:empty{display:none}
+.cs-compact-navigation [hidden],.cs-nav-favorites [hidden]{display:none!important}
+
+@media screen{
+ .clinic-calm #appView .cs-compact-favorites{
+  flex:0 0 auto;
+  color:var(--cs-accent-hover);
+  background:var(--cs-tint);
+  border:1px solid var(--cs-line);
+  border-radius:8px;
+  padding:5px 7px;
+  min-height:44px;
+  font-size:12px;
+  font-weight:700;
+  cursor:pointer;
+ }
+ .clinic-calm #appView :is(.cs-compact-favorites,.cs-favorites-dialog button,.cs-favorite-filters input,.cs-favorite-options input):focus-visible{
+  outline:3px solid #146e67;
+  outline-offset:2px;
+ }
+ .clinic-calm #appView .cs-compact-favorites:focus-visible{outline-offset:-3px}
+ .clinic-calm #appView .sidebar button[data-nav-pinned]{position:relative}
+ .clinic-calm #appView .sidebar button[data-nav-pinned]::after{
+  content:"★" / "";
+  position:absolute;
+  inset-block-start:2px;
+  inset-inline-end:3px;
+  color:var(--cs-accent);
+  font-size:9px;
+  line-height:1;
+  pointer-events:none;
+ }
+ .clinic-calm #appView .cs-favorite-filters{
+  display:grid;
+  gap:3px;
+  margin:4px 0 6px;
+ }
+ .clinic-calm #appView .cs-favorite-search-label{
+  display:grid;
+  gap:4px;
+  color:var(--cs-ink);
+  font-size:13px;
+  font-weight:600;
+ }
+ .clinic-calm #appView .cs-favorite-search-label input{
+  box-sizing:border-box;
+  width:100%;
+  min-height:44px;
+  padding:6px 9px;
+  border:1px solid var(--cs-line);
+  border-radius:8px;
+  background:var(--cs-paper);
+  color:var(--cs-ink);
+  font-size:14px;
+ }
+ .clinic-calm #appView .cs-favorite-only-label{
+  display:flex;
+  align-items:center;
+  min-height:44px;
+  gap:7px;
+  color:var(--cs-ink);
+  font-size:13px;
+  cursor:pointer;
+ }
+ .clinic-calm #appView .cs-favorite-only-label input{margin:0}
+ .clinic-calm #appView .cs-favorite-result,.clinic-calm #appView .cs-favorite-empty{
+  margin:0 0 8px;
+  color:var(--cs-muted);
+  font-size:13px;
+ }
+ .clinic-calm #appView .cs-favorites-dialog{
+  box-sizing:border-box;
+  width:min(420px,calc(100vw - 24px));
+  max-height:min(640px,calc(100dvh - 24px));
+  padding:0;
+  overflow:hidden;
+  border:1px solid var(--cs-line);
+  border-radius:12px;
+  background:var(--cs-paper);
+  color:var(--cs-ink);
+ }
+ .clinic-calm #appView .cs-favorites-dialog[open]{display:flex;flex-direction:column}
+ .clinic-calm #appView .cs-favorites-dialog::backdrop{background:#20323e70}
+ .clinic-calm #appView .cs-favorites-dialog>header{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:8px 14px;
+  border-bottom:1px solid var(--cs-line);
+ }
+ .clinic-calm #appView .cs-favorites-dialog h2{margin:0;font-size:18px}
+ .clinic-calm #appView .cs-favorites-dialog>header button{
+  min-height:44px;
+  padding:5px 12px;
+  border:1px solid var(--cs-line);
+  border-radius:8px;
+  background:var(--cs-paper);
+  color:var(--cs-ink);
+  cursor:pointer;
+ }
+ .clinic-calm #appView .cs-favorites-dialog .cs-nav-favorites{
+  overflow:auto;
+  overscroll-behavior:contain;
+  min-height:0;
+  padding:12px 14px;
+  margin:0;
+  border:0;
+ }
+ .clinic-calm #appView .cs-favorites-dialog .cs-favorite-empty:not([hidden]){display:block}
+ .clinic-calm #appView .cs-favorites-dialog .cs-favorite-options{overflow:visible;max-height:none}
+ .clinic-calm #appView .cs-favorites-dialog :is(.cs-favorite-links button,.cs-favorite-options label,.cs-nav-favorites summary){min-height:44px}
+ .clinic-calm #appView .cs-favorites-dialog .cs-nav-favorites summary{box-sizing:border-box;padding-block:13px;font-size:14px;font-weight:650}
+ .clinic-calm #appView .cs-favorites-dialog .cs-favorite-links button{font-size:14px}
+}
+
+@media screen and (min-width:761px){
+ .clinic-calm.cs-menu-collapsed #appView .sidebar>.cs-compact-navigation{display:block;flex:none;margin-top:6px}
+ .clinic-calm.cs-menu-collapsed #appView .cs-compact-favorites{display:block;width:100%}
+}
+
+@media print{.cs-compact-navigation,.cs-favorites-dialog{display:none!important}}

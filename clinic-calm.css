@@ -1117,7 +1117,7 @@
   .clinic-calm .cs-desktop-menu {display:block;margin:0 0 10px auto;padding:5px 9px;font-size:12px;min-height:32px}
   .clinic-calm.cs-menu-collapsed #appView {grid-template-columns:76px minmax(0,1fr)}
   .clinic-calm.cs-menu-collapsed #appView .sidebar {width:76px;padding:14px 6px}
-  .clinic-calm.cs-menu-collapsed #appView .sidebar>:not(.sidebar-brand):not(.cs-nav-rail) {display:none!important}
+  .clinic-calm.cs-menu-collapsed #appView .sidebar>:not(.sidebar-brand,.cs-nav-rail,.cs-compact-navigation,.cs-favorites-dialog) {display:none!important}
   .clinic-calm.cs-menu-collapsed .cs-desktop-menu {margin:0;white-space:normal;width:100%}
  }
  @media(max-width:800px) {

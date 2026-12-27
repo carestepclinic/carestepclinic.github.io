@@ -66,5 +66,11 @@ test('clicking the active consent menu preserves in-progress input',async t=>{
 for(const width of [390,1440])test('support menu typography and spacing matches existing clinical tools '+width,async t=>{
  const {p}=await page(width);t.after(()=>p.close());await p.evaluate(()=>go('practice',{practiceTab:'intake'}));
  const styles=await p.evaluate(()=>['consents','bookings','calc','ward'].map(key=>{const btn=document.querySelector('.clinic-navigation [data-tab="'+key+'"]'),s=getComputedStyle(btn),text=getComputedStyle(btn.querySelector('b'));return {font:text.fontFamily,size:text.fontSize,weight:text.fontWeight,line:text.lineHeight,paddingLeft:s.paddingLeft,paddingRight:s.paddingRight,paddingBottom:s.paddingBottom,minHeight:s.minHeight};}));
- for(const style of styles)assert.deepEqual(style,styles[2]);
+ const [consents,bookings,calc,ward]=styles;
+ assert.deepEqual(bookings,calc);
+ assert.deepEqual(consents,ward);
+ const {paddingLeft:groupIndent,...groupStyle}=calc;
+ const {paddingLeft:baseIndent,...baseStyle}=ward;
+ assert.deepEqual(groupStyle,baseStyle);
+ assert.ok(parseFloat(groupIndent)>parseFloat(baseIndent));
 });
