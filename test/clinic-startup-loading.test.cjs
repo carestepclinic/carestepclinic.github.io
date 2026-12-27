@@ -7,7 +7,7 @@ function fixture(){const calls=[],errors=[],gates={},c=vm.createContext({Promise
  const names=['saasCheckCloud','hydrateAuthenticatedClinicLocalState','renderAll','applySaasPermissions','voiceHydrateForm','saasRefreshAccount','handleBillingRedirect','loadOnboardingStatus','saasLoadCentralContent','loadCategoryOverrides','loadCalendarIntegrationConfig','loadMessagingSettings','handleSolapiOauthReturn','loadCareDeploymentStatus'];
  for(const name of names)c[name]=async(...args)=>{calls.push({name,args});return gates[name]?.promise;};
  vm.runInContext(source('async function saasStartSessionServices(','async function saasFinishAuth('),c);return {c,calls,errors,gates};}
-test('account delay never gates cloud hydration and login completion',async()=>{const f=fixture();f.gates.saasRefreshAccount=deferred();const started=f.c.saasStartSessionServices('test',true);await started;assert.ok(f.calls.some(x=>x.name==='renderAll'));assert.ok(!f.calls.some(x=>x.name==='loadOnboardingStatus'));assert.deepEqual(JSON.parse(JSON.stringify(f.calls.find(x=>x.name==='saasRefreshAccount').args)),[false,{skipSession:true,skipCloud:true}]);f.gates.saasRefreshAccount.resolve();await tick();assert.ok(f.calls.some(x=>x.name==='loadOnboardingStatus'));});
+test('account delay never gates cloud hydration and login completion',async()=>{const f=fixture();f.gates.saasRefreshAccount=deferred();const started=f.c.saasStartSessionServices('test',true);await started;assert.ok(f.calls.some(x=>x.name==='renderAll'));assert.ok(!f.calls.some(x=>x.name==='loadOnboardingStatus'));assert.deepEqual(JSON.parse(JSON.stringify(f.calls.find(x=>x.name==='saasRefreshAccount').args)),[false,{skipSession:true,skipCloud:true}]);f.gates.saasRefreshAccount.resolve();await tick();assert.ok(f.calls.some(x=>x.name==='loadOnboardingStatus'));assert.ok(!f.calls.some(x=>x.name==='loadCareDeploymentStatus'));});
 test('cloud settings precede hydration; content and category dependencies retain their order',async()=>{const f=fixture();f.gates.saasCheckCloud=deferred();f.gates.saasLoadCentralContent=deferred();const p=f.c.saasStartSessionServices('test');await tick();assert.ok(!f.calls.some(x=>x.name==='hydrateAuthenticatedClinicLocalState'));f.gates.saasCheckCloud.resolve();await p;await tick();assert.ok(f.calls.some(x=>x.name==='saasLoadCentralContent'));assert.ok(!f.calls.some(x=>x.name==='loadCategoryOverrides'));f.gates.saasLoadCentralContent.resolve();await tick();assert.ok(f.calls.some(x=>x.name==='loadCategoryOverrides'));});
 test('logout or identity change discards queued initializers',async()=>{for(const logout of [false,true]){const f=fixture();f.gates.saasCheckCloud=deferred();f.gates.saasRefreshAccount=deferred();const p=f.c.saasStartSessionServices('test',true);await tick();if(logout)f.c.saasMode='demo';else f.c.identity='clinic-b/user-b';f.gates.saasCheckCloud.resolve();f.gates.saasRefreshAccount.resolve();await p;await tick();assert.deepEqual(f.calls.map(x=>x.name).sort(),['applySaasPermissions','saasCheckCloud','saasRefreshAccount'].sort());}});
 test('failed optional service cannot block critical view and late onboarding cannot replace navigation',async()=>{const f=fixture();f.gates.saasRefreshAccount=deferred();await f.c.saasStartSessionServices('test');f.c.view='patients';f.gates.saasRefreshAccount.reject(Error('Synthetic unavailable'));await tick();assert.ok(f.errors.includes('test_account_refresh'));assert.equal(f.calls.find(x=>x.name==='loadOnboardingStatus').args[1],false);assert.ok(f.calls.some(x=>x.name==='renderAll'));});
@@ -53,17 +53,18 @@ test('a fast transient response is retried once and does not expose the applicat
 });
 
 test('ward restore preparation requires the verified user and clinic, view, and permission',()=>{
- const {c,calls}=restoreFixture(),storage=new Map(),me={clinic:{id:'hospital'},user:{id:'staff'}};
+ const {c,calls}=restoreFixture(),storage=new Map(),me={role:'staff',clinic:{id:'hospital'},user:{id:'staff'}};
  c.SAAS_LAST_VIEW_SESSION_KEY='view';
  c.sessionStorage={getItem:key=>storage.get(key)};
  c.clinicPermissionKeys=config=>config?.keys||[];
  c.saasMode='auth';c.saasMe=null;c.clinicPermissionRequirements=()=>['clinical.calculate'];
  c.window.ClinicLazyModules={prepare:group=>calls.push(group)};
+ Object.assign(c,{AbortController,clearTimeout,clinicalLoadRevision:0,saasRequest:async()=>({})});
  storage.set('view','practice');
  const key=c.clinicSavedNavigationKey(me);
  storage.set(key,JSON.stringify({view:'practice',route:{practiceTab:'ward'}}));
  c.prepareWardRestore(me);
- me.permissions={keys:['clinical.ward.read']};
+ me.permissions={keys:['clinical.ward.read','clinical.calculate']};
  c.prepareWardRestore({...me,clinic:{id:'other'}});
  c.prepareWardRestore({...me,user:{id:'other'}});
  storage.set('view','dashboard');
@@ -73,8 +74,9 @@ test('ward restore preparation requires the verified user and clinic, view, and 
  c.prepareWardRestore(me);
  assert.deepEqual(calls,[]);
  storage.set(key,JSON.stringify({view:'practice',route:{practiceTab:'ward'}}));
- c.prepareWardRestore(me);
+ const prepared=c.prepareWardRestore(me,{id:'verified-session'});
  assert.deepEqual(calls,['clinical']);
+ assert.ok(prepared);prepared.cancel();
 });
 
 test('verified ward reads are one use, stop on identity or writes, and retain endpoint permissions',async()=>{

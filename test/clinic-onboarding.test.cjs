@@ -15,3 +15,29 @@ test('settings links and completed steps open correct unified category',async()=
 test('guide opens current settings categories and diagnostics stay collapsed',async()=>{const {p}=await open();await ready(p);await p.evaluate(()=>{window.opened=[];ClinicSettings.openSection=i=>opened.push(i);startFiveMinuteGuide();});for(let i=0;i<6;i++)await p.evaluate(i=>{onboardingTourIndex=i;openOnboardingTourStep();},i);assert.deepEqual(await p.evaluate(()=>opened),[0,1,2,3,4,5]);assert.equal(await p.locator('.onboarding-admin-check').getAttribute('open'),null);await p.close();});
 test('read-only employee cannot invoke settings actions',async()=>{const {p}=await open();await p.evaluate(()=>{saasMe.role='staff';saasMe.permissions={mode:'custom',keys:[]};window.opened=[];ClinicSettings.openSection=i=>opened.push(i);});await p.evaluate(()=>handleOnboardingAction('team'));assert.deepEqual(await p.evaluate(()=>opened),[]);await p.close();});
 for(const width of [390,768,1440])test('compact setup fits viewport '+width,async()=>{const {p,errors}=await open('index',width);await ready(p,[{key:'messaging',label:'문자 연결',done:false}]);await p.locator('#onboardingOptional').evaluate(x=>x.open=true);await p.locator('#onboardingMessagingDetails').evaluate(x=>x.open=true);assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);assert.ok(await p.locator('#onboarding .onboarding-step p').first().evaluate(x=>parseFloat(getComputedStyle(x).fontSize)>=14));assert.deepEqual(errors,[]);if(process.env.ONBOARDING_SHOTS)await p.screenshot({path:path.join(process.env.ONBOARDING_SHOTS,'onboarding-'+width+'.png'),fullPage:true});await p.close();});
+test('database diagnostics run only on explicit open and the result stays visible',async()=>{
+ const {p,errors}=await open();
+ await ready(p);
+ await p.evaluate(()=>{
+  window.diagnosticReads=0;
+  const before=saasRequest;
+  saasRequest=async(path,options)=>{
+   if(path!=='/saas/deployment-status')return before(path,options);
+   diagnosticReads++;
+   return {worker:{version:'10.7-A.3'},database:{version:'10.4-G',schema:{status:'compatible',compatible:true,missingCount:0,tablesExpected:37,tablesChecked:37,columnsChecked:420}},expectedPatches:{clinic:CARESTEP_CLIENT_VERSION},summary:{automationAlerts:0},automation:[]};
+  };
+ });
+ assert.equal(await p.evaluate(()=>diagnosticReads),0);
+ const setup=p.locator('.onboarding-admin-check');
+ await setup.locator('summary').click();
+ await p.waitForFunction(()=>diagnosticReads===1&&document.getElementById('onboardingCheckWorker').textContent.includes('10.7-A.3'));
+ await p.locator('#openOperationsSettings').click();
+ const detail=p.locator('#careOpsDetails');
+ await p.waitForFunction(()=>diagnosticReads===2&&document.getElementById('careDeploymentTitle').textContent==='화면·필수 DB 항목 확인 완료');
+ assert.equal(await detail.getAttribute('open'),'');
+ assert.equal(await detail.locator('#careDeploymentTitle').isVisible(),true);
+ await detail.locator(':scope > summary').click();
+ assert.equal(await p.evaluate(()=>diagnosticReads),2);
+ assert.deepEqual(errors,[]);
+ await p.close();
+});
