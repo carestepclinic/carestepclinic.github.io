@@ -20,6 +20,15 @@
   ['[data-view="followup"]','후속관리'],
   ['[data-tab="attendance"]','근태']
  ];
+ function favoriteSearchRoute(id){
+  if(id==='personnel'&&practiceAllowed('personnel'))return saasPermission('personnel.manage',true)?
+   {keywords:'급여 월별 급여·명세서 급여명세서 임금명세서',path:'병원 운영 › 직원 인사 관리 › 직원 선택 › 월별 급여·명세서'}:
+   {keywords:'급여 임금명세서 급여명세서',path:'병원 운영 › 직원 인사 관리 › 내 임금명세서'};
+  if(id==='view:patients'&&g.ClinicHomeDirectory?.canRead?.())return {
+   keywords:'HOME 가입 현황 홈 가입 현황 HOME 보호자 연결',path:'환자 관리 › 환자 목록 › HOME 가입 현황'
+  };
+  return null;
+ }
  const nav=document.querySelector('.clinic-navigation');let signature='';
  let favoritesHost,favoritesDialog,mobileShortcuts,compactFavoritesButton,inlineFavoritesOpen=false;
  const availableNavItem=b=>!!b&&!b.hidden&&!b.classList.contains('saas-hidden')&&!b.classList.contains('role-ui-hidden');
@@ -76,11 +85,24 @@
   const quick=sidebar.querySelector('.cs-mobile-shortcuts');
   if(quick)quick.hidden=![...quick.querySelectorAll('button')].some(b=>!b.hidden);document.querySelector('[data-nav-create-material]')?.toggleAttribute('hidden',!saasCanView('builder'));
   for(const b of nav.closest('.sidebar').querySelectorAll('[data-ai-menu]'))syncAiBadge(b,b.querySelector('.cs-nav-ai'));
-  if(refreshFavorites&&favoritesHost)syncFavorites();
+  if(refreshFavorites){
+   syncCurrentCategory();
+   if(favoritesHost)syncFavorites();
+  }
+ }
+ function syncCurrentCategory(){
+  const selected=nav.querySelector('.nav-item[aria-current="page"]');
+  const active=availableNavItem(selected)?selected.closest('details[data-nav-group]'):null;
+  for(const category of nav.querySelectorAll('details[data-nav-group]')){
+   const current=category===active,heading=category.querySelector(':scope>summary');
+   category.toggleAttribute('data-nav-current',current);
+   if(current)heading.setAttribute('aria-description','현재 화면이 있는 분류');
+   else heading.removeAttribute('aria-description');
+  }
  }
  function collapseMobile(){const s=document.querySelector('.sidebar');s?.classList.remove('pt-menu-expanded');s?.querySelector('[data-practice-menu]')?.setAttribute('aria-expanded','false');}
  function sync(view){if(!nav||!view)return;permissions(false);const r=route(view);const accountSummary=document.querySelector('.cs-account-details>summary');if(accountSummary){const role={owner:'원장',admin:'관리자',vet:'수의사',staff:'직원'}[saasMe?.role]||'';const label=[saasMe?.user?.display_name||saasMe?.user?.name||'내 계정',role].filter(Boolean).join(' · ');if(accountSummary.textContent!==label)accountSummary.textContent=label;}document.body.classList.toggle('clinic-clinical-view',view==='practice'&&['calc','ward','surgery','protocols','dental','neuro','ophthalmic','chronic','healthcheck'].includes(r.practiceTab));const pair=view==='training'&&r.trainingSection==='sop'?['병원 운영','업무지침(SOP)']:view==='practice'?practice[r.practiceTab]:view==='account'?['설정·계정',['team','billing','security'].includes(r.accountTab)?'병원 설정':account[r.accountTab]]:views[view];let selected=null;for(const b of nav.closest('.sidebar').querySelectorAll('.nav-item')){const hospital=view==='account'&&['team','billing','security'].includes(r.accountTab);const on=b.dataset.view===(hospital?'settings':view==='builder'?'library':view)&&(!b.dataset.tab||b.dataset.tab===r.practiceTab)&&(!b.dataset.navAccount||b.dataset.navAccount===r.accountTab)&&(!b.dataset.trainingSection||b.dataset.trainingSection===r.trainingSection);b.classList.toggle('active',on);if(b.dataset.tab)b.setAttribute('aria-pressed',String(on));if(on){b.setAttribute('aria-current','page');selected=b;}else b.removeAttribute('aria-current');}
-  syncRail();syncFavorites();const next=view+JSON.stringify(r);if(next!==signature){const group=selected?.closest('[data-nav-group]');for(const d of nav.querySelectorAll('[data-nav-group]'))d.open=d===group;if(selected?.closest('.cs-record-menu'))selected.closest('.cs-record-menu').open=true;signature=next;}
+  syncCurrentCategory();syncRail();syncFavorites();const next=view+JSON.stringify(r);if(next!==signature){const group=selected?.closest('[data-nav-group]');for(const d of nav.querySelectorAll('[data-nav-group]'))d.open=d===group;if(selected?.closest('.cs-record-menu'))selected.closest('.cs-record-menu').open=true;signature=next;}
   if(pair){const [section,menuName,screenTitle=menuName]=pair;const title=document.getElementById('viewTitle');if(title)title.textContent=screenTitle;document.getElementById('clinicNavigationPath')?.remove();const live=document.getElementById('clinicViewAnnouncement');if(live)live.textContent=(section?section+' · ':'')+screenTitle+' 화면입니다.';}
  }
  function changed(){const view=document.querySelector('.view.active-view')?.id;if(view==='practice'||view==='training'){sync(view);carestepRecordHistory(view);}}
@@ -130,6 +152,10 @@
   if(!source)return;
   planBadge(button,source.dataset.tab,source.hasAttribute('data-nav-plan-lock'));
   if(button.dataset.aiMenu)syncAiBadge(button,button.querySelector('.cs-nav-ai'));
+  if(source.dataset.view==='followup'){
+   button.dataset.followupShortcut='';
+   g.ClinicNavigationAttention?.syncFollowup?.(button);
+  }
  }
  function syncRail(){
   let rail=nav.closest('.sidebar').querySelector('.cs-nav-rail');
@@ -196,7 +222,18 @@
   const terms=query.value.trim().split(/\s+/).map(fold).filter(Boolean);
   const rows=[...favoritesHost.querySelectorAll('.cs-favorite-options label')];
   const focused=document.activeElement,previous=rows.findIndex(row=>row.contains(focused));
-  for(const row of rows)row.hidden=(selectedOnly.checked&&!row.firstElementChild.checked)||!terms.every(term=>fold(row.textContent).includes(term));
+  const paths=[];
+  for(const row of rows){
+   const check=row.firstElementChild,route=terms.length?favoriteSearchRoute(check.dataset.pinRoute):null;
+   const matchingPath=route&&terms.every(term=>fold(route.keywords).includes(term));
+   if(matchingPath)paths.push(route.path);
+   const hidden=(selectedOnly.checked&&!check.checked)||!(matchingPath||terms.every(term=>fold(row.textContent).includes(term)));
+   if(row.hidden!==hidden)row.hidden=hidden;
+  }
+  const guidance=favoritesHost.querySelector('[data-favorite-search-path]');
+  const pathText=paths.join(' / ');
+  if(guidance.textContent!==pathText)guidance.textContent=pathText;
+  guidance.hidden=!pathText;
   const visible=rows.filter(row=>!row.hidden),notice=favoritesHost.querySelector('[data-favorite-result]');
   const message=visible.length?(terms.length||selectedOnly.checked?visible.length+'개 메뉴':''):'조건에 맞는 메뉴가 없습니다.';
   if(notice.textContent!==message)notice.textContent=message;
@@ -298,7 +335,7 @@
   if(!favoritesHost){
    favoritesHost=document.createElement('section');
    favoritesHost.className='cs-nav-favorites';
-   favoritesHost.innerHTML='<div class="cs-favorite-links" aria-label="자주 쓰는 메뉴"></div><p class="cs-favorite-empty" hidden>등록한 즐겨찾기가 없습니다.</p><details><summary>즐겨찾기 설정</summary><div class="cs-favorite-filters"><label class="cs-favorite-search-label"><span>메뉴 검색</span><input type="search" data-favorite-search></label><label class="cs-favorite-only-label"><input type="checkbox" data-favorite-selected-only>선택한 항목만 보기</label></div><p class="cs-favorite-result" data-favorite-result role="status"></p><div class="cs-favorite-options"></div></details>';
+   favoritesHost.innerHTML='<div class="cs-favorite-links" aria-label="자주 쓰는 메뉴"></div><p class="cs-favorite-empty" hidden>등록한 즐겨찾기가 없습니다.</p><details><summary>즐겨찾기 설정</summary><div class="cs-favorite-filters"><label class="cs-favorite-search-label"><span>메뉴 검색</span><input type="search" data-favorite-search></label><label class="cs-favorite-only-label"><input type="checkbox" data-favorite-selected-only>선택한 항목만 보기</label></div><div role="status" aria-atomic="true"><p class="cs-favorite-result" data-favorite-result></p><p class="cs-favorite-search-path" data-favorite-search-path hidden></p></div><div class="cs-favorite-options"></div></details>';
    nav.querySelector('.nav-home')?.after(favoritesHost);
    favoritesHost.querySelector('[data-favorite-search]').oninput=filterFavoriteOptions;
    favoritesHost.querySelector('[data-favorite-selected-only]').onchange=filterFavoriteOptions;
@@ -313,7 +350,10 @@
   const ids=readFavorites(key);
   const sources=[...nav.closest('.sidebar').querySelectorAll('.nav-item[data-view]')].filter(b=>b.dataset.tab?Object.hasOwn(practice,b.dataset.tab):Object.hasOwn(views,b.dataset.view)||b.dataset.view==='account').filter(availableNavItem);
   const sig=JSON.stringify([key,ids,sources.map(b=>[favoriteId(b),b.classList.contains('active'),b.hasAttribute('data-nav-plan-lock')])]);
-  if(favoritesHost.dataset.signature===sig)return;
+  if(favoritesHost.dataset.signature===sig){
+   if(favoritesHost.querySelector('[data-favorite-search]').value.trim())filterFavoriteOptions();
+   return;
+  }
   favoritesHost.dataset.signature=sig;
   const links=favoritesHost.querySelector('.cs-favorite-links'),options=favoritesHost.querySelector('.cs-favorite-options');
   const focused=document.activeElement,focusPin=options.contains(focused)?focused.dataset.pinRoute:null;
@@ -376,7 +416,7 @@
  function sidebarAccount(){return nav.closest('.sidebar').querySelector('[data-nav-account="my"]');}
  function init(){if(!nav)return;decorateNavigation();initCompactNavigation();const desktop=document.createElement('button');desktop.type='button';desktop.className='cs-desktop-menu';desktop.setAttribute('aria-controls','clinicMainNavigation');const compact=()=>{const folded=document.body.classList.contains('cs-menu-collapsed');desktop.innerHTML='<span aria-hidden="true">'+(folded?'›':'‹')+'</span>';desktop.setAttribute('aria-label',folded?'메뉴 열기':'메뉴 접기');desktop.title=folded?'메뉴 열기':'메뉴 접기';desktop.setAttribute('aria-expanded',String(!folded));};desktop.onclick=()=>{document.body.classList.toggle('cs-menu-collapsed');compact();};nav.closest('.sidebar').querySelector('.sidebar-brand').append(desktop);compact();const pill=document.getElementById('saasPlanPill');if(pill&&!pill.closest('.cs-account-details')){const account=document.createElement('details');account.className='cs-account-details';account.innerHTML='<summary>내 계정</summary>';pill.before(account);account.append(pill);const link=sidebarAccount();if(link){link.addEventListener('click',()=>account.open=false);account.append(link);}}nav.querySelector('[data-nav-guide]')?.addEventListener('click',()=>document.getElementById('openScreenGuide')?.click());document.body.classList.add('clinic-navigation-ready');const sidebar=nav.closest('.sidebar');let toggle=sidebar.querySelector('[data-practice-menu]');if(!toggle){toggle=document.createElement('button');toggle.type='button';toggle.dataset.practiceMenu='';toggle.className='pt-mobile-global-menu';toggle.textContent='전체 메뉴';sidebar.querySelector('.sidebar-brand').append(toggle);}nav.id='clinicMainNavigation';toggle.setAttribute('aria-controls',nav.id);toggle.setAttribute('aria-expanded','false');toggle.onclick=()=>toggle.setAttribute('aria-expanded',String(sidebar.classList.toggle('pt-menu-expanded')));toggle.onkeydown=e=>{if(e.key==='Escape')collapseMobile();};nav.addEventListener('keydown',e=>{if(e.key==='Escape'){collapseMobile();toggle.focus();}});sync(document.querySelector('.view.active-view')?.id||'dashboard');}
  // Public UI check only. Never reload a clinical form or copy patient data into a new tab.
- const uiBuild='20261227-favorites-access';
+ const uiBuild='20261227-category-guidance';
  let checkedUI='',checkingUI=false,updateDismissed=false;
  function showUpdate(){
   if(updateDismissed||document.getElementById('clinicUIUpdate'))return;

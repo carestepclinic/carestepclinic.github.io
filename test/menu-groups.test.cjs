@@ -291,3 +291,90 @@ test('Clinic compact favorites allows the first pin and closes when the account 
  assert.equal(await query.inputValue(),'');
  assert.equal(await dialog.getByText('등록한 즐겨찾기가 없습니다.',{exact:true}).isVisible(),true);
 });
+
+
+for(const width of [320,1440])test('Clinic category guidance keeps location, authorized notices and menu search paths '+width,async t=>{
+ const p=await setup(t,width);
+ await p.evaluate(()=>{saasMe.clinic.plan='ENTERPRISE';ClinicNavigation.sync('practice');});
+ const nav=p.locator('.clinic-navigation');
+ await menu(p,false,width);
+ const clinical=nav.locator('[data-nav-group=clinical]');
+ await clinical.locator('summary').press('Enter');
+ await clinical.locator('[data-tab=bookings]').press('Enter');
+ await p.waitForFunction(()=>CarestepPractice.route()==='bookings');
+ await menu(p,false,width);
+ const operations=nav.locator('[data-nav-group=operations]>summary');
+ await operations.press('Enter');
+ assert.equal(await operations.evaluate(e=>document.activeElement===e),true);
+ assert.equal(await clinical.evaluate(e=>e.open),false);
+ assert.equal(await clinical.getAttribute('data-nav-current'),'');
+ assert.equal(await clinical.locator('summary').getAttribute('aria-description'),'현재 화면이 있는 분류');
+ assert.notEqual(await clinical.locator('summary').evaluate(e=>getComputedStyle(e).boxShadow),'none');
+ assert.equal(await nav.locator('[aria-current=page]').count(),1);
+ assert.equal(await clinical.locator('[data-tab=bookings]').getAttribute('aria-current'),'page');
+ if(width===320)await operations.press('Escape');
+ else await p.getByRole('button',{name:'메뉴 접기',exact:true}).click();
+
+ const shortcut=p.locator(width===320?'.cs-mobile-shortcuts':'.cs-nav-rail').getByRole('button',{name:'상담·후속관리',exact:true});
+ await shortcut.focus();
+ const showNotice=()=>p.evaluate(()=>{
+  const badge=document.getElementById('navFollowupBadge');
+  badge.textContent='확인 필요 3';badge.classList.remove('hidden');badge.parentElement.hidden=false;
+ });
+ await showNotice();
+ const notice=shortcut.locator('.cs-shortcut-attention');
+ await notice.waitFor();
+ assert.equal(await notice.innerText(),'확인 필요');
+ assert.equal(await shortcut.getAttribute('aria-description'),'확인 필요');
+ assert.equal(await shortcut.evaluate(e=>document.activeElement===e),true);
+ if(width===320)assert.ok(await p.locator('.cs-mobile-shortcuts').evaluate(q=>[...q.querySelectorAll('[data-nav-source]:not([hidden])')].every(b=>b.getBoundingClientRect().right<=q.getBoundingClientRect().right+1)));
+ await p.evaluate(()=>{document.getElementById('navFollowupBadge').classList.add('hidden');});
+ await notice.waitFor({state:'hidden'});
+ assert.equal(await shortcut.getAttribute('aria-description'),null);
+ assert.equal(await shortcut.evaluate(e=>document.activeElement===e),true);
+
+ const opener=p.getByRole('button',{name:'즐겨찾기',exact:true});
+ await opener.press('Enter');
+ const dialog=p.getByRole('dialog',{name:'즐겨찾기',exact:true});
+ await dialog.locator('summary').press('Enter');
+ const search=dialog.getByRole('searchbox',{name:'메뉴 검색',exact:true});
+ const path=dialog.locator('[data-favorite-search-path]');
+ await search.fill('급여');
+ assert.equal(await path.innerText(),'병원 운영 › 직원 인사 관리 › 직원 선택 › 월별 급여·명세서');
+ assert.equal(await dialog.getByRole('checkbox',{name:'직원 인사 관리',exact:true}).isVisible(),true);
+ await dialog.getByRole('checkbox',{name:'선택한 항목만 보기',exact:true}).check();
+ assert.equal(await dialog.getByRole('checkbox',{name:'직원 인사 관리',exact:true}).count(),0);
+ assert.equal(await path.isVisible(),true);
+ await dialog.getByRole('checkbox',{name:'선택한 항목만 보기',exact:true}).uncheck();
+ await search.fill('HOME 가입 현황');
+ assert.equal(await path.innerText(),'환자 관리 › 환자 목록 › HOME 가입 현황');
+ assert.equal(await dialog.getByRole('checkbox',{name:'환자 목록',exact:true}).isVisible(),true);
+ await p.evaluate(()=>{
+  const prior=saasHasFeature;
+  saasHasFeature=key=>key==='carestepHome'?false:prior(key);
+  ClinicNavigation.permissions();
+ });
+ assert.equal(await path.isVisible(),false);
+ assert.equal(await dialog.getByRole('checkbox',{name:'환자 목록',exact:true}).count(),0);
+ assert.equal(await search.inputValue(),'HOME 가입 현황');
+ await p.evaluate(()=>{
+  const prior=saasPermission;
+  saasPermission=(key,f)=>key==='personnel.manage'?false:prior(key,f);
+  ClinicNavigation.permissions();
+ });
+ await search.fill('급여');
+ assert.equal(await path.innerText(),'병원 운영 › 직원 인사 관리 › 내 임금명세서');
+ await search.press('Escape');
+ assert.equal(await opener.evaluate(e=>document.activeElement===e&&e.matches(':focus-visible')),true);
+ await showNotice();
+ await notice.waitFor();
+ await p.evaluate(()=>{
+  const prior=saasCanView;
+  saasCanView=view=>view==='followup'?false:prior(view);
+  ClinicNavigation.permissions();
+ });
+ assert.equal(await shortcut.count(),0);
+ await notice.waitFor({state:'hidden'});
+ assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem('carestep.navigation.favorites:'+JSON.stringify(['test','owner'])))),['dental','purchases','view:account:my']);
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
+});

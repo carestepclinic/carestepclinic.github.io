@@ -269,3 +269,38 @@
 }
 
 @media print{.cs-compact-navigation,.cs-favorites-dialog{display:none!important}}
+
+
+/* Keep the current route visible when someone browses another category. */
+@media screen{
+ .clinic-calm #appView .sidebar .clinic-navigation .clinic-nav-group[data-nav-current]:not([open])>summary{
+  background:var(--cs-tint);
+  color:var(--cs-accent-hover);
+  box-shadow:inset 3px 0 var(--cs-accent);
+  font-weight:700;
+ }
+ .clinic-calm #appView .sidebar .cs-shortcut-attention{
+  display:table;
+  margin:2px auto 0;
+  padding:1px 3px;
+  border-radius:4px;
+  background:#fff5e9;
+  color:#80501d;
+  font-size:10px;
+  font-weight:700;
+  line-height:1.25;
+  white-space:nowrap;
+ }
+ .clinic-calm #appView .sidebar .cs-shortcut-attention[hidden]{display:none!important}
+ .clinic-calm #appView .cs-favorite-search-path{
+  margin:0 0 8px;
+  padding:7px 9px;
+  border-inline-start:2px solid var(--cs-accent);
+  background:var(--cs-tint);
+  color:var(--cs-ink);
+  font-size:12px;
+  line-height:1.5;
+  word-break:keep-all;
+  overflow-wrap:anywhere;
+ }
+}

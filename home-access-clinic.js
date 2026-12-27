@@ -360,7 +360,7 @@
    $('clinicHomeAccessBody')?.replaceChildren();
   }
  }
- window.ClinicHomeDirectory={show:showDirectory,leave:leaveDirectory,clear:clearHomeDirectory};
+ window.ClinicHomeDirectory={show:showDirectory,leave:leaveDirectory,clear:clearHomeDirectory,canRead:()=>!!directoryScope()};
  window.addEventListener('r61-auth-ready',()=>{
   const previous=directoryOwner;
   const available=syncDirectoryScope();
