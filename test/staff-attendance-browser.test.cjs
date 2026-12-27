@@ -2349,7 +2349,7 @@ for(const width of [390,1440])test('inbox read failure resumes the selected revi
  }
 });
 
-for(const width of [390,1440])test('inbox checks keep calendar context and update the task list after saving '+width,async t=>{
+for(const width of [390,1440])test('inbox checks restore focus to the opened task and update the list after saving '+width,async t=>{
  const f=await fixture(t,width),p=f.p,reviewDate='2026-12-07',calendarDate='2026-12-08';
  await f.post(schedule(reviewDate));
  await f.post(record(reviewDate));
@@ -2374,7 +2374,7 @@ for(const width of [390,1440])test('inbox checks keep calendar context and updat
  else await dialog.locator('[data-close]').click();
  await dialog.waitFor({state:'detached'});
  await checkCalendar();
- assert.equal(await summary.evaluate(el=>el===document.activeElement),true);
+ assert.equal(await action.evaluate(el=>el===document.activeElement),true);
  assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
  const before=(await f.api()).items[0];
  if(width===1440)await p.evaluate(()=>{
@@ -3521,11 +3521,14 @@ for(const width of [390,1440])test('inbox provides one action for an active corr
   f.setClock('2026-12-07T12:00:00.000Z');
   const month=p.locator('[data-month]'),user=p.locator('[data-user]'),roster=p.locator('[data-roster-filter]');
   const ready=()=>p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
+  const own=p.getByRole('button',{name:'내 기록 보기',exact:true});
+  await p.locator('[data-refresh]').click();
+  await ready();
+  await own.waitFor();
   await month.fill('2026-11');await month.dispatchEvent('change');await ready();
   await user.selectOption('staff');await ready();
   await roster.selectOption('holiday');
   await p.locator('[data-day="'+oldDay+'"]').click();
-  const own=p.getByRole('button',{name:'내 기록 보기',exact:true});
   await own.click();await ready();
   assert.equal(await month.inputValue(),'2026-12');
   assert.equal(await user.inputValue(),'owner');
@@ -5036,16 +5039,21 @@ for(const width of [390,1440])test('rejected leave starts a fresh request with n
 
 for(const width of [390,1440])test('CLINIC notice acknowledges only after its attendance date loads '+width,async t=>{
  const f=await fixture(t,width,'staff'),p=f.p,date='2026-12-07';
- const payload=await f.api(),notice={id:'synthetic-change',date,dates:[date],label:'가상 근무표 변경',read:false};
+ const [payload,calendar,clock]=await Promise.all([
+  f.api(),f.api('GET',null,'month=2026-12&view=calendar'),f.api('GET',null,'settings=clock')
+ ]);
+ const notice={id:'synthetic-change',date,dates:[date],label:'가상 근무표 변경',read:false};
  await p.goto(url+'/index.html');
- await p.evaluate(({payload,notice})=>{
+ await p.evaluate(({payload,calendar,clock,notice})=>{
   saasMode='auth';saasSessionMeta={id:'synthetic-attendance'};
-  saasMe={role:'staff',clinic:{id:'synthetic'},user:{id:'staff'},permissions:{'attendance.read':true}};
+  saasMe={role:'staff',clinic:{id:'synthetic',plan:'PRO'},user:{id:'staff'},permissions:{mode:'custom',keys:[]}};
   window.noticePosts=[];window.noticeMode='fail';
   saasRequest=async(path,options={})=>{
    if(path==='/saas/attendance?settings=notices')return {items:[{...notice,read:noticePosts.length>0}]};
    if(path.startsWith('/saas/attendance?month=')){
-    const month=new URL(path,location.origin).searchParams.get('month');
+    const query=new URL(path,location.origin).searchParams,month=query.get('month');
+    if(query.get('settings')==='clock')return clock;
+    if(query.get('view')==='calendar')return {...calendar,month};
     if(month==='2026-12'){
      if(noticeMode==='fail')throw Object.assign(Error('가상 근태 조회 실패'),{status:503});
      if(noticeMode==='hold')await new Promise(resolve=>window.releaseNoticeDate=resolve);
@@ -5057,7 +5065,7 @@ for(const width of [390,1440])test('CLINIC notice acknowledges only after its at
   };
   showApp();
   toggleCareNotificationPanel(true);
- },{payload,notice});
+ },{payload,calendar,clock,notice});
  const action=p.locator('[data-att-notice="synthetic-change"]');
  await action.click();
  await p.locator('[data-attendance-notices] [role=status]').getByText(/같은 알림을 눌러 다시 열 수 있습니다/).waitFor();
@@ -5066,6 +5074,7 @@ for(const width of [390,1440])test('CLINIC notice acknowledges only after its at
  await p.evaluate(()=>noticeMode='hold');
  await action.click();
  await p.waitForFunction(()=>!!window.releaseNoticeDate);
+ await p.locator('#practice [data-month-preview="fresh"] [data-day="'+date+'"][disabled]').waitFor();
  assert.equal(await p.evaluate(()=>noticePosts.length),0);
  await p.evaluate(()=>{noticeMode='ok';releaseNoticeDate();});
  await action.getByText(/확인함 · 가상 근무표 변경/).waitFor();
