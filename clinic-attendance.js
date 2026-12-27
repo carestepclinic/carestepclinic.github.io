@@ -305,7 +305,7 @@
    root.querySelector('[data-weekly-return]')?.addEventListener('click',returnToWeekly);
    root.querySelector('[data-history-return]')?.addEventListener('click',returnToHistory);
    if(loading||error||busy)root.querySelectorAll('[data-hours-settings],[data-swap],[data-weekly],[data-operations],[data-issue],[data-prior-issue],[data-issue-confirm],[data-allowance],[data-leave-new],[data-long-leave],[data-leave-group],[data-day-leave-group],[data-fill-holidays],[data-plan],[data-plan-edit],[data-roster-plan],[data-manual],[data-edit],[data-reassign],[data-att-void],[data-att-restore],[data-absence-edit],[data-issue-absence],[data-segment-edit],[data-review],[data-request],[data-request-view],[data-csv]').forEach(b=>b.disabled=true);
-   if(visible&&(loading||error))root.querySelectorAll('[data-month-content] button:not([data-day])').forEach(button=>button.disabled=true);
+   if(visible&&(loading||error))root.querySelectorAll('[data-month-content] button:not([data-day],[data-roster-saved-open])').forEach(button=>button.disabled=true);
    root.querySelector('[data-allowance]')?.addEventListener('click',allowanceDialog);root.querySelector('[data-leave-new]')?.addEventListener('click',()=>leaveDialog());root.querySelector('[data-long-leave]')?.addEventListener('click',longLeaveDialog);root.querySelectorAll('[data-leave-group]').forEach(b=>b.onclick=()=>leaveReview(b.dataset.leaveGroup));
    root.querySelectorAll('[data-day-leave-group]').forEach(b=>b.onclick=()=>leaveReview(b.dataset.dayLeaveGroup,false,selected));
    const leaveList=root.querySelector('.att-leave-panel details');
