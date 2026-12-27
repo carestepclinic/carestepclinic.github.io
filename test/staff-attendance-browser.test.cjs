@@ -838,7 +838,9 @@ test('bulk validation prevents oversized and empty dates; restored selections ne
 });
 
 test('account change during batch stops remaining writes',async t=>{
- const f=await fixture(t),p=f.p;await p.locator('[data-plan]').click();await p.locator('[name=to]').fill('2026-12-10');await planReady(p);await p.evaluate(()=>{const original=adapter.request;adapter.request=async(path,o={})=>{const result=await original(path,o);if(o.method==='POST')identity='changed';return result;};});await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>calls.some(x=>x.o.method==='POST'));await p.waitForTimeout(200);assert.equal(scheduleRows(f).length,1);assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
+ const f=await fixture(t),p=f.p;
+ await refreshDay(p,'2026-12-08');
+ await p.locator('[data-plan]').click();await p.locator('[name=to]').fill('2026-12-10');await planReady(p);await p.evaluate(()=>{const original=adapter.request;adapter.request=async(path,o={})=>{const result=await original(path,o);if(o.method==='POST')identity='changed';return result;};});await p.locator('dialog [type=submit]').click();await p.waitForFunction(()=>calls.some(x=>x.o.method==='POST'));await p.waitForTimeout(200);assert.equal(scheduleRows(f).length,1);assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),1);
 });
 
 const hospitalHours=()=>({week:Array.from({length:7},()=>({kind:'work',start:'09:00',end:'18:00',rest:60,overnight:false})),exceptions:[]});
@@ -1150,6 +1152,48 @@ test('same pending month and clock reads are shared by path, failed month is ret
  assert.equal(await p.locator('[data-clock]').innerText(),'내 기록 보기');
 });
 
+for(const width of [390,1440])test('the selected month appears read-only before details and denial clears cached dates '+width,async t=>{
+ const f=await fixture(t,width),p=f.p,november='/attendance?month=2026-11';
+ await f.post(schedule('2026-11-26'));
+ await p.evaluate(path=>{
+  const request=adapter.request;
+  window.blockCalendarDetails=true;
+  adapter.request=async(p,o)=>{
+   if(p===path&&window.blockCalendarDetails)await new Promise((resolve,reject)=>{
+    window.finishCalendarDetails=resolve;
+    window.denyCalendarDetails=()=>reject(Object.assign(Error('근태 조회 권한이 없습니다.'),{status:403}));
+   });
+   return request(p,o);
+  };
+ },november);
+ const day=p.locator('[data-day="2026-11-26"]');
+ await p.locator('[data-prev]').click();
+ await p.locator('[data-month-preview="fresh"] [data-day="2026-11-26"]').waitFor();
+ assert.equal(await day.isDisabled(),true);
+ assert.equal(await p.locator('[data-clock]').isEnabled(),true);
+ assert.equal(await p.locator('.att-summary').count(),0);
+ await p.evaluate(()=>finishCalendarDetails());
+ await p.locator('.att-summary').waitFor();
+ assert.equal(await day.isEnabled(),true);
+ await p.locator('[data-next]').click();
+ await p.locator('[data-day="2026-12-26"]:not(:disabled)').waitFor();
+ await p.locator('[data-prev]').click();
+ await p.locator('[data-month-preview="previous"] [data-day="2026-11-26"]').waitFor();
+ assert.match(await p.locator('.att-status').innerText(),/이전 조회 결과 · 읽기 전용/);
+ assert.equal(await day.isDisabled(),true);
+ assert.equal(await p.locator('[data-plan]').isDisabled(),true);
+ await p.evaluate(()=>denyCalendarDetails());
+ await p.getByText(/근태 조회 권한이 없습니다/).waitFor();
+ assert.equal(await p.locator('.att-calendar').count(),0);
+ assert.equal(await p.locator('[data-clock]').isEnabled(),true);
+ await p.locator('[data-month-retry]').click();
+ await p.locator('[data-month-preview="fresh"]').waitFor();
+ assert.equal(await p.locator('[data-month-preview="previous"]').count(),0);
+ await p.evaluate(()=>finishCalendarDetails());
+ await p.locator('.att-summary').waitFor();
+ assert.equal(await p.evaluate(()=>calls.filter(x=>x.o.method==='POST').length),0);
+});
+
 for(const width of [390,1440])test('unapplied holiday conflicts compare only the same date and keep independent changes '+width,async t=>{
  const f=await fixture(t,width),p=f.p;await putHours(f,hospitalHours());await p.locator('[data-hours-settings]').click();await p.locator('[data-holiday-date="2026-12-25"]').check();
  await p.locator('[name=day3kind]').selectOption('holiday');
@@ -1257,11 +1301,12 @@ for(const width of [390,1440])test('calendar filters leave the verified clock av
  await p.locator('[data-day="2026-11-01"]').waitFor();
  await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
  assert.deepEqual(await p.evaluate(()=>calls.map(x=>x.p)),[
-  '/attendance?month=2026-11','/attendance?month=2026-11&userId=staff'
+  '/attendance?month=2026-11','/attendance?month=2026-11&view=calendar',
+  '/attendance?month=2026-11&userId=staff','/attendance?month=2026-11&userId=staff&view=calendar'
  ]);
  await p.locator('[data-refresh]').click();
  await p.waitForFunction(()=>!document.querySelector('[data-refresh]').disabled);
- assert.deepEqual(await p.evaluate(()=>calls.slice(2).map(x=>x.p)),[
+ assert.deepEqual(await p.evaluate(()=>calls.slice(4).map(x=>x.p)),[
   '/attendance?month=2026-11&userId=staff','/attendance?month=2026-12&userId=owner&settings=clock'
  ]);
  assert.equal(statusSnapshot(f),before);
