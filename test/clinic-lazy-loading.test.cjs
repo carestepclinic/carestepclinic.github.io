@@ -305,10 +305,11 @@ for(const width of [390,1440])test('support modules load on demand and scaling s
  for(const file of ['clinic-support.js','surgery-ledger.js','clinic-purchases.js','surgery-consent-form.js','consent-pagination.js'])assert.ok(!requests.includes('/'+file));
  await p.evaluate(()=>{
   window.syntheticConsents=[];
+  window.scalingExplanationReads=0;
   const source={id:'synthetic-source',variantId:'v1',kind:'other',disease:'치석·치은염·치주질환',title:'스케일링 시술 전 설명',procedure:'스케일링',species:'both',status:'published',sourceCurrent:true};
   const original=saasRequest;saasRequest=async(path,opt={})=>{
    if(path==='/saas/practice/consent-explanations?view=catalog')return {items:[source]};
-   if(path==='/saas/practice/consent-explanations/synthetic-source')return {document:{...source,revision:2,reviewedBy:'합성 검토자',variants:[{id:'v1',kind:'other',title:source.title,procedure:source.procedure,fields:{diagnosis:{text:'합성 치주 소견'},necessity:{text:'합성 시술 필요성'},method:{text:'합성 스케일링 시술 설명'},risks:{text:'합성 시술 위험'},precautions:{text:'합성 시술 후 관리'}},patientChecks:['실제 시술 범위']}]}};
+   if(path==='/saas/practice/consent-explanations/synthetic-source'){scalingExplanationReads++;return {document:{...source,revision:2,reviewedBy:'합성 검토자',variants:[{id:'v1',kind:'other',title:source.title,procedure:source.procedure,fields:{diagnosis:{text:'합성 치주 소견'},necessity:{text:'합성 시술 필요성'},method:{text:'합성 스케일링 시술 설명'},risks:{text:'합성 시술 위험'},precautions:{text:'합성 시술 후 관리'}},patientChecks:['실제 시술 범위']}]}};}
    if(path.endsWith('/consents/preferences'))return {doctors:[],templates:[],revision:1,canManage:true};
    if(path.includes('/support/consents')){
     if(opt.method==='POST'){const body=JSON.parse(opt.body).body,document={id:'synthetic-draft',status:'draft',revision:1,body};syntheticConsents=[document];return {document};}
@@ -322,11 +323,32 @@ for(const width of [390,1440])test('support modules load on demand and scaling s
  await p.locator('[name=patientName]').fill('합성 환자');await p.locator('[name=species]').fill('개');
  await p.evaluate(()=>{for(const [key,value] of [['risks','직접 작성한 환자별 주의사항'],['cost','보존할 비용']]){const e=document.querySelector('[name='+key+']');e.value=value;e.dispatchEvent(new Event('input',{bubbles:true}));}});
  const anesthesia=await p.locator('[name=generalAnesthesia]').isChecked();
+ const originalMethod=await p.locator('[name=method]').inputValue();
  if(await p.locator('[data-surgery-loader] > button').getAttribute('aria-expanded')!=='true')await p.locator('[data-surgery-loader] > button').click();await p.locator('[data-consent-auto-query]').fill('스케일링');await p.locator('[data-act=auto-consent-fill]').click();await p.locator('[data-consent-auto-choice]').first().click();
- assert.equal(await p.locator('[data-consent-dialog][open]').count(),0);assert.equal(await p.locator('[name=kind]').inputValue(),'surgery');
- // Approved explanations select all fields by default; explicitly retain the edited risk field.
- await p.locator('.su-replace-row').filter({hasText:'직접 작성한 환자별 주의사항'}).locator('[data-replace-field]').uncheck();
- await p.locator('[data-act=apply-consent-replacement]').click();
+ const preview=p.locator('[data-consent-kind-preview] .su-source-preview');
+ await preview.getByRole('heading',{name:/스케일링.*미리보기/}).waitFor();
+ assert.equal(await p.locator('[data-consent-dialog][open]').count(),0);
+ assert.equal(await p.locator('[name=kind]').inputValue(),'surgery');
+ await preview.getByRole('button',{name:'현재 동의서에 설명 불러오기',exact:true}).click();
+
+ const comparison=p.locator('[data-consent-replacement]');
+ const apply=comparison.getByRole('button',{name:'선택 항목 적용',exact:true});
+ await apply.waitFor();
+ assert.equal(await p.locator('[name=method]').inputValue(),originalMethod);
+ const risk=comparison.locator('[data-replace-field=risks]');
+ await risk.waitFor();
+ assert.equal(await risk.isChecked(),false);
+ assert.equal(await comparison.locator('.su-replace-row:has([data-replace-field=risks]) [data-replace-current]').innerText(),'직접 작성한 환자별 주의사항');
+
+ const defaults=await comparison.locator('[data-replace-field]:checked').all();
+ for(const field of defaults.reverse())await field.uncheck();
+ assert.equal(await apply.isDisabled(),true);
+ const readsBeforeApply=await p.evaluate(()=>scalingExplanationReads);
+ await comparison.locator('[data-replace-field=method]').check();
+ await apply.click();
+ await p.locator('[data-consent-auto-status]').filter({hasText:'1개 항목 적용'}).waitFor();
+ assert.ok(await p.evaluate(before=>scalingExplanationReads>before,readsBeforeApply));
+ assert.equal(await p.evaluate(()=>syntheticConsents.length),0);
  assert.equal(await p.locator('[name=risks]').inputValue(),'직접 작성한 환자별 주의사항');assert.equal(await p.locator('[name=cost]').inputValue(),'보존할 비용');assert.equal(await p.locator('[name=generalAnesthesia]').isChecked(),anesthesia);
  assert.match(await p.locator('[name=method]').inputValue(),/합성 스케일링 시술 설명/);
  await p.locator('[data-act=save-consent-draft]').click();await p.waitForFunction(()=>syntheticConsents.length===1);
