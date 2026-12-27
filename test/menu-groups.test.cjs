@@ -1,6 +1,6 @@
 const {test,before,after}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const root=path.resolve(__dirname,'..');let browser,server,url;
-before(async()=>{server=http.createServer((req,res)=>{const file=path.resolve(root,'.'+new URL(req.url,'http://local').pathname+(new URL(req.url,'http://local').pathname==='/'?'index.html':''));if(!file.startsWith(root+path.sep)||!fs.existsSync(file)){res.writeHead(404);return res.end();}res.setHeader('Content-Type',file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css':'application/javascript');res.end(fs.readFileSync(file));});await new Promise(r=>server.listen(0,'127.0.0.1',r));url='http://127.0.0.1:'+server.address().port;browser=await require('playwright').chromium.launch({headless:true,executablePath:process.env.HQ_TEST_BROWSER});});
+before(async()=>{server=http.createServer((req,res)=>{const file=path.resolve(root,'.'+new URL(req.url,'http://local').pathname+(new URL(req.url,'http://local').pathname==='/'?'index.html':''));if(!file.startsWith(root+path.sep)||!fs.existsSync(file)){res.writeHead(404);return res.end();}res.setHeader('Content-Type',file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css':file.endsWith('.woff2')?'font/woff2':'application/javascript');res.end(fs.readFileSync(file));});await new Promise(r=>server.listen(0,'127.0.0.1',r));url='http://127.0.0.1:'+server.address().port;browser=await require('playwright').chromium.launch({headless:true,executablePath:process.env.HQ_TEST_BROWSER});});
 after(async()=>{await browser?.close();server?.closeAllConnections();await new Promise(r=>server.close(r));});
 async function setup(t,width,hq=false){const p=await browser.newPage({viewport:{width,height:950}}),errors=[];p.setDefaultTimeout(10000);p.on('pageerror',e=>errors.push(e.stack));await p.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());await p.goto(url+(hq?'/hq.html':'/'));
  t.after(async()=>{await p.close();assert.deepEqual(errors,[]);});
@@ -41,11 +41,11 @@ for(const width of [390,1440])test('Clinic category accordion keeps the current 
  assert.deepEqual(await p.evaluate(()=>writes),[]);
 });
 for(const width of [390,820,1440]){
- test('Clinic records are one level deep and old favorites still navigate '+width,async t=>{
+ test('Clinic work groups preserve existing routes and old favorites '+width,async t=>{
   const p=await setup(t,width);await menu(p,false,width);
-  assert.equal(await p.locator('.cs-record-menu').count(),0);assert.equal(await p.locator('[data-nav-group=records] .nav-item').count(),6);
+  assert.equal(await p.locator('.cs-record-menu').count(),0);assert.deepEqual(await p.locator('[data-nav-group=records] [data-tab]').evaluateAll(items=>items.map(el=>el.dataset.tab)),['visitdraft','healthcheck','dental','neuro','ophthalmic','chronic']);
   assert.deepEqual((await p.locator('.cs-favorite-links button').allTextContents()).sort(),['내 계정','물품 관리','치과 기록'].sort());
-  for(const key of ['healthcheck','surgery','dental','neuro','ophthalmic','chronic']){await menu(p,false,width);if(!await p.locator('[data-nav-group=records]').evaluate(e=>e.open))await p.locator('[data-nav-group=records]>summary').click();await p.locator('[data-nav-group=records] [data-tab='+key+']').click();await p.waitForFunction(k=>CarestepPractice.route()===k,key);assert.equal(await p.locator('[data-tab='+key+'][aria-current=page]').count(),1);}
+  for(const key of ['healthcheck','surgery','dental','neuro','ophthalmic','chronic']){await menu(p,false,width);const group=p.locator(key==='surgery'?'[data-nav-group=clinical]':'[data-nav-group=records]');if(!await group.evaluate(e=>e.open))await group.locator('summary').click();await group.locator('[data-tab='+key+']').click();await p.waitForFunction(k=>CarestepPractice.route()===k,key);assert.equal(await p.locator('[data-tab='+key+'][aria-current=page]').count(),1);}
   await menu(p,false,width);await p.locator('[data-favorite-route=purchases]').click();await p.waitForFunction(()=>CarestepPractice.route()==='purchases');assert.equal(await p.locator('#viewTitle').innerText(),'물품 관리');
   await menu(p,false,width);await p.locator('[data-favorite-route="view:account:my"]').click();assert.equal(await p.locator('#account.active-view').count(),1);
   assert.equal(await p.locator('#clinicMainNavigation [data-nav-account=my]').count(),0);assert.equal(await p.locator('.sidebar-foot [data-nav-account=my]').count(),1);
@@ -93,7 +93,11 @@ test('HQ shortcuts respect unsaved changes and locked authentication',async t=>{
 });
 
 for(const width of [820,1440])test('collapsed Clinic exposes saved favorites and honors permissions '+width,async t=>{
- const p=await setup(t,width);await p.locator('.cs-desktop-menu').click();const pins=p.locator('.cs-rail-favorites');assert.equal(await pins.isVisible(),true);assert.deepEqual(await pins.locator('button').allTextContents(),['치과 기록','물품 관리','내 계정']);
+ const p=await setup(t,width);
+ await p.evaluate(()=>{saasMe.clinic.plan='ENTERPRISE';ClinicNavigation.sync('practice');});
+ await p.locator('.cs-desktop-menu').click();const pins=p.locator('.cs-rail-favorites');
+ for(const name of ['수술·검사 일정','상담·후속관리','직원 근태 관리'])assert.equal(await p.locator('.cs-nav-rail').getByRole('button',{name,exact:true}).isVisible(),true);
+ assert.equal(await pins.isVisible(),true);assert.deepEqual(await pins.locator('button').allTextContents(),['치과 기록','물품 관리','내 계정']);
  await pins.locator('[data-rail-favorite=purchases]').click();await p.waitForFunction(()=>CarestepPractice.route()==='purchases');if(process.env.MENU_SHOTS)await p.screenshot({path:path.join(process.env.MENU_SHOTS,'rail-'+width+'.png')});assert.equal(await pins.locator('[data-rail-favorite=purchases]').getAttribute('aria-current'),'page');await p.setViewportSize({width,height:550});await p.locator('.cs-nav-rail').getByRole('button',{name:'병원 설정',exact:true}).scrollIntoViewIfNeeded();assert.ok(await p.locator('.cs-nav-rail').evaluate(e=>e.scrollHeight>e.clientHeight));
  await p.evaluate(()=>{const old=saasPermission;saasPermission=(k,d)=>k==='purchases.read'?false:old(k,d);ClinicNavigation.sync('practice');});assert.equal(await pins.locator('[data-rail-favorite=purchases]').count(),0);assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem('carestep.navigation.favorites:'+JSON.stringify(['test','owner'])))),['dental','purchases','view:account:my']);
  await p.evaluate(()=>{saasMe={role:'staff',clinic:{id:'other'},user:{id:'other'}};ClinicNavigation.sync('dashboard');});assert.equal(await pins.isVisible(),false);
@@ -112,4 +116,53 @@ for(const hq of [false,true])test('category attention reflects permitted notices
 });
 for(const width of [390,1440])test('HQ dashboard opens directly from any group '+width,async t=>{
  const p=await setup(t,width,true);await p.evaluate(()=>showView('billing'));await menu(p,true,width);assert.equal(await p.locator('.hq-nav-main>[data-view=dashboard]').count(),1);if(process.env.MENU_SHOTS)await p.screenshot({path:path.join(process.env.MENU_SHOTS,'dashboard-menu-'+width+'.png')});await p.locator('.hq-nav-home').click();await p.waitForFunction(()=>document.querySelector('#dashboard').classList.contains('active'));assert.equal(await p.locator('.hq-nav-home').getAttribute('aria-current'),'page');assert.equal(await p.locator('[data-hq-nav-group].open').count(),0);if(width===390)assert.equal(await p.locator('#hqMenuToggle').getAttribute('aria-expanded'),'false');
+});
+
+test('Clinic work labels and 320px shortcuts keep the menu closed and reflect route, focus and permissions',async t=>{
+ const p=await setup(t,320);
+ await p.evaluate(()=>{saasMe.clinic.plan='ENTERPRISE';ClinicNavigation.sync('practice');});
+ const nav=p.locator('.clinic-navigation'),quick=p.getByRole('navigation',{name:'빠른 이동',exact:true});
+ const surgery=nav.locator('[data-nav-subgroup=surgery-work]'),operations=nav.locator('[data-nav-group=operations]');
+ assert.deepEqual(await surgery.locator('[data-tab]').evaluateAll(items=>items.map(el=>el.dataset.tab)),['bookings','surgery','ledger']);
+ assert.equal(await surgery.getAttribute('aria-labelledby'),'clinic-nav-surgery-work');
+ for(const [kind,labels] of [['daily-work',['업무 체크리스트','물품 관리','업무지침(SOP)']],['staff-work',['직원 인사 관리','직원 근태 관리','직원 교육']]]){
+  assert.deepEqual(await operations.locator('[data-nav-subgroup='+kind+'] .nav-copy b').allTextContents(),labels);
+ }
+ assert.equal(await nav.isVisible(),false);
+ assert.equal(await quick.isVisible(),true);
+ const workLinks=['수술·검사 일정','상담·후속관리','직원 근태 관리'];
+ assert.deepEqual(await quick.locator('button').evaluateAll(items=>items.filter(e=>!e.hidden).slice(0,3).map(e=>e.getAttribute('aria-label'))),workLinks);
+ assert.ok(await quick.getByRole('button',{name:'직원 근태 관리',exact:true}).evaluate(e=>e.getBoundingClientRect().right<=e.parentElement.getBoundingClientRect().right));
+ // Keyboard focus must be visible while still letting the page pick its usual focus after navigation.
+ await p.locator('[data-practice-menu]').focus();
+ await p.keyboard.press('Tab');
+ const first=quick.getByRole('button',{name:'수술·검사 일정',exact:true});
+ assert.equal(await quick.getByRole('button',{name:'치과 기록',exact:true}).getAttribute('aria-current'),'page');
+ assert.equal(await first.evaluate(e=>document.activeElement===e&&getComputedStyle(e).outlineWidth==='3px'),true);
+ const schedule=quick.getByRole('button',{name:'수술·검사 일정',exact:true});
+ assert.ok(await schedule.evaluate(e=>e.getBoundingClientRect().height)>=44);
+ await schedule.press('Enter');
+ await p.waitForFunction(()=>CarestepPractice.route()==='bookings');
+ assert.equal(await schedule.getAttribute('aria-current'),'page');
+ assert.equal(await p.locator('#viewTitle').innerText(),'수술·검사 일정');
+ assert.equal(await p.locator('[data-practice-menu]').getAttribute('aria-expanded'),'false');
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+ const typography=await p.evaluate(async()=>{
+  const heading=document.querySelector('[data-nav-group=clinical]>summary'),label=document.querySelector('[data-tab=bookings] b');
+  const font=await document.fonts.load('600 15px "Carestep Menu"','수술·검사 일정');
+  return [getComputedStyle(heading).fontSize,getComputedStyle(label).fontSize,getComputedStyle(label).fontFamily.includes('Carestep Menu'),font.length>0];
+ });
+ assert.deepEqual(typography,['15px','14px',true,true]);
+ await p.evaluate(()=>{
+  const prior=saasPermission;
+  saasPermission=(key,f)=>['operations.read','records.read'].includes(key)||key==='clinical.anesthesia.read'?false:prior(key,f);
+  ClinicNavigation.permissions();
+ });
+ assert.equal(await schedule.count(),0);
+ await p.evaluate(()=>{saasMe.clinic.plan='BASIC';ClinicNavigation.sync('practice');});
+ const attendance=quick.getByRole('button',{name:'직원 근태 관리',exact:true});
+ assert.equal(await attendance.getAttribute('aria-haspopup'),'dialog');
+ assert.equal(await attendance.locator('.cs-nav-plan').evaluate(e=>getComputedStyle(e).fontSize),'11px');
+ assert.equal(await surgery.getAttribute('hidden'),'');
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
 });

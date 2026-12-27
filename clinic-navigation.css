@@ -48,3 +48,87 @@
 .cs-nav-rail .cs-nav-plan{display:table;margin:2px auto 0;padding-inline:3px;font-size:9px}
 .cs-action-buttons a.cs-action-primary{display:inline-flex;align-items:center;box-sizing:border-box;min-height:44px;padding:8px 14px;border:1px solid #1d766d;border-radius:8px;text-decoration:none}
 .cs-action-buttons a.cs-action-primary:focus-visible{outline:3px solid #146e67;outline-offset:2px}
+
+/* The bundled OFL font is subset to static menu labels. Other characters use the platform's Korean font. */
+@font-face {
+ font-family:"Carestep Menu";
+ src:url("./clinic-navigation-kr.woff2") format("woff2");
+ font-style:normal;
+ font-weight:100 900;
+ font-display:swap;
+}
+.cs-mobile-shortcuts{display:none}
+.cs-mobile-shortcuts [hidden]{display:none!important}
+
+@media screen {
+ .clinic-calm #appView .sidebar :is(.clinic-navigation,.cs-nav-rail,.cs-mobile-shortcuts) {
+  font-family:"Carestep Menu","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;
+ }
+ .clinic-calm #appView .sidebar :is(.clinic-navigation,.cs-nav-rail,.cs-mobile-shortcuts) button{
+  font-family:inherit!important;
+ }
+ .clinic-calm #appView .sidebar .clinic-navigation .clinic-nav-group>summary{
+  font-size:15px;
+  font-weight:650;
+  line-height:1.45;
+ }
+ .clinic-calm #appView .clinic-navigation .nav-home .nav-copy b{font-size:15px}
+ .clinic-navigation .cs-nav-subgroup{
+  display:grid;
+  gap:3px;
+  min-width:0;
+ }
+ .clinic-calm #appView .clinic-navigation .cs-nav-subgroup>.cs-nav-section-label{
+  margin:5px 9px 2px;
+  padding:0;
+  font-size:12px;
+  font-weight:650;
+  letter-spacing:normal;
+  line-height:1.4;
+ }
+ .clinic-calm #appView .sidebar :is(.cs-nav-ai,.cs-nav-plan){
+  font-size:11px;
+  font-weight:700;
+  line-height:1.3;
+ }
+}
+
+@media screen and (max-width:760px){
+ .clinic-calm.clinic-navigation-ready #appView .sidebar>.cs-mobile-shortcuts:not([hidden]){
+  display:flex;
+  flex:0 0 auto;
+  gap:6px;
+  min-width:0;
+  margin:8px 0 0;
+  padding:3px 2px 5px;
+  overflow-x:auto;
+  scrollbar-width:thin;
+ }
+ .clinic-calm #appView .cs-mobile-shortcuts button{
+  flex:0 0 auto;
+  min-height:44px;
+  max-width:150px;
+  padding:5px 11px;
+  border:1px solid var(--cs-line);
+  border-radius:8px;
+  background:var(--cs-paper);
+  color:var(--cs-ink);
+  font:inherit;
+  font-size:13px;
+  font-weight:600;
+  line-height:1.35;
+  word-break:keep-all;
+  overflow-wrap:anywhere;
+  cursor:pointer;
+ }
+ .clinic-calm #appView .cs-mobile-shortcuts button[aria-current=page]{
+  background:var(--cs-tint);
+  color:var(--cs-accent-hover);
+  border-color:var(--cs-accent);
+  font-weight:700;
+ }
+ .clinic-calm #appView .cs-mobile-shortcuts button:focus-visible{
+  outline:3px solid #146e67;
+  outline-offset:-3px;
+ }
+}
