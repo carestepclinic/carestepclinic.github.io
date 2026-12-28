@@ -257,7 +257,8 @@
   toggle.onclick=()=>setOpen(!box.classList.contains('is-open'),true);
   box.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();setOpen(false,true);}});
   document.addEventListener('click',event=>{if(!box.contains(event.target))setOpen(false);});
-  box.addEventListener('click',event=>{if(event.target.closest('[data-care-search-type]'))setOpen(false);});
+  box.addEventListener('click',event=>{if(event.target.closest('[data-care-search-type]:not([data-care-search-type="menu"])'))setOpen(false);});
+  box.addEventListener('clinic-menu-search-opened',()=>setOpen(false));
   box.addEventListener('focusout',()=>queueMicrotask(()=>{if(!box.contains(document.activeElement))setOpen(false);}));
   setOpen(false);
  }

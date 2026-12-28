@@ -4,6 +4,34 @@ before(async()=>{({fixture:base}=await import(pathToFileURL(path.join(apiRoot,'t
 after(async()=>{await browser?.close();await new Promise(r=>server.close(r));});
 async function fixture(t,width=1440,role='owner',shell=false){const f=base(t),id=String(++serial);f.actor=f[role];sessions.set(id,f);t.after(()=>sessions.delete(id));const p=await browser.newPage({viewport:{width,height:960}});p.setDefaultTimeout(6500);const errors=[];p.on('pageerror',e=>errors.push(e.message));await p.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());await p.goto(url+'/?id='+id+(shell?'&shell=1':''));await p.locator('[data-people]').waitFor();t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});return {...f,p};}
 async function card(p,id='account:staff'){await p.locator('[data-person="'+id+'"]').click();await p.locator('[name=name]').waitFor();}
+test('manager payroll entry selects employee and month and preserves an existing card draft',async t=>{
+ const {p,post}=await fixture(t,1440,'owner',true);
+ await post({action:'save',id:'account:staff',person:{name:'가상 급여 직원'}});
+ await p.evaluate(()=>view.open({personnelPayroll:true}));
+ const entry=p.locator('[data-payroll-entry]');
+ await entry.getByLabel('직원 선택').selectOption('account:staff');
+ await entry.getByLabel('급여 월').fill('2026-12');
+ await entry.getByRole('button',{name:'급여 열기'}).click();
+ await p.locator('.personnel-tabs [data-tab=payroll][aria-pressed=true]').waitFor();
+ assert.equal(await p.locator('[data-extra=month]').inputValue(),'2026-12');
+ await p.locator('.personnel-tabs [data-tab=basic]').click();
+ await p.locator('[name=phone]').fill('저장 전 연락처');
+ await p.evaluate(()=>view.open({personnelPayroll:true}));
+ await p.locator('.personnel-tabs [data-tab=payroll][aria-pressed=true]').waitFor();
+ await p.locator('.personnel-tabs [data-tab=basic]').click();
+ assert.equal(await p.locator('[name=phone]').inputValue(),'저장 전 연락처');
+ assert.equal(await p.evaluate(()=>calls.some(([,method])=>method==='POST')),false);
+});
+test('self-only payroll entry opens only the signed-in employee statement at 320px',async t=>{
+ const {p}=await fixture(t,320,'staff',true);
+ await p.evaluate(()=>view.open({personnelPayroll:true}));
+ const payroll=p.locator('.personnel-tabs [data-tab=payroll][aria-pressed=true]');
+ await payroll.waitFor();
+ assert.equal(await payroll.innerText(),'내 임금명세서');
+ assert.equal(await p.locator('[data-payroll-entry] [name=employee]').count(),0);
+ const requests=await p.evaluate(()=>calls.map(([path])=>path));
+ assert.deepEqual(requests.filter(path=>/^\/personnel\?id=/.test(path)),['/personnel?id=account%3Astaff']);
+});
 for(const width of [390,1440])test('standard employment contract uses saved wage lines and the same print sheet '+width,async t=>{
  const f=await fixture(t,width),p=f.p,id='account:staff';
  await f.post({action:'save',id,person:{name:'가상 직원',address:'가상 직원 주소',phone:'000-111-2222',job:'외래 진료 지원',contractStart:'2027-01-05'}});

@@ -9,6 +9,58 @@ async function setup(t,width,hq=false){const p=await browser.newPage({viewport:{
  return p;
 }
 async function menu(p,hq,width){if(width<=(hq?900:760)){const b=p.locator(hq?'#hqMenuToggle':'[data-practice-menu]');if(await b.getAttribute('aria-expanded')!=='true')await b.click();}}
+for(const width of [320,1440])test('Clinic global search opens allowed workflows and preserves menu focus '+width,async t=>{
+ const p=await setup(t,width);
+ await p.evaluate(()=>{saasMe.clinic.plan='ENTERPRISE';go('dashboard');ClinicOrganization.mountCompactSearch();});
+ const toggle=p.getByRole('button',{name:'통합 검색',exact:true});
+ const input=p.getByRole('searchbox',{name:'통합 검색',exact:true});
+ const result=id=>p.locator('[data-care-search-type="menu"][data-care-search-id="'+id+'"]');
+ await toggle.press('Enter');
+ await input.fill('진료동의서');
+ await result('consents').waitFor();
+ await input.press('ArrowDown');
+ assert.equal(await result('consents').evaluate(e=>e===document.activeElement),true);
+ await result('consents').press('Escape');
+ assert.equal(await toggle.evaluate(e=>e===document.activeElement),true);
+ assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+ await toggle.press('Enter');
+ await input.press('Enter');
+ await p.waitForFunction(()=>CarestepPractice.route()==='consents'&&document.getElementById('viewTitle')===document.activeElement);
+
+ await p.evaluate(()=>go('dashboard'));
+ await toggle.press('Enter');
+ await input.fill('HOME 가입현황');
+ await result('view:patients:home').press('Enter');
+ await p.locator('#clinicHomeDirectoryPanel').waitFor();
+ assert.equal(await p.locator('#clinicHomeDirectoryOpen0').getAttribute('aria-pressed'),'true');
+ assert.equal(await p.locator('[data-patient-section=home]').getAttribute('aria-current'),'page');
+ await p.locator('#clinicPatientListView').press('Enter');
+ assert.equal(await p.locator('.clinic-navigation [data-view=patients]:not([data-patient-section])').getAttribute('aria-current'),'page');
+ await p.evaluate(()=>history.back());
+ await p.waitForFunction(()=>document.getElementById('clinicHomeDirectoryOpen0').getAttribute('aria-pressed')==='true');
+
+ await p.evaluate(()=>go('dashboard'));
+ await toggle.press('Enter');
+ await input.fill('급여명세서');
+ assert.match(await result('personnel:payroll').innerText(),/월별 급여·명세서/);
+ await input.fill('직원 권한');
+ assert.match(await result('view:account:team').innerText(),/직원·권한/);
+ await p.evaluate(()=>{saasMe.role='staff';saasMe.permissions={mode:'custom',keys:['clinical.scope','permissions.v2','permissions.v3','permissions.v4']};applySaasPermissions();});
+ assert.equal(await result('view:account:team').count(),0);
+ await input.fill('입원 보드');
+ assert.equal(await result('ward').count(),0);
+ await input.fill('HOME 가입 현황');
+ assert.equal(await result('view:patients:home').count(),0);
+ await input.fill('급여명세서');
+ assert.match(await result('personnel:payroll').innerText(),/내 임금명세서/);
+ await input.fill('출퇴근');
+ assert.match(await result('attendance').innerText(),/내 출퇴근/);
+ await input.press('Escape');
+ await menu(p,false,width);
+ assert.equal(await p.locator('.clinic-navigation [data-tab=attendance] .nav-copy b').textContent(),'내 출퇴근');
+ assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem('carestep.navigation.favorites:'+JSON.stringify(['test','owner'])))),['dental','purchases','view:account:my']);
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
+});
 for(const width of [390,1440])test('Clinic category accordion keeps the current page and draft '+width,async t=>{
  const p=await setup(t,width);
  await p.waitForFunction(()=>CarestepPractice.route()==='dental'&&document.querySelector('[data-nav-group=records]').open);
@@ -358,8 +410,8 @@ for(const width of [320,1440])test('Clinic category guidance keeps location, aut
  assert.equal(await dialog.getByRole('checkbox',{name:'환자 목록',exact:true}).count(),0);
  assert.equal(await search.inputValue(),'HOME 가입 현황');
  await p.evaluate(()=>{
-  const prior=saasPermission;
-  saasPermission=(key,f)=>key==='personnel.manage'?false:prior(key,f);
+  saasMe.role='staff';
+  saasMe.permissions={mode:'custom',keys:[...clinicPermissionKeys(undefined,'owner').filter(key=>key!=='personnel.manage'),'clinical.scope','permissions.v4']};
   ClinicNavigation.permissions();
  });
  await search.fill('급여');

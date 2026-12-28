@@ -310,8 +310,8 @@
   }
  }
  function mountDirectory(){
-  $('clinicPatientListView').onclick=()=>{showDirectory('patients');window.crmOpen?.();};
-  $('clinicHomeDirectoryOpen0').onclick=()=>showDirectory('home');
+  $('clinicPatientListView').onclick=()=>{showDirectory('patients');window.crmOpen?.();window.ClinicNavigation?.sync('patients');carestepRecordHistory('patients');};
+  $('clinicHomeDirectoryOpen0').onclick=()=>{if(showDirectory('home')){window.ClinicNavigation?.sync('patients');carestepRecordHistory('patients');}};
   const form=directoryPart('form');
   const applyFilters=()=>{
    directoryPage=1;directoryReturn=null;directoryFailedPage=null;

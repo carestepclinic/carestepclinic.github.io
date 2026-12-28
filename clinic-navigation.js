@@ -20,8 +20,12 @@
   ['[data-view="followup"]','후속관리'],
   ['[data-tab="attendance"]','근태']
  ];
+ function canManageWorkforce(key){return !!saasMe&&(saasMe.role==='owner'||clinicPermissionKeys(saasMe.permissions,saasMe.role).includes(key));}
+ function attendanceLabel(){return saasMode==='auth'&&saasMe&&!canManageWorkforce('attendance.manage')?'내 출퇴근':practice.attendance[1];}
+ function payrollLabel(){return canManageWorkforce('personnel.manage')?'월별 급여·명세서':'내 임금명세서';}
+ const homeDirectoryAllowed=()=>!!g.ClinicHomeDirectory?.canRead?.();
  function favoriteSearchRoute(id){
-  if(id==='personnel'&&practiceAllowed('personnel'))return saasPermission('personnel.manage',true)?
+  if(id==='personnel'&&practiceAllowed('personnel'))return canManageWorkforce('personnel.manage')?
    {keywords:'급여 월별 급여·명세서 급여명세서 임금명세서',path:'병원 운영 › 직원 인사 관리 › 직원 선택 › 월별 급여·명세서'}:
    {keywords:'급여 임금명세서 급여명세서',path:'병원 운영 › 직원 인사 관리 › 내 임금명세서'};
   if(id==='view:patients'&&g.ClinicHomeDirectory?.canRead?.())return {
@@ -71,11 +75,49 @@
    badge?.remove();
   }
  }
- function route(view){if(view==='training')return {trainingSection:g.CarestepTraining?.section?.()||'education'};if(view==='practice')return {practiceTab:g.CarestepPractice?.route()||'ops'};if(view==='account')return {accountTab:document.querySelector('[data-account-tab].active')?.dataset.accountTab||'my'};return {};}
- function safeRoute(view,r={},allowPlanNotice=false){r=r&&typeof r==='object'?r:{};if(view==='training'&&['education','sop'].includes(r.trainingSection))return {trainingSection:r.trainingSection};if(view==='practice'){const practiceTab=r.practiceTab==='paycompare'?'personnel':r.practiceTab;if(Object.hasOwn(practice,practiceTab)&&(practiceAllowed(practiceTab)||allowPlanNotice&&lockedWorkflow(practiceTab)))return {practiceTab};}if(view==='account'&&Object.hasOwn(account,r.accountTab)&&accountAllowed(r.accountTab))return {accountTab:r.accountTab};return {};}
+ function navAllowed(button,locked=false){
+  const {view,tab,navAccount,patientSection}=button.dataset;
+  return button.hasAttribute('data-nav-guide')||
+   (view==='settings'&&g.ClinicSettings?.canEnter?g.ClinicSettings.canEnter():saasCanView(view))&&
+   (!tab||practiceAllowed(tab)||locked)&&(!navAccount||accountAllowed(navAccount))&&
+   (patientSection!=='home'||homeDirectoryAllowed());
+ }
+ const menuAliases={attendance:'근태 출퇴근',personnel:'인사 인사카드',consents:'동의서 서명',ward:'입원 입원처치',bookings:'예약 수술검사 일정',visitdraft:'CARESTEP NOTE 진료요약',calc:'계산기 처방 계산',team:'직원 관리 직원 초대 권한 설정'};
+ const menuKey=text=>String(text||'').toLocaleLowerCase().replace(/[\s·ㆍ›/()\-]+/g,'');
+ function menuEntries(){
+  if(!nav||saasMode!=='auth'||!saasMe||g.ClinicDemo?.active()||saasEntitlements()?.accessBlocked)return [];
+  const entries=[];
+  for(const b of nav.closest('.sidebar').querySelectorAll('.nav-item[data-view]')){
+   const {view,tab,navAccount,trainingSection,patientSection}=b.dataset;
+   if(!(tab?Object.hasOwn(practice,tab):navAccount?Object.hasOwn(account,navAccount):Object.hasOwn(views,view))||
+      !availableNavItem(b)||!navAllowed(b))continue;
+   const section=b.closest('[data-nav-group]')?.querySelector(':scope>summary')?.textContent|| (view==='settings'?'설정·계정':'');
+   const title=shortcutLabel(b);
+   const aliases=patientSection==='home'?'홈 가입 현황 HOME 보호자 연결':tab==='attendance'&&canManageWorkforce('attendance.manage')?'근태 출퇴근 근무표':menuAliases[tab||navAccount]||'';
+   entries.push({id:favoriteId(b),title,section:section.replace(/확인$/,'').trim(),search:aliases,view,
+    options:{practiceTab:tab,accountTab:navAccount,trainingSection,patientSection}});
+  }
+  if(entries.some(e=>e.id==='personnel'))entries.push({id:'personnel:payroll',title:payrollLabel(),section:'병원 운영 › 직원 인사 관리',search:'급여 월급 급여명세서 임금명세서 월별 급여',view:'practice',options:{practiceTab:'personnel',personnelPayroll:true}});
+  if(accountAllowed('team')&&saasCanView('account'))entries.push({id:'view:account:team',title:account.team,section:'병원 설정',search:menuAliases.team,view:'account',options:{accountTab:'team'}});
+  return entries;
+ }
+ function searchMenus(query){
+  const key=menuKey(query);
+  if(!key)return [];
+  return menuEntries().filter(e=>[e.title,e.search,`${e.section} ${e.title}`].some(text=>menuKey(text).includes(key)))
+   .sort((a,b)=>Number(menuKey(b.title)===key)-Number(menuKey(a.title)===key))
+   .map(({id,title,section})=>({type:'menu',id,title,meta:section}));
+ }
+ function openMenuSearch(id,resume){
+  const match=menuEntries().find(e=>e.id===id);
+  if(!match)return false;
+  return go(match.view,{...match.options,resumeAttendanceNotice:resume});
+ }
+ function route(view){if(view==='patients'&&document.getElementById('clinicHomeDirectoryOpen0')?.getAttribute('aria-pressed')==='true')return {patientSection:'home'};if(view==='training')return {trainingSection:g.CarestepTraining?.section?.()||'education'};if(view==='practice')return {practiceTab:g.CarestepPractice?.route()||'ops'};if(view==='account')return {accountTab:document.querySelector('[data-account-tab].active')?.dataset.accountTab||'my'};return {};}
+ function safeRoute(view,r={},allowPlanNotice=false){r=r&&typeof r==='object'?r:{};if(view==='patients'&&r.patientSection==='home'&&homeDirectoryAllowed())return {patientSection:'home'};if(view==='training'&&['education','sop'].includes(r.trainingSection))return {trainingSection:r.trainingSection};if(view==='practice'){const practiceTab=r.practiceTab==='paycompare'?'personnel':r.practiceTab;if(Object.hasOwn(practice,practiceTab)&&(practiceAllowed(practiceTab)||allowPlanNotice&&lockedWorkflow(practiceTab)))return {practiceTab};}if(view==='account'&&Object.hasOwn(account,r.accountTab)&&accountAllowed(r.accountTab))return {accountTab:r.accountTab};return {};}
  function remember(view){if(saasMode!=='auth'||!saasMe?.clinic?.id||!saasMe?.user?.id)return;try{sessionStorage.setItem(clinicSavedNavigationKey(saasMe),JSON.stringify({view,route:safeRoute(view,route(view))}));}catch{}}
  function resume(view){const stored=clinicSavedNavigation(saasMe);if(stored?.view===view)return safeRoute(view,stored.route,true);const state=history.state;return state?.carestepView===view?safeRoute(view,state.carestepRoute,true):{};}
- function permissions(refreshFavorites=true){if(!nav)return;for(const b of nav.closest('.sidebar').querySelectorAll('.nav-item')){const locked=!!lockedWorkflow(b.dataset.tab);const allowed=b.hasAttribute('data-nav-guide')||(b.dataset.view==='settings'&&g.ClinicSettings?.canEnter?g.ClinicSettings.canEnter():saasCanView(b.dataset.view))&&(!b.dataset.tab||practiceAllowed(b.dataset.tab)||locked)&&(!b.dataset.navAccount||accountAllowed(b.dataset.navAccount));b.hidden=!allowed;planBadge(b,b.dataset.tab,allowed&&locked);if(b.dataset.view==='settings'&&g.ClinicSettings?.canEnter){b.classList.toggle('saas-hidden',!allowed);b.classList.toggle('role-ui-hidden',!allowed);}}let previousClinicalGroup='';for(const b of nav.querySelectorAll('[data-clinical-group]')){const visible=!b.hidden&&!b.classList.contains('saas-hidden')&&!b.classList.contains('role-ui-hidden');b.classList.toggle('nav-section-start',visible&&!!previousClinicalGroup&&previousClinicalGroup!==b.dataset.clinicalGroup);if(visible)previousClinicalGroup=b.dataset.clinicalGroup;}for(const heading of nav.querySelectorAll('[data-clinical-heading]'))heading.hidden=![...nav.querySelectorAll('[data-clinical-group="'+heading.dataset.clinicalHeading+'"]')].some(b=>!b.hidden&&!b.classList.contains('saas-hidden')&&!b.classList.contains('role-ui-hidden'));for(const d of nav.querySelectorAll('[data-nav-group],[data-nav-subgroup]'))d.hidden=![...d.querySelectorAll('.nav-item')].some(availableNavItem);
+ function permissions(refreshFavorites=true){if(!nav)return;for(const b of nav.closest('.sidebar').querySelectorAll('.nav-item')){const locked=!!lockedWorkflow(b.dataset.tab);const allowed=navAllowed(b,locked);b.hidden=!allowed;if(b.dataset.tab==='attendance'){const label=b.querySelector('.nav-copy b');if(label&&label.textContent!==attendanceLabel())label.textContent=attendanceLabel();}planBadge(b,b.dataset.tab,allowed&&locked);if(b.dataset.view==='settings'&&g.ClinicSettings?.canEnter){b.classList.toggle('saas-hidden',!allowed);b.classList.toggle('role-ui-hidden',!allowed);}}let previousClinicalGroup='';for(const b of nav.querySelectorAll('[data-clinical-group]')){const visible=!b.hidden&&!b.classList.contains('saas-hidden')&&!b.classList.contains('role-ui-hidden');b.classList.toggle('nav-section-start',visible&&!!previousClinicalGroup&&previousClinicalGroup!==b.dataset.clinicalGroup);if(visible)previousClinicalGroup=b.dataset.clinicalGroup;}for(const heading of nav.querySelectorAll('[data-clinical-heading]'))heading.hidden=![...nav.querySelectorAll('[data-clinical-group="'+heading.dataset.clinicalHeading+'"]')].some(b=>!b.hidden&&!b.classList.contains('saas-hidden')&&!b.classList.contains('role-ui-hidden'));for(const d of nav.querySelectorAll('[data-nav-group],[data-nav-subgroup]'))d.hidden=![...d.querySelectorAll('.nav-item')].some(availableNavItem);
   const sidebar=nav.closest('.sidebar');
   const sources=new Map([...sidebar.querySelectorAll('.nav-item[data-view]')].map(b=>[favoriteId(b),b]));
   for(const button of sidebar.querySelectorAll('[data-nav-source],[data-quick-favorite],[data-rail-favorite],[data-favorite-route]')){
@@ -101,7 +143,7 @@
   }
  }
  function collapseMobile(){const s=document.querySelector('.sidebar');s?.classList.remove('pt-menu-expanded');s?.querySelector('[data-practice-menu]')?.setAttribute('aria-expanded','false');}
- function sync(view){if(!nav||!view)return;permissions(false);const r=route(view);const accountSummary=document.querySelector('.cs-account-details>summary');if(accountSummary){const role={owner:'원장',admin:'관리자',vet:'수의사',staff:'직원'}[saasMe?.role]||'';const label=[saasMe?.user?.display_name||saasMe?.user?.name||'내 계정',role].filter(Boolean).join(' · ');if(accountSummary.textContent!==label)accountSummary.textContent=label;}document.body.classList.toggle('clinic-clinical-view',view==='practice'&&['calc','ward','surgery','protocols','dental','neuro','ophthalmic','chronic','healthcheck'].includes(r.practiceTab));const pair=view==='training'&&r.trainingSection==='sop'?['병원 운영','업무지침(SOP)']:view==='practice'?practice[r.practiceTab]:view==='account'?['설정·계정',['team','billing','security'].includes(r.accountTab)?'병원 설정':account[r.accountTab]]:views[view];let selected=null;for(const b of nav.closest('.sidebar').querySelectorAll('.nav-item')){const hospital=view==='account'&&['team','billing','security'].includes(r.accountTab);const on=b.dataset.view===(hospital?'settings':view==='builder'?'library':view)&&(!b.dataset.tab||b.dataset.tab===r.practiceTab)&&(!b.dataset.navAccount||b.dataset.navAccount===r.accountTab)&&(!b.dataset.trainingSection||b.dataset.trainingSection===r.trainingSection);b.classList.toggle('active',on);if(b.dataset.tab)b.setAttribute('aria-pressed',String(on));if(on){b.setAttribute('aria-current','page');selected=b;}else b.removeAttribute('aria-current');}
+ function sync(view){if(!nav||!view)return;permissions(false);const r=route(view);const accountSummary=document.querySelector('.cs-account-details>summary');if(accountSummary){const role={owner:'원장',admin:'관리자',vet:'수의사',staff:'직원'}[saasMe?.role]||'';const label=[saasMe?.user?.display_name||saasMe?.user?.name||'내 계정',role].filter(Boolean).join(' · ');if(accountSummary.textContent!==label)accountSummary.textContent=label;}document.body.classList.toggle('clinic-clinical-view',view==='practice'&&['calc','ward','surgery','protocols','dental','neuro','ophthalmic','chronic','healthcheck'].includes(r.practiceTab));const pair=view==='training'&&r.trainingSection==='sop'?['병원 운영','업무지침(SOP)']:view==='practice'?(r.practiceTab==='attendance'?['병원 운영',attendanceLabel()]:practice[r.practiceTab]):view==='patients'&&r.patientSection==='home'?['환자 관리','HOME 가입 현황']:view==='account'?['설정·계정',['team','billing','security'].includes(r.accountTab)?'병원 설정':account[r.accountTab]]:views[view];let selected=null;for(const b of nav.closest('.sidebar').querySelectorAll('.nav-item')){const hospital=view==='account'&&['team','billing','security'].includes(r.accountTab);const on=b.dataset.view===(hospital?'settings':view==='builder'?'library':view)&&(!b.dataset.tab||b.dataset.tab===r.practiceTab)&&(!b.dataset.navAccount||b.dataset.navAccount===r.accountTab)&&(!b.dataset.trainingSection||b.dataset.trainingSection===r.trainingSection)&&(view!=='patients'||b.dataset.patientSection===r.patientSection);b.classList.toggle('active',on);if(b.dataset.tab)b.setAttribute('aria-pressed',String(on));if(on){b.setAttribute('aria-current','page');selected=b;}else b.removeAttribute('aria-current');}
   syncCurrentCategory();syncRail();syncFavorites();const next=view+JSON.stringify(r);if(next!==signature){const group=selected?.closest('[data-nav-group]');for(const d of nav.querySelectorAll('[data-nav-group]'))d.open=d===group;if(selected?.closest('.cs-record-menu'))selected.closest('.cs-record-menu').open=true;signature=next;}
   if(pair){const [section,menuName,screenTitle=menuName]=pair;const title=document.getElementById('viewTitle');if(title)title.textContent=screenTitle;document.getElementById('clinicNavigationPath')?.remove();const live=document.getElementById('clinicViewAnnouncement');if(live)live.textContent=(section?section+' · ':'')+screenTitle+' 화면입니다.';}
  }
@@ -126,10 +168,10 @@
   addAiBadge(button,tab,text);button.append(text);
  }
  function favoriteId(b){
-  return b.dataset.tab||'view:'+b.dataset.view+(b.dataset.trainingSection?':'+b.dataset.trainingSection:b.dataset.navAccount?':'+b.dataset.navAccount:'');
+  return b.dataset.tab||'view:'+b.dataset.view+(b.dataset.trainingSection?':'+b.dataset.trainingSection:b.dataset.navAccount?':'+b.dataset.navAccount:b.dataset.patientSection?':'+b.dataset.patientSection:'');
  }
  function shortcutLabel(source){
-  return source.dataset.tab?practice[source.dataset.tab][1]:
+  return source.dataset.tab==='attendance'?attendanceLabel():source.dataset.tab?practice[source.dataset.tab][1]:source.dataset.patientSection==='home'?'HOME 가입 현황':
    source.dataset.trainingSection==='sop'?'업무지침(SOP)':source.dataset.navAccount?account[source.dataset.navAccount]:
    views[source.dataset.view]?.[1]||source.querySelector('.nav-copy')?.textContent.trim()||source.textContent.trim();
  }
@@ -137,8 +179,7 @@
   const button=document.createElement('button');
   button.type='button';
   railLabel(button,source.dataset.tab,label);
-  button.title=shortcutLabel(source);
-  button.setAttribute('aria-label',button.title);
+  if(source.dataset.tab==='attendance'&&label==='근태')button.dataset.shortAttendance='';
   button.onclick=()=>{
    permissions();
    if(availableNavItem(source))activate();
@@ -150,6 +191,9 @@
   button.hidden=!availableNavItem(source);
   button.setAttribute('aria-current',source?.classList.contains('active')?'page':'false');
   if(!source)return;
+  const label=shortcutLabel(source);
+  button.title=label;button.setAttribute('aria-label',label);
+  if(source.dataset.tab==='attendance')button.querySelector(':scope>span').textContent=button.hasAttribute('data-short-attendance')&&label===practice.attendance[1]?'근태':label;
   planBadge(button,source.dataset.tab,source.hasAttribute('data-nav-plan-lock'));
   if(button.dataset.aiMenu)syncAiBadge(button,button.querySelector('.cs-nav-ai'));
   if(source.dataset.view==='followup'){
@@ -348,8 +392,8 @@
    favoritesHost.querySelector('[data-favorite-selected-only]').checked=false;
   }
   const ids=readFavorites(key);
-  const sources=[...nav.closest('.sidebar').querySelectorAll('.nav-item[data-view]')].filter(b=>b.dataset.tab?Object.hasOwn(practice,b.dataset.tab):Object.hasOwn(views,b.dataset.view)||b.dataset.view==='account').filter(availableNavItem);
-  const sig=JSON.stringify([key,ids,sources.map(b=>[favoriteId(b),b.classList.contains('active'),b.hasAttribute('data-nav-plan-lock')])]);
+  const sources=[...nav.closest('.sidebar').querySelectorAll('.nav-item[data-view]')].filter(b=>!b.dataset.patientSection&&(b.dataset.tab?Object.hasOwn(practice,b.dataset.tab):Object.hasOwn(views,b.dataset.view)||b.dataset.view==='account')).filter(availableNavItem);
+  const sig=JSON.stringify([key,ids,sources.map(b=>[favoriteId(b),shortcutLabel(b),b.classList.contains('active'),b.hasAttribute('data-nav-plan-lock')])]);
   if(favoritesHost.dataset.signature===sig){
    if(favoritesHost.querySelector('[data-favorite-search]').value.trim())filterFavoriteOptions();
    return;
@@ -416,7 +460,7 @@
  function sidebarAccount(){return nav.closest('.sidebar').querySelector('[data-nav-account="my"]');}
  function init(){if(!nav)return;decorateNavigation();initCompactNavigation();const desktop=document.createElement('button');desktop.type='button';desktop.className='cs-desktop-menu';desktop.setAttribute('aria-controls','clinicMainNavigation');const compact=()=>{const folded=document.body.classList.contains('cs-menu-collapsed');desktop.innerHTML='<span aria-hidden="true">'+(folded?'›':'‹')+'</span>';desktop.setAttribute('aria-label',folded?'메뉴 열기':'메뉴 접기');desktop.title=folded?'메뉴 열기':'메뉴 접기';desktop.setAttribute('aria-expanded',String(!folded));};desktop.onclick=()=>{document.body.classList.toggle('cs-menu-collapsed');compact();};nav.closest('.sidebar').querySelector('.sidebar-brand').append(desktop);compact();const pill=document.getElementById('saasPlanPill');if(pill&&!pill.closest('.cs-account-details')){const account=document.createElement('details');account.className='cs-account-details';account.innerHTML='<summary>내 계정</summary>';pill.before(account);account.append(pill);const link=sidebarAccount();if(link){link.addEventListener('click',()=>account.open=false);account.append(link);}}nav.querySelector('[data-nav-guide]')?.addEventListener('click',()=>document.getElementById('openScreenGuide')?.click());document.body.classList.add('clinic-navigation-ready');const sidebar=nav.closest('.sidebar');let toggle=sidebar.querySelector('[data-practice-menu]');if(!toggle){toggle=document.createElement('button');toggle.type='button';toggle.dataset.practiceMenu='';toggle.className='pt-mobile-global-menu';toggle.textContent='전체 메뉴';sidebar.querySelector('.sidebar-brand').append(toggle);}nav.id='clinicMainNavigation';toggle.setAttribute('aria-controls',nav.id);toggle.setAttribute('aria-expanded','false');toggle.onclick=()=>toggle.setAttribute('aria-expanded',String(sidebar.classList.toggle('pt-menu-expanded')));toggle.onkeydown=e=>{if(e.key==='Escape')collapseMobile();};nav.addEventListener('keydown',e=>{if(e.key==='Escape'){collapseMobile();toggle.focus();}});sync(document.querySelector('.view.active-view')?.id||'dashboard');}
  // Public UI check only. Never reload a clinical form or copy patient data into a new tab.
- const uiBuild='20261227-category-guidance';
+ const uiBuild='20261228-menu-search';
  let checkedUI='',checkingUI=false,updateDismissed=false;
  function showUpdate(){
   if(updateDismissed||document.getElementById('clinicUIUpdate'))return;
@@ -430,6 +474,6 @@
   if(checkingUI||document.hidden||!navigator.onLine||updateDismissed)return;checkingUI=true;
   try{const r=await fetch(new URL('clinic-navigation.js',location.href),{cache:'no-store',credentials:'omit'});if(!r.ok)return;const text=await r.text(),build=text.match(/const uiBuild='([^']+)'/);if(!build)return;if(build[1]!==uiBuild||(checkedUI&&checkedUI!==text))showUpdate();checkedUI=text;}catch{}finally{checkingUI=false;}
  }
- g.ClinicNavigation={sync,changed,route,remember,resume,permissions,collapseMobile,closeFavorites,accountAllowed,practiceAllowed,showPlanNotice};init();
+ g.ClinicNavigation={sync,changed,route,remember,resume,permissions,collapseMobile,closeFavorites,accountAllowed,practiceAllowed,showPlanNotice,searchMenus,openMenuSearch};init();
  setTimeout(checkUI,30000);setInterval(checkUI,300000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkUI();});
 })(window);
