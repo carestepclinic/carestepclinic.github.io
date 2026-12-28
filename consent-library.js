@@ -27,21 +27,6 @@
    return current&&current.revision===x.revision?{...x,sourceCurrent:current.sourceCurrent}:x;
   });
  }
- async function loadReviewWork(request){
-  const read=path=>request('/hq/training/consent-explanations'+path);
-  const catalog=await read('?view=catalog');
-  if(catalog.ok===false||!Array.isArray(catalog.items))throw Error(catalog.error||'동의서 설명을 확인하지 못했습니다.');
-  const published=publishedSources(catalog.items);
-  const items=catalog.items.some(x=>x.status==='draft'&&published.has(x.sourceContentId))
-   ?await withSourceStatus(catalog.items,read):catalog.items;
-  const history=historyIds(items),drafts=new Map();
-  for(const x of items){
-   if(x.status!=='draft'||x.exclusion?.active||history.has(x.id)||drafts.has(x.id))continue;
-   drafts.set(x.id,{id:x.id,title:x.disease||x.title,status:'review',updatedAt:x.updatedAt||x.createdAt||''});
-  }
-  const rows=[...drafts.values()].sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id));
-  return {items:rows,writing:0,review:rows.length};
- }
  function mount(root,a){let data=null,dialog=null,dirty=false,busy=false,sequence=0,owner='',page={},sourceState='',sourcePending=false,sourceSequence=0;
   const alive=()=>a.ready()&&owner===a.identity(),notice=(t,error=false)=>{const n=root.querySelector('[data-ce-status]');n.textContent=t;n.classList.toggle('st-error',error);};
   async function call(path='',body,method){if(!alive())throw Error('연결이 변경됐습니다. 다시 열어주세요.');const r=await a.request('/consent-explanations'+path,{method:method||(body?'POST':'GET'),...(body?{body:JSON.stringify(body)}:{})});if(!alive())throw Error('연결이 변경됐습니다. 다시 열어주세요.');return r;}
@@ -113,6 +98,6 @@
   }catch(e){if(alive())notice(e.message,true);}finally{busy=false;if(b.isConnected)b.disabled=false;}});
   return {open:load,openDocument(id){if(!a.ready())return;owner=a.identity();return open(encodeURIComponent(id));},close:()=>close(true),clear(){sequence++;sourceSequence++;sourceState='';sourcePending=false;data=null;close(true);root.querySelector('[data-ce-list]').replaceChildren();root.querySelector('[data-ce-jobs]').replaceChildren();owner='';}};
  }
- g.ConsentLibrary={mount,groupDrafts,diseaseGroup,reviewProgress,loadReviewWork};
+ g.ConsentLibrary={mount,groupDrafts,diseaseGroup,reviewProgress};
  if(document.getElementById('consentLibraryRoot')){const app=mount(document.getElementById('consentLibraryRoot'),{ready:()=>g.CarestepHqWorkspace.ready(),identity:()=>g.CarestepHqWorkspace.owner(),request:(p,o)=>req('/hq/training'+p,o)});g.CarestepConsentLibrary=app;new MutationObserver(()=>{if(!g.CarestepHqWorkspace.ready())app.clear();}).observe(document.getElementById('loginOverlay'),{attributes:true,attributeFilter:['class']});}
 })(window);

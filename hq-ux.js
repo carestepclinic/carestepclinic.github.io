@@ -320,11 +320,11 @@
     const summary=document.createElement('summary');summary.textContent='계약 설정 상세 · 기간·가격보장·메모';settings.append(summary);
     for(const node of [...section.children])if(!node.classList.contains('hq-editor-toolbar'))settings.append(node);
     const note=comparison?.nextElementSibling;if(note?.classList.contains('sub'))settings.append(note);section.append(settings);
-    organizeClinicDetail(root);
+    organizeClinicDetail(root,detail);
     if(draft)restoreSubscriptionDraft(editor,draft);
     else updateEditor(editor);
   }
-  function organizeClinicDetail(root){
+  function organizeClinicDetail(root,detail){
     if(root.querySelector('.hq-detail-tabs'))return;
     const hospital=selectedClinic,title=root.querySelector('.detail-title');
     if(!title)return;
@@ -333,7 +333,7 @@
     if(clinicReturnContext&&clinicReturnContext.view!=='clinics')back.textContent=(byId(clinicReturnContext.view)?.querySelector('h1')?.textContent||'이전 화면')+' · 돌아가기';
     if(clinicReturnContext&&(clinicReturnContext.view!=='clinics'||clinicReturnContext.sourceAttribute))back.classList.add('hq-source-back');
     back.onclick=returnFromClinic;title.prepend(back);
-    const definitions=[['subscription','구독·이용현황'],['operation','승인·운영'],['connection','연동'],['members','직원'],['content','콘텐츠'],['errors','오류']];
+    const definitions=[['subscription','구독·이용현황'],['operation','승인·운영'],['usage','사용 통계·이력'],['connection','연동'],['members','직원'],['content','콘텐츠'],['errors','오류']];
     const sections=new Map(definitions.map(([key,label])=>{
       const panel=document.createElement('section');panel.className='hq-detail-pane';panel.id='hqClinicPane-'+key;
       panel.setAttribute('role','tabpanel');panel.setAttribute('aria-labelledby','hqClinicTab-'+key);
@@ -344,17 +344,41 @@
       if(node===title)continue;
       if(node.matches('h2')){
         const text=node.textContent;
-        current=text.includes('연동')?'connection':text==='직원'?'members':text.includes('중앙 콘텐츠')?'content':text.includes('최근 오류')?'errors':'subscription';
+        current=text==='사용 통계·이력'?'usage':text.includes('연동')?'connection':text==='직원'?'members':text.includes('중앙 콘텐츠')?'content':text.includes('최근 오류')?'errors':'subscription';
       }
       if(node.matches('.approval-card')||node.querySelector('#saveClinic'))sections.get('operation').append(node);
       else sections.get(current).append(node);
     }
     const tabs=document.createElement('div');tabs.className='hq-tabs hq-detail-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','병원 상세 항목');
+    const owner=hqReadScope(),epoch=readEpoch,tabReads=new Map();
+    const currentDetail=()=>epoch===readEpoch&&owner===hqReadScope()&&selectedClinic===hospital&&tabs.isConnected&&byId('loginOverlay').classList.contains('hidden');
+    async function loadPane(key){
+      const host=sections.get(key)?.querySelector('[data-hq-clinic-lazy]');
+      if(!host||tabReads.get(key)||!currentDetail())return;
+      tabReads.set(key,'loading');
+      host.setAttribute('aria-busy','true');
+      const status=document.createElement('p');
+      status.setAttribute('role','status');status.className='muted';status.textContent='불러오는 중…';host.replaceChildren(status);
+      try{
+        const data=await req('/hq/clinics/'+encodeURIComponent(hospital)+'?view='+key);
+        if(!currentDetail())return;
+        if(data.clinicId!==hospital)throw Error('선택한 병원의 조회 결과를 확인하지 못했습니다.');
+        renderHqClinicPane(key,host,data,detail);
+        tabReads.set(key,'ready');
+      }catch(error){
+        if(!currentDetail())return;
+        tabReads.delete(key);
+        status.textContent=error.message||'내역을 불러오지 못했습니다.';
+        const retry=document.createElement('button');retry.type='button';retry.className='btn small';retry.textContent='다시 조회';retry.onclick=()=>void loadPane(key);
+        host.replaceChildren(status,retry);
+      }finally{if(currentDetail())host.setAttribute('aria-busy','false');}
+    }
     function select(key,check=true){
       if(check&&!allowLeave(()=>select(key,check),{keepDraft:!!currentSubscriptionEditor(hospital)}))return false;
       clinicPanes.set(hospital,key);
       for(const [k,panel] of sections)panel.hidden=k!==key;
       tabs.querySelectorAll('button').forEach(b=>{const on=b.dataset.pane===key;b.setAttribute('aria-selected',String(on));b.tabIndex=on?0:-1;});
+      void loadPane(key);
       return true;
     }
     for(const [key,label] of definitions){
@@ -603,7 +627,7 @@
     if(!id||!allowLeave(()=>openClinicFrom(id,source)))return false;
     clinicReturnContext=captureClinicReturn(source);pendingClinicReturn=null;selectedClinic=id;linkedClinic=id;clinicFocusRequested=id;
     const pane=source?.dataset.clinicPane;
-    if(['subscription','operation','connection','members','content','errors'].includes(pane))clinicPanes.set(id,pane);
+    if(['subscription','operation','usage','connection','members','content','errors'].includes(pane))clinicPanes.set(id,pane);
     byId('clinicSearch').value='';byId('clinicStatus').value='all';byId('clinicApproval').value='all';
     if(source?.hasAttribute('data-quick-clinic'))hideHqQuickResults();
     return navigate('clinics',{check:false});
@@ -855,13 +879,13 @@
   renderUsageBilling=function(){originalUsageRender();bindHospitalLinks();};
   renderMonthlyOperationsReportsHQ=function(){originalReportRender();bindHospitalLinks();};
   function clearCounts(ids){ids.forEach(id=>{if(byId(id))byId(id).textContent='—';});}
-  loadUsageBilling=async function(){
-    if(!activeSave&&!allowLeave(()=>loadUsageBilling()))return;
+  loadUsageBilling=async function({monthOnly=false}={}){
+    if(!activeSave&&!allowLeave(()=>loadUsageBilling({monthOnly})))return;
     const month=byId('billingMonth')?.value||'',q=month?`?month=${encodeURIComponent(month)}`:'';
-    const retry=()=>loadUsageBilling();
+    const retry=()=>loadUsageBilling({monthOnly});
     await Promise.all([
-      region('messagingBillingTable',async()=>{try{return await req('/hq/billing/messaging'+q);}catch(e){clearCounts(['buMessages','buMonth','buBaseRevenue','buOverageRevenue','buProviderCost','buGross']);throw e;}},data=>{messagingBilling=data;renderUsageBilling();},retry),
-      region('hqRateEditor',()=>req('/hq/billing/messaging-settings'),data=>{
+      region('messagingBillingTable',()=>req('/hq/billing/messaging'+q),data=>{messagingBilling=data;renderUsageBilling();},retry),
+      monthOnly?null:region('hqRateEditor',()=>req('/hq/billing/messaging-settings'),data=>{
         messagingRates=data.settings||{};renderMessagingRates();const root=byId('hqRateEditor');
         const old=editors.get('rates');if(old){old.root.querySelector('.hq-editor-toolbar')?.remove();editors.delete('rates');}
         root.querySelectorAll('input,textarea').forEach(x=>x.disabled=false);
@@ -1117,7 +1141,7 @@
   const originalClinicSave=saveClinic;
   saveClinic=()=>{if(!allowLeave(()=>saveClinic()))return;return originalClinicSave();};
   byId('usageBillingRefresh').onclick=()=>loadUsageBilling();
-  byId('billingMonth').onchange=()=>loadUsageBilling();
+  byId('billingMonth').onchange=()=>{saveState();void loadUsageBilling({monthOnly:true});};
   billingLayout();dashboardLayout();
   byId('hqOverviewMetrics')?.addEventListener('toggle',()=>{if(byId('hqOverviewMetrics').open&&currentView==='dashboard')void overviewMetrics();});
   byId('hqDashboardDiagnostics')?.addEventListener('toggle',()=>{if(byId('hqDashboardDiagnostics').open&&currentView==='dashboard')void overviewDiagnostics();});

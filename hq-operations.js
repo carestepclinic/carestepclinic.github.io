@@ -75,7 +75,7 @@
   const valid=()=>owned()&&turn===epoch&&version===materialVersion&&panels.get('material-'+kind)===token;
   const read=(async()=>{
    try{
-    const d=kind==='consentLibrary'?await g.ConsentLibrary.loadReviewWork(req):await req('/hq/material-work?kind='+kind);
+    const d=await req('/hq/material-work?kind='+kind);
     if(valid())materials.set(kind,{...d,items:d.items||[],loading:false});
    }
    catch(e){if(valid())materials.set(kind,{...materials.get(kind),loading:false,error:e.message||'연결 확인 필요'});}

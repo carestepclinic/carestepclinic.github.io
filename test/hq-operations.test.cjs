@@ -137,6 +137,12 @@ test('previous consent drafts enter history only when their own source has a cur
   window.consentRows=catalog;
   const original=req;
   req=async(path,opt)=>{
+   if(path==='/hq/material-work?kind=consentLibrary'){
+    if(window.consentStatusFails)throw Error('합성 근거 조회 실패');
+    const current=new Set(consentRows.filter(x=>x.status==='published'&&x.sourceCurrent).map(x=>x.sourceContentId));
+    const active=new Map(consentRows.filter(x=>x.status==='draft'&&(x.sourceCurrent||!current.has(x.sourceContentId))).map(x=>[x.id,{id:x.id,title:x.disease,status:'review'}]));
+    return {writing:0,review:active.size,items:[...active.values()]};
+   }
    if(path.endsWith('consent-explanations?view=catalog'))return {items:consentRows.map(x=>({...x,sourceCurrent:null}))};
    if(path.endsWith('consent-explanations?view=source-status')){
     if(window.consentStatusFails)throw Error('합성 근거 조회 실패');

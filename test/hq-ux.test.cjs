@@ -31,13 +31,18 @@ async function fixture(t,width=1280){
     window.detail=id=>({clinic:{id,name:'시험 병원 '+id,plan:'BASIC',status:'active',approvalStatus:'approved'},usage:{},subscription:{planCode:'BASIC',status:'active',billingCycle:'monthly',priceOverrideKrw:86900,messagesMonthlyOverride:-1},entitlements:{plan:syntheticPlans[1]},members:[],content:[],errors:[]});
     window.baseReq=async(path,options)=>{
       if(options?.method&&options.method!=='GET'){writes.push({path,body:JSON.parse(options.body||'{}')});if(failWrite)throw Error('시험 저장 실패');if(path.startsWith('/hq/plans/')){const plan=syntheticPlans.find(p=>p.planCode===path.split('/').pop()),body=JSON.parse(options.body);Object.assign(plan,{...body,limits:{...plan.limits,...body.limits},features:{...plan.features,...body.features}});}return {ok:true};}
+      if(path==='/hq/training/')return {actor:{capabilities:{}},courses:[],assignments:[],members:[]};
+      if(path.startsWith('/hq/training/consent-explanations?'))return {items:[],queue:{counts:{}}};
       if(path==='/hq/resources')return {month:'2026-11',clinics:[],requests:[],cost:{revision:0,body:{}}};
       if(path==='/hq/plans')return {plans:syntheticPlans};
       if(path==='/hq/subscriptions')return {subscriptions:[{clinicId:'A',clinicName:'시험 병원 A',planCode:'BASIC',status:'active',approvalStatus:'approved',billingCycle:'monthly',effectivePriceKrw:86900,credit:{includedKrw:0,extraBudgetKrw:0}}]};
       if(path==='/hq/overview')return {salesChannels:{direct:1,partner:0,activePartners:0}};
       if(path==='/hq/payments/overview'){if(failPayment)throw Error('시험 결제 조회 실패');return {ok:true,provider:{configured:true},subscriptions:{pastDue:0},methods:{active:0},last30Days:{paid:0,failed:0,paidKrw:0},overage:{autobill:{enabled:false}},recent:[]};}
       if(path.startsWith('/hq/clinics?'))return {clinics:[{id:'A',name:'시험 병원 A',status:'active',approvalStatus:'approved',plan:'BASIC'}]};
-      if(path.startsWith('/hq/clinics/'))return detail(path.split('/').pop());
+      if(path.startsWith('/hq/clinics/')){
+        const url=new URL(path,location.origin),id=url.pathname.split('/').pop();
+        return {clinicId:id,recentUsage:[],packagesThisMonth:0,onboarding:{},guardianResponse:{},...detail(id)};
+      }
       if(path==='/hq/billing/messaging-settings')return {settings:{smsKrw:12,lmsKrw:30,mmsKrw:80,kakaoKrw:10}};
       if(path.startsWith('/hq/billing/messaging'))return {month:'2026-10',totals:{used:7},rows:[]};
       if(path.startsWith('/hq/reports/monthly'))return {totals:{packageGenerations:3},rows:[]};
@@ -178,7 +183,7 @@ test('PILOT shortcut keeps its draft across same hospital tabs and refreshes the
   const read=req;
   window.holdContract=true;
   req=async(path,options)=>{
-   if(holdContract&&path==='/hq/clinics/A'&&!options?.method){
+   if(holdContract&&path==='/hq/clinics/A?view=summary'&&!options?.method){
     await new Promise(resolve=>window.finishContractRead=resolve);
    }
    return read(path,options);
@@ -221,7 +226,7 @@ test('clinic refresh retains the draft on a connection error and clears it when 
  await p.evaluate(()=>{
   const read=req;window.clinicReadProblem=503;
   req=async(path,options)=>{
-   if(path==='/hq/clinics/A'&&!options?.method&&clinicReadProblem){
+   if(path==='/hq/clinics/A?view=summary'&&!options?.method&&clinicReadProblem){
     throw Object.assign(Error('시험 상세 조회 실패'),{status:clinicReadProblem});
    }
    return read(path,options);
@@ -253,7 +258,7 @@ test('quick search opens the chosen clinic even beyond the initial list page',as
     const q=new URL(path,'https://fixture.invalid').searchParams.get('q');
     return q?{clinics:[target],total:1}:{clinics:first,total:51,pagination:{hasMore:true,nextOffset:50}};
    }
-   if(path==='/hq/clinics/page-two'){const data=detail('page-two');data.clinic.name=target.name;return data;}
+   if(path==='/hq/clinics/page-two?view=summary'){const data=detail('page-two');data.clinic.name=target.name;return data;}
    return baseReq(path,opts);
   };
  });
@@ -261,7 +266,7 @@ test('quick search opens the chosen clinic even beyond the initial list page',as
  await p.locator('[data-quick-clinic="page-two"]').click();
  await p.locator('#clinicDetail h2').getByText('가상 목록 밖 병원',{exact:true}).waitFor();
  await p.waitForFunction(()=>document.querySelectorAll('#clinicList .clinic-item').length===50);
- assert.equal(await p.evaluate(()=>quickClinicReads.filter(path=>path==='/hq/clinics/page-two').length),1);
+ assert.equal(await p.evaluate(()=>quickClinicReads.filter(path=>path==='/hq/clinics/page-two?view=summary').length),1);
  assert.equal(await p.evaluate(()=>writes.length),0);
 });
 
@@ -554,7 +559,7 @@ test('hospital detail stays in the second column through loading, ready and erro
  assert.equal(await p.locator('#hqClinicPane-operation').isVisible(),false);
  await p.locator('#hqClinicTab-members').click();assert.equal(await p.locator('#hqClinicPane-members').isVisible(),true);
  await p.locator('#hqClinicTab-members').press('ArrowLeft');assert.equal(await p.locator('#hqClinicTab-connection').getAttribute('aria-selected'),'true');
- await p.evaluate(()=>{req=async path=>{if(path==='/hq/clinics/A')throw Error('시험 조회 실패');return baseReq(path)};return loadClinicDetail('A');});
+ await p.evaluate(()=>{req=async path=>{if(path==='/hq/clinics/A?view=summary')throw Error('시험 조회 실패');return baseReq(path)};return loadClinicDetail('A');});
  pos=await geometry();assert.equal(pos.children,2);assert.ok(pos.delta<2);
  assert.match(await p.locator('.hq-clinic-detail-region').innerText(),/시험 조회 실패/);
  await p.evaluate(()=>{req=baseReq;});
@@ -866,7 +871,7 @@ test('another editor cannot discard a dirty draft; saving locks inputs until res
 test('stale hospital detail cannot replace newer selection; founding controls unlock on deselect',async t=>{
   const p=await fixture(t);await p.evaluate(async()=>{
     plans=syntheticPlans;showView('clinics');await loadClinics();
-    window.pending={};req=path=>path.startsWith('/hq/clinics/')?new Promise(r=>pending[path.split('/').pop()]=r):baseReq(path);
+    window.pending={};req=path=>path.startsWith('/hq/clinics/')?new Promise(r=>pending[path.split('/').pop().split('?')[0]]=r):baseReq(path);
     selectedClinic='A';window.requestA=loadClinicDetail('A');selectedClinic='B';window.requestB=loadClinicDetail('B');
     pending.B(detail('B'));await requestB;pending.A(detail('A'));await requestA;
   });

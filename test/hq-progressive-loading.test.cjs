@@ -32,11 +32,17 @@ async function fixture(t,width=1280){
     window.baseReq=async(path,options)=>{
       if(options?.method&&options.method!=='GET'){writes.push({path,body:JSON.parse(options.body||'{}')});if(failWrite)throw Error('시험 저장 실패');if(path.startsWith('/hq/plans/'))Object.assign(syntheticPlans.find(p=>p.planCode===path.split('/').pop()),JSON.parse(options.body));return {ok:true};}
       if(path==='/hq/plans')return {plans:syntheticPlans};
+      if(path==='/hq/resources')return {month:'2026-10',clinics:[],requests:[],cost:{revision:0,body:{}}};
       if(path==='/hq/subscriptions')return {subscriptions:[{clinicId:'A',clinicName:'시험 병원 A',planCode:'BASIC',status:'active',approvalStatus:'approved',billingCycle:'monthly',effectivePriceKrw:86900,credit:{includedKrw:0,extraBudgetKrw:0}}]};
       if(path==='/hq/overview')return {salesChannels:{direct:1,partner:0,activePartners:0}};
       if(path==='/hq/payments/overview'){if(failPayment)throw Error('시험 결제 조회 실패');return {ok:true,provider:{configured:true},subscriptions:{pastDue:0},methods:{active:0},last30Days:{paid:0,failed:0,paidKrw:0},overage:{autobill:{enabled:false}},recent:[]};}
       if(path.startsWith('/hq/clinics?'))return {clinics:[{id:'A',name:'시험 병원 A',status:'active',approvalStatus:'approved',plan:'BASIC'}]};
-      if(path.startsWith('/hq/clinics/'))return detail(path.split('/').pop());
+      if(path.startsWith('/hq/clinics/')){
+        const url=new URL(path,location.origin),id=url.pathname.split('/').pop(),data=detail(id);
+        return {clinicId:id,recentUsage:[],packagesThisMonth:0,onboarding:{},guardianResponse:{},...data};
+      }
+      if(path==='/hq/partners')return {partners:[{id:'test',name:'합성 제휴사',status:'active',clinicCount:0}]};
+      if(path==='/hq/partners/channels')return {salesChannels:{direct:1,partner:0}};
       if(path==='/hq/billing/messaging-settings')return {settings:{smsKrw:12,lmsKrw:30,mmsKrw:80,kakaoKrw:10}};
       if(path.startsWith('/hq/billing/messaging'))return {month:'2026-10',totals:{used:7},rows:[]};
       if(path.startsWith('/hq/reports/monthly'))return {totals:{packageGenerations:3},rows:[]};
@@ -84,5 +90,86 @@ test('successful region notices consolidate, failure keeps local retry',async t=
  await p.evaluate(()=>CarestepHqUX.setRegion('subscriptionTable','error',{error:'합성 실패',retry:()=>{}}));assert.equal(await p.locator('#billing .hq-load-status[data-state=error]:visible').count(),1);
 });
 test('content status is localized in hospital detail',async t=>{
- const p=await fixture(t);await p.evaluate(()=>{const old=detail;detail=id=>({...old(id),content:[{contentId:'synthetic',title:'합성 자료',status:'published',enabled:true,version:1}]});selectedClinic='A';showView('clinics');});await p.locator('.content-setting').waitFor({state:'attached'});assert.match(await p.locator('.content-setting').innerText(),/공개 중/);assert.doesNotMatch(await p.locator('.content-setting').innerText(),/published/);
+ const p=await fixture(t);await p.evaluate(()=>{const old=detail;detail=id=>({...old(id),content:[{contentId:'synthetic',title:'합성 자료',status:'published',enabled:true,version:1}]});selectedClinic='A';showView('clinics');});await p.locator('#hqClinicTab-content').click();await p.locator('.content-setting').waitFor({state:'attached'});assert.match(await p.locator('.content-setting').innerText(),/공개 중/);assert.doesNotMatch(await p.locator('.content-setting').innerText(),/published/);
+});
+test('dashboard consent work uses one scoped summary request',async t=>{
+ const p=await fixture(t);
+ await p.evaluate(async()=>{
+  window.reads=[];req=async(path,o)=>{
+   reads.push(path);
+   if(path==='/hq/material-work?kind=consentLibrary')return {writing:0,review:1,items:[{id:'consent-review',title:'합성 최신 검토 설명',status:'review'}]};
+   return baseReq(path,o);
+  };
+  hqSessionToken=()=> 'synthetic';CarestepHqOperations.clear();showView('dashboard');await CarestepHqOperations.loadMaterials(true);
+ });
+ await p.locator('[data-work-tab=review]').click();
+ assert.match(await p.locator('[data-work-kind=consentLibrary]').innerText(),/합성 최신 검토 설명/);
+ assert.deepEqual(await p.evaluate(()=>reads.filter(path=>path.includes('consent'))),['/hq/material-work?kind=consentLibrary']);
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
+});
+test('partner list appears while channel counts are pending and picker waits for its own tab',async t=>{
+ const p=await fixture(t);
+ await p.evaluate(()=>{
+  hqSessionToken=()=> 'synthetic';window.reads=[];req=async(path,o)=>{
+   reads.push(path);
+   if(path==='/hq/partners/channels')return new Promise(r=>window.releaseChannels=r);
+   if(path==='/hq/partners/channels?view=clinics')return {clinics:[{id:'A',name:'합성 선택 병원'}]};
+   if(path==='/hq/partners/test')return {partner:{id:'test',name:'합성 제휴사'},clinics:[],settlements:[],apiKeys:[]};
+   return baseReq(path,o);
+  };showView('partners');
+ });
+ await p.getByRole('button',{name:/합성 제휴사/}).click();
+ await p.locator('#hp-detail').waitFor();
+ assert.equal(await p.evaluate(()=>reads.some(path=>/view=clinics|\/hq\/overview|\/hq\/clinics$/.test(path))),false);
+ await p.locator('#hp-detail [data-tab=clinics]').click();
+ await p.locator('#hp-clinicSelect option[value=A]').waitFor({state:'attached'});
+ await p.evaluate(()=>releaseChannels({salesChannels:{direct:1,partner:0}}));
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
+});
+test('hospital history loads on its tab without replacing the subscription draft',async t=>{
+ const p=await fixture(t);
+ await p.evaluate(()=>{
+  hqSessionToken=()=> 'synthetic';window.reads=[];req=async(path,o)=>{
+   reads.push(path);
+   if(path==='/hq/clinics/A?view=usage')return new Promise(r=>window.releaseHistory=r);
+   return baseReq(path,o);
+  };selectedClinic='A';showView('clinics');
+ });
+ await p.locator('#clinicDetail .detail-title h2').waitFor();
+ assert.deepEqual(await p.evaluate(()=>reads.filter(path=>path.startsWith('/hq/clinics/A'))),['/hq/clinics/A?view=summary']);
+ await p.locator('.hq-subscription-editor').getByRole('button',{name:'수정',exact:true}).click();
+ await p.locator('#subNote').fill('보관할 구독 초안');
+ await p.locator('#hqClinicTab-usage').click();
+ await p.locator('#hqClinicPane-usage [aria-busy=true]').waitFor();
+ await p.locator('#hqClinicTab-subscription').click();
+ await p.evaluate(()=>releaseHistory({clinicId:'A',usage:{},recentUsage:[{eventType:'package',createdAt:'2026-12-01T00:00:00Z'}]}));
+ assert.equal(await p.locator('#subNote').inputValue(),'보관할 구독 초안');
+ await p.locator('#hqClinicTab-usage').click();
+ await p.getByRole('heading',{name:'최근 사용 기록'}).waitFor();
+ assert.equal(await p.evaluate(()=>reads.filter(path=>path==='/hq/clinics/A?view=usage').length),1);
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
+});
+test('switching the settlement month reads that month and a late reply cannot replace it',async t=>{
+ const p=await fixture(t);
+ await p.evaluate(()=>{
+  window.reads=[];req=async(path,o)=>{
+   reads.push(path);
+   if(path==='/hq/billing/messaging?month=2026-10')return new Promise(r=>window.releaseOctober=r);
+   if(path==='/hq/billing/messaging?month=2026-11')return {month:'2026-11',totals:{used:11},rows:[]};
+   return baseReq(path,o);
+  };
+  showView('usageBilling');
+ });
+ await p.locator('#messagingBillingTable[aria-busy=false]').waitFor({state:'attached'});
+ await p.locator('#hqRateEditor[aria-busy=false]').waitFor({state:'attached'});
+ await p.evaluate(async()=>{
+  reads=[];const month=document.getElementById('billingMonth');
+  month.value='2026-10';month.dispatchEvent(new Event('change'));
+  month.value='2026-11';month.dispatchEvent(new Event('change'));
+ });
+ await p.waitForFunction(()=>document.getElementById('buMonth').textContent==='2026-11');
+ await p.evaluate(()=>releaseOctober({month:'2026-10',totals:{used:10},rows:[]}));
+ assert.equal(await p.locator('#buMonth').textContent(),'2026-11');
+ assert.deepEqual(await p.evaluate(()=>reads),['/hq/billing/messaging?month=2026-10','/hq/billing/messaging?month=2026-11']);
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
 });
