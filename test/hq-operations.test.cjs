@@ -134,7 +134,7 @@ test('previous consent drafts enter history only when their own source has a cur
   catalog.push(row('pending-current','source-0','draft',true));
   catalog.push(row('pending-older-publication','stale-source','draft',false));
   catalog.push(row('older-publication','stale-source','published',false));
-  window.consentRows=catalog;
+  window.consentRows=catalog;window.consentStatusReads=0;
   const original=req;
   req=async(path,opt)=>{
    if(path==='/hq/material-work?kind=consentLibrary'){
@@ -143,11 +143,8 @@ test('previous consent drafts enter history only when their own source has a cur
     const active=new Map(consentRows.filter(x=>x.status==='draft'&&(x.sourceCurrent||!current.has(x.sourceContentId))).map(x=>[x.id,{id:x.id,title:x.disease,status:'review'}]));
     return {writing:0,review:active.size,items:[...active.values()]};
    }
-   if(path.endsWith('consent-explanations?view=catalog'))return {items:consentRows.map(x=>({...x,sourceCurrent:null}))};
-   if(path.endsWith('consent-explanations?view=source-status')){
-    if(window.consentStatusFails)throw Error('합성 근거 조회 실패');
-    return {items:consentRows.map(({id,variantId,revision,sourceCurrent})=>({id,variantId,revision,sourceCurrent}))};
-   }
+   if(path.endsWith('consent-explanations?view=catalog'))return {items:consentRows,sourceStatusComplete:true};
+   if(path.endsWith('consent-explanations?view=source-status')){consentStatusReads++;throw Error('요약 응답에는 별도 원본 조회가 필요 없습니다.');}
    if(path.endsWith('consent-explanations/old-0-0')){
     const fields=Object.fromEntries(['diagnosis','necessity','method','risks','precautions'].map(key=>[key,{text:'당시 저장된 설명',evidence:[]}]));
     return {document:{...consentRows[0],sources:[],variants:[{id:'one',title:'당시 처치',procedure:'처치',fields,patientChecks:[],gaps:[],gapResolutions:[]}]}};
@@ -185,6 +182,7 @@ test('previous consent drafts enter history only when their own source has a cur
  assert.equal(await entries.count(),6);
  await p.evaluate(async()=>{showView('dashboard');await CarestepHqOperations.loadMaterials(true);});
  await p.waitForFunction(()=>document.querySelector('[data-work-tab=review]').textContent==='검토 대기 6');
+ assert.equal(await p.evaluate(()=>consentStatusReads),0);
  assert.deepEqual(await p.evaluate(()=>writes),[]);
 });
 

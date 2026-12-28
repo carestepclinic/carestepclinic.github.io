@@ -53,7 +53,21 @@
    root.querySelector('[data-ce-jobs]').innerHTML=(q.items||[]).filter(x=>['failed','stale','running','cancelled','excluded'].includes(x.status)).map(x=>'<section class="ce-job"><p><b>'+esc(x.title)+'</b> · '+esc(states[x.status])+'<br>'+esc(x.status==='excluded'?x.exclusion?.reason:x.error)+'</p>'+(x.status==='failed'?'<button type="button" class="btn" data-ce-retry="'+esc(x.id)+'">이 항목 재시도</button>':'')+(data.exclusionsEnabled&&['failed','stale','cancelled'].includes(x.status)&&!x.resultId?'<label>제외 사유<input data-ce-job-reason maxlength="1000" placeholder="중복인 기존 자료명 등"></label><button type="button" class="btn" data-ce-job-exclude="'+esc(x.id)+'">생성 대상에서 제외</button>':'')+(data.exclusionsEnabled&&x.status==='excluded'?'<button type="button" class="btn" data-ce-job-restore="'+esc(x.id)+'">제외 취소 · 재시도하지 않음</button>':'')+'</section>').join('')||'<p>확인할 생성 오류가 없습니다.</p>';
   }
   async function verifySources(token){const check=++sourceSequence;sourcePending=true;sourceState='근거 상태 확인 중 · 설명을 열면 최신 상태를 다시 확인합니다.';draw();try{const items=await withSourceStatus(data.items,call);if(token!==sequence||check!==sourceSequence||!alive())return;data.items=items;sourcePending=false;sourceState='';draw();}catch(e){if(token===sequence&&check===sourceSequence&&alive()){sourcePending=false;sourceState='근거 상태 조회 실패 · 새로고침으로 재시도해주세요. 설명을 열 때 개별 확인은 계속 유지됩니다.';draw();}}}
-  async function load(){if(!a.ready())return;const token=++sequence;owner=a.identity();notice('설명 목록을 불러오는 중…');try{const r=await call('?view=catalog');if(token!==sequence||!alive())return;data=r;notice('');void verifySources(token);}catch(e){if(token===sequence&&alive())notice(e.message,true);}}
+  async function load(){
+   if(!a.ready())return;
+   const token=++sequence;owner=a.identity();notice('설명 목록을 불러오는 중…');
+   delete root.dataset.documentReads;delete root.dataset.sourceChecks;
+   try{
+    const r=await call('?view=catalog');if(token!==sequence||!alive())return;
+    data=r;notice('');
+    if(r.sourceStatusComplete===true){
+     sourceSequence++;sourcePending=false;sourceState='';
+     if(Number.isFinite(r.timing?.documentReads))root.dataset.documentReads=r.timing.documentReads;
+     if(Number.isFinite(r.timing?.sourceChecks))root.dataset.sourceChecks=r.timing.sourceChecks;
+     draw();
+    }else void verifySources(token);
+   }catch(e){if(token===sequence&&alive())notice(e.message,true);}
+  }
   async function open(id){if(busy)return;busy=true;try{const r=await call('/'+id);close(true);let doc=r.document;if(!alive())return;dialog=document.createElement('dialog');dialog.className='st-dialog st-wide ce-dialog';dialog.innerHTML='<header><h2>동의서 설명 검토</h2><button type="button" data-ce-close>목록으로</button></header><div class="st-dialog-body"><p role="status" data-ce-editor-status></p><div data-ce-editor></div></div>';root.append(dialog);g.CarestepHqWorkspace.documentView(dialog,'동의서 설명');dialog.showModal();const target=dialog;
     const valid=()=>alive()&&dialog===target&&target.isConnected,report=t=>{if(valid())target.querySelector('[data-ce-editor-status]').textContent=t;};
     const field=(name,value,max=2500)=>'<textarea data-ce-field="'+esc(name)+'" maxlength="'+max+'" rows="4">'+esc(value)+'</textarea>';
@@ -96,7 +110,7 @@
    else if(b.dataset.ceRetry){if(!await g.CarestepHqWorkspace.confirm('이 항목을 다시 작성합니다. 추가 AI 사용료가 발생할 수 있습니다. 진행할까요?'))return;await call('/control',{action:'retry',ids:[b.dataset.ceRetry],confirmSend:true});}
    else return;await load();
   }catch(e){if(alive())notice(e.message,true);}finally{busy=false;if(b.isConnected)b.disabled=false;}});
-  return {open:load,openDocument(id){if(!a.ready())return;owner=a.identity();return open(encodeURIComponent(id));},close:()=>close(true),clear(){sequence++;sourceSequence++;sourceState='';sourcePending=false;data=null;close(true);root.querySelector('[data-ce-list]').replaceChildren();root.querySelector('[data-ce-jobs]').replaceChildren();owner='';}};
+  return {open:load,openDocument(id){if(!a.ready())return;owner=a.identity();return open(encodeURIComponent(id));},close:()=>close(true),clear(){sequence++;sourceSequence++;delete root.dataset.documentReads;delete root.dataset.sourceChecks;sourceState='';sourcePending=false;data=null;close(true);root.querySelector('[data-ce-list]').replaceChildren();root.querySelector('[data-ce-jobs]').replaceChildren();owner='';}};
  }
  g.ConsentLibrary={mount,groupDrafts,diseaseGroup,reviewProgress};
  if(document.getElementById('consentLibraryRoot')){const app=mount(document.getElementById('consentLibraryRoot'),{ready:()=>g.CarestepHqWorkspace.ready(),identity:()=>g.CarestepHqWorkspace.owner(),request:(p,o)=>req('/hq/training'+p,o)});g.CarestepConsentLibrary=app;new MutationObserver(()=>{if(!g.CarestepHqWorkspace.ready())app.clear();}).observe(document.getElementById('loginOverlay'),{attributes:true,attributeFilter:['class']});}

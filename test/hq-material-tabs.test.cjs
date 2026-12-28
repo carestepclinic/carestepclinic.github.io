@@ -18,7 +18,7 @@ async function fixture(t,width=1280,hash=''){
   req=async(p,o)=>{if(o?.method&&o.method!=='GET'){writes.push(p);throw Error('unexpected write');}reads.push(p);
    if(p==='/hq/training/knowledge-protocols'){if(failList)throw Error('시험 조회 실패');return {items:docs,queue:{counts:{completed:2,queued:1,failed:1},items:[]}};}
    if(p==='/hq/training/knowledge-protocols/preview')return {targets:[]};
-   if(p==='/hq/training/knowledge-protocols/p1')return {document:{id:'p1',status:'draft',revision:1,body:{title:'시험 질환 A',disease:'시험',species:'dog',summary:'시험 요약',steps:[]},sources:[],gaps:[],gapResolutions:[]}};
+   if(p==='/hq/training/knowledge-protocols/p1')return {document:{id:'p1',status:'draft',revision:1,sourceCurrent:false,body:{title:'시험 질환 A',disease:'시험',species:'dog',summary:'시험 요약',steps:[]},sources:[],gaps:[],gapResolutions:[]}};
    if(p==='/hq/training/')return {actor:{capabilities:{}},courses:[],assignments:[],members:[],categories:[]};
    if(p==='/hq/guardian-studio/drafts')return {drafts:[],limit:200};
    return {contents:[],categories:[],drafts:[],items:[]};
@@ -49,6 +49,7 @@ test('protocol filters, document review and queue are retained without automatic
  await p.locator('[data-protocol-search]').fill('시험 질환 A');await p.locator('[data-protocol-filter]').selectOption('all');
  await p.getByRole('button',{name:'초안 검토',exact:true}).click();await p.locator('[data-ck-editor]').waitFor();
  assert.equal(await p.locator('[name=title]').inputValue(),'시험 질환 A');
+ await p.getByText('최신 원본과 일치하지 않습니다. 승인 전에 원본을 확인해주세요.',{exact:true}).waitFor();
  await p.locator('[data-ck=back]').click();await p.locator('.hq-protocol-card').first().waitFor();
  await p.locator('[data-protocol-queue]').click();await p.locator('[data-ck=process]').waitFor();
  assert.equal(await p.locator('[data-ck=process]').isEnabled(),true);assert.deepEqual(await p.evaluate(()=>writes),[]);

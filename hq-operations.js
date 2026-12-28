@@ -57,7 +57,7 @@
   const root=work.querySelector('.hq-work-sources'),empty=work.querySelector('.hq-work-empty');
   for(const[kind,label]of Object.entries(kinds)){
    const d=materials.get(kind),items=(d?.items||[]).filter(x=>x.status===materialTab),section=document.createElement('div');section.dataset.workKind=kind;
-   if(kind==='consentLibrary'&&d&&!d.loading&&!d.error){
+   if((kind==='consentLibrary'||kind==='protocols')&&d&&!d.loading&&!d.error){
     for(const key of ['metadataMs','documentReadMs','sourceVersionMs','sourceCompareMs','summarySaveMs','documentReads','sourceChecks']){
      if(Number.isFinite(d.timing?.[key]))section.dataset[key]=d.timing[key];
     }

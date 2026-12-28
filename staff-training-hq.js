@@ -74,11 +74,14 @@ if(document.getElementById('training').classList.contains('active'))window.Cares
   if(pending?.token===sequence)return pending.promise;
   if(reuse&&loadedAt&&Date.now()-loadedAt<30000)return;
   const token=++sequence;root.setAttribute('aria-busy','true');
+  delete root.dataset.documentReads;delete root.dataset.sourceChecks;
   message.textContent=loadedAt?'목록을 업데이트하는 중입니다. 기존 자료를 계속 볼 수 있습니다.':'진료 프로토콜을 불러오는 중입니다.';
   try{
    const request=req('/hq/training/knowledge-protocols');pending={token,promise:request.catch(()=>{})};const catalogWork=req('/hq/content').then(d=>d.contents||[],()=>null);const data=await request;
    if(token!==sequence||owner!==ownerKey()||!ready())return;
    items=data.items||[];jobs=data.queue?.items||[];queueCounts=data.queue?.counts||{};loadedAt=Date.now();updateFields();
+   if(Number.isFinite(data.timing?.documentReads))root.dataset.documentReads=data.timing.documentReads;
+   if(Number.isFinite(data.timing?.sourceChecks))root.dataset.sourceChecks=data.timing.sourceChecks;
    message.textContent=[['queued','생성 대기'],['running','생성 중'],['failed','생성 실패']].filter(([key])=>queueCounts[key]>0).map(([key,label])=>label+' '+queueCounts[key]+'개').join(' · ');
    draw();
    void catalogWork.then(catalog=>{if(!catalog||token!==sequence||owner!==ownerKey()||!ready())return;const fields=new Map(catalog.map(x=>[x.contentId,x.category]));if(JSON.stringify([...fields])===JSON.stringify([...sourceFields]))return;sourceFields=fields;updateFields();draw();});
@@ -90,7 +93,7 @@ if(document.getElementById('training').classList.contains('active'))window.Cares
  extra.querySelector('[data-protocol-reset]').onclick=()=>{resetFilters();saveFilters();draw();};
  root.querySelector('[data-protocol-refresh]').onclick=()=>load();
  root.querySelector('[data-protocol-queue]').onclick=()=>{if(ready())ClinicalKnowledge.openQueue(sessionAdapter(),'protocol');};
- new MutationObserver(()=>{if(!document.getElementById('loginOverlay').classList.contains('hidden')){sequence++;loadedAt=0;pending=null;listOwner='';items=[];jobs=[];queueCounts={};sourceFields=new Map();list.replaceChildren();quick.replaceChildren();root.querySelector('[data-protocol-count]').textContent='';globalThis.ClinicalKnowledge?.close(true);message.textContent='HQ 연결 후 자료를 확인할 수 있습니다.';root.setAttribute('aria-busy','false');}}).observe(document.getElementById('loginOverlay'),{attributes:true,attributeFilter:['class']});
+ new MutationObserver(()=>{if(!document.getElementById('loginOverlay').classList.contains('hidden')){sequence++;loadedAt=0;pending=null;listOwner='';items=[];jobs=[];queueCounts={};sourceFields=new Map();list.replaceChildren();quick.replaceChildren();root.querySelector('[data-protocol-count]').textContent='';delete root.dataset.documentReads;delete root.dataset.sourceChecks;globalThis.ClinicalKnowledge?.close(true);message.textContent='HQ 연결 후 자료를 확인할 수 있습니다.';root.setAttribute('aria-busy','false');}}).observe(document.getElementById('loginOverlay'),{attributes:true,attributeFilter:['class']});
  window.CarestepHqProtocols={open:(options={})=>load(options),openDocument(id){if(!ready())return;ClinicalKnowledge.openProtocol(sessionAdapter(),encodeURIComponent(id),true,()=>{ClinicalKnowledge.close();load();});}};
  if(root.classList.contains('active'))load();
 })();
