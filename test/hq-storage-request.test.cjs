@@ -3,11 +3,17 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
-const html=fs.readFileSync(path.join(__dirname,'../hq.html'),'utf8');
+const root=path.resolve(__dirname,'..');
+const html=fs.readFileSync(path.join(root,'hq.html'),'utf8');
+const deadlineSource=fs.readFileSync(path.join(root,'clinic-read-deadline.js'),'utf8');
 const scripts=[...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map(x=>x[1]);
 const bootstrap=scripts.find(x=>x.includes('HqClinicalStorage.mount'));
-const main=scripts.find(x=>x.includes('async function req(path,opt={})'));
-const requestSource=main.slice(main.indexOf('async function req(path,opt={})'),main.indexOf('return d}',main.indexOf('async function req(path,opt={})'))+'return d}'.length);
+const main=scripts.find(x=>x.includes('async function req('));
+assert.ok(bootstrap&&main,'HQ must declare the real storage adapter and request function');
+const requestStart=main.indexOf('async function req(');
+const requestEnd=main.indexOf('async function hqAllClinics(',requestStart);
+assert.ok(requestEnd>requestStart,'HQ request function needs a complete source block');
+const requestSource=main.slice(requestStart,requestEnd);
 
 // Exercise the production HQ mount adapter and shared HTTP request function.
 // Module-only mocks miss a second JSON encoding at this integration boundary.
@@ -16,6 +22,7 @@ function wire({status=200,response={ok:true},session='synthetic-session'}={}){
  const elements={hqClinicalStorage:{},storage:{classList:{contains:()=>false}},loginOverlay:{classList:{contains:()=>true}}};
  const observers=[];
  const context=vm.createContext({
+  setTimeout,clearTimeout,AbortController,DOMException,
   document:{getElementById:id=>elements[id]},
   MutationObserver:class{constructor(callback){observers.push(callback)}observe(){}},
   HqClinicalStorage:{mount(root,request){assert.equal(root,elements.hqClinicalStorage);storageRequest=request;return {load(){loadCount++},clear(){clearCount++}};}},
@@ -23,7 +30,10 @@ function wire({status=200,response={ok:true},session='synthetic-session'}={}){
   key:()=>'',hqSessionToken:()=>session,
   fetch:async(url,options)=>{calls.push({url,options});return {ok:status<400,status,json:async()=>response};}
  });
- context.window=context;vm.runInContext(requestSource,context);vm.runInContext(bootstrap,context);
+ context.window=context;
+ vm.runInContext(deadlineSource,context);
+ vm.runInContext(requestSource,context);
+ vm.runInContext(bootstrap,context);
  return {request:(...args)=>storageRequest(...args),calls,elements,observers,counts:()=>({loadCount,clearCount})};
 }
 
@@ -48,6 +58,7 @@ test('recovery package preserves the public-key object without an extra string l
 });
 test('status stays read-only without a request body',async()=>{
  const w=wire();await w.request('/hq/clinical-storage/maintenance');
+ assert.equal(w.calls.length,1);
  const o=w.calls[0].options;assert.equal(o.body,undefined);assert.equal(o.method,undefined);assert.equal(o.headers['Content-Type'],undefined);
 });
 test('server rejection is surfaced once without retrying a storage write',async()=>{

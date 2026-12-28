@@ -60,14 +60,43 @@ test('protocol deep link restores after connection and browser history tracks ma
  await p.waitForFunction(()=>document.querySelector('.view.active').id==='protocols');
  assert.equal(await p.locator('#protocols [data-material-view=protocols]').getAttribute('aria-current'),'page');
 });
-test('failed protocol read is retryable and old responses cannot replace a newer load',async t=>{
- const p=await fixture(t);await p.evaluate(()=>{failList=true;showView('protocols');});await p.getByRole('button',{name:'다시 시도',exact:true}).waitFor();
+test('protocol reads retry, share a pending refresh and ignore a previous account response',async t=>{
+ const p=await fixture(t);
+ await p.evaluate(()=>{failList=true;showView('protocols');});
+ const retry=p.locator('#protocols').getByRole('button',{name:'다시 시도',exact:true});
+ await retry.waitFor();
  assert.match(await p.locator('[data-protocol-status]').innerText(),/불러오지 못했습니다/);
- await p.evaluate(()=>failList=false);await p.getByRole('button',{name:'다시 시도',exact:true}).click();await p.locator('.hq-protocol-card').first().waitFor();
- await p.evaluate(()=>{window.pending=[];req=path=>path==='/hq/content'?Promise.resolve({contents:[]}):new Promise(resolve=>pending.push(resolve));CarestepHqProtocols.open();CarestepHqProtocols.open();pending[1]({items:[{id:'new',title:'최신 결과',status:'draft'}]});});
- await p.waitForFunction(()=>document.querySelector('[data-protocol-list]').textContent.includes('최신 결과'));
- await p.evaluate(()=>pending[0]({items:[{id:'old',title:'오래된 결과',status:'draft'}]}));
- assert.doesNotMatch(await p.locator('[data-protocol-list]').innerText(),/오래된/);
+ await p.evaluate(()=>{failList=false;});
+ await retry.click();
+ const list=p.locator('[data-protocol-list]');
+ await list.getByRole('heading',{name:'시험 질환 A'}).waitFor();
+
+ await p.evaluate(()=>{
+  const request=req;
+  window.protocolReads=[];
+  req=(path,options)=>path==='/hq/training/knowledge-protocols'
+   ? new Promise(resolve=>protocolReads.push({owner,resolve}))
+   : request(path,options);
+  window.firstRefresh=CarestepHqProtocols.open();
+  window.joinedRefresh=CarestepHqProtocols.open();
+ });
+ assert.deepEqual(await p.evaluate(()=>protocolReads.map(read=>read.owner)),['synthetic']);
+ assert.equal(await list.getByRole('heading',{name:'시험 질환 A'}).isVisible(),true);
+ assert.equal(await p.locator('#protocols').getAttribute('aria-busy'),'true');
+
+ await p.evaluate(()=>{owner='synthetic-second';window.newAccountRefresh=CarestepHqProtocols.open();});
+ assert.deepEqual(await p.evaluate(()=>protocolReads.map(read=>read.owner)),['synthetic','synthetic-second']);
+ assert.equal(await list.getByRole('heading',{name:'시험 질환 A'}).count(),0);
+ await p.evaluate(async()=>{
+  protocolReads[1].resolve({items:[{id:'new',title:'최신 결과',status:'draft'}]});
+  await newAccountRefresh;
+  protocolReads[0].resolve({items:[{id:'old',title:'오래된 결과',status:'draft'}]});
+  await Promise.all([firstRefresh,joinedRefresh]);
+ });
+ assert.equal(await list.getByRole('heading',{name:'최신 결과'}).isVisible(),true);
+ assert.equal(await list.getByRole('heading',{name:'오래된 결과'}).count(),0);
+ assert.equal(await p.locator('#protocols').getAttribute('aria-busy'),'false');
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
 });
 test('disconnect clears protocol content and rejects in-flight response',async t=>{
  const p=await fixture(t);await p.evaluate(()=>showView('protocols'));await p.locator('.hq-protocol-card').first().waitFor();
