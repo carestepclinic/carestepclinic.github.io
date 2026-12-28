@@ -52,6 +52,67 @@ async function fixture(t,width=1280){
   });
   return page;
 }
+
+test('returning to the same filtered hospital reads in parallel and waits for list membership',async t=>{
+ const p=await fixture(t);
+ await p.evaluate(()=>{document.getElementById('clinicSearch').value='시험';selectedClinic='A';showView('clinics');});
+ const heading=p.locator('#clinicDetail .detail-title h2');
+ await p.waitForFunction(()=>document.querySelector('#clinicDetail[aria-busy=false] h2')?.textContent==='시험 병원 A');
+ await p.evaluate(()=>{
+  showView('dashboard');window.reads=[];
+  req=async(path,options)=>{
+   if(path.startsWith('/hq/clinics?')){
+    reads.push(path);await new Promise(resolve=>window.releaseList=resolve);
+   }
+   if(path==='/hq/clinics/A?view=summary'){
+    reads.push(path);await new Promise(resolve=>window.releaseDetail=resolve);
+    const base=await baseReq(path,options);
+    return {...base,clinic:{...base.clinic,name:'최신 합성 병원'}};
+   }
+   return baseReq(path,options);
+  };
+  showView('clinics');
+ });
+ await p.waitForFunction(()=>typeof releaseList==='function'&&typeof releaseDetail==='function');
+ assert.equal(await p.evaluate(()=>reads.filter(path=>path.startsWith('/hq/clinics')).length),2);
+ await p.evaluate(()=>releaseDetail());
+ assert.equal(await heading.textContent(),'시험 병원 A');
+ await p.evaluate(()=>releaseList());
+ await p.waitForFunction(()=>document.querySelector('#clinicDetail[aria-busy=false] h2')?.textContent==='최신 합성 병원');
+ assert.equal(await p.evaluate(()=>reads.filter(path=>path.endsWith('view=summary')).length),1);
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
+});
+
+test('return prefetch does not open a hospital removed from the latest list or run for changed filters',async t=>{
+ const p=await fixture(t);
+ await p.evaluate(()=>{selectedClinic='A';showView('clinics');});
+ await p.waitForFunction(()=>document.querySelector('#clinicDetail[aria-busy=false] h2')?.textContent==='시험 병원 A');
+ await p.evaluate(()=>{
+  showView('dashboard');window.reads=[];
+  req=async(path,options)=>{
+   if(path.startsWith('/hq/clinics?')){
+    reads.push(path);await new Promise(resolve=>window.releaseList=resolve);return {clinics:[]};
+   }
+   if(path==='/hq/clinics/A?view=summary')reads.push(path);
+   return baseReq(path,options);
+  };
+  showView('clinics');
+ });
+ await p.waitForFunction(()=>reads.length===2);
+ await p.evaluate(()=>releaseList());
+ await p.getByText('목록에서 병원을 선택해주세요.',{exact:true}).waitFor();
+ assert.equal(await p.locator('#clinicDetail .detail-title').count(),0);
+ await p.evaluate(()=>{
+  showView('dashboard');window.reads=[];
+  document.getElementById('clinicSearch').value='새 검색';
+  showView('clinics');
+ });
+ await p.waitForFunction(()=>reads.length===1);
+ assert.equal(await p.evaluate(()=>reads[0].includes('view=summary')),false);
+ await p.evaluate(()=>releaseList());
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
+});
+
 async function billing(page){await page.evaluate(()=>showView('billing'));await page.locator('.plan-card').first().waitFor({state:'attached'});await page.evaluate(()=>loadPaymentAutomation());await page.waitForFunction(()=>document.getElementById('hqPaymentProvider').textContent==='정상');}
 
 for(const width of [390,1440])test('dashboard reads work first and reads expanded sections only '+width,async t=>{

@@ -27,7 +27,7 @@
   const won=n=>safeNumber(n)?`${Number(n).toLocaleString('ko-KR')}원`:'금액 확인 필요';
   const hqReadScope=()=>JSON.stringify([endpoint(),hqSessionToken(),key()]);
   let readEpoch=0,navigationEpoch=0,listChangeSequence=0;
-  let planCatalog=null,planPending=null,clinicListSnapshot=null;
+  let planCatalog=null,planPending=null,clinicListSnapshot=null,lastClinicDetail=null;
   async function readPlans(force=false){
     const owner=hqReadScope(),change=listChangeSequence,epoch=readEpoch;
     if(!force&&planCatalog?.scope===owner&&Date.now()-planCatalog.at<60000)return planCatalog.value;
@@ -458,7 +458,7 @@
     syncMenuSelection();if(push){writeRoute();if(currentView==='billing'&&byId('loginOverlay').classList.contains('hidden'))void reloadView('billing');}return true;
   }
   function viewLoader(view,force=true){
-    return ({aiCost:()=>window.CarestepHqCost?.load(),storage:()=>window.CarestepHqStorage?.open(),partners:()=>window.CarestepHqPartners?.open(),consentLibrary:()=>window.CarestepConsentLibrary?.open(),protocols:()=>window.CarestepHqProtocols?.open({reuse:!force}),training:()=>window.CarestepTraining?.open({reuse:!force}),dashboard:()=>loadOverview({reuse:!force}),approval:loadApproval,clinics:()=>loadClinics({forceCatalog:force}),onboarding:()=>loadOnboardingPortfolio({reuse:!force}),customerSuccess:()=>loadCustomerSuccess({reuse:!force}),billing:()=>loadBilling({forceCatalog:force}),usageBilling:loadUsageBilling,monthlyPerformance:loadMonthlyPerformance,
+    return ({aiCost:()=>window.CarestepHqCost?.load(),storage:()=>window.CarestepHqStorage?.open(),partners:()=>window.CarestepHqPartners?.open(),consentLibrary:()=>window.CarestepConsentLibrary?.open(),protocols:()=>window.CarestepHqProtocols?.open({reuse:!force}),training:()=>window.CarestepTraining?.open({reuse:!force}),dashboard:()=>loadOverview({reuse:!force}),approval:loadApproval,clinics:()=>loadClinics({forceCatalog:force,returning:!force}),onboarding:()=>loadOnboardingPortfolio({reuse:!force}),customerSuccess:()=>loadCustomerSuccess({reuse:!force}),billing:()=>loadBilling({forceCatalog:force}),usageBilling:loadUsageBilling,monthlyPerformance:loadMonthlyPerformance,
       integrations:async()=>{if(await loadMessagingIntegration()===false)throw Error(byId('msgQueueSummary')?.textContent||'외부 연동 상태를 불러오지 못했습니다.');},senders:()=>Promise.all([loadSenderOnboarding(),loadMessagingIntegration()]),
       journeys:loadPatientJourneysHQ,surveys:()=>loadGuardianSurveyHQ({reuse:!force}),crm:()=>loadFollowupCrmHQ({reuse:!force}),content:()=>loadContent({reuse:!force}),voice:()=>loadVoice({reuse:!force}),production:loadProductionLaunch,audit:loadAudit})[view];
   }
@@ -802,27 +802,31 @@
   loadClinics=async function(options={}){
     const preserveDraft=!!options.preserveDraft&&!!currentSubscriptionEditor();
     if(activeSave!=='subscription'&&!allowLeave(()=>loadClinics(options),{keepDraft:preserveDraft}))return;
-    const seq=++clinicListSequence,q=byId('clinicSearch').value.trim(),status=byId('clinicStatus').value,approval=byId('clinicApproval').value;
+    const seq=++clinicListSequence,scope=hqReadScope(),q=byId('clinicSearch').value.trim(),status=byId('clinicStatus').value,approval=byId('clinicApproval').value;
     const target=selectedClinic,openDirectly=target&&(preserveDraft||linkedClinic===target);
     clinicDetailSequence++;
     const detailWork=openDirectly?loadClinicDetail(target,{forceCatalog:!!options.forceCatalog,preserveDraft}):null;
-    const same=clinicListSnapshot?.scope===hqReadScope()&&clinicListSnapshot.q===q&&clinicListSnapshot.status===status&&clinicListSnapshot.approval===approval;
+    const same=clinicListSnapshot?.scope===scope&&clinicListSnapshot.q===q&&clinicListSnapshot.status===status&&clinicListSnapshot.approval===approval;
     const offset=Math.max(0,Number(options.offset??(same?clinicListSnapshot.offset:0))||0);
+    const sameDetail=lastClinicDetail?.scope===scope&&lastClinicDetail.id===target;
+    const canPrefetch=options.returning&&!openDirectly&&same&&offset===clinicListSnapshot.offset&&sameDetail&&clinics.some(x=>x.id===target);
+    // Fetch early, but keep applying detail behind the current filtered list check.
+    const prefetchedSummary=canPrefetch?readHqClinicSummary(target).then(detail=>({detail}),error=>({error})):null;
     byId('clinicListPager')?.querySelectorAll('button').forEach(b=>b.disabled=true);
     saveState();setRegion('clinicList','loading');
     try{
       const data=await req(`/hq/clinics?q=${encodeURIComponent(q)}&status=${encodeURIComponent(status)}&approval=${encodeURIComponent(approval)}&limit=50&offset=${offset}`);
-      if(seq!==clinicListSequence)return;
+      if(seq!==clinicListSequence||scope!==hqReadScope())return;
       const detail=byId('clinicDetail'),heading=detail.querySelector('.detail-title h2');
       const reanchor=detailWork&&!preserveDraft&&currentView==='clinics'&&selectedClinic===target&&
         heading===document.activeElement&&Math.abs(detail.getBoundingClientRect().top)<150;
-      clinics=data.clinics||[];clinicListSnapshot={scope:hqReadScope(),q,status,approval,offset,total:Number.isFinite(data.total)?data.total:clinics.length,pagination:data.pagination};
+      clinics=data.clinics||[];clinicListSnapshot={scope,q,status,approval,offset,total:Number.isFinite(data.total)?data.total:clinics.length,pagination:data.pagination};
       renderClinicList();setRegion('clinicList','ready');
       if(reanchor)detail.scrollIntoView({block:'start',behavior:'instant'});
       if(detailWork||selectedClinic!==target)return;
-      if(target&&clinics.some(x=>x.id===target))await loadClinicDetail(target,{forceCatalog:!!options.forceCatalog});
+      if(target&&clinics.some(x=>x.id===target))await loadClinicDetail(target,{forceCatalog:!!options.forceCatalog,prefetchedSummary});
       else{clinicDetailSequence++;byId('clinicDetail').innerHTML='<div class="empty">목록에서 병원을 선택해주세요.</div>';regions.get('clinicDetail')?.box.remove();editors.delete('subscription');}
-    }catch(e){if(seq!==clinicListSequence)return;const keep=clinicListSnapshot?.scope===hqReadScope();if(keep)renderClinicList();if(!keep)byId('clinicList').replaceChildren();setRegion('clinicList','error',{error:e.message+(keep?' · 이전 검색 결과 유지 ('+(clinicListSnapshot.q||'전체 병원')+' / 승인 '+(clinicListSnapshot.approval==='all'?'전체':hqStatusLabel(clinicListSnapshot.approval,'approval'))+' / 운영 '+(clinicListSnapshot.status==='all'?'전체':hqStatusLabel(clinicListSnapshot.status,'operation'))+')':''),retry:()=>loadClinics({offset,preserveDraft})});}
+    }catch(e){if(seq!==clinicListSequence||scope!==hqReadScope())return;const keep=clinicListSnapshot?.scope===scope;if(keep)renderClinicList();if(!keep)byId('clinicList').replaceChildren();setRegion('clinicList','error',{error:e.message+(keep?' · 이전 검색 결과 유지 ('+(clinicListSnapshot.q||'전체 병원')+' / 승인 '+(clinicListSnapshot.approval==='all'?'전체':hqStatusLabel(clinicListSnapshot.approval,'approval'))+' / 운영 '+(clinicListSnapshot.status==='all'?'전체':hqStatusLabel(clinicListSnapshot.status,'operation'))+')':''),retry:()=>loadClinics({offset,preserveDraft})});}
     finally{await detailWork;}
   };
   const originalClinicList=renderClinicList;
@@ -1652,7 +1656,7 @@
   function syncAuthenticationPresentation(){
     const locked=!loginOverlay.classList.contains('hidden');document.body.classList.toggle('hq-auth-locked',locked);shell.inert=locked;
     byId('hqHeaderTools').inert=locked;byId('hqMenuToggle').disabled=locked;byId('hqToolsToggle').disabled=locked;
-    if(locked){linkedClinic='';voiceDrafts.clear();voiceOwner='';voiceCursor=null;voiceLoading=false;readEpoch++;closeReview?.();for(const editor of editors.values()){if(editor.editing)cancelEdit(editor);editor.owner=null;}hqDeploymentState=null;hqDeploymentSequence++;clearTimeout(auditTimer);auditActionsAvailable=[];auditCursors=[''];auditIndex=0;auditAsOf='';auditNext='';auditPending=false;auditError=false;auditControls();audit=[];byId('auditList').replaceChildren();byId('hqAuditSummary').textContent='HQ 연결 후 기록을 확인할 수 있습니다.';if(byId('hqDeploymentCard'))renderHqDeploymentStatus();clinicListSequence++;clinicDetailSequence++;hqActionLoadSequence++;plans=[];planCatalog=null;planPending=null;clinicListSnapshot=null;byId('clinicListPager')?.remove();clearMonthlyPerformance();overviewReads.clear();listReads.clear();viewPositions.clear();pendingViews.clear();for(const id of ['contentTable','voiceTable','crmHqClinicTable','crmHqJourneyTable','surveyHqClinicTable','surveyHqJourneyTable'])byId(id)?.replaceChildren();hideHqQuickResults();document.body.classList.remove('hq-menu-open');byId('hqNavBackdrop').hidden=true;}
+    if(locked){linkedClinic='';voiceDrafts.clear();voiceOwner='';voiceCursor=null;voiceLoading=false;readEpoch++;closeReview?.();for(const editor of editors.values()){if(editor.editing)cancelEdit(editor);editor.owner=null;}hqDeploymentState=null;hqDeploymentSequence++;clearTimeout(auditTimer);auditActionsAvailable=[];auditCursors=[''];auditIndex=0;auditAsOf='';auditNext='';auditPending=false;auditError=false;auditControls();audit=[];byId('auditList').replaceChildren();byId('hqAuditSummary').textContent='HQ 연결 후 기록을 확인할 수 있습니다.';if(byId('hqDeploymentCard'))renderHqDeploymentStatus();clinicListSequence++;clinicDetailSequence++;hqActionLoadSequence++;plans=[];planCatalog=null;planPending=null;clinicListSnapshot=null;lastClinicDetail=null;byId('clinicListPager')?.remove();clearMonthlyPerformance();overviewReads.clear();listReads.clear();viewPositions.clear();pendingViews.clear();for(const id of ['contentTable','voiceTable','crmHqClinicTable','crmHqJourneyTable','surveyHqClinicTable','surveyHqJourneyTable'])byId(id)?.replaceChildren();hideHqQuickResults();document.body.classList.remove('hq-menu-open');byId('hqNavBackdrop').hidden=true;}
   }
   new MutationObserver(syncAuthenticationPresentation).observe(loginOverlay,{attributes:true,attributeFilter:['class']});syncAuthenticationPresentation();
 
@@ -1665,9 +1669,10 @@
       if(!preserveDraft||!currentSubscriptionEditor(id))byId('clinicDetail').innerHTML='<div class="hq-detail-loading"><p>병원 정보를 불러오는 중입니다.</p><div class="hq-loading-lines" aria-hidden="true"><i></i><i></i><i></i></div></div>';
       return ()=>seq===clinicDetailSequence&&selectedClinic===id&&owner===hqReadScope()&&epoch===readEpoch;
     },
-    clinicReady(detail,draft){enhanceClinic(detail,draft);setRegion('clinicDetail','ready');saveState();},
+    clinicReady(detail,draft){lastClinicDetail={scope:hqReadScope(),id:detail.clinic.id};enhanceClinic(detail,draft);setRegion('clinicDetail','ready');saveState();},
     clinicError(error,{preserveDraft=false}={}){
       if([401,403,404].includes(error.status??error.statusCode)){
+        lastClinicDetail=null;
         byId('clinicDetail').replaceChildren();
         editors.delete('subscription');
       }
