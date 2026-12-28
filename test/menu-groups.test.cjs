@@ -61,6 +61,89 @@ for(const width of [320,1440])test('Clinic global search opens allowed workflows
  assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem('carestep.navigation.favorites:'+JSON.stringify(['test','owner'])))),['dental','purchases','view:account:my']);
  assert.deepEqual(await p.evaluate(()=>writes),[]);
 });
+for(const width of [320,1440])test('Clinic sidebar menu search ranks names, respects permissions and restores focus '+width,async t=>{
+ const p=await setup(t,width);
+ await p.evaluate(()=>{saasMe.clinic.plan='ENTERPRISE';ClinicNavigation.sync('practice');});
+ if(width===1440)await p.locator('.cs-desktop-menu').click();
+ await menu(p,false,width);
+ const trigger=p.getByRole('button',{name:'메뉴 검색',exact:true});
+ const dialog=p.getByRole('dialog',{name:'메뉴 검색',exact:true});
+ const input=dialog.getByRole('searchbox',{name:'메뉴 검색어'});
+ const result=id=>dialog.locator('[data-menu-search-id="'+id+'"]');
+ await trigger.press('Enter');
+ assert.equal(await input.evaluate(e=>e===document.activeElement),true);
+ for(const [query,id] of [['직원 급여','personnel:payroll'],['급여 직원','personnel:payroll'],['환자 HOME','view:patients:home'],['검사 예약','bookings'],['예약 검사','bookings'],['진료동의서','consents']]){
+  await input.fill(query);
+  await result(id).waitFor();
+ }
+ await input.fill('직원 인사 관리');
+ assert.equal(await dialog.locator('[data-menu-search-id]').first().getAttribute('data-menu-search-id'),'personnel');
+ assert.equal(await result('personnel:payroll').count(),1);
+ await input.press('ArrowDown');
+ assert.equal(await result('personnel').evaluate(e=>e===document.activeElement),true);
+ await result('personnel').press('Escape');
+ assert.equal(await dialog.isVisible(),false);
+ assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+ assert.equal(await trigger.evaluate(e=>e===document.activeElement),true);
+
+ await trigger.press('Enter');
+ await input.fill('진료동의서');
+ await input.press('Enter');
+ await p.waitForFunction(()=>CarestepPractice.route()==='consents'&&document.getElementById('viewTitle')===document.activeElement);
+ await menu(p,false,width);
+ await trigger.press('Enter');
+ await input.fill('HOME 환자');
+ await result('view:patients:home').waitFor();
+ await p.evaluate(()=>{saasMe.role='staff';saasMe.permissions={mode:'custom',keys:['clinical.scope','permissions.v2','permissions.v3','permissions.v4']};applySaasPermissions();});
+ assert.equal(await dialog.isVisible(),false);
+ await menu(p,false,width);
+ await trigger.press('Enter');
+ for(const [query,id] of [['HOME 환자','view:patients:home'],['입원 보드','ward'],['직원 권한','view:account:team']]){
+  await input.fill(query);
+  assert.equal(await result(id).count(),0);
+ }
+ await input.fill('급여 직원');
+ assert.match(await result('personnel:payroll').innerText(),/내 임금명세서/);
+ await input.press('Escape');
+ assert.equal(await trigger.evaluate(e=>e===document.activeElement),true);
+ assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem('carestep.navigation.favorites:'+JSON.stringify(['test','owner'])))),['dental','purchases','view:account:my']);
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
+});
+for(const width of [320,1440])test('Clinic browser history restores the selected training submenu '+width,async t=>{
+ const p=await setup(t,width);
+ await p.evaluate(()=>{
+  const request=saasRequest;
+  saasRequest=(path,options)=>path==='/saas/training/'?
+   Promise.resolve({courses:[],assignments:[],members:[],actor:{userId:'owner',capabilities:{read:true}}}):
+   request(path,options);
+ });
+ const operations=p.locator('[data-nav-group=operations]');
+ const select=async section=>{
+  await menu(p,false,width);
+  if(!await operations.evaluate(e=>e.open))await operations.locator('summary').click();
+  await operations.locator('[data-training-section='+section+']').click();
+ };
+ const check=async section=>{
+  await p.waitForFunction(expected=>window.CarestepTraining?.section()===expected&&document.querySelector('[data-training-section='+expected+']').getAttribute('aria-current')==='page',section);
+  await p.locator('#staffTrainingRoot [data-tab='+(section==='sop'?'sop':'library')+'][aria-current=page]').waitFor();
+  assert.equal(await operations.locator('[aria-current=page]').count(),1);
+  assert.equal(await operations.locator('[data-training-section='+section+']').evaluate(el=>el.classList.contains('active')),true);
+ };
+ await select('sop');
+ await check('sop');
+ await select('education');
+ await check('education');
+ await menu(p,false,width);
+ await p.getByRole('button',{name:'메뉴 검색',exact:true}).press('Enter');
+ const search=p.getByRole('dialog',{name:'메뉴 검색',exact:true});
+ await search.waitFor();
+ await p.evaluate(()=>history.back());
+ await check('sop');
+ assert.equal(await search.isVisible(),false);
+ await p.evaluate(()=>history.forward());
+ await check('education');
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
+});
 for(const width of [390,1440])test('Clinic category accordion keeps the current page and draft '+width,async t=>{
  const p=await setup(t,width);
  await p.waitForFunction(()=>CarestepPractice.route()==='dental'&&document.querySelector('[data-nav-group=records]').open);

@@ -51,6 +51,31 @@ test('unsaved consent prevents navigation until user discards',async t=>{
  assert.deepEqual(errors,[]);
 });
 
+test('sidebar menu search preserves the consent draft and its existing leave confirmation',async t=>{
+ const {p,errors}=await page();t.after(()=>p.close());
+ const {root,support,patient}=await openConsentDraft(p,'유지할 작성 내용');
+ const trigger=p.getByRole('button',{name:'메뉴 검색',exact:true});
+ const dialog=p.getByRole('dialog',{name:'메뉴 검색',exact:true});
+ const input=dialog.getByRole('searchbox',{name:'메뉴 검색어'});
+ const confirmation=root.getByRole('dialog',{name:'작성 중인 동의서',exact:true});
+ const searchSchedule=async()=>{
+  await trigger.press('Enter');
+  await input.fill('검사 예약');
+  await dialog.locator('[data-menu-search-id=bookings]').press('Enter');
+ };
+ await searchSchedule();
+ await confirmation.getByRole('button',{name:'계속 작성',exact:true}).click();
+ assert.equal(await p.evaluate(()=>CarestepPractice.route()),'consents');
+ assert.equal(await patient.inputValue(),'유지할 작성 내용');
+ assert.equal(await support.locator('[data-tab=consents]').getAttribute('aria-current'),'page');
+ await searchSchedule();
+ await confirmation.getByRole('button',{name:'변경 취소하고 이동',exact:true}).click();
+ await root.locator('.su-bookings').waitFor();
+ assert.equal(await support.locator('[data-tab=bookings]').getAttribute('aria-current'),'page');
+ assert.equal(await p.evaluate(()=>testRequests.some(({p,o})=>p.includes('/consents')&&o.method&&o.method!=='GET')),false);
+ assert.deepEqual(errors,[]);
+});
+
 test('clicking the active consent menu preserves in-progress input',async t=>{
  const {p,errors}=await page();t.after(()=>p.close());
  const {root,support,patient}=await openConsentDraft(p,'유지할 입력');

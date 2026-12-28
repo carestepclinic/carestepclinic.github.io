@@ -35,6 +35,8 @@
  }
  const nav=document.querySelector('.clinic-navigation');let signature='';
  let favoritesHost,favoritesDialog,mobileShortcuts,compactFavoritesButton,inlineFavoritesOpen=false;
+ let menuSearchDialog,menuSearchOpener,menuSearchScope='';
+ const menuSearchButtons=[];
  const availableNavItem=b=>!!b&&!b.hidden&&!b.classList.contains('saas-hidden')&&!b.classList.contains('role-ui-hidden');
  function accountAllowed(tab){if(!account[tab])return false;const manager=saasMode!=='auth'||['owner','admin'].includes(saasMe?.role);return tab==='team'?saasPermission('team.manage',manager):tab==='billing'?saasPermission('billing.manage',manager):true;}
  function practiceAllowed(tab){if(tab==='visitdraft')return (g.ClinicProAccess||g.ClinicProWorkflows)?.available(tab)===true;if(tab==='attendance'||tab==='personnel')return saasMode==='auth'&&!!saasMe&&(g.saasProWorkflow?.(tab==='personnel'?'staffPersonnel':'staffAttendance')??true);const can=k=>saasPermission(k,true),id=({surgery:'anesthesia',ward:'ward',protocols:'protocols',dental:'dental',neuro:'neuro',ophthalmic:'ophthalmic',chronic:'chronic',healthcheck:'healthcheck'})[tab];if(id)return can('clinical.'+id+'.read');if(tab==='ledger'||tab==='consents')return can('records.read');if(tab==='bookings')return can('operations.read');return tab==='purchases'?saasMode==='auth'&&!!saasMe&&can('purchases.read'):tab==='ops'?can('operations.read'):tab==='intake'?can('records.read'):tab==='calc'?can('clinical.calculate'):tab==='dental'?(can('records.read')&&can('patients.read')):['ward','surgery','protocols','neuro','ophthalmic','chronic','healthcheck'].includes(tab)&&can('materials.read')&&can('records.read')&&can('patients.read');}
@@ -83,9 +85,11 @@
    (patientSection!=='home'||homeDirectoryAllowed());
  }
  const menuAliases={attendance:'근태 출퇴근',personnel:'인사 인사카드',consents:'동의서 서명',ward:'입원 입원처치',bookings:'예약 수술검사 일정',visitdraft:'CARESTEP NOTE 진료요약',calc:'계산기 처방 계산',team:'직원 관리 직원 초대 권한 설정'};
- const menuKey=text=>String(text||'').toLocaleLowerCase().replace(/[\s·ㆍ›/()\-]+/g,'');
+ const menuWords=text=>String(text||'').toLocaleLowerCase().split(/[\s·ㆍ›/()\-]+/).filter(Boolean);
+ const menuKey=text=>menuWords(text).join('');
+ const menuSearchAllowed=()=>saasMode==='auth'&&!!saasMe&&!g.ClinicDemo?.active()&&!saasEntitlements()?.accessBlocked;
  function menuEntries(){
-  if(!nav||saasMode!=='auth'||!saasMe||g.ClinicDemo?.active()||saasEntitlements()?.accessBlocked)return [];
+  if(!nav||!menuSearchAllowed())return [];
   const entries=[];
   for(const b of nav.closest('.sidebar').querySelectorAll('.nav-item[data-view]')){
    const {view,tab,navAccount,trainingSection,patientSection}=b.dataset;
@@ -102,16 +106,99 @@
   return entries;
  }
  function searchMenus(query){
-  const key=menuKey(query);
-  if(!key)return [];
-  return menuEntries().filter(e=>[e.title,e.search,`${e.section} ${e.title}`].some(text=>menuKey(text).includes(key)))
-   .sort((a,b)=>Number(menuKey(b.title)===key)-Number(menuKey(a.title)===key))
-   .map(({id,title,section})=>({type:'menu',id,title,meta:section}));
+  const words=menuWords(query),key=words.join('');
+  if(!words.length)return [];
+  const matches=[];
+  for(const {id,title,section,search} of menuEntries()){
+   const name=menuKey(title),fields=[name,menuKey(search),menuKey(`${section} ${title}`)];
+   if(!fields.some(field=>field.includes(key))&&!words.every(word=>fields.some(field=>field.includes(word))))continue;
+   const rank=name===key?0:name.includes(key)?1:words.every(word=>name.includes(word))?2:3;
+   matches.push({item:{type:'menu',id,title,meta:section},rank});
+  }
+  return matches.sort((a,b)=>a.rank-b.rank).map(match=>match.item);
  }
  function openMenuSearch(id,resume){
   const match=menuEntries().find(e=>e.id===id);
   if(!match)return false;
   return go(match.view,{...match.options,resumeAttendanceNotice:resume});
+ }
+ function handleSearchKeys(event,input,buttons){
+  if(!buttons.length||event.isComposing)return;
+  if(event.target===input&&event.key==='Enter'){event.preventDefault();buttons[0].click();return;}
+  if(!['ArrowDown','ArrowUp'].includes(event.key))return;
+  const index=buttons.indexOf(event.target);
+  if(event.target!==input&&index<0)return;
+  const next=event.key==='ArrowDown'?buttons[Math.min(index+1,buttons.length-1)]:index<1?input:buttons[index-1];
+  event.preventDefault();next.focus();
+ }
+ function closeMenuSearch(restoreFocus=false){
+  if(!menuSearchDialog?.open)return;
+  const opener=menuSearchOpener;menuSearchOpener=null;menuSearchScope='';
+  menuSearchDialog.close();opener?.setAttribute('aria-expanded','false');
+  if(restoreFocus){
+   const target=[opener,...menuSearchButtons,nav.closest('.sidebar').querySelector('[data-practice-menu]')].find(el=>el?.getClientRects().length);
+   target?.focus({preventScroll:true});
+  }
+ }
+ function renderSidebarSearch(){
+  if(!menuSearchDialog?.open)return;
+  const input=menuSearchDialog.querySelector('input'),list=menuSearchDialog.querySelector('[data-menu-search-results]');
+  const focused=list.contains(document.activeElement)?document.activeElement.dataset.menuSearchId:null;
+  const query=input.value.trim(),items=searchMenus(query);
+  list.replaceChildren();
+  menuSearchDialog.querySelector('[role=status]').textContent=query?(items.length?`${items.length}개 메뉴`:'검색 결과가 없습니다.'):'메뉴 이름이나 업무 용어로 검색하세요.';
+  for(const {id,title,meta} of items){
+   const button=document.createElement('button'),name=document.createElement('b'),path=document.createElement('small');
+   button.type='button';button.dataset.menuSearchId=id;
+   name.textContent=title;path.textContent=meta;button.append(name);if(meta)button.append(path);
+   button.onclick=()=>{
+    const scope=menuSearchScope;
+    closeMenuSearch(true);
+    const resume=()=>{if(scope===clinicRequestScope())openMenuSearch(id,resume);};
+    resume();
+   };
+   list.append(button);
+  }
+  if(focused)([...list.children].find(b=>b.dataset.menuSearchId===focused)||input).focus({preventScroll:true});
+ }
+ function syncSidebarSearch(){
+  const allowed=menuSearchAllowed();
+  for(const b of menuSearchButtons)b.hidden=!allowed;
+  if(!menuSearchDialog?.open)return;
+  if(!allowed||menuSearchScope!==clinicRequestScope()){closeMenuSearch(allowed);return;}
+  renderSidebarSearch();
+ }
+ function openSidebarSearch(opener){
+  if(!menuSearchAllowed()||menuSearchDialog?.open)return;
+  if(!menuSearchDialog){
+   menuSearchDialog=document.createElement('dialog');menuSearchDialog.id='clinicMenuSearchDialog';menuSearchDialog.className='cs-menu-search-dialog';
+   menuSearchDialog.setAttribute('aria-labelledby','clinicMenuSearchTitle');
+   menuSearchDialog.innerHTML='<header><h2 id="clinicMenuSearchTitle">메뉴 검색</h2><button type="button" aria-label="메뉴 검색 닫기">닫기</button></header><div class="cs-menu-search-body"><input type="search" aria-label="메뉴 검색어" placeholder="예: 검사 예약" autocomplete="off" maxlength="100"><p role="status"></p><div data-menu-search-results></div></div>';
+   menuSearchDialog.querySelector('button').onclick=()=>closeMenuSearch(true);
+   menuSearchDialog.oncancel=event=>{event.preventDefault();closeMenuSearch(true);};
+   menuSearchDialog.onkeydown=event=>{
+    if(event.key==='Escape'&&!event.isComposing){event.preventDefault();closeMenuSearch(true);return;}
+    handleSearchKeys(event,menuSearchDialog.querySelector('input'),[...menuSearchDialog.querySelectorAll('[data-menu-search-id]')]);
+   };
+   menuSearchDialog.querySelector('input').oninput=renderSidebarSearch;
+   document.getElementById('appView').append(menuSearchDialog);
+  }
+  menuSearchScope=clinicRequestScope();menuSearchOpener=opener;
+  const input=menuSearchDialog.querySelector('input');input.value='';
+  menuSearchDialog.showModal();opener.setAttribute('aria-expanded','true');
+  renderSidebarSearch();input.focus({preventScroll:true});
+ }
+ function initSidebarSearch(){
+  for(const type of ['desktop','mobile']){
+   const button=document.createElement('button');button.type='button';button.hidden=true;
+   button.className=`cs-menu-search-trigger cs-menu-search-${type}`;
+   button.setAttribute('aria-label','메뉴 검색');button.setAttribute('aria-haspopup','dialog');
+   button.setAttribute('aria-controls','clinicMenuSearchDialog');button.setAttribute('aria-expanded','false');button.title='메뉴 검색';
+   button.innerHTML='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><span>메뉴 검색</span>';
+   button.onclick=()=>openSidebarSearch(button);menuSearchButtons.push(button);
+   if(type==='desktop')nav.closest('.sidebar').querySelector('.sidebar-brand').after(button);
+   else nav.prepend(button);
+  }
  }
  function route(view){if(view==='patients'&&document.getElementById('clinicHomeDirectoryOpen0')?.getAttribute('aria-pressed')==='true')return {patientSection:'home'};if(view==='training')return {trainingSection:g.CarestepTraining?.section?.()||'education'};if(view==='practice')return {practiceTab:g.CarestepPractice?.route()||'ops'};if(view==='account')return {accountTab:document.querySelector('[data-account-tab].active')?.dataset.accountTab||'my'};return {};}
  function safeRoute(view,r={},allowPlanNotice=false){r=r&&typeof r==='object'?r:{};if(view==='patients'&&r.patientSection==='home'&&homeDirectoryAllowed())return {patientSection:'home'};if(view==='training'&&['education','sop'].includes(r.trainingSection))return {trainingSection:r.trainingSection};if(view==='practice'){const practiceTab=r.practiceTab==='paycompare'?'personnel':r.practiceTab;if(Object.hasOwn(practice,practiceTab)&&(practiceAllowed(practiceTab)||allowPlanNotice&&lockedWorkflow(practiceTab)))return {practiceTab};}if(view==='account'&&Object.hasOwn(account,r.accountTab)&&accountAllowed(r.accountTab))return {accountTab:r.accountTab};return {};}
@@ -130,6 +217,7 @@
   if(refreshFavorites){
    syncCurrentCategory();
    if(favoritesHost)syncFavorites();
+   syncSidebarSearch();
   }
  }
  function syncCurrentCategory(){
@@ -458,9 +546,9 @@
   for(const [key,path] of Object.entries(paths)){const target=key==='dashboard'?nav.querySelector('.nav-home'):nav.querySelector('[data-nav-group="'+key+'"]>summary')||(key==='settings'?nav.querySelector('[data-view="settings"]'):null);if(!target||target.querySelector('.cs-nav-icon'))continue;const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('class','cs-nav-icon');icon.setAttribute('aria-hidden','true');icon.setAttribute('focusable','false');const line=document.createElementNS('http://www.w3.org/2000/svg','path');line.setAttribute('d',path);icon.append(line);target.prepend(icon);}
  }
  function sidebarAccount(){return nav.closest('.sidebar').querySelector('[data-nav-account="my"]');}
- function init(){if(!nav)return;decorateNavigation();initCompactNavigation();const desktop=document.createElement('button');desktop.type='button';desktop.className='cs-desktop-menu';desktop.setAttribute('aria-controls','clinicMainNavigation');const compact=()=>{const folded=document.body.classList.contains('cs-menu-collapsed');desktop.innerHTML='<span aria-hidden="true">'+(folded?'›':'‹')+'</span>';desktop.setAttribute('aria-label',folded?'메뉴 열기':'메뉴 접기');desktop.title=folded?'메뉴 열기':'메뉴 접기';desktop.setAttribute('aria-expanded',String(!folded));};desktop.onclick=()=>{document.body.classList.toggle('cs-menu-collapsed');compact();};nav.closest('.sidebar').querySelector('.sidebar-brand').append(desktop);compact();const pill=document.getElementById('saasPlanPill');if(pill&&!pill.closest('.cs-account-details')){const account=document.createElement('details');account.className='cs-account-details';account.innerHTML='<summary>내 계정</summary>';pill.before(account);account.append(pill);const link=sidebarAccount();if(link){link.addEventListener('click',()=>account.open=false);account.append(link);}}nav.querySelector('[data-nav-guide]')?.addEventListener('click',()=>document.getElementById('openScreenGuide')?.click());document.body.classList.add('clinic-navigation-ready');const sidebar=nav.closest('.sidebar');let toggle=sidebar.querySelector('[data-practice-menu]');if(!toggle){toggle=document.createElement('button');toggle.type='button';toggle.dataset.practiceMenu='';toggle.className='pt-mobile-global-menu';toggle.textContent='전체 메뉴';sidebar.querySelector('.sidebar-brand').append(toggle);}nav.id='clinicMainNavigation';toggle.setAttribute('aria-controls',nav.id);toggle.setAttribute('aria-expanded','false');toggle.onclick=()=>toggle.setAttribute('aria-expanded',String(sidebar.classList.toggle('pt-menu-expanded')));toggle.onkeydown=e=>{if(e.key==='Escape')collapseMobile();};nav.addEventListener('keydown',e=>{if(e.key==='Escape'){collapseMobile();toggle.focus();}});sync(document.querySelector('.view.active-view')?.id||'dashboard');}
+ function init(){if(!nav)return;decorateNavigation();initCompactNavigation();initSidebarSearch();const desktop=document.createElement('button');desktop.type='button';desktop.className='cs-desktop-menu';desktop.setAttribute('aria-controls','clinicMainNavigation');const compact=()=>{const folded=document.body.classList.contains('cs-menu-collapsed');desktop.innerHTML='<span aria-hidden="true">'+(folded?'›':'‹')+'</span>';desktop.setAttribute('aria-label',folded?'메뉴 열기':'메뉴 접기');desktop.title=folded?'메뉴 열기':'메뉴 접기';desktop.setAttribute('aria-expanded',String(!folded));};desktop.onclick=()=>{document.body.classList.toggle('cs-menu-collapsed');compact();};nav.closest('.sidebar').querySelector('.sidebar-brand').append(desktop);compact();const pill=document.getElementById('saasPlanPill');if(pill&&!pill.closest('.cs-account-details')){const account=document.createElement('details');account.className='cs-account-details';account.innerHTML='<summary>내 계정</summary>';pill.before(account);account.append(pill);const link=sidebarAccount();if(link){link.addEventListener('click',()=>account.open=false);account.append(link);}}nav.querySelector('[data-nav-guide]')?.addEventListener('click',()=>document.getElementById('openScreenGuide')?.click());document.body.classList.add('clinic-navigation-ready');const sidebar=nav.closest('.sidebar');let toggle=sidebar.querySelector('[data-practice-menu]');if(!toggle){toggle=document.createElement('button');toggle.type='button';toggle.dataset.practiceMenu='';toggle.className='pt-mobile-global-menu';toggle.textContent='전체 메뉴';sidebar.querySelector('.sidebar-brand').append(toggle);}nav.id='clinicMainNavigation';toggle.setAttribute('aria-controls',nav.id);toggle.setAttribute('aria-expanded','false');toggle.onclick=()=>toggle.setAttribute('aria-expanded',String(sidebar.classList.toggle('pt-menu-expanded')));toggle.onkeydown=e=>{if(e.key==='Escape')collapseMobile();};nav.addEventListener('keydown',e=>{if(e.key==='Escape'){collapseMobile();toggle.focus();}});sync(document.querySelector('.view.active-view')?.id||'dashboard');syncSidebarSearch();}
  // Public UI check only. Never reload a clinical form or copy patient data into a new tab.
- const uiBuild='20261228-menu-search';
+ const uiBuild='20261228-sidebar-search';
  let checkedUI='',checkingUI=false,updateDismissed=false;
  function showUpdate(){
   if(updateDismissed||document.getElementById('clinicUIUpdate'))return;
@@ -474,6 +562,6 @@
   if(checkingUI||document.hidden||!navigator.onLine||updateDismissed)return;checkingUI=true;
   try{const r=await fetch(new URL('clinic-navigation.js',location.href),{cache:'no-store',credentials:'omit'});if(!r.ok)return;const text=await r.text(),build=text.match(/const uiBuild='([^']+)'/);if(!build)return;if(build[1]!==uiBuild||(checkedUI&&checkedUI!==text))showUpdate();checkedUI=text;}catch{}finally{checkingUI=false;}
  }
- g.ClinicNavigation={sync,changed,route,remember,resume,permissions,collapseMobile,closeFavorites,accountAllowed,practiceAllowed,showPlanNotice,searchMenus,openMenuSearch};init();
+ g.ClinicNavigation={sync,changed,route,remember,resume,permissions,collapseMobile,closeFavorites,accountAllowed,practiceAllowed,showPlanNotice,searchMenus,openMenuSearch,handleSearchKeys,closeMenuSearch,safeRoute};init();
  setTimeout(checkUI,30000);setInterval(checkUI,300000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkUI();});
 })(window);

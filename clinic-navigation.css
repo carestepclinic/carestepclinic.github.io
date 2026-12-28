@@ -270,6 +270,38 @@
 
 @media print{.cs-compact-navigation,.cs-favorites-dialog{display:none!important}}
 
+.cs-menu-search-trigger[hidden],.cs-menu-search-dialog:not([open]){display:none!important}
+.clinic-calm #appView .sidebar .cs-menu-search-trigger{
+ display:flex;align-items:center;gap:7px;flex:none;min-height:44px;margin-bottom:6px;padding:6px 10px;
+ color:var(--cs-accent-hover);background:var(--cs-tint);border:1px solid var(--cs-line);border-radius:8px;
+ font:inherit;font-size:13px;font-weight:650;cursor:pointer;text-align:left;
+}
+.clinic-calm #appView .sidebar .cs-menu-search-mobile{display:none}
+@media screen and (min-width:761px){
+ .clinic-calm.cs-menu-collapsed #appView .sidebar>.cs-menu-search-desktop:not([hidden]){display:flex!important;justify-content:center;padding-inline:4px}
+ .clinic-calm.cs-menu-collapsed #appView .sidebar .cs-menu-search-desktop span{display:none}
+}
+.clinic-calm #appView .cs-menu-search-dialog{
+ box-sizing:border-box;width:min(460px,calc(100vw - 24px));max-height:85dvh;padding:0;
+ border:1px solid var(--cs-line);border-radius:12px;background:var(--cs-paper);color:var(--cs-ink);
+}
+.clinic-calm #appView .cs-menu-search-dialog[open]{display:flex;flex-direction:column}
+.clinic-calm #appView .cs-menu-search-dialog::backdrop{background:#20323e70}
+.cs-menu-search-dialog>header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-bottom:1px solid var(--cs-line)}
+.cs-menu-search-dialog h2{margin:0;font-size:17px}
+.cs-menu-search-body{min-height:0;overflow:auto;overscroll-behavior:contain;padding:12px}
+.cs-menu-search-body input{box-sizing:border-box;width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--cs-line);border-radius:8px;font:inherit;color:inherit}
+.cs-menu-search-body [role=status]{margin:9px 2px;font-size:13px;color:#526b70}
+.cs-menu-search-dialog button{min-height:44px;padding:6px 10px;border:1px solid var(--cs-line);border-radius:8px;background:var(--cs-paper);color:inherit;cursor:pointer;font:inherit}
+.cs-menu-search-body [data-menu-search-results]{display:grid;gap:5px}
+.cs-menu-search-body [data-menu-search-id]{display:grid;gap:2px;width:100%;text-align:left;overflow-wrap:anywhere}
+.cs-menu-search-body small{font-size:12px;color:#526b70}
+.cs-menu-search-dialog :is(button,input):focus-visible,.clinic-calm #appView .sidebar .cs-menu-search-trigger:focus-visible{outline:2px solid #146e67;outline-offset:-2px}
+@media screen and (max-width:760px){
+ .clinic-calm #appView .sidebar .cs-menu-search-desktop{display:none}
+ .clinic-calm #appView .sidebar .cs-menu-search-mobile:not([hidden]){display:flex;width:100%}
+}
+@media print{.cs-menu-search-trigger,.cs-menu-search-dialog{display:none!important}}
 
 /* Keep the current route visible when someone browses another category. */
 @media screen{
