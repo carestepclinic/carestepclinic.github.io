@@ -134,16 +134,30 @@ for(const width of [390,1280])test('plan notice is keyboard accessible and prese
   await notice.waitFor();
   await close.click();
   assert.equal(await draft.inputValue(),'가상 미저장 소견');
-  await p.evaluate(()=>{saasMe.role='staff';ClinicNavigation.sync('practice');});
   const group=nav.locator('[data-nav-group="operations"] > summary');
-  if(!await nav.locator('[data-tab="attendance"]').isVisible())await group.click();
-  const attendance=nav.getByRole('button',{name:/직원 근태 관리.*PRO 이상/});
-  await attendance.click();
   const staffNotice=p.getByRole('dialog',{name:'직원 근태 관리',exact:true});
-  await staffNotice.getByText(/병원 관리자에게 문의/).waitFor();
-  assert.equal(await staffNotice.getByRole('link',{name:'요금제 비교'}).count(),0);
+  const attendance=nav.locator('[data-tab="attendance"]');
+  for(const [canManage,label] of [[false,'내 출퇴근'],[true,'직원 근태 관리']]){
+   await p.evaluate(canManage=>{
+    saasMe.role='staff';
+    const keys=clinicDefaultPermissions('staff').filter(key=>key!=='attendance.manage');
+    if(canManage)keys.push('attendance.manage');
+    saasMe.permissions={mode:'custom',keys};
+    ClinicNavigation.sync('practice');
+   },canManage);
+   if(!await attendance.isVisible())await group.click();
+   assert.equal(await attendance.locator('.nav-copy b').innerText(),label);
+   assert.match(await attendance.innerText(),/PRO 이상/);
+   await attendance.press('Enter');
+   await staffNotice.getByText(/병원 관리자에게 문의/).waitFor();
+   assert.equal(await staffNotice.getByRole('link',{name:'요금제 비교'}).count(),0);
+   await staffNotice.getByRole('button',{name:'닫기'}).press('Escape');
+   await staffNotice.waitFor({state:'hidden'});
+   assert.equal(await attendance.evaluate(el=>el===document.activeElement),true);
+   assert.equal(await draft.inputValue(),'가상 미저장 소견');
+   assert.equal(await p.evaluate(()=>CarestepPractice.route()),'ophthalmic');
+  }
   assert.equal(await nav.locator('[data-tab="visitdraft"]').getAttribute('hidden'),'');
-  await staffNotice.getByRole('button',{name:'닫기'}).click();
   assert.equal(await p.evaluate(()=>testRequests.slice(noticeRequestsStart).filter(({p})=>/\/(attendance|personnel|clinic-pro)([/?]|$)/.test(p)).length),0);
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.deepEqual(errors,[]);
