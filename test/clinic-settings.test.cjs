@@ -88,14 +88,14 @@ test('failed employee save retains edits and old concurrency revision',async()=>
 test('missing contract data is unknown, never a difference or equality',async t=>{
  const {p}=await open();t.after(()=>p.close());
  const result=await p.evaluate(()=>{
-  const html=ClinicSettings.comparison(undefined,{});
+  const html=ClinicSettings.comparison(undefined,{preventiveRecall:true});
   const doc=new DOMParser().parseFromString(html,'text/html');
   return {
-   html,expected:ClinicCapabilities.features.map(feature=>feature.label),
+   html,expected:[...ClinicCapabilities.features.map(feature=>feature.label),'접종·사상충 자동 리콜'],
    rows:[...doc.querySelectorAll('.cs-contract-unknown tbody tr')].map(row=>[...row.cells].map(cell=>cell.textContent))
   };
  });
- assert.match(result.html,/다른 기능 0개/);
+ assert.doesNotMatch(result.html,/다른 기능 0개/);
  assert.match(result.html,new RegExp('확인 필요 '+result.expected.length+'개'));
  assert.deepEqual(result.rows,result.expected.map(label=>[label,'조회 필요','포함']));
  assert.doesNotMatch(result.html,/기능이 같습니다|class="cs-different"/);
@@ -199,4 +199,27 @@ for(const width of [390,820,1440,1920])test('employee permission categories use 
  const label=p.locator('[data-permission-key="followup.manage"]').locator('..');await label.scrollIntoViewIfNeeded();const flow=await label.evaluate(e=>{const n=e.querySelector('span').getBoundingClientRect(),h=e.querySelector('small').getBoundingClientRect();return {name:n.x,help:h.x,width:e.closest('.member-permission-grid').getBoundingClientRect().width};});if(flow.width>=760)assert.ok(flow.help>flow.name+200);
  assert.deepEqual(await p.locator('[data-member-id=layout] [data-permission-key]:checked').evaluateAll(xs=>xs.map(x=>x.dataset.permissionKey)),before);assert.deepEqual(await p.evaluate(()=>writes.filter(x=>!x.endsWith('/usage')&&!x.startsWith('/saas/edit-locks/'))),[]);assert.deepEqual(errors,[]);
  if(process.env.PERMISSION_TEST_SHOTS){await p.locator('[data-member-id=layout]').screenshot({path:process.env.PERMISSION_TEST_SHOTS+'/permission-rows-'+width+'.png'});}await p.close();
+});
+
+test('the live billing comparison can use the common PILOT policy without adding a paid plan option',async()=>{
+ const {p,errors}=await open();
+ try{
+  await p.evaluate(()=>{
+   const features=Object.fromEntries(ClinicCapabilities.features.map(({key})=>[key,true]));
+   saasMe.entitlements={plan:{features:{...features,preventiveRecall:true}}};
+   billingOverviewState={accountVerified:true,subscription:{planCode:'PILOT',effectivePriceKrw:0},plans:{BASIC:{monthlyPriceKrw:80000}},currentCatalogFeatures:{...features,clinicalWard:false,preventiveRecall:true}};
+   renderBillingContractComparison();
+  });
+  const section=p.locator('#billingContractComparison>details');
+  assert.equal(await section.locator('[data-cs-contract-retry]').count(),0);
+  assert.equal(await section.locator('.cs-different').count(),1);
+  await section.evaluate(el=>el.open=true);
+  await p.evaluate(()=>renderBillingContractComparison());
+  assert.equal(await section.getAttribute('open'),'');
+  await p.evaluate(()=>{delete billingOverviewState.currentCatalogFeatures;renderBillingContractComparison();});
+  assert.match(await section.textContent(),/확인 필요/);
+  assert.doesNotMatch(await section.textContent(),/신규 기준과 다른 기능 0개/);
+  assert.equal(await section.getAttribute('open'),'');
+  assert.deepEqual(errors,[]);
+ }finally{await p.close();}
 });
