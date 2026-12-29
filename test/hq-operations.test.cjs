@@ -282,3 +282,80 @@ for(const width of [1440,320])test('preventive recall receipt recovers a lost re
  assert.deepEqual(await p.evaluate(()=>recallCalls),['POST','GET','GET','GET'].map(method=>({method,runId:number})));
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
 });
+
+for(const width of [1440,320])test('HQ restores the receipt after reload and retries the same result lookup '+width,async t=>{
+ const context=await browser.newContext({viewport:{width,height:950}});
+ const endpoint='https://hq-recall-test.invalid',session='synthetic-hq-recall-session';
+ const prefix='/hq/automation/preventive_push_daily/runs/';
+ const calls=[],errors=[];
+ let failLookup=true,healthBlocked=false,allowHealth;
+ const automation={jobName:'preventive_push_daily',healthy:true,status:'ok'};
+ await context.route('**/*',async route=>{
+  const request=route.request(),url=new URL(request.url()),method=request.method();
+  if(url.origin===origin&&method==='GET')return route.continue();
+  if(url.origin!==endpoint)return route.abort();
+  const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'GET,POST,OPTIONS'};
+  if(method==='OPTIONS')return route.fulfill({status:204,headers});
+  if(url.pathname==='/hq/health'&&healthBlocked)await new Promise(resolve=>allowHealth=resolve);
+  if(url.pathname.startsWith(prefix)){
+   const runId=url.pathname.slice(prefix.length);
+   calls.push({method,runId});
+   assert.equal(request.headers()['x-carestep-hq-session'],session);
+   if(method==='POST')return route.abort('failed');
+   if(failLookup){failLookup=false;return route.abort('failed');}
+   return route.fulfill({headers,json:{ok:true,run:{runId,status:'completed',result:{accepted:1,duplicate:2,unconfirmed:1}}}});
+  }
+  if(method!=='GET'){errors.push('Unexpected write '+url.pathname);return route.abort();}
+  return route.fulfill({headers,json:{ok:true,automation:[automation],clinics:[],contents:[],items:[],requests:[],incidents:[]}});
+ });
+ const p=await context.newPage();
+ p.on('pageerror',error=>errors.push(error.message));
+ t.after(async()=>{await context.close();assert.deepEqual(errors,[]);});
+ await p.goto(origin+'/hq.html');
+ await p.evaluate(({endpoint,session})=>{
+  localStorage.setItem('carestep_hq_endpoint_v20261020',endpoint);
+  localStorage.setItem('carestep_hq_session_v1013',session);
+  localStorage.setItem('carestep_hq_session_exp_v1013','2099-01-01T00:00:00Z');
+ },{endpoint,session});
+ await p.reload();
+ await p.locator('#loginOverlay').waitFor({state:'hidden'});
+ await p.locator('#hqDashboardDiagnostics summary').first().click();
+ const start=p.locator('[data-hq-automation=preventive_push_daily]');
+ const panel=p.getByRole('region',{name:'예방 리콜 실행 결과'});
+ const lookup=panel.getByRole('button',{name:'실행 결과 조회'});
+ await start.click();
+ await p.getByRole('button',{name:'확인 후 진행',exact:true}).click();
+ await p.getByText('실행 응답을 확인하지 못했습니다.',{exact:false}).waitFor();
+ const id=await panel.locator('code').innerText();
+ assert.match(id,/^[a-f0-9-]{36}$/);
+ const stored=await p.evaluate(()=>JSON.parse(sessionStorage.getItem('carestep_hq_preventive_run_v1')));
+ assert.deepEqual(Object.keys(stored).sort(),['id','scope']);
+ assert.equal(stored.id,id);
+ assert.match(stored.scope,/^[a-f0-9]{64}$/);
+ healthBlocked=true;
+ await p.reload();
+ try{
+  assert.equal(await panel.isVisible(),false);
+  assert.deepEqual(calls,[{method:'POST',runId:id}]);
+ }finally{
+  healthBlocked=false;
+  allowHealth?.();
+ }
+ await lookup.waitFor();
+ assert.equal(await panel.locator('code').innerText(),id);
+ await start.waitFor();
+ assert.ok(await start.isDisabled());
+ assert.deepEqual(calls,[{method:'POST',runId:id}]);
+ await lookup.click();
+ await p.getByText('실행 결과를 조회하지 못했습니다.',{exact:false}).waitFor();
+ assert.equal(await panel.locator('code').innerText(),id);
+ assert.ok(await start.isDisabled());
+ await lookup.click();
+ await p.getByText('실행 결과를 확인했습니다.',{exact:false}).waitFor();
+ assert.deepEqual(await panel.locator('#hqRecallRunCounts > div').allTextContents(),['새 발송 접수1건','중복으로 건너뜀2건','결과 미확정1건']);
+ await p.evaluate(()=>localStorage.setItem('carestep_hq_session_v1013','different-hq-session'));
+ await p.reload();
+ await p.locator('#loginOverlay').waitFor({state:'hidden'});
+ assert.equal(await panel.isVisible(),false);
+ assert.deepEqual(calls,['POST','GET','GET'].map(method=>({method,runId:id})));
+});
