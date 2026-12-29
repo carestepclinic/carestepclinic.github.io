@@ -115,3 +115,27 @@ test('result summary separates channel acceptance and narrows all four attention
  tiles[1].onclick();assert.equal(list.children.length,1);assert.match(list.textContent,/가상 accepted/);
  assert.ok(f.calls.every(x=>!x.opt.method||x.opt.method==='GET'));assert.match(f.body.textContent,/접수는 수신 완료를 뜻하지 않습니다/);
 });
+
+test('plan-change block has its own label while uncertain, sent and generic blocked results retain theirs',async()=>{
+ const f=fixture(),row={guardianName:'가상 보호자',dueDate:'2026-10-15',attemptedAt:'2026-10-15T00:00:00Z'};
+ f.setRequest(async()=>({ok:true,counts:{blocked:2,unconfirmed:1,home:1},total:4,deliveries:[
+  {...row,patientName:'요금제 변경 환자',category:'blocked',reason:'PREVENTIVE_RECALL_PLAN_CHANGED'},
+  {...row,patientName:'결과 미확정 환자',category:'unconfirmed',channel:'home',reason:'HOME_RESULT_UNCONFIRMED'},
+  {...row,patientName:'발송한 환자',category:'home',channel:'home'},
+  {...row,patientName:'발송 조건 미충족 환자',category:'blocked',reason:'EXTERNAL_CONSENT_OR_POLICY'}
+ ]}));
+ await f.ctx.window.testAPI.preventiveResults();
+ const cards=walk(f.body).filter(x=>x.tagName==='ARTICLE');
+ const byName=name=>cards.find(x=>x.children[0]?.textContent.includes(name));
+ const blocked=byName('요금제 변경 환자');
+ assert.match(blocked.textContent,/요금제 변경으로 발송 차단/);
+ assert.match(blocked.textContent,/발송 요청 전에 BASIC으로 전환/);
+ assert.doesNotMatch(blocked.textContent,/복구 검토|문자 설정 확인|PREVENTIVE_RECALL_PLAN_CHANGED/);
+ assert.match(byName('결과 미확정 환자').textContent,/결과 미확정 · home/);
+ assert.match(byName('발송한 환자').textContent,/HOME 알림 접수 · home/);
+ assert.match(byName('발송 조건 미충족 환자').textContent,/발송하지 않음/);
+ const filter=walk(f.body).find(x=>x.tagName==='SELECT');
+ filter.value='pending';filter.onchange();
+ assert.doesNotMatch(f.body.textContent,/요금제 변경 환자|발송한 환자/);
+ assert.match(f.body.textContent,/결과 미확정 환자/);
+});
