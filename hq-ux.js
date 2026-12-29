@@ -1599,6 +1599,17 @@
     }).join('')}</tbody></table></div>`:`<div class="empty">${auditPending?'운영 기록을 불러오고 있습니다.':auditError?'기록을 확인하지 못했습니다. 안내를 확인하고 다시 조회해주세요.':'조건에 맞는 운영 기록이 없습니다.'}</div>`;
   }
   let auditActionsAvailable=[],auditPageMessage='',auditCursors=[''],auditIndex=0,auditAsOf='',auditNext='',auditSignature='',auditPending=false,auditError=false,auditTimer;
+  function clearAuditSession(canReload=false){
+    sequences.set('audit-read',(sequences.get('audit-read')||0)+1);
+    clearTimeout(auditTimer);
+    audit=[];auditActionsAvailable=[];auditCursors=[''];auditIndex=0;auditAsOf='';auditNext='';auditSignature='';
+    auditPending=false;auditError=false;
+    auditPageMessage=canReload?'HQ 계정이 변경되었습니다. 운영 기록을 다시 조회해주세요.':'HQ 연결 후 기록을 확인할 수 있습니다.';
+    byId('auditList').replaceChildren();
+    byId('hqAuditSummary').textContent=auditPageMessage;
+    auditPager.querySelector('[data-audit-retry]').hidden=!canReload;
+    auditControls();
+  }
   const auditPager=document.createElement('div');auditPager.className='hq-audit-pager';auditPager.innerHTML='<button class="btn" data-audit-prev>이전</button><span data-audit-page role="status"></span><button class="btn" data-audit-next>다음</button><button class="btn" data-audit-retry hidden>다시 조회</button>';byId('auditList').after(auditPager);
   function auditControls(){auditPager.querySelector('[data-audit-prev]').disabled=auditPending||auditIndex===0;auditPager.querySelector('[data-audit-next]').disabled=auditPending||!auditNext;auditPager.querySelector('[data-audit-page]').textContent=(auditIndex+1)+'페이지';}
   loadAudit=async function({page=0,reuse=false}={}){
@@ -1656,11 +1667,11 @@
   function syncAuthenticationPresentation(){
     const locked=!loginOverlay.classList.contains('hidden');document.body.classList.toggle('hq-auth-locked',locked);shell.inert=locked;
     byId('hqHeaderTools').inert=locked;byId('hqMenuToggle').disabled=locked;byId('hqToolsToggle').disabled=locked;
-    if(locked){linkedClinic='';voiceDrafts.clear();voiceOwner='';voiceCursor=null;voiceLoading=false;readEpoch++;closeReview?.();for(const editor of editors.values()){if(editor.editing)cancelEdit(editor);editor.owner=null;}hqDeploymentState=null;hqDeploymentSequence++;renderHqRecallRun();clearTimeout(auditTimer);auditActionsAvailable=[];auditCursors=[''];auditIndex=0;auditAsOf='';auditNext='';auditPending=false;auditError=false;auditControls();audit=[];byId('auditList').replaceChildren();byId('hqAuditSummary').textContent='HQ 연결 후 기록을 확인할 수 있습니다.';if(byId('hqDeploymentCard'))renderHqDeploymentStatus();clinicListSequence++;clinicDetailSequence++;hqActionLoadSequence++;plans=[];planCatalog=null;planPending=null;clinicListSnapshot=null;lastClinicDetail=null;byId('clinicListPager')?.remove();clearMonthlyPerformance();overviewReads.clear();listReads.clear();viewPositions.clear();pendingViews.clear();for(const id of ['contentTable','voiceTable','crmHqClinicTable','crmHqJourneyTable','surveyHqClinicTable','surveyHqJourneyTable'])byId(id)?.replaceChildren();hideHqQuickResults();document.body.classList.remove('hq-menu-open');byId('hqNavBackdrop').hidden=true;}
+    if(locked){linkedClinic='';voiceDrafts.clear();voiceOwner='';voiceCursor=null;voiceLoading=false;readEpoch++;closeReview?.();for(const editor of editors.values()){if(editor.editing)cancelEdit(editor);editor.owner=null;}hqDeploymentState=null;hqDeploymentSequence++;renderHqRecallRun();clearAuditSession();if(byId('hqDeploymentCard'))renderHqDeploymentStatus();clinicListSequence++;clinicDetailSequence++;hqActionLoadSequence++;plans=[];planCatalog=null;planPending=null;clinicListSnapshot=null;lastClinicDetail=null;byId('clinicListPager')?.remove();clearMonthlyPerformance();overviewReads.clear();listReads.clear();viewPositions.clear();pendingViews.clear();for(const id of ['contentTable','voiceTable','crmHqClinicTable','crmHqJourneyTable','surveyHqClinicTable','surveyHqJourneyTable'])byId(id)?.replaceChildren();hideHqQuickResults();document.body.classList.remove('hq-menu-open');byId('hqNavBackdrop').hidden=true;}
   }
   new MutationObserver(syncAuthenticationPresentation).observe(loginOverlay,{attributes:true,attributeFilter:['class']});syncAuthenticationPresentation();
 
-  globalThis.CarestepHqUX={resetHospitalScope,renderMaterials:()=>renderContent(),readPlans,catalogFailed,catalogReady,updateActionLayout,won,priceText,changes,latest,allowLeave,restoreRoute,enhanceClinic,setRegion,
+  globalThis.CarestepHqUX={clearAuditSession,resetHospitalScope,renderMaterials:()=>renderContent(),readPlans,catalogFailed,catalogReady,updateActionLayout,won,priceText,changes,latest,allowLeave,restoreRoute,enhanceClinic,setRegion,
     captureSubscriptionDraft,
     hasCurrentContract(detail){return currentSubscriptionEditor(detail.clinic.id)?.contractKey===contractKey(detail);},
     beginClinic(id,{preserveDraft=false}={}){

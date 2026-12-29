@@ -376,3 +376,40 @@ for(const width of [1440,320])test('HQ restores the receipt after reload and ret
  assert.equal(await panel.isVisible(),false);
  assert.deepEqual(calls,['POST','GET','GET'].map(method=>({method,runId:id})));
 });
+
+for(const width of [1440,320])test('cross-tab HQ session changes clear open audit details and discard in-flight results '+width,async t=>{
+ const p=await setup(t,width);
+ const controller=await p.context().newPage();
+ await controller.route('**/cross-tab-session',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>HQ test tab</title>'}));
+ await controller.goto(origin+'/cross-tab-session');
+ const sessionKey='carestep_hq_session_v1013';
+ const oldRun='a1111111-1111-4111-8111-111111111111';
+ await p.evaluate(({sessionKey,oldRun})=>{
+  localStorage.setItem(sessionKey,'old-account');
+  hqSessionToken=()=>localStorage.getItem(sessionKey)||'';
+  const previous=req;
+  req=async(path,options)=>{
+   if(!path.startsWith('/hq/audit?'))return previous(path,options);
+   if(window.holdCrossTabAudit)await new Promise(resolve=>{window.finishCrossTabAudit=resolve;});
+   return {events:[{id:'synthetic-recall-audit',action:'automation.manual_run',targetType:'automation',detail:{runId:oldRun}}]};
+  };
+  showView('audit');
+ },{sessionKey,oldRun});
+ await p.getByText('원본 상세',{exact:true}).click();
+ assert.match(await p.locator('#auditList pre').innerText(),new RegExp(oldRun));
+ await controller.evaluate(key=>localStorage.setItem(key,'new-account'),sessionKey);
+ const retry=p.locator('[data-audit-retry]');
+ await retry.waitFor();
+ assert.equal(await p.locator('#auditList pre').count(),0);
+
+ await p.evaluate(()=>{window.holdCrossTabAudit=true;window.crossTabAudit=loadAudit();});
+ await p.waitForFunction(()=>typeof finishCrossTabAudit==='function');
+ await controller.evaluate(key=>localStorage.removeItem(key),sessionKey);
+ await p.getByText('HQ 연결 후 기록을 확인할 수 있습니다.',{exact:true}).waitFor();
+ assert.equal(await retry.isVisible(),false);
+ await controller.evaluate(key=>localStorage.setItem(key,'new-account'),sessionKey);
+ await retry.waitFor();
+ await p.evaluate(()=>{finishCrossTabAudit();return crossTabAudit;});
+ assert.equal(await p.locator('#auditList pre').count(),0);
+ assert.ok(await retry.isVisible());
+});
