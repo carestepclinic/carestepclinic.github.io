@@ -413,3 +413,40 @@ for(const width of [1440,320])test('cross-tab HQ session changes clear open audi
  assert.equal(await p.locator('#auditList pre').count(),0);
  assert.ok(await retry.isVisible());
 });
+
+for(const width of [1440,320])test('audit Enter retry restores focus on failure only when focus stayed put '+width,async t=>{
+ const p=await setup(t,width);
+ await p.evaluate(()=>{
+  const previous=req;
+  window.auditLookups=0;
+  req=async(path,options)=>{
+   if(!path.startsWith('/hq/audit?'))return previous(path,options);
+   auditLookups++;
+   if(auditLookups===1)throw Error('Initial lookup failed');
+   if(auditLookups<=3){
+    await new Promise(resolve=>{window.releaseAuditRetry=resolve;});
+    throw Error('Retry connection failed');
+   }
+   return {events:[{id:'audit-result',action:'automation.manual_run',targetType:'automation',detail:{status:'completed'}}]};
+  };
+  showView('audit');
+ });
+ const retry=p.locator('[data-audit-retry]');
+ await retry.waitFor();
+ await retry.focus();
+ await p.keyboard.press('Enter');
+ await p.waitForFunction(()=>auditLookups===2&&typeof releaseAuditRetry==='function');
+ await p.evaluate(()=>{releaseAuditRetry();delete window.releaseAuditRetry;});
+ await p.waitForFunction(()=>document.activeElement===document.querySelector('[data-audit-retry]'));
+ await p.keyboard.press('Enter');
+ await p.waitForFunction(()=>auditLookups===3&&typeof releaseAuditRetry==='function');
+ const filter=p.locator('#hqAuditClinic');
+ await filter.focus();
+ await p.evaluate(()=>{releaseAuditRetry();delete window.releaseAuditRetry;});
+ await retry.waitFor();
+ assert.equal(await filter.evaluate(element=>document.activeElement===element),true);
+ await retry.focus();
+ await p.keyboard.press('Enter');
+ await p.locator('#auditList').getByText('자동화 작업 직접 실행',{exact:true}).waitFor();
+ assert.equal(await p.evaluate(()=>auditLookups),4);
+});

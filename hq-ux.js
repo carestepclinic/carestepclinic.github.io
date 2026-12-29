@@ -1607,26 +1607,42 @@
     auditPageMessage=canReload?'HQ 계정이 변경되었습니다. 운영 기록을 다시 조회해주세요.':'HQ 연결 후 기록을 확인할 수 있습니다.';
     byId('auditList').replaceChildren();
     byId('hqAuditSummary').textContent=auditPageMessage;
-    auditPager.querySelector('[data-audit-retry]').hidden=!canReload;
+    auditRetry.hidden=!canReload;
     auditControls();
   }
   const auditPager=document.createElement('div');auditPager.className='hq-audit-pager';auditPager.innerHTML='<button class="btn" data-audit-prev>이전</button><span data-audit-page role="status"></span><button class="btn" data-audit-next>다음</button><button class="btn" data-audit-retry hidden>다시 조회</button>';byId('auditList').after(auditPager);
+  const auditRetry=auditPager.querySelector('[data-audit-retry]');
   function auditControls(){auditPager.querySelector('[data-audit-prev]').disabled=auditPending||auditIndex===0;auditPager.querySelector('[data-audit-next]').disabled=auditPending||!auditNext;auditPager.querySelector('[data-audit-page]').textContent=(auditIndex+1)+'페이지';}
-  loadAudit=async function({page=0,reuse=false}={}){
+  loadAudit=async function({page=0,reuse=false,restoreRetryFocus=false}={}){
     clearTimeout(auditTimer);
     const fields={from:byId('hqAuditFrom').value,to:byId('hqAuditTo').value,clinic:byId('hqAuditClinic').value.trim(),action:byId('hqAuditAction').dataset.restoreValue??byId('hqAuditAction').value,actor:byId('hqAuditActor').value.trim()};
     const signature=JSON.stringify(fields),current=latest('audit-read');
     if(fields.from&&fields.to&&fields.from>fields.to){auditPending=false;auditError=true;auditNext='';audit=[];auditPageMessage='시작일은 종료일보다 늦을 수 없습니다.';renderAudit();auditControls();return;}
     if(!reuse||signature!==auditSignature){auditCursors=[''];auditAsOf='';page=0;}
-    auditSignature=signature;auditIndex=page;auditPending=true;auditError=false;auditNext='';audit=[];auditPageMessage='전체 운영 기록에서 조회 중…';renderAudit();auditControls();auditPager.querySelector('[data-audit-retry]').hidden=true;
+    auditSignature=signature;auditIndex=page;auditPending=true;auditError=false;auditNext='';audit=[];auditPageMessage='전체 운영 기록에서 조회 중…';renderAudit();auditControls();auditRetry.hidden=true;
     const query=new URLSearchParams({...fields,limit:'100'});if(auditAsOf)query.set('asOf',auditAsOf);if(auditCursors[page])query.set('cursor',auditCursors[page]);
+    let focusMoved=false;
+    const trackFocus=event=>{if(event.target!==auditRetry)focusMoved=true;};
+    if(restoreRetryFocus)document.addEventListener('focusin',trackFocus,true);
     try{const d=await req('/hq/audit?'+query);if(!current())return;auditPending=false;auditError=false;audit=d.events||[];auditActionsAvailable=d.actions||[];auditAsOf=d.asOf||'';auditNext=d.nextCursor||'';auditPageMessage=String(audit.length)+'건 표시 · 전체 이력 검색 · 날짜 기준: 한국시간';renderAudit();}
-    catch(error){if(!current())return;auditPending=false;auditError=true;audit=[];auditPageMessage='조회 실패 · '+(error.message||'다시 시도해주세요.');renderAudit();auditPager.querySelector('[data-audit-retry]').hidden=false;}
-    finally{if(current()){auditPending=false;auditControls();}}
+    catch(error){
+      if(!current())return;
+      auditPending=false;auditError=true;audit=[];auditPageMessage='조회 실패 · '+(error.message||'다시 시도해주세요.');renderAudit();auditRetry.hidden=false;
+      const active=document.activeElement;
+      if(restoreRetryFocus&&!focusMoved&&currentView==='audit'&&document.hasFocus()&&(active===document.body||active===auditRetry)){
+        auditRetry.focus({preventScroll:true});
+      }
+    }
+    finally{
+      if(restoreRetryFocus)document.removeEventListener('focusin',trackFocus,true);
+      if(current()){auditPending=false;auditControls();}
+    }
   };
   auditPager.querySelector('[data-audit-prev]').onclick=()=>loadAudit({page:auditIndex-1,reuse:true});
   auditPager.querySelector('[data-audit-next]').onclick=()=>{auditCursors[auditIndex+1]=auditNext;loadAudit({page:auditIndex+1,reuse:true});};
-  auditPager.querySelector('[data-audit-retry]').onclick=()=>loadAudit({page:auditIndex,reuse:true});
+  auditRetry.onclick=event=>loadAudit({
+    page:auditIndex,reuse:true,restoreRetryFocus:event.detail===0&&document.activeElement===auditRetry
+  });
   for(const id of ['hqAuditFrom','hqAuditTo','hqAuditClinic','hqAuditAction','hqAuditActor'])byId(id).addEventListener(['hqAuditClinic','hqAuditActor'].includes(id)?'input':'change',()=>{latest('audit-read');auditPending=true;auditError=false;audit=[];auditPageMessage='전체 운영 기록에서 조회 중…';renderAudit();auditControls();clearTimeout(auditTimer);auditTimer=setTimeout(()=>loadAudit(),['hqAuditClinic','hqAuditActor'].includes(id)?300:0);saveState();});
   byId('hqAuditReset').onclick=()=>{for(const id of ['hqAuditFrom','hqAuditTo','hqAuditClinic','hqAuditActor'])byId(id).value='';byId('hqAuditAction').value='all';delete byId('hqAuditAction').dataset.restoreValue;loadAudit();saveState();};
   byId('auditRefresh').onclick=()=>loadAudit();
