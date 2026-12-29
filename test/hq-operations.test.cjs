@@ -288,7 +288,7 @@ for(const width of [1440,320])test('HQ restores the receipt after reload and ret
  const endpoint='https://hq-recall-test.invalid',session='synthetic-hq-recall-session';
  const prefix='/hq/automation/preventive_push_daily/runs/';
  const calls=[],errors=[];
- let failLookup=true,healthBlocked=false,allowHealth;
+ let failLookup=true,failLatest=false,healthBlocked=false,allowHealth,receiptNumber=null;
  const automation={jobName:'preventive_push_daily',healthy:true,status:'ok'};
  await context.route('**/*',async route=>{
   const request=route.request(),url=new URL(request.url()),method=request.method();
@@ -297,11 +297,16 @@ for(const width of [1440,320])test('HQ restores the receipt after reload and ret
   const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'GET,POST,OPTIONS'};
   if(method==='OPTIONS')return route.fulfill({status:204,headers});
   if(url.pathname==='/hq/health'&&healthBlocked)await new Promise(resolve=>allowHealth=resolve);
+  if(url.pathname===prefix+'latest'){
+   if(failLatest){failLatest=false;return route.abort('failed');}
+   const actor=request.headers()['x-carestep-hq-session'];
+   return route.fulfill({headers,json:{ok:true,runId:actor===session||actor==='returning-hq-session'?receiptNumber:null}});
+  }
   if(url.pathname.startsWith(prefix)){
    const runId=url.pathname.slice(prefix.length);
    calls.push({method,runId});
-   assert.equal(request.headers()['x-carestep-hq-session'],session);
-   if(method==='POST')return route.abort('failed');
+   assert.ok([session,'returning-hq-session'].includes(request.headers()['x-carestep-hq-session']));
+   if(method==='POST'){receiptNumber=runId;return route.abort('failed');}
    if(failLookup){failLookup=false;return route.abort('failed');}
    return route.fulfill({headers,json:{ok:true,run:{runId,status:'completed',result:{accepted:1,duplicate:2,unconfirmed:1}}}});
   }
@@ -353,6 +358,18 @@ for(const width of [1440,320])test('HQ restores the receipt after reload and ret
  await lookup.click();
  await p.getByText('실행 결과를 확인했습니다.',{exact:false}).waitFor();
  assert.deepEqual(await panel.locator('#hqRecallRunCounts > div').allTextContents(),['새 발송 접수1건','중복으로 건너뜀2건','결과 미확정1건']);
+ failLatest=true;
+ const fresh=await context.newPage();
+ fresh.on('pageerror',error=>errors.push(error.message));
+ await fresh.goto(origin+'/hq.html');
+ await fresh.getByRole('button',{name:'이전 실행 다시 조회'}).click();
+ await fresh.getByRole('button',{name:'실행 결과 조회'}).waitFor();
+ assert.equal(await fresh.locator('#hqRecallRunNumber').innerText(),id);
+ await fresh.close();
+ await p.evaluate(()=>localStorage.setItem('carestep_hq_session_v1013','returning-hq-session'));
+ await p.reload();
+ await lookup.waitFor();
+ assert.equal(await panel.locator('code').innerText(),id);
  await p.evaluate(()=>localStorage.setItem('carestep_hq_session_v1013','different-hq-session'));
  await p.reload();
  await p.locator('#loginOverlay').waitFor({state:'hidden'});
