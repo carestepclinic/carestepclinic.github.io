@@ -1621,21 +1621,31 @@
     if(!reuse||signature!==auditSignature){auditCursors=[''];auditAsOf='';page=0;}
     auditSignature=signature;auditIndex=page;auditPending=true;auditError=false;auditNext='';audit=[];auditPageMessage='전체 운영 기록에서 조회 중…';renderAudit();auditControls();auditRetry.hidden=true;
     const query=new URLSearchParams({...fields,limit:'100'});if(auditAsOf)query.set('asOf',auditAsOf);if(auditCursors[page])query.set('cursor',auditCursors[page]);
-    let focusMoved=false;
+    let focusMoved=false,focusTarget=null;
     const trackFocus=event=>{if(event.target!==auditRetry)focusMoved=true;};
     if(restoreRetryFocus)document.addEventListener('focusin',trackFocus,true);
-    try{const d=await req('/hq/audit?'+query);if(!current())return;auditPending=false;auditError=false;audit=d.events||[];auditActionsAvailable=d.actions||[];auditAsOf=d.asOf||'';auditNext=d.nextCursor||'';auditPageMessage=String(audit.length)+'건 표시 · 전체 이력 검색 · 날짜 기준: 한국시간';renderAudit();}
+    try{
+      const d=await req('/hq/audit?'+query);
+      if(!current())return;
+      auditPending=false;auditError=false;audit=d.events||[];auditActionsAvailable=d.actions||[];auditAsOf=d.asOf||'';auditNext=d.nextCursor||'';
+      auditPageMessage=String(audit.length)+'건 표시 · 전체 이력 검색 · 날짜 기준: 한국시간';
+      renderAudit();
+      focusTarget=byId('hqAuditSummary');
+    }
     catch(error){
       if(!current())return;
       auditPending=false;auditError=true;audit=[];auditPageMessage='조회 실패 · '+(error.message||'다시 시도해주세요.');renderAudit();auditRetry.hidden=false;
-      const active=document.activeElement;
-      if(restoreRetryFocus&&!focusMoved&&currentView==='audit'&&document.hasFocus()&&(active===document.body||active===auditRetry)){
-        auditRetry.focus({preventScroll:true});
-      }
+      focusTarget=auditRetry;
     }
     finally{
       if(restoreRetryFocus)document.removeEventListener('focusin',trackFocus,true);
-      if(current()){auditPending=false;auditControls();}
+      if(current()){
+        auditPending=false;auditControls();
+        const active=document.activeElement;
+        if(focusTarget&&restoreRetryFocus&&!focusMoved&&currentView==='audit'&&document.hasFocus()&&(active===document.body||active===auditRetry)){
+          focusTarget.focus({preventScroll:focusTarget===auditRetry});
+        }
+      }
     }
   };
   auditPager.querySelector('[data-audit-prev]').onclick=()=>loadAudit({page:auditIndex-1,reuse:true});
