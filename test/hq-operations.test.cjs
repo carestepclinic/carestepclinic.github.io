@@ -233,3 +233,52 @@ test('signup period and operator switches reject stale overview results',async t
  });await p.waitForFunction(()=>!!window.releaseSignup);await p.locator('#hqSignupMonitor select').selectOption('30');await p.waitForFunction(()=>document.querySelector('#hqSignupMonitor strong')?.textContent==='30건');await p.evaluate(()=>releaseSignup());assert.equal(await p.locator('#hqSignupMonitor strong').first().innerText(),'30건');
  await p.evaluate(()=>{document.getElementById('loginOverlay').classList.remove('hidden');});await p.waitForFunction(()=>document.querySelectorAll('#hqSignupMonitor strong').length===0);
 });
+
+for(const width of [1440,320])test('preventive recall receipt recovers a lost response with only result reads '+width,async t=>{
+ const p=await setup(t,width);
+ await p.evaluate(()=>{
+  const previous=req;window.recallCalls=[];window.recallLookupCount=0;window.failDeploymentRead=false;
+  req=async(path,opt)=>{
+   if(path==='/hq/deployment-status'){
+    if(failDeploymentRead)throw Error('Synthetic deployment status failure');
+    return {ok:true,automation:[{jobName:'preventive_push_daily',healthy:true,status:'ok'}]};
+   }
+   if(path.startsWith('/hq/automation/preventive_push_daily/runs/')){
+    const method=opt?.method||'GET',runId=path.split('/').pop();
+    recallCalls.push({method,runId});
+    if(method==='POST')throw Error('Synthetic execution response loss');
+    recallLookupCount++;
+    if(recallLookupCount===1)throw Error('Synthetic result lookup failure');
+    const startedAt='2026-12-28T11:00:00Z';
+    if(recallLookupCount===2)return {ok:true,run:{runId,status:'running',startedAt}};
+    return {ok:true,run:{runId,status:'completed',startedAt,finishedAt:'2026-12-28T11:00:02Z',result:{accepted:1,duplicate:2,unconfirmed:1}}};
+   }
+   return previous(path,opt);
+  };
+  document.querySelector('#hqDashboardDiagnostics').open=true;
+  return loadHqDeploymentStatus();
+ });
+ const start=p.locator('[data-hq-automation=preventive_push_daily]');
+ const result=p.getByRole('region',{name:'예방 리콜 실행 결과'});
+ const status=result.getByRole('status');
+ const lookup=result.getByRole('button',{name:'실행 결과 조회'});
+ await start.click();
+ await p.getByRole('button',{name:'확인 후 진행',exact:true}).click();
+ await p.waitForFunction(()=>document.querySelector('#hqRecallRunStatus').textContent.includes('실행 응답을 확인하지 못했습니다'));
+ const number=await result.locator('code').innerText();
+ assert.match(number,/^[a-f0-9-]{36}$/);
+ assert.ok(await start.isDisabled());
+ await lookup.click();
+ assert.match(await status.innerText(),/실행 결과를 조회하지 못했습니다/);
+ await lookup.click();
+ assert.match(await status.innerText(),/같은 번호로 조회/);
+ assert.ok(await start.isDisabled());
+ await lookup.click();
+ assert.match(await status.innerText(),/실행 결과를 확인했습니다/);
+ assert.deepEqual(await result.locator('#hqRecallRunCounts > div').allTextContents(),['새 발송 접수1건','중복으로 건너뜀2건','결과 미확정1건']);
+ await p.evaluate(()=>{failDeploymentRead=true;return loadHqDeploymentStatus();});
+ assert.equal(await result.locator('code').innerText(),number);
+ assert.match(await status.innerText(),/실행 결과를 확인했습니다/);
+ assert.deepEqual(await p.evaluate(()=>recallCalls),['POST','GET','GET','GET'].map(method=>({method,runId:number})));
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+});
