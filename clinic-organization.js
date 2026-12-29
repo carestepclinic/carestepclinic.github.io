@@ -157,10 +157,6 @@
   new MutationObserver(arrange).observe(dashboard,{childList:true});
   const banner=$('subscriptionBanner');if(banner)new MutationObserver(arrange).observe(banner,{attributes:true,attributeFilter:['class']});arrange();
  }
- function syncNav(){
-  const group=$('clinicMaterialNav');if(group){const children=[...group.querySelectorAll('.nav-item')];group.hidden=!children.some(n=>!n.classList.contains('saas-hidden')&&!n.classList.contains('role-ui-hidden'));if(children.some(n=>n.classList.contains('active')))group.open=true;}
- }
-
  function mountHospitalManagement(){
   const views=['onboarding','settings','account','voice','pilot'].map($).filter(Boolean);
   for(const root of views)root.classList.add('clinic-management-view');
@@ -264,9 +260,8 @@
  }
 
  function mount(){
-  mountPatientHeader();mountCompactSearch();mountDashboard();mountDashboardManagement();syncNav();mountHospitalManagement();
+  mountPatientHeader();mountCompactSearch();mountDashboard();mountDashboardManagement();mountHospitalManagement();
   const bar=$('r61-controls'),settings=$('settings');if(bar&&settings){settings.insertBefore(bar,$('emrSyncCenter'));bar.setAttribute('aria-label','발송·공개·연동 관리');}
-  document.querySelector('.nav-list')&&new MutationObserver(syncNav).observe(document.querySelector('.nav-list'),{subtree:true,attributes:true,attributeFilter:['class']});
   const original=global.crmTimelineOpen;timelineOpen=original;
   if(typeof original==='function')global.crmTimelineOpen=async function(patient,guardian){
    if(!patient)return;
@@ -274,7 +269,7 @@
    const loaded=workspace?.recordsLoaded;if(showWorkspaceTab('records',patient.id)&&loaded)return original(patient,guardian);
   };
  }
- global.ClinicOrganization={checkedTime,taskCategory,categoryRows,categoryCounts,workFilterLabel,resetToday:()=>todayControl?.select('attention'),groupPreventiveRows,mountCompactSearch,mountPatientHeader,clinicalRows,noticeLabel,updateTodayCounts,ageLabel,recentTemplates,taskPreview,createTabs,mountHospitalManagement,organizeWorkspace,showWorkspaceTab,mountDashboard,syncNav};
+ global.ClinicOrganization={checkedTime,taskCategory,categoryRows,categoryCounts,workFilterLabel,resetToday:()=>todayControl?.select('attention'),groupPreventiveRows,mountCompactSearch,mountPatientHeader,clinicalRows,noticeLabel,updateTodayCounts,ageLabel,recentTemplates,taskPreview,createTabs,mountHospitalManagement,organizeWorkspace,showWorkspaceTab,mountDashboard};
  if(typeof module!=='undefined')module.exports=global.ClinicOrganization;
  if(typeof document!=='undefined'){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount);else mount();}
 })(typeof window==='undefined'?globalThis:window);

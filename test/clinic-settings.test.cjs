@@ -121,8 +121,49 @@ test('HOME controls stay in HOME category and personal withdrawal is separated',
 test('account categories respect permissions and category search opens actual contents',async()=>{const {p,errors}=await open();await p.evaluate(()=>ClinicSettings.openSection(0));await p.getByRole('searchbox',{name:'설정 찾기',exact:true}).fill('요금제');await p.getByRole('searchbox',{name:'설정 찾기',exact:true}).press('Enter');assert.equal(await p.locator('[data-account-pane=billing]').isVisible(),true);await p.evaluate(()=>{saasMe.role='staff';saasMe.permissions={mode:'custom',keys:['team.manage']};ClinicSettings.openSection(1);});assert.equal(await p.locator('[data-account-pane=team]').isVisible(),true);assert.equal(await p.locator('#account .cs-settings-nav button').nth(5).isVisible(),false);assert.equal(await p.locator('#account .cs-settings-nav button').nth(0).isVisible(),false);assert.equal(await p.locator('.clinic-navigation [data-view=settings]').isVisible(),true);assert.equal(await p.evaluate(()=>go('account',{accountTab:'billing'})),false);assert.deepEqual(errors,[]);await p.close();});
 for(const width of [390,768,1440])test('unified account categories fit width '+width,async()=>{const {p,errors}=await open('index',width);for(const i of [1,5,6]){await p.evaluate(i=>ClinicSettings.openSection(i),i);assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'category '+i);if(process.env.SETTINGS_TEST_SHOTS)await p.screenshot({path:path.join(process.env.SETTINGS_TEST_SHOTS,'unified-'+i+'-'+width+'.png')});}assert.deepEqual(errors,[]);await p.close();});
 
-test('patient and guardian navigation preserve independent work groups and routes',async()=>{const {p,errors}=await open();assert.equal(await p.locator('[data-nav-group=patients]>summary').innerText(),'환자 관리');assert.equal(await p.locator('[data-nav-group=guardians]>summary').innerText(),'보호자 관리');assert.deepEqual(await p.locator('[data-nav-group=patients] .nav-copy b').allTextContents(),['환자 목록','사전문진']);for(const [view,options,title,group,selector] of [['patients',{},'환자 목록','patients','[data-view=patients]'],['practice',{practiceTab:'intake'},'사전문진','patients','[data-tab=intake]'],['library',{},'보호자 안내자료','guardians','[data-view=library]'],['followup',{},'상담·후속관리','guardians','[data-view=followup]'],['builder',{},'안내자료 작성','guardians','[data-view=library]']]){await p.evaluate(([v,o])=>go(v,o),[view,options]);assert.equal(await p.locator('#viewTitle').innerText(),title);assert.equal(await p.locator('[data-nav-group='+group+']').getAttribute('open'),'');assert.equal(await p.locator('[data-nav-group='+group+'] '+selector).getAttribute('aria-current'),'page');}assert.deepEqual(errors,[]);await p.close();});
-test('patient and guardian work groups retain per-menu permission checks',async()=>{const {p,errors}=await open();const result=await p.evaluate(()=>{saasMe.role='staff';saasMe.permissions={mode:'custom',keys:['clinical.scope','permissions.v2',...clinicExpandPermissions(['materials.read'])]};renderSaasAccount();ClinicNavigation.sync('library');return [...document.querySelectorAll('[data-nav-group=patients] .nav-item,[data-nav-group=guardians] .nav-item')].map(b=>[b.dataset.view,b.dataset.tab||'',b.hidden]);});assert.deepEqual(result,[['patients','',false],['practice','intake',true],['library','',false],['followup','',true]]);assert.equal(await p.locator('[data-nav-group=patients]').isVisible(),true);assert.deepEqual(errors,[]);await p.close();});
+test('unified patient and guardian navigation preserves existing routes',async()=>{
+ const {p,errors}=await open();
+ try{
+  const group=p.locator('[data-nav-group=patients]');
+  assert.match(await group.locator(':scope>summary').innerText(),/^환자·보호자 관리/);
+  assert.equal(await p.locator('[data-nav-group=guardians]').count(),0);
+  for(const [view,options,title,selector] of [
+   ['patients',{},'환자 목록','[data-view=patients]:not([data-patient-section])'],
+   ['practice',{practiceTab:'intake'},'사전문진','[data-tab=intake]'],
+   ['library',{},'보호자 안내자료','[data-view=library]'],
+   ['followup',{},'상담·후속관리','[data-view=followup]'],
+   ['builder',{},'안내자료 작성','[data-view=library]']
+  ]){
+   await p.evaluate(([view,options])=>go(view,options),[view,options]);
+   assert.equal(await p.locator('#viewTitle').innerText(),title);
+   assert.equal(await group.getAttribute('open'),'');
+   assert.equal(await group.locator(selector).getAttribute('aria-current'),'page');
+  }
+  assert.deepEqual(errors,[]);
+ }finally{await p.close();}
+});
+test('unified work groups retain per-menu permission checks and hide empty headings',async()=>{
+ const {p,errors}=await open();
+ try{
+  const group=p.locator('[data-nav-group=patients]');
+  const patientWork=group.locator('[data-nav-subgroup=patient-work]');
+  const guardianWork=group.locator('[data-nav-subgroup=guardian-work]');
+  const restrict=async (permission,view)=>p.evaluate(([permission,view])=>{
+   saasMe.role='staff';
+   saasMe.permissions={mode:'custom',keys:['clinical.scope','permissions.v2',...clinicExpandPermissions([permission])]};
+   saasMe.entitlements.plan.features.carestepHome=false;
+   renderSaasAccount();
+   go(view);
+  },[permission,view]);
+  await restrict('materials.read','library');
+  assert.deepEqual(await patientWork.locator('.nav-item:visible .nav-copy b').allTextContents(),['환자 목록']);
+  assert.deepEqual(await guardianWork.locator('.nav-item:visible .nav-copy b').allTextContents(),['보호자 안내자료']);
+  await restrict('patients.read','patients');
+  assert.deepEqual(await patientWork.locator('.nav-item:visible .nav-copy b').allTextContents(),['환자 목록']);
+  assert.equal(await guardianWork.isVisible(),false);
+  assert.deepEqual(errors,[]);
+ }finally{await p.close();}
+});
 
 test('clinical support and record menus retain distinct routes and permissions',async()=>{const {p,errors}=await open();await p.evaluate(()=>ClinicNavigation.sync('dashboard'));assert.deepEqual(await p.locator('[data-nav-group=clinical] .nav-copy b').evaluateAll(labels=>labels.map(label=>label.firstChild.nodeValue)),['진료 동의서','입원 보드','수술·검사 일정','마취 기록','수술대장','처방 계산','진료 프로토콜']);assert.deepEqual(await p.locator('[data-nav-group=records] .nav-copy b').evaluateAll(labels=>labels.map(label=>label.firstChild.nodeValue)),['진료노트','건강검진 기록','치과 기록','신경검사 기록','안과 기록','만성질환 기록']);await p.evaluate(()=>{saasMe.role='staff';saasMe.permissions={mode:'custom',keys:['clinical.scope',...clinicExpandPermissions(['clinical.dental.read','clinical.protocols.read'])]};renderSaasAccount();ClinicNavigation.sync('practice');});assert.equal(await p.locator('[data-nav-group=clinical] [data-tab=surgery]').getAttribute('hidden'),'');assert.equal(await p.locator('[data-nav-group=records] [data-tab=dental]').getAttribute('hidden'),null);assert.equal(await p.locator('[data-nav-group=clinical] [data-tab=protocols]').getAttribute('hidden'),null);assert.deepEqual(errors,[]);await p.close();});
 test('clinical labels retain existing routes across support and records',async()=>{const {p,errors}=await open();for(const tab of ['calc','ward','surgery','dental','neuro','ophthalmic','chronic','protocols']){const group=['calc','ward','surgery','protocols'].includes(tab)?'clinical':'records';await p.locator('[data-nav-group='+group+']').evaluate(x=>x.open=true);await p.locator('[data-nav-group='+group+'] [data-tab='+tab+']').click();assert.equal(await p.evaluate(()=>CarestepPractice.route()),tab);assert.equal(await p.locator('[data-nav-group='+group+'] [data-tab='+tab+']').getAttribute('aria-current'),'page');}assert.deepEqual(errors,[]);await p.close();});

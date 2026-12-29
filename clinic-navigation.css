@@ -78,6 +78,7 @@
   gap:3px;
   min-width:0;
  }
+ .clinic-navigation .cs-nav-subgroup[hidden]{display:none}
  .clinic-calm #appView .clinic-navigation .cs-nav-subgroup>.cs-nav-section-label{
   margin:7px 0 2px;
   padding:7px 8px 0;

@@ -175,6 +175,46 @@ for(const width of [390,1440])test('Clinic category accordion keeps the current 
  assert.deepEqual(await expanded.evaluateAll(groups=>groups.map(g=>g.dataset.navGroup)),['clinical']);
  assert.deepEqual(await p.evaluate(()=>writes),[]);
 });
+for(const width of [320,1440])test('Clinic opens all allowed patient and guardian links together '+width,async t=>{
+ const p=await setup(t,width);
+ const favorites=['view:patients','intake','view:library','view:followup'];
+ await p.evaluate(favorites=>{
+  saasMe.clinic.plan='ENTERPRISE';
+  localStorage.setItem('carestep.navigation.favorites:'+JSON.stringify(['test','owner']),JSON.stringify(favorites));
+  go('dashboard');
+  ClinicNavigation.permissions();
+ },favorites);
+ await menu(p,false,width);
+ const group=p.locator('[data-nav-group=patients]');
+ const summary=group.locator(':scope>summary');
+ assert.match(await summary.innerText(),/^환자·보호자 관리/);
+ await summary.press('Enter');
+ assert.equal(await group.locator('details').count(),0);
+ const patientWork=group.locator('[data-nav-subgroup=patient-work]');
+ const guardianWork=group.locator('[data-nav-subgroup=guardian-work]');
+ for(const [work,label,links] of [
+  [patientWork,'환자 업무',['환자 목록','사전문진','HOME 가입 현황']],
+  [guardianWork,'보호자 업무',['상담·후속관리','보호자 안내자료']]
+ ]){
+  const heading=work.locator('.cs-nav-section-label');
+  assert.equal(await heading.innerText(),label);
+  assert.deepEqual(await work.locator('.nav-item:visible .nav-copy b').allTextContents(),links);
+  assert.equal(await work.evaluate(el=>{
+   const heading=getComputedStyle(el.querySelector('.cs-nav-section-label'));
+   const link=getComputedStyle(el.querySelector('.nav-item'));
+   return parseFloat(heading.borderBlockStartWidth)>0&&parseFloat(link.paddingInlineStart)>parseFloat(heading.paddingInlineStart);
+  }),true);
+ }
+ assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+ assert.deepEqual((await p.locator('.cs-favorite-links [data-favorite-route]').evaluateAll(links=>links.map(link=>link.dataset.favoriteRoute))).sort(),[...favorites].sort());
+ await patientWork.locator('[data-patient-section=home]').click();
+ assert.equal(await p.locator('#viewTitle').innerText(),'HOME 가입 현황');
+ await menu(p,false,width);
+ assert.equal(await group.getAttribute('open'),'');
+ await guardianWork.locator('[data-view=followup]').click();
+ assert.equal(await p.locator('#viewTitle').innerText(),'상담·후속관리');
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
+});
 for(const width of [390,820,1440]){
  test('Clinic work groups preserve existing routes and old favorites '+width,async t=>{
   const p=await setup(t,width);await menu(p,false,width);
@@ -266,7 +306,7 @@ for(const width of [820,1440])test('collapsed Clinic exposes saved favorites and
  await p.evaluate(()=>{saasMe={role:'staff',clinic:{id:'other'},user:{id:'other'}};ClinicNavigation.sync('dashboard');});assert.equal(await pins.isVisible(),false);
 });
 for(const hq of [false,true])test('category attention reflects permitted notices without adding counts '+hq,async t=>{
- const p=await setup(t,1440,hq),group=hq?'[data-hq-nav-group=clinic]':'[data-nav-group=guardians]',source=hq?'#navApprovalCount':'#navFollowupBadge';
+ const p=await setup(t,1440,hq),group=hq?'[data-hq-nav-group=clinic]':'[data-nav-group=patients]',source=hq?'#navApprovalCount':'#navFollowupBadge';
  await p.evaluate(s=>{const e=document.querySelector(s);e.textContent='3';e.hidden=false;e.classList.remove('hidden');if(e.parentElement.classList.contains('nav-followup-status'))e.parentElement.hidden=false;},source);
  await p.waitForFunction(g=>document.querySelector(g+' .nav-group-attention')?.hidden===false,group);assert.equal(await p.locator(group+' .nav-group-attention').isVisible(),true);
  await p.locator(group+(hq?' [data-hq-nav-toggle]':'>summary')).click();assert.equal(await p.locator(group+' .nav-group-attention').isVisible(),false);
@@ -482,7 +522,7 @@ for(const width of [320,1440])test('Clinic category guidance keeps location, aut
  assert.equal(await path.isVisible(),true);
  await dialog.getByRole('checkbox',{name:'선택한 항목만 보기',exact:true}).uncheck();
  await search.fill('HOME 가입 현황');
- assert.equal(await path.innerText(),'환자 관리 › 환자 목록 › HOME 가입 현황');
+ assert.equal(await path.innerText(),'환자·보호자 관리 › 환자 업무 › HOME 가입 현황');
  assert.equal(await dialog.getByRole('checkbox',{name:'환자 목록',exact:true}).isVisible(),true);
  await p.evaluate(()=>{
   const prior=saasHasFeature;

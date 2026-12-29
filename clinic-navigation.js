@@ -1,7 +1,8 @@
 /* One navigation tree over the existing views. Routes contain no clinical data. */
 (function(g){
  'use strict';
- const practice={visitdraft:['진료 기록','진료노트','CARESTEP NOTE'],personnel:['병원 운영','직원 인사 관리'],attendance:['병원 운영','직원 근태 관리'],ledger:['진료 지원','수술대장'],consents:['진료 지원','진료 동의서'],bookings:['진료 지원','수술·검사 일정'],healthcheck:['진료 기록','건강검진 기록'],purchases:['병원 운영','물품 관리'],ops:['병원 운영','업무 체크리스트'],intake:['환자 관리','사전문진'],calc:['진료 지원','처방 계산'],ward:['진료 지원','입원 보드'],surgery:['진료 지원','마취 기록'],dental:['진료 기록','치과 기록'],neuro:['진료 기록','신경검사 기록'],chronic:['진료 기록','만성질환 기록'],ophthalmic:['진료 기록','안과 기록'],protocols:['진료 지원','진료 프로토콜']};
+ const patientGuardianSection='환자·보호자 관리';
+ const practice={visitdraft:['진료 기록','진료노트','CARESTEP NOTE'],personnel:['병원 운영','직원 인사 관리'],attendance:['병원 운영','직원 근태 관리'],ledger:['진료 지원','수술대장'],consents:['진료 지원','진료 동의서'],bookings:['진료 지원','수술·검사 일정'],healthcheck:['진료 기록','건강검진 기록'],purchases:['병원 운영','물품 관리'],ops:['병원 운영','업무 체크리스트'],intake:[patientGuardianSection,'사전문진'],calc:['진료 지원','처방 계산'],ward:['진료 지원','입원 보드'],surgery:['진료 지원','마취 기록'],dental:['진료 기록','치과 기록'],neuro:['진료 기록','신경검사 기록'],chronic:['진료 기록','만성질환 기록'],ophthalmic:['진료 기록','안과 기록'],protocols:['진료 지원','진료 프로토콜']};
  const proWorkflowDescriptions={
   visitdraft:'진료 메모를 차트 초안과 보호자 안내 초안으로 정리합니다.',
   personnel:'직원별 인사카드, 계약 이력과 월별 급여를 관리합니다.',
@@ -13,7 +14,7 @@
   chronic:{keys:['clinical.ai','clinical.chronic.edit'],feature:'clinicalLabImport'},
   calc:{keys:['clinical.calculate'],feature:'clinicalCalculator'}
  };
- const views={dashboard:['','오늘 진료'],patients:['환자 관리','환자 목록'],library:['보호자 관리','보호자 안내자료'],builder:['보호자 관리','안내자료 작성'],followup:['보호자 관리','상담·후속관리'],training:['병원 운영','직원 교육'],pilot:['병원 운영','운영 통계'],settings:['설정·계정','병원 설정'],onboarding:['도움말·문의','처음 사용 설정'],voice:['도움말·문의','문의·요청']};
+ const views={dashboard:['','오늘 진료'],patients:[patientGuardianSection,'환자 목록'],library:[patientGuardianSection,'보호자 안내자료'],builder:[patientGuardianSection,'안내자료 작성'],followup:[patientGuardianSection,'상담·후속관리'],training:['병원 운영','직원 교육'],pilot:['병원 운영','운영 통계'],settings:['설정·계정','병원 설정'],onboarding:['도움말·문의','처음 사용 설정'],voice:['도움말·문의','문의·요청']};
  const account={my:'내 계정',team:'직원·권한',billing:'요금제·구독',security:'보안·데이터',legal:'이용약관·개인정보'};
  const dailyShortcuts=[
   ['[data-tab="bookings"]','일정'],
@@ -29,7 +30,7 @@
    {keywords:'급여 월별 급여·명세서 급여명세서 임금명세서',path:'병원 운영 › 직원 인사 관리 › 직원 선택 › 월별 급여·명세서'}:
    {keywords:'급여 임금명세서 급여명세서',path:'병원 운영 › 직원 인사 관리 › 내 임금명세서'};
   if(id==='view:patients'&&g.ClinicHomeDirectory?.canRead?.())return {
-   keywords:'HOME 가입 현황 홈 가입 현황 HOME 보호자 연결',path:'환자 관리 › 환자 목록 › HOME 가입 현황'
+   keywords:'HOME 가입 현황 홈 가입 현황 HOME 보호자 연결',path:patientGuardianSection+' › 환자 업무 › HOME 가입 현황'
   };
   return null;
  }
@@ -95,10 +96,12 @@
    const {view,tab,navAccount,trainingSection,patientSection}=b.dataset;
    if(!(tab?Object.hasOwn(practice,tab):navAccount?Object.hasOwn(account,navAccount):Object.hasOwn(views,view))||
       !availableNavItem(b)||!navAllowed(b))continue;
-   const section=b.closest('[data-nav-group]')?.querySelector(':scope>summary')?.textContent|| (view==='settings'?'설정·계정':'');
+   const category=b.closest('[data-nav-group]');
+   const section=(category?.querySelector(':scope>summary')?.textContent||(view==='settings'?'설정·계정':'')).replace(/확인$/,'').trim();
+   const subsection=category?.dataset.navGroup==='patients'?b.closest('[data-nav-subgroup]')?.querySelector('.cs-nav-section-label')?.textContent:'';
    const title=shortcutLabel(b);
    const aliases=patientSection==='home'?'홈 가입 현황 HOME 보호자 연결':tab==='attendance'&&canManageWorkforce('attendance.manage')?'근태 출퇴근 근무표':menuAliases[tab||navAccount]||'';
-   entries.push({id:favoriteId(b),title,section:section.replace(/확인$/,'').trim(),search:aliases,view,
+   entries.push({id:favoriteId(b),title,section:[section,subsection].filter(Boolean).join(' › '),search:aliases,view,
     options:{practiceTab:tab,accountTab:navAccount,trainingSection,patientSection}});
   }
   if(entries.some(e=>e.id==='personnel'))entries.push({id:'personnel:payroll',title:payrollLabel(),section:'병원 운영 › 직원 인사 관리',search:'급여 월급 급여명세서 임금명세서 월별 급여',view:'practice',options:{practiceTab:'personnel',personnelPayroll:true}});
@@ -231,7 +234,7 @@
   }
  }
  function collapseMobile(){const s=document.querySelector('.sidebar');s?.classList.remove('pt-menu-expanded');s?.querySelector('[data-practice-menu]')?.setAttribute('aria-expanded','false');}
- function sync(view){if(!nav||!view)return;permissions(false);const r=route(view);const accountSummary=document.querySelector('.cs-account-details>summary');if(accountSummary){const role={owner:'원장',admin:'관리자',vet:'수의사',staff:'직원'}[saasMe?.role]||'';const label=[saasMe?.user?.display_name||saasMe?.user?.name||'내 계정',role].filter(Boolean).join(' · ');if(accountSummary.textContent!==label)accountSummary.textContent=label;}document.body.classList.toggle('clinic-clinical-view',view==='practice'&&['calc','ward','surgery','protocols','dental','neuro','ophthalmic','chronic','healthcheck'].includes(r.practiceTab));const pair=view==='training'&&r.trainingSection==='sop'?['병원 운영','업무지침(SOP)']:view==='practice'?(r.practiceTab==='attendance'?['병원 운영',attendanceLabel()]:practice[r.practiceTab]):view==='patients'&&r.patientSection==='home'?['환자 관리','HOME 가입 현황']:view==='account'?['설정·계정',['team','billing','security'].includes(r.accountTab)?'병원 설정':account[r.accountTab]]:views[view];let selected=null;for(const b of nav.closest('.sidebar').querySelectorAll('.nav-item')){const hospital=view==='account'&&['team','billing','security'].includes(r.accountTab);const on=b.dataset.view===(hospital?'settings':view==='builder'?'library':view)&&(!b.dataset.tab||b.dataset.tab===r.practiceTab)&&(!b.dataset.navAccount||b.dataset.navAccount===r.accountTab)&&(!b.dataset.trainingSection||b.dataset.trainingSection===r.trainingSection)&&(view!=='patients'||b.dataset.patientSection===r.patientSection);b.classList.toggle('active',on);if(b.dataset.tab)b.setAttribute('aria-pressed',String(on));if(on){b.setAttribute('aria-current','page');selected=b;}else b.removeAttribute('aria-current');}
+ function sync(view){if(!nav||!view)return;permissions(false);const r=route(view);const accountSummary=document.querySelector('.cs-account-details>summary');if(accountSummary){const role={owner:'원장',admin:'관리자',vet:'수의사',staff:'직원'}[saasMe?.role]||'';const label=[saasMe?.user?.display_name||saasMe?.user?.name||'내 계정',role].filter(Boolean).join(' · ');if(accountSummary.textContent!==label)accountSummary.textContent=label;}document.body.classList.toggle('clinic-clinical-view',view==='practice'&&['calc','ward','surgery','protocols','dental','neuro','ophthalmic','chronic','healthcheck'].includes(r.practiceTab));const pair=view==='training'&&r.trainingSection==='sop'?['병원 운영','업무지침(SOP)']:view==='practice'?(r.practiceTab==='attendance'?['병원 운영',attendanceLabel()]:practice[r.practiceTab]):view==='patients'&&r.patientSection==='home'?[patientGuardianSection,'HOME 가입 현황']:view==='account'?['설정·계정',['team','billing','security'].includes(r.accountTab)?'병원 설정':account[r.accountTab]]:views[view];let selected=null;for(const b of nav.closest('.sidebar').querySelectorAll('.nav-item')){const hospital=view==='account'&&['team','billing','security'].includes(r.accountTab);const on=b.dataset.view===(hospital?'settings':view==='builder'?'library':view)&&(!b.dataset.tab||b.dataset.tab===r.practiceTab)&&(!b.dataset.navAccount||b.dataset.navAccount===r.accountTab)&&(!b.dataset.trainingSection||b.dataset.trainingSection===r.trainingSection)&&(view!=='patients'||b.dataset.patientSection===r.patientSection);b.classList.toggle('active',on);if(b.dataset.tab)b.setAttribute('aria-pressed',String(on));if(on){b.setAttribute('aria-current','page');selected=b;}else b.removeAttribute('aria-current');}
   syncCurrentCategory();syncRail();syncFavorites();const next=view+JSON.stringify(r);if(next!==signature){const group=selected?.closest('[data-nav-group]');for(const d of nav.querySelectorAll('[data-nav-group]'))d.open=d===group;if(selected?.closest('.cs-record-menu'))selected.closest('.cs-record-menu').open=true;signature=next;}
   if(pair){const [section,menuName,screenTitle=menuName]=pair;const title=document.getElementById('viewTitle');if(title)title.textContent=screenTitle;document.getElementById('clinicNavigationPath')?.remove();const live=document.getElementById('clinicViewAnnouncement');if(live)live.textContent=(section?section+' · ':'')+screenTitle+' 화면입니다.';}
  }
@@ -542,13 +545,13 @@
    const label=b.querySelector('.nav-copy b')||b;
    label.textContent=practice[tab][1];addAiBadge(b,tab,label);
   }
-  const paths={dashboard:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',patients:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M20 8v6 M17 11h6',records:'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5',clinical:'M9 3h6v6h6v6h-6v6H9v-6H3V9h6z',guardians:'M21 11a8 8 0 0 1-8 8H6l-4 3 1-6a8 8 0 1 1 18-5 M7 9h10 M7 13h6',operations:'M4 21V5h16v16 M9 5V2h6v3 M8 9h1 M15 9h1 M8 13h1 M15 13h1 M10 21v-4h4v4',settings:'M4 7h16 M4 17h16 M8 4v6 M16 14v6',help:'M9 9a3 3 0 1 1 5 2c-2 1-2 1-2 3 M12 17h.01 M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20'};
+  const paths={dashboard:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',patients:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M20 8v6 M17 11h6',records:'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5',clinical:'M9 3h6v6h6v6h-6v6H9v-6H3V9h6z',operations:'M4 21V5h16v16 M9 5V2h6v3 M8 9h1 M15 9h1 M8 13h1 M15 13h1 M10 21v-4h4v4',settings:'M4 7h16 M4 17h16 M8 4v6 M16 14v6',help:'M9 9a3 3 0 1 1 5 2c-2 1-2 1-2 3 M12 17h.01 M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20'};
   for(const [key,path] of Object.entries(paths)){const target=key==='dashboard'?nav.querySelector('.nav-home'):nav.querySelector('[data-nav-group="'+key+'"]>summary')||(key==='settings'?nav.querySelector('[data-view="settings"]'):null);if(!target||target.querySelector('.cs-nav-icon'))continue;const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('class','cs-nav-icon');icon.setAttribute('aria-hidden','true');icon.setAttribute('focusable','false');const line=document.createElementNS('http://www.w3.org/2000/svg','path');line.setAttribute('d',path);icon.append(line);target.prepend(icon);}
  }
  function sidebarAccount(){return nav.closest('.sidebar').querySelector('[data-nav-account="my"]');}
  function init(){if(!nav)return;decorateNavigation();initCompactNavigation();initSidebarSearch();const desktop=document.createElement('button');desktop.type='button';desktop.className='cs-desktop-menu';desktop.setAttribute('aria-controls','clinicMainNavigation');const compact=()=>{const folded=document.body.classList.contains('cs-menu-collapsed');desktop.innerHTML='<span aria-hidden="true">'+(folded?'›':'‹')+'</span>';desktop.setAttribute('aria-label',folded?'메뉴 열기':'메뉴 접기');desktop.title=folded?'메뉴 열기':'메뉴 접기';desktop.setAttribute('aria-expanded',String(!folded));};desktop.onclick=()=>{document.body.classList.toggle('cs-menu-collapsed');compact();};nav.closest('.sidebar').querySelector('.sidebar-brand').append(desktop);compact();const pill=document.getElementById('saasPlanPill');if(pill&&!pill.closest('.cs-account-details')){const account=document.createElement('details');account.className='cs-account-details';account.innerHTML='<summary>내 계정</summary>';pill.before(account);account.append(pill);const link=sidebarAccount();if(link){link.addEventListener('click',()=>account.open=false);account.append(link);}}nav.querySelector('[data-nav-guide]')?.addEventListener('click',()=>document.getElementById('openScreenGuide')?.click());document.body.classList.add('clinic-navigation-ready');const sidebar=nav.closest('.sidebar');let toggle=sidebar.querySelector('[data-practice-menu]');if(!toggle){toggle=document.createElement('button');toggle.type='button';toggle.dataset.practiceMenu='';toggle.className='pt-mobile-global-menu';toggle.textContent='전체 메뉴';sidebar.querySelector('.sidebar-brand').append(toggle);}nav.id='clinicMainNavigation';toggle.setAttribute('aria-controls',nav.id);toggle.setAttribute('aria-expanded','false');toggle.onclick=()=>toggle.setAttribute('aria-expanded',String(sidebar.classList.toggle('pt-menu-expanded')));toggle.onkeydown=e=>{if(e.key==='Escape')collapseMobile();};nav.addEventListener('keydown',e=>{if(e.key==='Escape'){collapseMobile();toggle.focus();}});sync(document.querySelector('.view.active-view')?.id||'dashboard');syncSidebarSearch();}
  // Public UI check only. Never reload a clinical form or copy patient data into a new tab.
- const uiBuild='20261228-sidebar-search';
+ const uiBuild='20261229-patient-guardian';
  let checkedUI='',checkingUI=false,updateDismissed=false;
  function showUpdate(){
   if(updateDismissed||document.getElementById('clinicUIUpdate'))return;
