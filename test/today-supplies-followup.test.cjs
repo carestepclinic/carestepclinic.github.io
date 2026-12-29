@@ -10,6 +10,48 @@ async function setup(t,width,hq=false){const p=await browser.newPage({viewport:{
 }
 
 async function seedSupplies(p){await p.evaluate(()=>{window.supplyReads=0;window.supplyFail=false;window.supplyData={items:[{id:'a',name:'합성 일반 물품',quantity:2,unit:'개',status:'needed'},{id:'b',name:'합성 긴급 물품',quantity:1,unit:'상자',status:'needed',urgent:true},{id:'c',name:'합성 입고 물품',quantity:3,unit:'개',status:'partial'},{id:'d',name:'완료 물품',quantity:1,status:'received'}],claims:[{id:'claim',status:'sent'},{id:'done',status:'completed'}],categories:[],vendors:[],manager:true};supplyData.items=supplyData.items.map(x=>({createdAt:'2026-11-17',updatedAt:'2026-11-17',events:[],requester:'시험 직원',received:0,...x}));const old=saasRequest;saasRequest=async(path,o)=>{if(path==='/saas/operations/purchases'||path==='/saas/operations/purchases/summary'){supplyReads++;if(supplyFail)throw Error('synthetic failure');if(path.endsWith('/summary'))return {counts:{needed:supplyData.items.filter(x=>x.status==='needed').length,urgent:supplyData.items.filter(x=>x.status==='needed'&&x.urgent).length,incoming:supplyData.items.filter(x=>['ordered','partial'].includes(x.status)).length,claims:supplyData.claims.filter(x=>['requested','sent'].includes(x.status)).length}};return structuredClone(supplyData);}return old(path,o);};CarestepTodayPurchases.clear();go('dashboard');});await p.waitForFunction(()=>document.querySelector('.cs-supply-counts'))}
+for(const width of [320,1440])test('followup summary opens each pending category without changing records '+width,async t=>{
+ const p=await setup(t,width);
+ await p.evaluate(async()=>{
+  const dispatch=saasRequest;
+  const task={caseKey:'case',stageDay:1,patientName:'검증 환자',dueAt:'2026-01-02T01:00:00Z',dueDate:'2026-01-02',status:'scheduled'};
+  window.pendingMessages=[
+   {id:'failed',status:'failed',channel:'sms',sendAt:'2026-01-02T02:00:00Z',lastError:'번호 오류'},
+   {id:'failed',status:'failed',channel:'sms'},
+   {id:'acknowledged',status:'failed',failureAcknowledgedAt:'2026-01-03'}
+  ];
+  window.pendingSurveys=[{id:'watch',status:'responded',alertLevel:'watch'},{id:'acknowledged',status:'responded',alertLevel:'urgent',acknowledgedAt:'2026-01-03'}];
+  saasRequest=async(path,options)=>{
+   if(path==='/saas/followup/tasks')return {items:[
+    {...task,id:'next',title:'예정 업무',operationalStatus:'scheduled'},
+    {...task,id:'late',title:'지연된 검증 업무',operationalStatus:'overdue'},
+    {...task,id:'done',title:'완료된 검증 업무',status:'completed',operationalStatus:'overdue'}
+   ]};
+   if(path.startsWith('/saas/followup/messages?'))return {jobs:pendingMessages};
+   if(path.startsWith('/saas/surveys?'))return {surveys:pendingSurveys};
+   return dispatch(path,options);
+  };
+  saasMe.clinic.plan='ENTERPRISE';
+  go('followup');
+  setFollowupGuideMode('operation');
+  await Promise.all([loadMessagingJobs(false),loadGuardianSurveys(false)]);
+ });
+ assert.equal(await p.locator('#internalFollowupBoard .internal-followup-row').first().locator('b').innerText(),'검증 환자 · 지연된 검증 업무');
+ assert.equal(await p.locator('#followupPriority [data-message-failure-id]').count(),1);
+ assert.match(await p.locator('#followupPriority [data-message-failure-id]').innerText(),/후속관리 알림[\s\S]*번호 오류/);
+ assert.equal(await p.locator('#guardianSurveyList [data-survey-ack]').count(),1);
+ await p.locator('#followupOverviewDetails summary').click();
+ assert.equal(await p.locator('#guideOpAttention').innerText(),'3');
+ for(const [label,heading] of [['지연 업무 1건','후속관리 업무'],['문자 발송 실패 1건','발송 확인 필요'],['주의 보호자 응답 1건','보호자 회복응답']]){
+  await p.getByRole('button',{name:label,exact:true}).press('Enter');
+  assert.equal(await p.evaluate(()=>document.activeElement.textContent),heading);
+ }
+ await p.evaluate(async()=>{pendingSurveys=[];await loadGuardianSurveys(false);});
+ assert.equal(await p.locator('#guideOpAttention').innerText(),'2');
+ assert.equal(await p.locator('#guideOpAttentionLinks [data-attention-count=surveyCount]').isVisible(),false);
+ assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+ assert.deepEqual(await p.evaluate(()=>writes),[]);
+});
 for(const width of [390,1440])test('followup attention and scheduled counts stay separate '+width,async t=>{
  const p=await setup(t,width);await p.evaluate(async()=>{followupAllowed=()=>true;const old=saasRequest;saasRequest=async(path,o)=>path==='/saas/followup/tasks'?{items:[{id:'late',status:'scheduled',operationalStatus:'overdue'},{id:'next',status:'scheduled',operationalStatus:'scheduled'},{id:'next2',status:'scheduled',operationalStatus:'scheduled'},{id:'done',status:'completed',operationalStatus:'overdue'},{id:'cancel',status:'cancelled'}]}:old(path,o);await ClinicFollowupTasks.load();messagingJobs=[{id:'failed',status:'failed'},{id:'failed',status:'failed'},{id:'read',status:'failed',failureAcknowledgedAt:'done'}];guardianSurveys=[{id:'watch',status:'responded',alertLevel:'watch'},{id:'old',status:'responded',alertLevel:'urgent',acknowledgedAt:'done'}];updateDailyWorkflowIndicators();});
  assert.equal(await p.locator('#navFollowupBadge').textContent(),'확인 필요 3');assert.equal(await p.locator('#navFollowupScheduled').textContent(),'예정 2');assert.equal(await p.locator('[data-nav-group=patients] .nav-group-attention').getAttribute('hidden'),null);
