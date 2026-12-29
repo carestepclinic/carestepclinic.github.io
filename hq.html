@@ -60,7 +60,7 @@
 
 /* v10.1-I.2 · links work even when later JavaScript initialization fails */
 .hq-nav-link{display:flex;align-items:center;gap:7px;width:100%;text-align:left;border:0;background:transparent;border-radius:10px;padding:10px 12px;margin-bottom:5px;font-size:12px;font-weight:800;color:#536178;cursor:pointer;text-decoration:none}.hq-nav-link:hover{background:#f3f6fa;color:#1f5eff}.btn-link{text-decoration:none;display:inline-block}
-.hq-deployment-card{border-color:#cfdcf2;background:#fbfdff}.hq-deployment-grid{display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:8px;margin:10px 0}.hq-deployment-grid>div{border:1px solid var(--line);border-radius:10px;background:#fff;padding:9px}.hq-deployment-grid span{display:block;color:var(--muted);font-size:12px}.hq-deployment-grid b{display:block;margin-top:4px;font-size:12px}.hq-deployment-summary{font-size:12px;color:#5d6d84;line-height:1.55}.hq-automation-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.hq-automation-actions .btn.bad{border-color:#edc9c5;color:var(--red);background:#fff8f7}@media(max-width:850px){.hq-deployment-grid{grid-template-columns:repeat(2,minmax(120px,1fr))}}
+.hq-deployment-card{border-color:#cfdcf2;background:#fbfdff}.hq-deployment-grid{display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:8px;margin:10px 0}.hq-deployment-grid>div{border:1px solid var(--line);border-radius:10px;background:#fff;padding:9px}.hq-deployment-grid span{display:block;color:var(--muted);font-size:12px}.hq-deployment-grid b{display:block;margin-top:4px;font-size:12px}.hq-deployment-summary{font-size:12px;color:#5d6d84;line-height:1.55}.hq-automation-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.hq-recall-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:100%}.hq-automation-actions .btn.bad{border-color:#edc9c5;color:var(--red);background:#fff8f7}@media(max-width:850px){.hq-deployment-grid{grid-template-columns:repeat(2,minmax(120px,1fr))}}
 </style>
 <style>.plan-card label{font-size:12px;line-height:1.6}.plan-card .input{min-height:42px;width:100%;font-size:14px}.plan-card>p:first-of-type{min-height:40px}.plan-card summary{cursor:pointer;font-weight:700;margin:12px 0}.plan-card .price-row{grid-template-columns:1fr}.plan-card .limits{grid-template-columns:1fr}.plan-card .feature-grid{gap:10px}.plan-card h3{font-size:20px}@media(max-width:1100px){#planGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:650px){#planGrid{grid-template-columns:1fr}}</style><link rel="stylesheet" href="hq-ux.css?v=hq-clinic-workflows">
 <link rel="stylesheet" href="staff-training.css?v=20261105-sop-filters">
@@ -267,7 +267,7 @@ function syncCustomerSuccessQuickButtons(){document.querySelectorAll('[data-cs-q
 function customerSuccessPriority(x){const sub=x.subscription||{};if(sub.status==='past_due')return 0;if(sub.status==='trialing'&&Number.isFinite(sub.trialDaysLeft)&&sub.trialDaysLeft<=3)return 1;if(x.inactive14)return 2;if(!(x.onboarding?.basicReady??x.onboarding?.ready)&&Number(x.ageDays||0)>=3)return 3;if(x.status==='risk')return 4;if(x.status==='watch')return 5;return 9;}
 
 let hqConnectPending=false;
-async function connect(){if(hqConnectPending)return;hqConnectPending=true;const button=$('connect'),label=button?.textContent;if(button){button.disabled=true;button.textContent='HQ 연결 중…';}const hadSession=!!hqSessionToken();if(hadSession&&!key())$('loginOverlay').classList.add('hq-session-restoring');try{const base=endpoint();if(!/^https:\/\//i.test(base))throw new Error('Worker URL은 https:// 로 시작해야 합니다.');const master=key();if(!master&&!hadSession)throw new Error('최초 연결을 위해 CARESTEP_HQ_KEY를 입력해주세요.');localStorage.setItem(ENDPOINT_KEY,base);$('loginStatus').textContent=master?'안전한 7일 세션 발급 중…':'저장된 세션 확인 중…';if(master){const issued=await req('/hq/session',{method:'POST',body:JSON.stringify({days:7})});localStorage.setItem(HQ_SESSION_KEY,issued.token);localStorage.setItem(HQ_SESSION_EXP_KEY,issued.expiresAt);sessionStorage.removeItem(HQ_KEY);$('hqKey').value='';}await req('/hq/health',{signal:AbortSignal.timeout(20000)});const restoredRecall=await restoreHqRecallRun();$('loginOverlay').classList.add('hidden');$('conn').textContent='HQ 연결됨';if(globalThis.CarestepHqUX)CarestepHqUX.restoreRoute();else{await loadOverview();if(location.hash==='#billing')showView('billing')}if(restoredRecall)showHqRecallRun();else void findHqRecallRun();}catch(e){if(hadSession&&!key())clearHqSession();$('loginOverlay').classList.remove('hidden');$('loginStatus').textContent=e.message;$('conn').textContent='연결 오류'}finally{$('loginOverlay').classList.remove('hq-session-restoring');hqConnectPending=false;if(button){button.disabled=false;button.textContent=label;}}}
+async function connect(){if(hqConnectPending)return;hqConnectPending=true;const button=$('connect'),label=button?.textContent;if(button){button.disabled=true;button.textContent='HQ 연결 중…';}const hadSession=!!hqSessionToken();if(hadSession&&!key())$('loginOverlay').classList.add('hq-session-restoring');try{const base=endpoint();if(!/^https:\/\//i.test(base))throw new Error('Worker URL은 https:// 로 시작해야 합니다.');const master=key();if(!master&&!hadSession)throw new Error('최초 연결을 위해 CARESTEP_HQ_KEY를 입력해주세요.');localStorage.setItem(ENDPOINT_KEY,base);$('loginStatus').textContent=master?'안전한 7일 세션 발급 중…':'저장된 세션 확인 중…';if(master){const issued=await req('/hq/session',{method:'POST',body:JSON.stringify({days:7})});localStorage.setItem(HQ_SESSION_KEY,issued.token);localStorage.setItem(HQ_SESSION_EXP_KEY,issued.expiresAt);sessionStorage.removeItem(HQ_KEY);$('hqKey').value='';}await req('/hq/health',{signal:AbortSignal.timeout(20000)});const restoredRecall=await restoreHqRecallRun();$('loginOverlay').classList.add('hidden');$('conn').textContent='HQ 연결됨';if(globalThis.CarestepHqUX)CarestepHqUX.restoreRoute();else{await loadOverview();if(location.hash==='#billing')showView('billing')}if(restoredRecall){showHqRecallRun();autoLookupHqRecallRun();}else void findHqRecallRun();}catch(e){if(hadSession&&!key())clearHqSession();$('loginOverlay').classList.remove('hidden');$('loginStatus').textContent=e.message;$('conn').textContent='연결 오류'}finally{$('loginOverlay').classList.remove('hq-session-restoring');hqConnectPending=false;if(button){button.disabled=false;button.textContent=label;}}}
 
 let hqActionState={clinics:[],senders:[],journeys:[],contents:[],payments:null};
 function setHqService(id,state,text){const dot=$(id+'Dot'),label=$(id+'Text');if(dot)dot.className='hq-dot '+(state==='ok'?'ok':state==='warn'?'warn':'bad');if(label)label.textContent=text;}
@@ -728,7 +728,7 @@ let hqBasicAuditRead=0;
 async function loadAudit(){const seq=++hqBasicAuditRead,owner=hqRecallRunOwner();const d=await req('/hq/audit');if(seq!==hqBasicAuditRead||owner!==hqRecallRunOwner()||!$('loginOverlay').classList.contains('hidden'))return;audit=d.events||[];$('auditList').innerHTML=audit.length?`<div class="table-wrap"><table class="table"><thead><tr><th>시각</th><th>Actor</th><th>Action</th><th>대상</th><th>상세</th></tr></thead><tbody>${audit.map(x=>`<tr><td>${date(x.createdAt)}</td><td>${esc(x.actor||'HQ')}</td><td><b>${esc(x.action)}</b></td><td>${esc(x.targetType)} · ${esc(x.targetId)}</td><td><span class="muted">${esc(JSON.stringify(x.detail))}</span></td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">감사로그가 없습니다.</div>'}
 function ensureHqDeploymentCard(){
  let card=$('hqDeploymentCard');if(card)return card;card=document.createElement('section');card.id='hqDeploymentCard';card.className='card hq-deployment-card';
- card.innerHTML=`<div class="head"><div><h2>배포·운영 상태</h2><div class="sub">HQ 화면 ${HQ_UI_BUILD} · 서버 응답과 필수 DB 구조를 확인합니다.</div></div><button id="hqDeploymentRefresh" class="btn small" type="button">배포 상태 확인</button></div><div class="hq-deployment-grid"><div><span>서버 빌드</span><b id="hqDeployWorker">미확인</b></div><div><span>DB 구조</span><b id="hqDeployDatabase">미확인</b></div><div><span>Clinic / Home 요구 버전</span><b id="hqDeployClients">미확인</b></div><div><span>자동화 경고</span><b id="hqDeployAlerts">미확인</b></div></div><p id="hqDeploymentSummary" class="hq-deployment-summary" role="status">배포 상태 미확인</p><p id="hqDeploymentCheckedAt" class="muted"></p><details><summary>확인 범위·DB 배포 이력</summary><p id="hqDeployHistory"></p><p>필수 DB 항목과 자동화 상태를 확인합니다. 실제 데이터의 정확성, 메시지 수신 여부와 각 병원·보호자의 열린 화면 버전은 이 조회로 확인하지 않습니다.</p></details><div id="hqAutomationActions" class="hq-automation-actions"></div><div id="hqRecallDiscovery" hidden><p id="hqRecallDiscoveryStatus" role="status"></p><button id="hqRecallDiscoveryRetry" type="button" class="btn small" hidden></button></div><section id="hqRecallRun" aria-labelledby="hqRecallRunTitle" hidden><h3 id="hqRecallRunTitle">예방 리콜 실행 결과</h3><p>실행 번호 <code id="hqRecallRunNumber" style="overflow-wrap:anywhere"></code></p><p id="hqRecallRunStatus" role="status"></p><p id="hqRecallRunTime" class="muted"></p><div id="hqRecallRunCounts" class="hq-deployment-grid" hidden></div><button id="hqRecallRunLookup" type="button" class="btn small">실행 결과 조회</button></section>`;
+ card.innerHTML=`<div class="head"><div><h2>배포·운영 상태</h2><div class="sub">HQ 화면 ${HQ_UI_BUILD} · 서버 응답과 필수 DB 구조를 확인합니다.</div></div><button id="hqDeploymentRefresh" class="btn small" type="button">배포 상태 확인</button></div><div class="hq-deployment-grid"><div><span>서버 빌드</span><b id="hqDeployWorker">미확인</b></div><div><span>DB 구조</span><b id="hqDeployDatabase">미확인</b></div><div><span>Clinic / Home 요구 버전</span><b id="hqDeployClients">미확인</b></div><div><span>자동화 경고</span><b id="hqDeployAlerts">미확인</b></div></div><p id="hqDeploymentSummary" class="hq-deployment-summary" role="status">배포 상태 미확인</p><p id="hqDeploymentCheckedAt" class="muted"></p><details><summary>확인 범위·DB 배포 이력</summary><p id="hqDeployHistory"></p><p>필수 DB 항목과 자동화 상태를 확인합니다. 실제 데이터의 정확성, 메시지 수신 여부와 각 병원·보호자의 열린 화면 버전은 이 조회로 확인하지 않습니다.</p></details><div id="hqAutomationActions" class="hq-automation-actions"></div><div id="hqRecallDiscovery" hidden><p id="hqRecallDiscoveryStatus" role="status"></p><button id="hqRecallDiscoveryRetry" type="button" class="btn small" hidden></button></div><section id="hqRecallRun" aria-labelledby="hqRecallRunTitle" hidden><h3 id="hqRecallRunTitle">예방 리콜 실행 결과</h3><p>실행 번호 <code id="hqRecallRunNumber" style="overflow-wrap:anywhere"></code></p><p id="hqRecallRunStatus" role="status"></p><p id="hqRecallRunTime" class="muted"></p><div id="hqRecallRunCounts" class="hq-deployment-grid" hidden></div><button id="hqRecallRunLookup" type="button" class="btn small">실행 결과 조회</button><details id="hqRecallAudit" class="hq-audit-raw" hidden><summary>이 실행의 감사 기록 보기</summary><p id="hqRecallAuditStatus" role="status"></p><ol id="hqRecallAuditEvents" hidden></ol><button id="hqRecallAuditRetry" type="button" class="btn small" hidden>감사 기록 다시 조회</button></details></section>`;
  const dashboard=$('dashboard'),anchor=dashboard?.querySelector('.grid2');if(anchor)dashboard.insertBefore(card,anchor);else dashboard?.appendChild(card);$('hqDeploymentRefresh').onclick=()=>loadHqDeploymentStatus(true);return card;
 }
 function renderHqDeploymentStatus(){
@@ -738,7 +738,16 @@ function renderHqDeploymentStatus(){
  $('hqDeployWorker').textContent=result.worker;$('hqDeployDatabase').textContent=result.schemaLabel;$('hqDeployClients').textContent=`${d.expectedPatches?.clinic||d.expectedClients?.clinic||'미확인'} / ${d.expectedPatches?.home||d.expectedClients?.home||'미확인'}`;$('hqDeployAlerts').textContent=result.automationLabel;$('hqDeploymentSummary').textContent=result.title;
  $('hqDeploymentCheckedAt').textContent='마지막 응답 확인 '+new Date(hqDeploymentCheckedAt).toLocaleString('ko-KR');$('hqDeployHistory').textContent='DB 배포 이력: '+(d.database?.version||'미등록')+' · 이력 이름만으로 호환성을 판정하지 않습니다.';
  const labels={mms_fallback_5m:'MMS→LMS 5분',subscription_billing_daily:'구독·정산',home_followup_push_daily:'Home 후속관리',preventive_push_daily:'접종·사상충',mms_fallback_daily:'MMS 일일 확인'};
- $('hqAutomationActions').innerHTML=(Array.isArray(d.automation)?d.automation:[]).map(x=>`<button class="btn small ${x.healthy?'':'bad'}" type="button" data-hq-automation="${esc(x.jobName)}">${x.healthy?'●':'!'} ${esc(labels[x.jobName]||x.jobName)} · ${esc(x.healthy?'정상':x.status==='never_run'?'미실행':x.stale?'지연':x.status)}</button>`).join('');$('hqAutomationActions').querySelectorAll('[data-hq-automation]').forEach(b=>b.onclick=()=>runHqAutomation(b.dataset.hqAutomation,b));renderHqRecallRun();return result;
+ const automation=$('hqAutomationActions');
+ automation.innerHTML=(Array.isArray(d.automation)?d.automation:[]).map(x=>{
+  const state=x.healthy?'정상':x.status==='never_run'?'미실행':x.stale?'지연':x.status;
+  if(x.jobName==='preventive_push_daily'){
+   const label=({running:'실행 중',failed:'실패',ok:'정상'})[state]||state;
+   return `<div class="hq-recall-actions"><span class="muted" id="hqRecallAutomationStatus">접종·사상충 자동화 상태 · ${esc(label)}</span><button class="btn small" type="button" aria-describedby="hqRecallAutomationStatus" data-hq-automation="preventive_push_daily">예방 리콜 수동 실행</button></div>`;
+  }
+  return `<button class="btn small ${x.healthy?'':'bad'}" type="button" data-hq-automation="${esc(x.jobName)}">${x.healthy?'●':'!'} ${esc(labels[x.jobName]||x.jobName)} · ${esc(state)}</button>`;
+ }).join('');
+ automation.querySelectorAll('[data-hq-automation]').forEach(b=>b.onclick=()=>runHqAutomation(b.dataset.hqAutomation,b));renderHqRecallRun();return result;
 }
 async function loadHqDeploymentStatus(showToast=false){
  ensureHqDeploymentCard();const seq=++hqDeploymentSequence,owner=JSON.stringify([endpoint(),hqSessionToken(),key()]),current=()=>seq===hqDeploymentSequence&&owner===JSON.stringify([endpoint(),hqSessionToken(),key()])&&$('loginOverlay').classList.contains('hidden');
@@ -750,7 +759,7 @@ async function loadHqDeploymentStatus(showToast=false){
 async function runHqAutomation(job,button){if(job==='preventive_push_daily')return startHqRecallRun();if(!job||!await CarestepHqWorkspace.confirm('이 자동화 작업을 지금 한 번 실행할까요?\n중복 방지 규칙은 그대로 적용됩니다.'))return;const old=button?.textContent;if(button){button.disabled=true;button.textContent='실행 중…';}try{await req('/hq/automation/'+encodeURIComponent(job)+'/run',{method:'POST',body:'{}'});toast('자동화를 실행했습니다.');await loadHqDeploymentStatus(false);}catch(e){toast(e.message||'자동화 실행 실패');}finally{if(button){button.disabled=false;if(old&&!hqDeploymentState)button.textContent=old;}}}
 const hqRecallRunOwner=()=>JSON.stringify([endpoint(),hqSessionToken(),key()]);
 const hqRecallNumber=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-let hqRecallRun=null,hqRecallDiscovery=null;
+let hqRecallRun=null,hqRecallDiscovery=null,hqRecallAuditRun=null;
 async function hqRecallSessionScope(owner){
  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(owner));
  return Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('');
@@ -798,6 +807,7 @@ async function findHqRecallRun(){
    hqRecallRun={id:runId,owner:request.owner,status:'restored',checking:false,error:''};
    showHqRecallRun();
    void rememberHqRecallRun(hqRecallRun);
+   autoLookupHqRecallRun();
   }else renderHqRecallRun();
  }catch{
   if(activeHqRecallDiscovery()!==request)return;
@@ -810,6 +820,7 @@ function renderHqRecallRun(){
  const run=activeHqRecallRun(),button=$('hqAutomationActions').querySelector('[data-hq-automation="preventive_push_daily"]');
  const discovery=activeHqRecallDiscovery(),retry=$('hqRecallDiscoveryRetry');
  panel.hidden=!run;
+ syncHqRecallAudit(run);
  $('hqRecallDiscovery').hidden=!discovery;
  $('hqRecallDiscoveryStatus').textContent=discovery?.loading?'이전 실행 번호를 확인하고 있습니다.':discovery?'이전 실행 번호를 조회하지 못했습니다.':'';
  retry.hidden=!discovery||discovery.loading;
@@ -838,15 +849,21 @@ function renderHqRecallRun(){
    name.textContent=label;number.textContent=value+'건';item.append(name,number);counts.append(item);
   }
  }
- const lookup=$('hqRecallRunLookup');lookup.disabled=run.status==='submitting'||run.checking;lookup.onclick=lookupHqRecallRun;
+ const lookup=$('hqRecallRunLookup');lookup.disabled=run.status==='submitting'||run.checking;lookup.onclick=()=>lookupHqRecallRun();
 }
 function acceptHqRecallRun(state,response){
  const next=response?.run;
  if(next?.runId!==state.id||!['running','completed','failed'].includes(next.status)||next.status==='completed'&&!next.result)throw Error('이번 실행의 결과를 확인하지 못했습니다.');
- Object.assign(state,{status:next.status,startedAt:next.startedAt,finishedAt:next.finishedAt,result:next.result||null,error:''});
+ Object.assign(state,{status:next.status,startedAt:next.startedAt,finishedAt:next.finishedAt,result:next.result||null,auditAvailable:next.auditAvailable===true,error:''});
 }
 const hqRecallRunPath=id=>'/hq/automation/preventive_push_daily/runs/'+encodeURIComponent(id);
-async function lookupHqRecallRun(){
+function autoLookupHqRecallRun(){
+ const run=activeHqRecallRun();
+ if(!run||run.autoLookupStarted)return;
+ run.autoLookupStarted=true;
+ void lookupHqRecallRun({automatic:true});
+}
+async function lookupHqRecallRun({automatic=false}={}){
  const run=activeHqRecallRun();
  if(!run||run.status==='submitting'||run.checking)return;
  run.checking=true;run.error='';renderHqRecallRun();
@@ -855,7 +872,7 @@ async function lookupHqRecallRun(){
   if(activeHqRecallRun()===run)acceptHqRecallRun(run,response);
  }catch(error){
   if(activeHqRecallRun()===run){
-   if(error?.status===404&&!run.startedAt)run.status='missing';
+   if(!automatic&&error?.status===404&&!run.startedAt)run.status='missing';
    else run.error='실행 결과를 조회하지 못했습니다. 같은 번호로 다시 조회해주세요.';
   }
  }finally{run.checking=false;if(activeHqRecallRun()===run)renderHqRecallRun();}
@@ -871,10 +888,44 @@ async function startHqRecallRun(){
  try{
   const response=await req(hqRecallRunPath(run.id),{method:'POST',body:'{}',signal:AbortSignal.timeout(30000)});
   if(activeHqRecallRun()===run)acceptHqRecallRun(run,response);
- }catch{if(activeHqRecallRun()===run)run.status='unknown';}
- finally{if(activeHqRecallRun()===run)renderHqRecallRun();}
+ }catch{
+  if(activeHqRecallRun()===run){
+   run.status='unknown';
+   autoLookupHqRecallRun();
+  }
+ }finally{if(activeHqRecallRun()===run&&!run.checking)renderHqRecallRun();}
+}
+function syncHqRecallAudit(run){
+ const details=$('hqRecallAudit');
+ details.hidden=!run?.auditAvailable||!['completed','failed'].includes(run.status);
+ if(hqRecallAuditRun===run)return;
+ hqRecallAuditRun=run;details.open=false;
+ $('hqRecallAuditStatus').textContent='';
+ const events=$('hqRecallAuditEvents');events.replaceChildren();events.hidden=true;
+ $('hqRecallAuditRetry').hidden=true;
+}
+async function loadHqRecallAudit(){
+ const run=activeHqRecallRun(),details=$('hqRecallAudit');
+ if(!run||details.hidden||!details.open||run.auditLoading||run.auditLoaded)return;
+ const status=$('hqRecallAuditStatus'),list=$('hqRecallAuditEvents'),retry=$('hqRecallAuditRetry');
+ run.auditLoading=true;retry.hidden=true;status.textContent='이 실행의 감사 기록을 조회 중…';
+ try{
+  const {events}=await req('/hq/audit?'+new URLSearchParams({recallRunId:run.id,limit:'2'}));
+  if(activeHqRecallRun()!==run)return;
+  if(!Array.isArray(events))throw Error('감사 기록 형식이 올바르지 않습니다.');
+  const matching=events.filter(event=>event.detail?.runId===run.id).reverse();
+  const titles={'automation.manual_start':'실행 요청 접수','automation.manual_run':'실행 결과 기록'};
+  list.innerHTML=matching.map(event=>`<li><strong>${esc(titles[event.action]||event.action)}</strong> <span class="muted">${esc(date(event.createdAt))}</span><details class="hq-audit-raw"><summary>원본 상세</summary><pre>${esc(JSON.stringify(event.detail,null,2))}</pre></details></li>`).join('');
+  list.hidden=!matching.length;
+  status.textContent=matching.length?'감사 기록 '+matching.length+'건':'조회할 수 있는 감사 기록이 없습니다.';
+  run.auditLoaded=true;
+ }catch{
+  if(activeHqRecallRun()===run){status.textContent='감사 기록을 조회하지 못했습니다.';retry.hidden=false;}
+ }finally{run.auditLoading=false;}
 }
 ensureHqDeploymentCard();
+$('hqRecallAudit').addEventListener('toggle',()=>void loadHqRecallAudit());
+$('hqRecallAuditRetry').onclick=loadHqRecallAudit;
 window.addEventListener('storage',event=>{
  if(event.storageArea!==localStorage||![null,HQ_SESSION_KEY,HQ_SESSION_EXP_KEY].includes(event.key))return;
  if(event.key===HQ_SESSION_EXP_KEY&&Date.parse(event.newValue)>Date.now())return;

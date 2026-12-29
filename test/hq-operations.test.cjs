@@ -237,11 +237,17 @@ test('signup period and operator switches reject stale overview results',async t
 for(const width of [1440,320])test('preventive recall receipt recovers a lost response with only result reads '+width,async t=>{
  const p=await setup(t,width);
  await p.evaluate(()=>{
-  const previous=req;window.recallCalls=[];window.recallLookupCount=0;window.failDeploymentRead=false;
+  const previous=req;window.recallCalls=[];window.recallLookupCount=0;window.failDeploymentRead=false;window.recallAuditReads=[];
   req=async(path,opt)=>{
    if(path==='/hq/deployment-status'){
     if(failDeploymentRead)throw Error('Synthetic deployment status failure');
     return {ok:true,automation:[{jobName:'preventive_push_daily',healthy:true,status:'ok'}]};
+   }
+   if(path.startsWith('/hq/audit?recallRunId=')){
+    const runId=new URL(path,'https://test.invalid').searchParams.get('recallRunId');
+    recallAuditReads.push(runId);
+    if(recallAuditReads.length===1)throw Error('Synthetic audit lookup failure');
+    return {events:[{action:'automation.manual_run',detail:{runId,status:'completed'}},{action:'automation.manual_start',detail:{runId,status:'running'}}]};
    }
    if(path.startsWith('/hq/automation/preventive_push_daily/runs/')){
     const method=opt?.method||'GET',runId=path.split('/').pop();
@@ -251,7 +257,7 @@ for(const width of [1440,320])test('preventive recall receipt recovers a lost re
     if(recallLookupCount===1)throw Error('Synthetic result lookup failure');
     const startedAt='2026-12-28T11:00:00Z';
     if(recallLookupCount===2)return {ok:true,run:{runId,status:'running',startedAt}};
-    return {ok:true,run:{runId,status:'completed',startedAt,finishedAt:'2026-12-28T11:00:02Z',result:{accepted:1,duplicate:2,unconfirmed:1}}};
+    return {ok:true,run:{runId,status:'completed',startedAt,auditAvailable:true,finishedAt:'2026-12-28T11:00:02Z',result:{accepted:1,duplicate:2,unconfirmed:1}}};
    }
    return previous(path,opt);
   };
@@ -260,25 +266,35 @@ for(const width of [1440,320])test('preventive recall receipt recovers a lost re
  });
  const start=p.locator('[data-hq-automation=preventive_push_daily]');
  const result=p.getByRole('region',{name:'예방 리콜 실행 결과'});
- const status=result.getByRole('status');
+ const status=result.locator('#hqRecallRunStatus');
  const lookup=result.getByRole('button',{name:'실행 결과 조회'});
+ assert.equal(await start.innerText(),'예방 리콜 수동 실행');
+ assert.match(await p.locator('#hqRecallAutomationStatus').innerText(),/상태 · 정상/);
  await start.click();
  await p.getByRole('button',{name:'확인 후 진행',exact:true}).click();
- await p.waitForFunction(()=>document.querySelector('#hqRecallRunStatus').textContent.includes('실행 응답을 확인하지 못했습니다'));
+ await p.getByText('실행 결과를 조회하지 못했습니다.',{exact:false}).waitFor();
  const number=await result.locator('code').innerText();
  assert.match(number,/^[a-f0-9-]{36}$/);
  assert.ok(await start.isDisabled());
- await lookup.click();
- assert.match(await status.innerText(),/실행 결과를 조회하지 못했습니다/);
+ assert.deepEqual(await p.evaluate(()=>recallCalls),['POST','GET'].map(method=>({method,runId:number})));
  await lookup.click();
  assert.match(await status.innerText(),/같은 번호로 조회/);
  assert.ok(await start.isDisabled());
  await lookup.click();
  assert.match(await status.innerText(),/실행 결과를 확인했습니다/);
  assert.deepEqual(await result.locator('#hqRecallRunCounts > div').allTextContents(),['새 발송 접수1건','중복으로 건너뜀2건','결과 미확정1건']);
+ await result.getByText('이 실행의 감사 기록 보기',{exact:true}).click();
+ await result.getByRole('button',{name:'감사 기록 다시 조회'}).click();
+ const audit=result.locator('#hqRecallAuditEvents');
+ await audit.getByText('실행 결과 기록',{exact:true}).waitFor();
+ assert.deepEqual(await audit.locator('strong').allTextContents(),['실행 요청 접수','실행 결과 기록']);
+ await audit.getByText('원본 상세',{exact:true}).last().click();
+ assert.equal(JSON.parse(await audit.locator('pre').last().innerText()).runId,number);
+ assert.deepEqual(await p.evaluate(()=>recallAuditReads),[number,number]);
  await p.evaluate(()=>{failDeploymentRead=true;return loadHqDeploymentStatus();});
  assert.equal(await result.locator('code').innerText(),number);
  assert.match(await status.innerText(),/실행 결과를 확인했습니다/);
+ assert.ok((await audit.locator('pre').last().innerText()).includes(number));
  assert.deepEqual(await p.evaluate(()=>recallCalls),['POST','GET','GET','GET'].map(method=>({method,runId:number})));
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
 });
@@ -330,18 +346,19 @@ for(const width of [1440,320])test('HQ restores the receipt after reload and ret
  const lookup=panel.getByRole('button',{name:'실행 결과 조회'});
  await start.click();
  await p.getByRole('button',{name:'확인 후 진행',exact:true}).click();
- await p.getByText('실행 응답을 확인하지 못했습니다.',{exact:false}).waitFor();
+ await p.getByText('실행 결과를 조회하지 못했습니다.',{exact:false}).waitFor();
  const id=await panel.locator('code').innerText();
  assert.match(id,/^[a-f0-9-]{36}$/);
  const stored=await p.evaluate(()=>JSON.parse(sessionStorage.getItem('carestep_hq_preventive_run_v1')));
  assert.deepEqual(Object.keys(stored).sort(),['id','scope']);
  assert.equal(stored.id,id);
  assert.match(stored.scope,/^[a-f0-9]{64}$/);
+ failLookup=true;
  healthBlocked=true;
  await p.reload();
  try{
   assert.equal(await panel.isVisible(),false);
-  assert.deepEqual(calls,[{method:'POST',runId:id}]);
+  assert.deepEqual(calls,['POST','GET'].map(method=>({method,runId:id})));
  }finally{
   healthBlocked=false;
   allowHealth?.();
@@ -350,9 +367,8 @@ for(const width of [1440,320])test('HQ restores the receipt after reload and ret
  assert.equal(await panel.locator('code').innerText(),id);
  await start.waitFor();
  assert.ok(await start.isDisabled());
- assert.deepEqual(calls,[{method:'POST',runId:id}]);
- await lookup.click();
  await p.getByText('실행 결과를 조회하지 못했습니다.',{exact:false}).waitFor();
+ assert.deepEqual(calls,['POST','GET','GET'].map(method=>({method,runId:id})));
  assert.equal(await panel.locator('code').innerText(),id);
  assert.ok(await start.isDisabled());
  await lookup.click();
@@ -363,18 +379,18 @@ for(const width of [1440,320])test('HQ restores the receipt after reload and ret
  fresh.on('pageerror',error=>errors.push(error.message));
  await fresh.goto(origin+'/hq.html');
  await fresh.getByRole('button',{name:'이전 실행 다시 조회'}).click();
- await fresh.getByRole('button',{name:'실행 결과 조회'}).waitFor();
+ await fresh.getByText('실행 결과를 확인했습니다.',{exact:false}).waitFor();
  assert.equal(await fresh.locator('#hqRecallRunNumber').innerText(),id);
  await fresh.close();
  await p.evaluate(()=>localStorage.setItem('carestep_hq_session_v1013','returning-hq-session'));
  await p.reload();
- await lookup.waitFor();
+ await p.getByText('실행 결과를 확인했습니다.',{exact:false}).waitFor();
  assert.equal(await panel.locator('code').innerText(),id);
  await p.evaluate(()=>localStorage.setItem('carestep_hq_session_v1013','different-hq-session'));
  await p.reload();
  await p.locator('#loginOverlay').waitFor({state:'hidden'});
  assert.equal(await panel.isVisible(),false);
- assert.deepEqual(calls,['POST','GET','GET'].map(method=>({method,runId:id})));
+ assert.deepEqual(calls,['POST','GET','GET','GET','GET','GET'].map(method=>({method,runId:id})));
 });
 
 for(const width of [1440,320])test('cross-tab HQ session changes clear open audit details and discard in-flight results '+width,async t=>{
