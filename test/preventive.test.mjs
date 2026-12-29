@@ -27,7 +27,7 @@ function fixture({enabled=false,confirm=true,defaultAllowed=false}={}){
     if(url.includes('/preventive/preview'))return {ok:true,mode:'lms',targets:[{patientName:'시험환자',guardianName:'시험보호자',dueDate:'2026-10-20',eligible:false,primaryChannel:null,externalCandidates:[],reason:['PREVENTIVE_CONSENT_REQUIRED'],message:'[시험병원] 시험환자의 예방접종 예정일은 2026-10-20입니다.'}],excludedCount:0};
     return {ok:true};
   };
-  const ctx=vm.createContext({document:{body,readyState:'loading',createElement:tag=>new Element(tag),createTextNode:s=>new Element('#text',s),addEventListener(){}},window:{crmWorkspaceSelection:()=>patient},Date,console,
+  const ctx=vm.createContext({document:{body,readyState:'loading',createElement:tag=>new Element(tag),createTextNode:s=>new Element('#text',s),addEventListener(){}},window:{crmWorkspaceSelection:()=>patient,dispatchEvent(){}},CustomEvent:class {},Date,console,
     saasMode:'auth',saasMe:{clinic:{id:'clinic-a'},user:{id:'user-a'}},saasSessionMeta:{id:'session-a'},
     saasRequest:async(url,opt)=>{calls.push({url,opt});return onRequest(url,opt);},alert:s=>alerts.push(s),confirm:()=>allowConfirm});
   const marker='    function mount() {';assert.ok(source.includes(marker));
@@ -104,4 +104,31 @@ test('uncertain preference response shows no success; reopening queries current 
 test('wrong guardian response does not enable preference management',async()=>{
  const f=fixture();await f.open();f.setRequest(async()=>({ok:true,patientId:'patient-a',guardianId:'guardian-b',allowed:true,basis:'CLINIC_DEFAULT'}));
  await f.button('선택 보호자 예방문자 허용·해제').onclick();assert.equal(f.button('예방문자 해제'),undefined);assert.match(f.body.textContent,/상태를 확인하지 못했습니다/);
+});
+
+test('BASIC explains recall restrictions without requesting patient data or overwriting a saved flag',async()=>{
+  const f=fixture({enabled:true});
+  f.ctx.saasMe.entitlements={plan:{features:{preventiveRecall:false}}};
+  await f.open();
+  const automatic=f.checkbox('접종·사상충 자동 발송');
+  assert.equal(automatic.disabled,true);
+  assert.equal(automatic.checked,false);
+  assert.equal(f.mode().disabled,true);
+  await f.button('예방관리 대상 먼저 확인').onclick();
+  assert.match(f.body.textContent,/현재 요금제에서는 예방 리콜을 사용할 수 없습니다/);
+  assert.equal(f.button('예정 대상 조회'),undefined);
+  assert.equal(f.calls.length,1);
+  f.checkbox('보호자 자료 HOME 공개').checked=false;
+  await f.button('설정 저장').onclick();
+  assert.deepEqual(JSON.parse(f.calls[1].opt.body).flags,{guardian_material_delivery:false});
+});
+
+test('a fresh server denial replaces a previously available preview with the plan notice',async()=>{
+  const f=fixture();
+  await f.preview();
+  f.setRequest(async()=>{throw Object.assign(Error('BASIC 플랜에서는 이 기능을 사용할 수 없습니다.'),{status:403,details:{feature:'preventiveRecall'}});});
+  await f.button('예정 대상 조회').onclick();
+  assert.match(f.body.textContent,/BASIC 플랜에서는 이 기능을 사용할 수 없습니다/);
+  assert.equal(f.button('예정 대상 조회'),undefined);
+  assert.equal(f.calls[0].opt.freshRead,true);
 });

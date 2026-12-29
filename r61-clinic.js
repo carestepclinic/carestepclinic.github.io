@@ -465,9 +465,25 @@
         if (values.some(x => !materialId(x))) throw Error('SESSION_CHANGED');
         return JSON.stringify(values);
     }
-    async function preventivePreview() {
+    function preventiveRecallMessage(access) {
+        if (access?.allowed === true) return '';
+        if (access?.allowed === false || saasMe?.entitlements?.plan?.features?.preventiveRecall === false)
+            return access?.message || '현재 요금제에서는 예방 리콜을 사용할 수 없습니다. 이용을 원하시면 요금제·결제에서 지원 요금제를 확인해주세요.';
+        return '';
+    }
+    async function preventivePreview(access) {
         const session = settingsSession();
-        const {body} = dialog('예방관리 발송 예정 미리보기'), date = el('input');
+        const {body} = dialog('예방관리 발송 예정 미리보기');
+        const showRestriction = message => {
+            const notice = el('p', message);
+            notice.setAttribute('role', 'status');
+            notice.tabIndex = -1;
+            body.replaceChildren(notice);
+            notice.focus?.();
+        };
+        const restriction = preventiveRecallMessage(access);
+        if (restriction) { showRestriction(restriction); return; }
+        const date = el('input');
         date.type = 'date';
         date.value = new Date(Date.now() + 32400000).toISOString().slice(0, 10);
         body.append(date, el('p', '접종은 7일 전·당일, 사상충은 3일 전·당일에 안내합니다. 날짜는 한국시간 기준입니다. 저장된 설정으로 조회하며 실제 문자는 보내지 않습니다.'));
@@ -478,7 +494,7 @@
         button(body, '예정 대상 조회', async () => {
             try {
                 if (settingsSession() !== session) throw Error('SESSION_CHANGED');
-                const d = await api('/preventive/preview?date=' + encodeURIComponent(date.value), undefined, {redirect: 'error'});
+                const d = await api('/preventive/preview?date=' + encodeURIComponent(date.value), undefined, {redirect: 'error', freshRead: true});
                 if (settingsSession() !== session) throw Error('SESSION_CHANGED');
                 if (d?.ok !== true || !Array.isArray(d.targets)) throw Error('PREVIEW');
                 rows.replaceChildren();
@@ -502,6 +518,7 @@
                 if (d.excludedCount) rows.append(el('p', '접종 종류·날짜 등을 확인해야 하는 기록 ' + d.excludedCount + '건은 대상 계산에서 제외했습니다.'));
                 rows.append(el('p', '실제 발송 직전에 일정·발송 허용·병원 설정을 다시 확인합니다. 발송업체 접수는 SOLAPI가 요청을 받은 상태이며, 보호자 수신 완료와 다릅니다.'));
             } catch (e) {
+                if (e?.details?.feature === 'preventiveRecall' || e?.status === 402) { showRestriction(e.message); return; }
                 rows.replaceChildren(el('p', e?.message === 'SESSION_CHANGED' ? '로그인 또는 병원이 바뀌었습니다. 창을 다시 열어주세요.' : '대상을 조회하지 못했습니다. 병원 설정과 예방 일정 기록을 확인해주세요.'));
             }
         });
@@ -553,12 +570,13 @@
         d.className += ' r61-settings-dialog';
         const loading=el('p','병원 설정을 불러오는 중입니다…');loading.className='r61-settings-loading';loading.setAttribute('role','status');body.append(loading);
         let cfg;
-        try {cfg=await api('/config');} catch {loading.textContent='설정을 불러오지 못했습니다. 저장된 값은 변경하지 않았습니다.';button(body,'다시 조회',()=>{d.close();return settings();});return;}
+        try {cfg=await api('/config', undefined, {freshRead: true});} catch {loading.textContent='설정을 불러오지 못했습니다. 저장된 값은 변경하지 않았습니다.';button(body,'다시 조회',()=>{d.close();return settings();});return;}
         if (settingsSession() !== session || d.isConnected===false || d.open===false) {d.close();return;}
         body.replaceChildren();
         const group=(title,collapsed=false)=>{const box=el(collapsed?'details':'section');box.className='r61-settings-group';box.append(el(collapsed?'summary':'h3',title));body.append(box);return box;};
         const publication=group('기록 공개'),delivery=group('자동 발송·업무 처리'),consent=group('보호자 동의'),advanced=group('고급 설정 · 문자 채널·템플릿',true),footer=el('footer');footer.className='r61-settings-footer';
         let tracker;
+        const recallRestricted = !!preventiveRecallMessage(cfg.preventiveRecall);
         d.append(footer);
         const labels = {
             preventive_auto_delivery: '접종·사상충 자동 발송',
@@ -570,20 +588,23 @@
             const l = el('label')
               , c = el('input');
             c.type = 'checkbox';
-            c.checked = value;
+            c.disabled = key === 'preventive_auto_delivery' && recallRestricted;
+            c.checked = value && !c.disabled;
             inputs[key] = c;
             l.append(c, document.createTextNode(labels[key]));
             l.className='r61-settings-check';
             (key==='efriends_home_visible_default'?publication:delivery).append(l);
         }
         publication.append(el('p', '자동 공개를 켜면 HOME에 연결된 관리 대상 환자의 새 체중·접종·심장사상충·진료 기록이 이후 동기화부터 공개됩니다. HOME 연결 전에 동기화된 기록은 연결 후 자동으로 공개되지 않으며, 환자 기록에서 따로 공개해야 합니다. 기존 기록의 공개·비공개 설정과 명시적으로 비공개 처리한 기록은 유지됩니다. 병원 내부 메모는 자동 공개하지 않습니다.'));
-        delivery.append(el('p', '접종·사상충 자동발송을 켜면 저장된 예정일과 보호자별 발송 허용 상태를 기준으로 정기 발송합니다. 먼저 대상과 문구를 확인해주세요.'));
+        if (recallRestricted) delivery.append(el('p', preventiveRecallMessage(cfg.preventiveRecall)));
+        else delivery.append(el('p', '접종·사상충 자동발송을 켜면 저장된 예정일과 보호자별 발송 허용 상태를 기준으로 정기 발송합니다. 먼저 대상과 문구를 확인해주세요.'));
         const preventiveMode = el('select');
         preventiveMode.id = 'r61PreventiveChannel';
         for (const [value,label] of [['home-first', 'HOME 푸시 우선 · 불가 시 외부 채널'], ['lms', '문자(LMS)로 발송']]) {
             const option = el('option', label); option.value = value; preventiveMode.append(option);
         }
         preventiveMode.value = cfg.policy.preventiveChannel || 'home-first';
+        preventiveMode.disabled = recallRestricted;
         const modeLabel = el('label', '접종·사상충 안내 방식 ');
         modeLabel.className='r61-settings-field';
         modeLabel.append(preventiveMode); delivery.append(modeLabel);
@@ -608,7 +629,7 @@
         });
         if (cfg.flags.followup_auto_completion === true)
             button(delivery, '실제 후속관리 단계 확인', () => window.r83OpenRequiredStages());
-        button(delivery, '예방관리 대상 먼저 확인', preventivePreview);
+        button(delivery, '예방관리 대상 먼저 확인', () => preventivePreview(cfg.preventiveRecall));
         const external = el('input');
         external.type = 'checkbox';
         external.checked = cfg.policy.enabled === true;
@@ -651,7 +672,7 @@
                     !confirm('접종 7일 전·당일, 사상충 3일 전·당일의 대상에게 정기 안내를 시작합니다. 문자 발송에는 SOLAPI 요금이 발생합니다. 저장하시겠습니까?')) return;
                 if (defaultAllowed.checked && cfg.policy.preventiveDefaultAllowed !== true &&
                     !confirm('기존·신규 보호자를 예방문자 기본 허용 대상으로 설정합니다. 기존 수신거부는 유지됩니다. 자동발송이 켜져 있으면 다음 정기 발송부터 적용됩니다. 저장하시겠습니까?')) return;
-                const changes = Object.fromEntries(Object.entries(inputs).filter(([k,v]) => v.checked !== cfg.flags[k]).map(([k,v]) => [k,v.checked]));
+                const changes = Object.fromEntries(Object.entries(inputs).filter(([k,v]) => !v.disabled && v.checked !== cfg.flags[k]).map(([k,v]) => [k,v.checked]));
                 tracker?.begin();
                 const saved = await saasRequest('/saas/r61/config', {
                     method: 'PUT', redirect: 'error',
@@ -665,11 +686,11 @@
                 });
                 if (settingsSession() !== session || saved?.ok !== true || !saved.flags || !saved.policy) throw Error('CONFIG_UNCONFIRMED');
                 Object.assign(cfg, saved);tracker?.saved();window.dispatchEvent(new CustomEvent('carestep:automation-settings-saved'));
-                saveInfo.textContent = saved.flags.preventive_auto_delivery ? '설정 저장 완료 · 자동발송 켜짐. 예정 대상 조회에서 확인해주세요.' : '설정 저장 완료 · 자동발송 꺼짐. 발송 없이 대상을 미리 확인할 수 있습니다.';
+                saveInfo.textContent = recallRestricted ? '설정 저장 완료' : saved.flags.preventive_auto_delivery ? '설정 저장 완료 · 자동발송 켜짐. 예정 대상 조회에서 확인해주세요.' : '설정 저장 완료 · 자동발송 꺼짐. 발송 없이 대상을 미리 확인할 수 있습니다.';
             } catch (e) {
                 tracker?.failed();
                 const code = Object.keys(preventiveReasons).find(k => String(e?.message || '').includes(k));
-                saveInfo.textContent = code ? preventiveReason(code) : '설정 저장 결과를 확인하지 못했습니다. 창을 다시 열어 현재 설정을 확인해주세요.';
+                saveInfo.textContent = e?.details?.feature === 'preventiveRecall' ? e.message : code ? preventiveReason(code) : '설정 저장 결과를 확인하지 못했습니다. 창을 다시 열어 현재 설정을 확인해주세요.';
             } finally {tracker?.end();}
         });
         saveButton.className='btn btn-primary r61-settings-save';
