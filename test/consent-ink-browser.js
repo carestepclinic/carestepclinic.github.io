@@ -9,8 +9,22 @@ async function review(){await ConsentFixture.reset();ConsentFixture.docs[0].anno
 async function open(){click('[data-act="annotate"]');await until(()=>q('[data-ink-draw]'),45000);}
 q('#demo').onclick=async()=>{await review();await open();};
 q('#run').onclick=async()=>{q('#results').textContent='';q('#status').textContent='실행 중';try{
- await review();await open();ok(all('.ci-page').length>=2,'수술동의서 A4 표지·별첨 준비');const pages=all('.ci-page').length;
- ok(all('.ci-slot-doctor').length===1&&all('.ci-slot-guardian').length===1,'수의사·보호자 서명 위치 각 1개');click('[data-ink-tool="pen"]');draw('touch');ok(all('.ci-ink polyline').length===0,'손가락 이동은 기본 필기를 생성하지 않음');draw();ok(all('.ci-ink polyline').length===1,'펜 필기');click('[data-ink-tool="highlight"]');draw('pen',[.15,.5],[.4,.5]);ok(all('.ci-ink polyline').length===2,'형광펜');click('[data-ink-undo]');ok(all('.ci-ink polyline').length===1,'실행 취소');click('[data-ink-redo]');ok(all('.ci-ink polyline').length===2,'다시 실행');
+ await review();const opening=open();
+ click('[data-ink-tool="pen"]');
+ ok(!q('[data-ink-draw]')&&q('[data-ink-tool="pen"]').getAttribute('aria-pressed')==='true','화면 준비 중 펜 선택');
+ await opening;
+ ok(q('.ci-editor').dataset.inkMode==='pen'&&q('[data-ink-status]').textContent.includes('필기할 수 있습니다'),'선택한 펜 도구로 준비 완료');
+ ok(all('.ci-page').length>=2,'수술동의서 A4 표지·별첨 준비');const pages=all('.ci-page').length;
+ ok(all('.ci-slot-doctor').length===1&&all('.ci-slot-guardian').length===1,'수의사·보호자 서명 위치 각 1개');
+ draw('touch');ok(all('.ci-ink polyline').length===0&&q('[data-ink-touch-state]').textContent==='문서 이동','손가락 이동은 기본 필기를 생성하지 않음');
+ click('[data-ink-touch]');draw('touch');
+ ok(all('.ci-ink polyline').length===1&&q('[data-ink-touch-state]').textContent==='필기','손가락으로도 쓰기 선택과 필기');
+ click('[data-ink-tool="move"]');draw('touch');
+ ok(all('.ci-ink polyline').length===1&&q('[data-ink-touch]').disabled&&q('[data-ink-touch-state]').textContent==='문서 이동','이동 모드에서 손가락 필기 차단');
+ click('[data-ink-tool="pen"]');
+ ok(q('[data-ink-touch]').checked&&!q('[data-ink-touch]').disabled&&q('[data-ink-touch-state]').textContent==='필기','펜 모드 복귀 후 손가락 설정 유지');
+ click('[data-ink-touch]');click('[data-ink-undo]');
+ draw();ok(all('.ci-ink polyline').length===1,'펜 필기');click('[data-ink-tool="highlight"]');draw('pen',[.15,.5],[.4,.5]);ok(all('.ci-ink polyline').length===2,'형광펜');click('[data-ink-undo]');ok(all('.ci-ink polyline').length===1,'실행 취소');click('[data-ink-redo]');ok(all('.ci-ink polyline').length===2,'다시 실행');
  ConsentFixture.fail(true);click('[data-ink-save]');await until(()=>q('[data-ink-status]')?.dataset.csState==='error');ok(all('.ci-ink polyline').length===2,'저장 실패 후 필기 유지');ConsentFixture.fail(false);click('[data-ink-save]');await until(()=>!q('.ci-editor'));ok(ConsentFixture.docs[0].body.annotations.strokes.length===2,'본문 필기 저장');ok(all('.ci-saved-pages .ci-page').length===pages,'보관 페이지 수 유지');
  window.confirm=()=>false;click('[data-act=edit]');await wait(30);ok(!!q('.ci-saved-pages'),'본문 수정 취소 시 필기 유지');window.confirm=()=>true;click('[data-act=edit]');await until(()=>q('[data-consent-form]'));ok(!!q('[data-consent-form]')&&!!ConsentFixture.docs[0].body.annotations,'본문 수정은 초안 저장 전 원본 필기에 영향 없음');click('[data-act=back]');await until(()=>q('[data-choice=discard]'));click('[data-choice=discard]');await until(()=>q('[data-consent=draft]'));click('[data-consent=draft]');await until(()=>q('.ci-saved-pages'));
  await open();click('[data-ink-tool=pen]');draw('pen',[.2,.53],[.3,.54]);const posts=ConsentFixture.calls.filter(c=>c.method==='POST'&&c.path.endsWith('/consents/draft')).length;ConsentFixture.loseNextResponse();click('[data-ink-save]');await until(()=>!q('.ci-editor'));ok(ConsentFixture.docs[0].body.annotations.strokes.length===3&&ConsentFixture.calls.filter(c=>c.method==='POST'&&c.path.endsWith('/consents/draft')).length===posts+1,'응답 유실 시 중복 저장 없이 재조회로 복구');
