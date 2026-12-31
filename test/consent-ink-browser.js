@@ -24,10 +24,39 @@ q('#run').onclick=async()=>{q('#results').textContent='';q('#status').textConten
  click('[data-ink-tool="pen"]');
  ok(q('[data-ink-touch]').checked&&!q('[data-ink-touch]').disabled&&q('[data-ink-touch-state]').textContent==='필기','펜 모드 복귀 후 손가락 설정 유지');
  click('[data-ink-touch]');click('[data-ink-undo]');
+ ok(q('[data-ink-save]').disabled,'처음과 같아지면 필기 저장 비활성화');
  draw();ok(all('.ci-ink polyline').length===1,'펜 필기');click('[data-ink-tool="highlight"]');draw('pen',[.15,.5],[.4,.5]);ok(all('.ci-ink polyline').length===2,'형광펜');click('[data-ink-undo]');ok(all('.ci-ink polyline').length===1,'실행 취소');click('[data-ink-redo]');ok(all('.ci-ink polyline').length===2,'다시 실행');
  ConsentFixture.fail(true);click('[data-ink-save]');await until(()=>q('[data-ink-status]')?.dataset.csState==='error');ok(all('.ci-ink polyline').length===2,'저장 실패 후 필기 유지');ConsentFixture.fail(false);click('[data-ink-save]');await until(()=>!q('.ci-editor'));ok(ConsentFixture.docs[0].body.annotations.strokes.length===2,'본문 필기 저장');ok(all('.ci-saved-pages .ci-page').length===pages,'보관 페이지 수 유지');
+ ok(q('#su-ink-save-status')?.textContent==='필기 저장 완료'&&document.activeElement===q('[data-act=jump-sign]'),'필기 저장 완료 안내와 서명란 버튼 초점');
+ const initialDoc=structuredClone(ConsentFixture.docs[0]);let discardChecks=0;
+ window.confirm=()=>{discardChecks++;return false;};
+ click('[name=oralExplained]');await open();click('[data-ink-tool=erase]');
+ draw('pen',[.7,.32],[.8,.33]);
+ ok(q('[data-ink-undo]').disabled&&q('[data-ink-save]').disabled,'빈 곳을 지워도 실행 취소와 저장 비활성화');
+ draw('pen',[.08,.456],[.26,.456]);
+ ok(all('.ci-editor .ci-ink polyline').length===1&&!q('[data-ink-save]').disabled,'빈 곳에서 시작한 지우개가 실제 획만 삭제');
+ click('[data-ink-close]');ok(discardChecks===1&&!!q('.ci-editor'),'미저장 필기 변경을 닫을 때만 확인');
+ click('[data-ink-undo]');ok(all('.ci-editor .ci-ink polyline').length===2&&q('[data-ink-save]').disabled,'저장된 필기로 되돌리면 저장 비활성화');
+ draw('pen',[.7,.32],[.8,.33]);ok(!q('[data-ink-redo]').disabled,'빈 곳을 지워도 다시 실행 선택 유지');
+ click('[data-ink-redo]');ok(all('.ci-editor .ci-ink polyline').length===1&&!q('[data-ink-save]').disabled,'다시 실행하면 지운 획과 저장 상태 복원');
+ click('[data-ink-undo]');click('[data-ink-close]');
+ ok(discardChecks===1&&!q('.ci-editor')&&q('[name=oralExplained]').checked&&document.activeElement===q('[data-act=annotate]')&&JSON.stringify(ConsentFixture.docs[0])===JSON.stringify(initialDoc),'변경 없이 닫으면 확인·저장 없이 기존 기록과 서명 확인 유지');
+ click('[name=oralExplained]');
+ for(const [limit,strokes] of [
+  ['600획',Array.from({length:600},()=>initialDoc.body.annotations.strokes[0])],
+  ['16500점',Array.from({length:11},()=>({...initialDoc.body.annotations.strokes[0],points:Array.from({length:1500},()=>[.15,.45])}))],
+ ]){
+  const limited={...initialDoc,body:{...initialDoc.body,annotations:{...initialDoc.body.annotations,strokes}}};
+  const editor=await ConsentInk.open({doc:limited,html:'',svg:()=>'',save:()=>{throw Error('시험 한도 기록은 저장하지 않습니다.');}});
+  const count=()=>all('.ci-editor .ci-ink polyline,.ci-editor .ci-ink circle').length;
+  click('[data-ink-tool=pen]');draw('pen',[.7,.32],[.8,.33]);ok(count()===strokes.length,limit+'에서 새 획 제한 유지');
+  click('[data-ink-tool=erase]');draw();ok(count()===0&&!q('[data-ink-save]').disabled,limit+'에서도 지우기로 한도 해제');
+  click('[data-ink-undo]');ok(count()===strokes.length&&q('[data-ink-save]').disabled,limit+'의 지우기 되돌리기와 저장 상태 복원');
+  editor.close();
+ }
  window.confirm=()=>false;click('[data-act=edit]');await wait(30);ok(!!q('.ci-saved-pages'),'본문 수정 취소 시 필기 유지');window.confirm=()=>true;click('[data-act=edit]');await until(()=>q('[data-consent-form]'));ok(!!q('[data-consent-form]')&&!!ConsentFixture.docs[0].body.annotations,'본문 수정은 초안 저장 전 원본 필기에 영향 없음');click('[data-act=back]');await until(()=>q('[data-choice=discard]'));click('[data-choice=discard]');await until(()=>q('[data-consent=draft]'));click('[data-consent=draft]');await until(()=>q('.ci-saved-pages'));
  await open();click('[data-ink-tool=pen]');draw('pen',[.2,.53],[.3,.54]);const posts=ConsentFixture.calls.filter(c=>c.method==='POST'&&c.path.endsWith('/consents/draft')).length;ConsentFixture.loseNextResponse();click('[data-ink-save]');await until(()=>!q('.ci-editor'));ok(ConsentFixture.docs[0].body.annotations.strokes.length===3&&ConsentFixture.calls.filter(c=>c.method==='POST'&&c.path.endsWith('/consents/draft')).length===posts+1,'응답 유실 시 중복 저장 없이 재조회로 복구');
+ ok(q('#su-ink-save-status')?.textContent==='필기 저장 완료'&&document.activeElement===q('[data-act=jump-sign]'),'응답 유실 복구 후 완료 안내와 서명란 버튼 초점');
 
  click('[data-act="print"]');await until(()=>q('[data-preview-print]')&&!q('[data-preview-print]').disabled);const print=q('.su-print-preview iframe').contentDocument;ok(print.querySelectorAll('.ci-page').length===pages&&print.querySelectorAll('.ci-ink polyline').length===3,'인쇄 원본의 페이지·필기 일치');click('[data-preview-close]');
  click('[data-act="back"]');await until(()=>q('[data-consent="draft"]'));click('[data-consent="draft"]');await until(()=>q('.ci-saved-pages'));ok(!q('[data-consent-form]'),'필기 초안 재열기는 검토 화면');
