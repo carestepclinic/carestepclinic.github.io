@@ -44,12 +44,20 @@ test('procedure aliases do not cross into different procedures or cancer indicat
  assert.equal(matches({...items[6],species:'dog'},'mastectomy'),false);
  assert.deepEqual(queries('순막샘 탈출','dog'),[5]);
 });
-test('public entry points load search before the consent libraries',()=>{
- const manifest=JSON.parse(read('index.html').match(/id="clinic-module-manifest" type="application\/json">([^<]+)/)[1]);
- for(const key of ['consents','bookings']){
-  const scripts=manifest[key].map(path=>path.split('?')[0]);
-  assert(scripts.includes('consent-source-search.js'));
-  assert(scripts.indexOf('consent-source-search.js')<scripts.indexOf('clinic-support.js'));
- }
- assert(read('hq.html').indexOf('src="consent-source-search.js?')<read('hq.html').indexOf('src="consent-library.js?'));
+test('CLINIC and HQ load search for consent screens without loading it for bookings alone',()=>{
+ const manifest=JSON.parse(read('index.html').match(/<script id="clinic-module-manifest"[^>]*>([^<]+)<\/script>/)[1]);
+ const filenames=scripts=>scripts.map(src=>src.split('?')[0]);
+ const search='consent-source-search.js';
+ const support='clinic-support.js';
+ const consentScripts=filenames(manifest.consents);
+ const bookingScripts=filenames(manifest.bookings);
+ const hqScripts=filenames(Array.from(read('hq.html').matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g),match=>match[1]));
+ const assertLoadsBefore=(scripts,consumer,screen)=>{
+  const searchIndex=scripts.indexOf(search);
+  assert(searchIndex>=0&&scripts.indexOf(consumer)>searchIndex,screen+': search must load before '+consumer);
+ };
+ assertLoadsBefore(consentScripts,support,'CLINIC consents');
+ assert(bookingScripts.includes(support),'bookings needs the shared support script');
+ assert(!bookingScripts.includes(search),'bookings alone does not need consent search');
+ assertLoadsBefore(hqScripts,'consent-library.js','HQ consent library');
 });
