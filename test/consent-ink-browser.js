@@ -4,6 +4,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms)),q=s=>document.querySelector(s),a
 async function until(fn,ms=20000){const end=Date.now()+ms;while(Date.now()<end){if(fn())return;await wait(30);}throw Error('대기 시간 초과: '+fn);}
 function ok(v,msg){if(!v)throw Error(msg);q('#results').textContent+='PASS '+msg+'\n';}
 function click(s){const n=q(s);if(!n)throw Error('없는 요소 '+s);n.click();}
+function warnsAboutSigningInputs(){return /입력한 서명은 다시 입력하고, 체크한 확인 항목은 다시 선택해야 합니다/.test(q('[data-ink-status]').textContent);}
 function draw(type='pen',from=[.15,.45],to=[.35,.46]){const el=q('[data-ink-draw="0"]'),r=el.getBoundingClientRect();el.setPointerCapture=()=>{};for(const [name,p]of [['pointerdown',from],['pointermove',to],['pointerup',to]])el.dispatchEvent(new PointerEvent(name,{bubbles:true,pointerId:19,pointerType:type,button:0,clientX:r.left+p[0]*r.width,clientY:r.top+p[1]*r.height}));}
 async function review(){await ConsentFixture.reset();ConsentFixture.docs[0].annotationVersion=1;click('[data-consent="draft"]');await until(()=>q('[data-consent-form]'));click('[data-act="confirm-clinical-review"]');await until(()=>q('[data-act="jump-sign"]'));ConsentFixture.docs[0].annotationVersion=1;/* fixture make on save includes capability below */}
 async function open(){click('[data-act="annotate"]');await until(()=>q('[data-ink-draw]'),45000);}
@@ -26,17 +27,20 @@ q('#run').onclick=async()=>{q('#results').textContent='';q('#status').textConten
  click('[data-ink-touch]');click('[data-ink-undo]');
  ok(q('[data-ink-save]').disabled,'처음과 같아지면 필기 저장 비활성화');
  draw();ok(all('.ci-ink polyline').length===1,'펜 필기');click('[data-ink-tool="highlight"]');draw('pen',[.15,.5],[.4,.5]);ok(all('.ci-ink polyline').length===2,'형광펜');click('[data-ink-undo]');ok(all('.ci-ink polyline').length===1,'실행 취소');click('[data-ink-redo]');ok(all('.ci-ink polyline').length===2,'다시 실행');
- ConsentFixture.fail(true);click('[data-ink-save]');await until(()=>q('[data-ink-status]')?.dataset.csState==='error');ok(all('.ci-ink polyline').length===2,'저장 실패 후 필기 유지');ConsentFixture.fail(false);click('[data-ink-save]');await until(()=>!q('.ci-editor'));ok(ConsentFixture.docs[0].body.annotations.strokes.length===2,'본문 필기 저장');ok(all('.ci-saved-pages .ci-page').length===pages,'보관 페이지 수 유지');
+ ok(warnsAboutSigningInputs(),'필기가 바뀌면 저장 전에 서명과 확인 항목 재입력 안내');
+ ConsentFixture.fail(true);click('[data-ink-save]');await until(()=>q('[data-ink-status]')?.dataset.csState==='error');ok(all('.ci-ink polyline').length===2,'저장 실패 후 필기 유지');ok(warnsAboutSigningInputs(),'저장 실패 후 재시도 전에도 서명과 확인 항목 재입력 안내 유지');ConsentFixture.fail(false);click('[data-ink-save]');await until(()=>!q('.ci-editor'));ok(ConsentFixture.docs[0].body.annotations.strokes.length===2,'본문 필기 저장');ok(all('.ci-saved-pages .ci-page').length===pages,'보관 페이지 수 유지');
  ok(q('#su-ink-save-status')?.textContent==='필기 저장 완료'&&document.activeElement===q('[data-act=jump-sign]'),'필기 저장 완료 안내와 서명란 버튼 초점');
  const initialDoc=structuredClone(ConsentFixture.docs[0]);let discardChecks=0;
  window.confirm=()=>{discardChecks++;return false;};
  click('[name=oralExplained]');await open();click('[data-ink-tool=erase]');
  draw('pen',[.7,.32],[.8,.33]);
  ok(q('[data-ink-undo]').disabled&&q('[data-ink-save]').disabled,'빈 곳을 지워도 실행 취소와 저장 비활성화');
+ ok(!warnsAboutSigningInputs(),'실제 변경이 없으면 다시 입력 안내가 나오지 않음');
  draw('pen',[.08,.456],[.26,.456]);
  ok(all('.ci-editor .ci-ink polyline').length===1&&!q('[data-ink-save]').disabled,'빈 곳에서 시작한 지우개가 실제 획만 삭제');
  click('[data-ink-close]');ok(discardChecks===1&&!!q('.ci-editor'),'미저장 필기 변경을 닫을 때만 확인');
  click('[data-ink-undo]');ok(all('.ci-editor .ci-ink polyline').length===2&&q('[data-ink-save]').disabled,'저장된 필기로 되돌리면 저장 비활성화');
+ ok(!warnsAboutSigningInputs(),'저장된 필기로 되돌리면 다시 입력 안내 해제');
  draw('pen',[.7,.32],[.8,.33]);ok(!q('[data-ink-redo]').disabled,'빈 곳을 지워도 다시 실행 선택 유지');
  click('[data-ink-redo]');ok(all('.ci-editor .ci-ink polyline').length===1&&!q('[data-ink-save]').disabled,'다시 실행하면 지운 획과 저장 상태 복원');
  click('[data-ink-undo]');click('[data-ink-close]');

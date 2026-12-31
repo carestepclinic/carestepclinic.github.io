@@ -70,7 +70,16 @@
    closed=true;g.removeEventListener('beforeunload',unload);resizeObserver?.disconnect();dialog.close();dialog.remove();onClose();return true;
   };let resizeObserver;
   q('[data-ink-close]').onclick=()=>close();dialog.oncancel=e=>{e.preventDefault();close();};
-  const update=()=>{syncInputMode();q('[data-ink-undo]').disabled=!history.length||saving;q('[data-ink-redo]').disabled=!future.length||saving;saveButton.disabled=!changed||saving;notice.dataset.csState=changed?'attention':'neutral';notice.textContent=changed?'저장하지 않은 필기 · 저장하면 이전 서명 입력은 해제됩니다.':value?.strokes.length?'저장된 필기 · 수정 후 다시 저장하세요.':mode==='move'?'필기할 도구를 선택하세요.':mode==='erase'?'지울 필기에 도구를 대세요.':'동의서 본문에 필기할 수 있습니다.';};
+  const setEditNotice=(message,state)=>{
+   notice.dataset.csState=state;
+   notice.textContent=changed&&!saving
+    ?message+' 저장하면 입력한 서명은 다시 입력하고, 체크한 확인 항목은 다시 선택해야 합니다.'
+    :message;
+  };
+  const update=()=>{
+   syncInputMode();q('[data-ink-undo]').disabled=!history.length||saving;q('[data-ink-redo]').disabled=!future.length||saving;saveButton.disabled=!changed||saving;
+   setEditNotice(changed?'저장하지 않은 필기입니다.':value?.strokes.length?'저장된 필기 · 수정 후 다시 저장하세요.':mode==='move'?'필기할 도구를 선택하세요.':mode==='erase'?'지울 필기에 도구를 대세요.':'동의서 본문에 필기할 수 있습니다.',changed?'attention':'neutral');
+  };
   const draw=page=>{const el=host.querySelector('[data-ink-page="'+page+'"]');if(el)el.querySelector('.ci-ink').outerHTML=inkSVG(value.strokes,page);};
   const push=()=>{history.push(structuredClone(value.strokes));if(history.length>30)history.shift();future=[];};
   const refreshChanges=()=>{
@@ -107,7 +116,7 @@
      if(blocked(point,value.pages[page].slots))return;
      if(mode==='erase'){active={id:e.pointerId};eraseAt(page,point);return;}
      if(value.strokes.length>=600||value.strokes.reduce((n,s)=>n+s.points.length,0)>=16500){
-      notice.textContent='필기 한도에 도달했습니다. 불필요한 필기를 지워주세요.';return;
+      setEditNotice('필기 한도에 도달했습니다. 불필요한 필기를 지워주세요.','attention');return;
      }
      push();
      const stroke={page,tool:mode==='highlight'?'highlight':'pen',color:mode==='highlight'?'#f4d35e':q('[data-ink-color]').value,points:[point]};
@@ -128,7 +137,19 @@
    }
    q('[data-ink-undo]').onclick=()=>{if(!history.length||saving)return;active=null;future.push(value.strokes);value.strokes=history.pop();value.pages.forEach((_,i)=>draw(i));refreshChanges();};
    q('[data-ink-redo]').onclick=()=>{if(!future.length||saving)return;active=null;history.push(value.strokes);value.strokes=future.pop();value.pages.forEach((_,i)=>draw(i));refreshChanges();};
-   saveButton.onclick=async()=>{finishStroke();if(saving||!changed)return;try{const clean=value.strokes.length?validate(value):null;saving=true;dialog.querySelectorAll('button,input,select').forEach(e=>e.disabled=true);notice.dataset.csState='current';notice.textContent='필기 원본 저장 중…';await save(clean);changed=false;saving=false;close();}catch(e){saving=false;dialog.querySelectorAll('button,input,select').forEach(e=>e.disabled=false);update();notice.dataset.csState='error';notice.textContent='저장하지 못했습니다. 필기를 유지하고 있습니다. '+e.message;}};update();
+   saveButton.onclick=async()=>{
+    finishStroke();
+    if(saving||!changed)return;
+    try{
+     const clean=value.strokes.length?validate(value):null;
+     saving=true;dialog.querySelectorAll('button,input,select').forEach(e=>e.disabled=true);
+     setEditNotice('필기 원본 저장 중…','current');
+     await save(clean);changed=false;saving=false;close();
+    }catch(e){
+     saving=false;dialog.querySelectorAll('button,input,select').forEach(e=>e.disabled=false);
+     update();setEditNotice('저장하지 못했습니다. 필기를 유지하고 있습니다. '+e.message,'error');
+    }
+   };update();
   }catch(e){notice.dataset.csState='error';notice.textContent=e.message;saveButton.disabled=true;}
   return {close,dispose:()=>close(true),isOpen:()=>!closed};
  }
