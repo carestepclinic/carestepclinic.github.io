@@ -16,7 +16,8 @@ for(const [width,reviewStatus] of [[320,'completed'],[1440,'incomplete']])test('
   window.aiFixture={overview:'가상 새 요약',summary:chart.summary,management:'[가상 항목]\n실천 방법: 가상 새 방법',
    followup:'재검 날짜: 2027-02-28\n예정 검사: 가상 AI 검사\n[가상 항목]\n권고 시점: 2주 후',questions:'가상 내부 검토',source:'f'.repeat(64),
    review:{status:reviewStatus,notes:[],references:[]},managementDrafts:[
-    {id:'compared',title:'가상 항목',links:['exam:physical'],fields:{meaning:{text:'가상 빈칸 제안',evidence:'가상 소견'},action:{text:'가상 새 방법',evidence:'가상 소견'}}},
+    {id:'compared',title:'가상 항목',links:['exam:physical'],fields:{meaning:{text:'가상 빈칸 제안',evidence:'가상 소견',source:'linked_summary'},
+     timing:{text:'4주 후',evidence:'4주 후'}},fieldReasons:{tests:'insufficient_evidence',finding:'not_proposed',action:'excluded'}},
     {id:'',title:'가상 추가 항목',links:[],fields:{finding:{text:'가상 추가 소견',evidence:'가상 시험 근거'}}}
    ]};
   await view.openRecord('record-1');
@@ -37,6 +38,11 @@ for(const [width,reviewStatus] of [[320,'completed'],[1440,'incomplete']])test('
  await card.locator(':scope > summary').click();
  await card.getByText(/AI 관리 항목 초안·근거/).click();
  await card.getByText('가상 빈칸 제안',{exact:true}).waitFor();
+ assert.match(await card.locator('[data-management-ai-reason=insufficient_evidence]').innerText(),/예정 검사·진료 · 근거 부족/);
+ assert.match(await card.locator('[data-management-ai-reason=not_proposed]').innerText(),/확인한 소견 · AI 미제안/);
+ assert.match(await card.locator('[data-management-ai-reason=excluded]').innerText(),/집에서 실천할 일 · 검증 제외/);
+ assert.match(await card.locator('[data-management-ai-reason=unchanged]').innerText(),/변경 없음/);
+ assert.match(await card.getByText(/연결된 종합소견 근거/).innerText(),/가상 소견/);
  assert.equal(await card.locator('[data-management-field=meaning]').inputValue(),'');
  assert.equal(await card.locator('[data-management-field=action]').inputValue(),originalAction);
  assert.equal(await card.locator('[data-management-confirm]').isChecked(),true);
@@ -56,6 +62,13 @@ for(const [width,reviewStatus] of [[320,'completed'],[1440,'incomplete']])test('
  assert.equal(await p.locator('[data-ai-compare-only],[data-management-ai-pick]').count(),0);
  assert.equal(await p.locator('[data-review]').isChecked(),true);
  assert.equal(await p.locator('[data-action=save]').isDisabled(),true);
+ if(reviewStatus==='completed'){
+  await p.locator('.hc-ai-tools > summary').click();
+  await p.locator('[data-action=ai]').click();
+  await p.getByText('AI 초안 작성 완료 · 관리 항목 0개 빈칸 반영',{exact:false}).waitFor();
+  assert.equal(await card.locator('[data-management-field=meaning]').inputValue(),'');
+  assert.equal(await card.locator('[data-management-field=tests]').inputValue(),'');
+ }
 });
 
 for(const width of [390,1440])test('management AI fills only supported blanks, preserves written fields and applies selected changes '+width,async t=>{

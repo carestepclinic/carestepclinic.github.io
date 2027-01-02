@@ -255,6 +255,11 @@ function workflowState(chart,key){
 // Management categories are explicitly confirmed by a clinician, never inferred from a reference interval.
 const managementStates={priority:'우선 진료 필요',followup:'재검·추적관찰',care:'생활 관리',clear:'현재 특이 소견 없음',unperformed:'미검사',waiting:'결과 대기',deferred:'판정 보류'};
 const managementDraftFields={finding:'확인한 소견',meaning:'소견의 의미',action:'집에서 실천할 일',timing:'재검 시점·날짜',tests:'예정 검사·진료'};
+const managementDraftReasons={
+ insufficient_evidence:['근거 부족','이 관리 항목에 연결된 근거가 없습니다.'],
+ not_proposed:['AI 미제안','연결된 기록은 있지만 이번 AI 응답에 제안이 없었습니다.'],
+ excluded:['검증 제외','제안이 원문 대조 또는 응답 형식 확인을 통과하지 못했습니다.']
+};
 const aiPlanFields={management:['action'],followup:['timing','tests']};
 const planPartLabels={finding:'확인한 소견',meaning:'소견의 의미',action:'실천 방법',timing:'권고 시점',tests:'예정 검사·진료'};
 const planPartAliases=new Map(Object.entries(planPartLabels).map(([key,label])=>[label,key]));
@@ -351,22 +356,32 @@ function managementDraftBasis(chart){
 }
 function checkedManagementDrafts(value){
  if(!Array.isArray(value))return [];
- return value.slice(0,30).filter(x=>x&&typeof x.id==='string'&&typeof x.title==='string'&&Array.isArray(x.links)).map(x=>({
-  id:x.id,title:x.title.slice(0,80),links:x.links.filter(k=>typeof k==='string').slice(0,240),
-  fields:Object.fromEntries(Object.keys(managementDraftFields).flatMap(key=>{
+ return value.slice(0,30).filter(x=>x&&typeof x.id==='string'&&typeof x.title==='string'&&Array.isArray(x.links)).map(x=>{
+  const fields={},fieldReasons={};
+  for(const key of Object.keys(managementDraftFields)){
    const field=x.fields?.[key];
-   if(typeof field?.text!=='string'||field.text.length>300||typeof field.evidence!=='string'||!field.evidence.trim()||field.evidence.length>320)return [];
-   const parts=key==='timing'?managementTimingParts(field.text):null;
-   const text=key==='timing'?(parts?.slot?.value??parts?.plain??'').trim():field.text.trim();
-   return text?[[key,{text,evidence:field.evidence.trim()}]]:[];
-  }))
- }));
+   if(field){
+    if(typeof field.text==='string'&&field.text.length<=300&&typeof field.evidence==='string'&&field.evidence.trim()&&field.evidence.length<=320){
+     const parts=key==='timing'?managementTimingParts(field.text):null;
+     const text=key==='timing'?(parts?.slot?.value??parts?.plain??'').trim():field.text.trim();
+     if(text){
+      const source=key==='meaning'&&['linked_summary','linked_summary_excerpt'].includes(field.source)?field.source:null;
+      fields[key]={text,evidence:field.evidence.trim(),source};continue;
+     }
+    }
+    fieldReasons[key]='excluded';continue;
+   }
+   const reason=x.fieldReasons?.[key];
+   if(Object.hasOwn(managementDraftReasons,reason))fieldReasons[key]=reason;
+  }
+  return {id:x.id,title:x.title.slice(0,80),links:x.links.filter(k=>typeof k==='string').slice(0,240),fields,fieldReasons};
+ });
 }
 function fillManagementDrafts(chart,drafts){
  let filled=0;
  for(const x of chart.managementIssues||[]){
   const draft=drafts.find(row=>row.id===x.id);if(!draft)continue;
-  const keys=Object.keys(managementDraftFields).filter(key=>draft.fields[key]&&!String(x[key]||'').trim());
+  const keys=Object.keys(managementDraftFields).filter(key=>draft.fields[key]&&!draft.fields[key].source&&!String(x[key]||'').trim());
   for(const key of keys)x[key]=draft.fields[key].text;
   if(keys.length){x.confirmed=false;x.basis='';filled+=keys.length;}
  }
@@ -1772,16 +1787,19 @@ function mount(root,a){
    const comparison=managementFieldComparison(key,original,field.text);
    return {key,field,original,...comparison,selectable:comparison.next!==null&&comparison.next!==original};
   });
-  if(!rows.length&&!stale)return;
+  const reasons=Object.entries(draft.fieldReasons).filter(([key])=>!draft.fields[key]);
+  if(!rows.length&&!reasons.length&&!stale)return;
   card.querySelector('[data-management-comparison]').after(box);
   if(stale){box.innerHTML='<p>검사 또는 연결된 관리 내용이 변경됐습니다. AI 초안을 다시 작성해주세요.</p>';return;}
   const differences=rows.filter(row=>row.selectable);
-  box.innerHTML='<details><summary>AI 관리 항목 초안·근거'+(differences.length?' · '+differences.length+'개 비교':'')+'</summary>'+
+  box.innerHTML='<details><summary>AI 관리 항목 초안·근거'+(differences.length?' · '+differences.length+'개 비교':'')+(reasons.length?' · '+reasons.length+'칸 제안 없음':'')+'</summary>'+
    rows.map(({key,field,label,current,proposed,next,selectable})=>'<div class="hc-ai-item"><strong>'+esc(label)+'</strong>'+
     (selectable?'<label class="hc-check"><input type=checkbox data-management-ai-pick="'+key+'">'+esc(label)+(compareOnly?' 비교 선택':'만 반영')+'</label>':'')+
     (selectable||next===null?'<div class="hc-ai-compare hc-ai-shared-scroll"><div><b>현재 내용</b><p>'+esc(current||'미입력')+'</p></div><div><b>AI 제안</b><p>'+esc(proposed)+'</p></div></div>':'')+
+    (!selectable&&next!==null?'<small data-management-ai-reason="unchanged">변경 없음</small>':'')+
     (!selectable?'<p>'+esc(next===null?(key==='timing'?'권고 시점만 반영할 수 없어 선택에서 제외했습니다.':'기존 안내에서 바뀔 부분을 구분하기 어렵습니다. 입력칸에서 직접 비교해 수정해주세요.'):'기존과 같음 · '+proposed)+'</p>':'')+
-    '<small>기록 근거 · '+esc(field.evidence)+'</small></div>').join('')+
+    '<small>'+esc(field.source==='linked_summary_excerpt'?'연결된 종합소견 원문':field.source==='linked_summary'?'연결된 종합소견 근거':'기록 근거')+' · '+esc(field.evidence)+'</small></div>').join('')+
+   (reasons.length?'<ul>'+reasons.map(([key,reason])=>'<li data-management-ai-reason="'+esc(reason)+'"><b>'+esc(managementDraftFields[key])+' · '+esc(managementDraftReasons[reason][0])+'</b><br><small>'+esc(managementDraftReasons[reason][1])+'</small></li>').join('')+'</ul>':'')+
    (differences.length&&!compareOnly?'<button type=button data-management-ai-apply>선택한 칸 반영</button><p role=status data-management-ai-feedback></p>':'')+'</details>';
   const apply=box.querySelector('[data-management-ai-apply]');if(!apply)return;
   apply.onclick=()=>{
@@ -2032,7 +2050,7 @@ function mount(root,a){
   try{
    await ensurePrior();if(!live(n))return;
    const chart=copy(d);chart.images=chart.images.map(({dataUrl,...im})=>im);
-   const r=await request('/healthcheck-summary',{method:'POST',onAIStage:phase=>{if(live(n))summaryStage(phase);},body:{species:item.body.species,chart,consent:true,recordId:item.id,allowPending:true,includeManagementDrafts:true}});
+   const r=await request('/healthcheck-summary',{method:'POST',onAIStage:phase=>{if(live(n))summaryStage(phase);},body:{species:item.body.species,chart,consent:true,recordId:item.id,allowPending:true,includeManagementDrafts:true,explainManagementDrafts:true}});
    if(live(n))applyGenerated(r,chart,compareOnly);
   }catch(e){if(live(n))error=e.name==='AbortError'?'AI 전송을 취소했습니다. 기존 제안과 작성 내용은 유지됩니다.':e.message;}
   finally{busy=false;aiBusy=false;if(live(n))render();}
