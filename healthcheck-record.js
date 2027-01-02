@@ -255,6 +255,51 @@ function workflowState(chart,key){
 // Management categories are explicitly confirmed by a clinician, never inferred from a reference interval.
 const managementStates={priority:'우선 진료 필요',followup:'재검·추적관찰',care:'생활 관리',clear:'현재 특이 소견 없음',unperformed:'미검사',waiting:'결과 대기',deferred:'판정 보류'};
 const managementDraftFields={finding:'확인한 소견',meaning:'소견의 의미',action:'집에서 실천할 일',timing:'재검 시점·날짜',tests:'예정 검사·진료'};
+const managementTimingLabel=/^([ \t]*(?:권고\s*시점|재검\s*시점(?:[ \t]*[·ㆍ][ \t]*날짜)?|재검\s*날짜)[ \t]*[:：][ \t]*)(.*)$/;
+const managementTimingContext=/^[ \t]*(목적|조기\s*상담\s*기준)[ \t]*[:：]/;
+const inlineManagementTimingLabel=/(?:권고\s*시점|재검\s*시점|재검\s*날짜|목적|조기\s*상담\s*기준)\s*[:：]/;
+const managementPlainTiming=/^(?:추후\s*결정|미정|다음\s*내원\s*시|\d{4}\s*[-./]\s*\d{1,2}\s*[-./]\s*\d{1,2}\.?|\d+\s*(?:[~–-]\s*\d+\s*)?(?:시간|일|주|개월|달|년)\s*(?:후|뒤|이내)(?:\s*재검)?)$/;
+function managementTimingParts(value){
+ const lines=value.split(/(\r\n|\n|\r)/),timing=[],context=[];
+ for(let index=0;index<lines.length;index+=2){
+  const match=lines[index].match(managementTimingLabel),heading=lines[index].match(managementTimingContext);
+  if(match)timing.push({index,prefix:match[1],value:match[2]});
+  if(heading)context.push(index);
+ }
+ if(timing.length>1)return null;
+ const slot=timing[0];
+ if(slot){
+  const nextHeading=context.find(index=>index>slot.index)??lines.length;
+  if(inlineManagementTimingLabel.test(slot.value)||lines.slice(slot.index+1,nextHeading).join('').trim())return null;
+  return {lines,slot};
+ }
+ if(context.length){
+  if(lines.slice(0,context[0]).join('').trim())return null;
+  const early=context.find(index=>/^조기/.test(lines[index].trimStart()));
+  return {lines,insertAt:early??lines.length};
+ }
+ const plain=value.trim();
+ return /[\r\n]/.test(plain)||inlineManagementTimingLabel.test(plain)?null:{plain};
+}
+function managementTimingComparison(current,proposed){
+ const parts=managementTimingParts(current);
+ if(!parts)return {current:'',next:null};
+ const before=parts.slot?.value.trim()??parts.plain??'';
+ if(before.replace(/\s+/g,' ')===proposed.replace(/\s+/g,' '))return {current:before,next:current};
+ if(parts.plain!==undefined){
+  if(before&&!managementPlainTiming.test(before))return {current:before,next:null};
+  return {current:before,next:before?current.replace(before,()=>proposed):proposed};
+ }
+ const {lines,slot,insertAt}=parts;
+ if(slot)lines[slot.index]=slot.prefix+proposed+(slot.value.match(/[ \t]*$/)?.[0]||'');
+ else{
+  const newline=lines[1]||'\n',line='권고 시점: '+proposed;
+  if(insertAt<lines.length)lines.splice(insertAt,0,line,newline);
+  else lines.push(/[\r\n]$/.test(current)?'':newline,line);
+ }
+ const next=lines.join('');
+ return {current:before,next:next.length<=8000?next:null};
+}
 function managementDraftBasis(chart){
  return JSON.stringify([proposalContext(chart),(chart.labs||[]).map(x=>[x.id,x.confirmed]),chart.summary,chart.management,chart.followup,(chart.managementIssues||[]).map(x=>
   [x.id,x.title,x.links])]);
@@ -265,8 +310,10 @@ function checkedManagementDrafts(value){
   id:x.id,title:x.title.slice(0,80),links:x.links.filter(k=>typeof k==='string').slice(0,240),
   fields:Object.fromEntries(Object.keys(managementDraftFields).flatMap(key=>{
    const field=x.fields?.[key];
-   return typeof field?.text==='string'&&field.text.trim()&&field.text.length<=300&&typeof field.evidence==='string'&&field.evidence.trim()&&field.evidence.length<=320?
-    [[key,{text:field.text.trim(),evidence:field.evidence.trim()}]]:[];
+   if(typeof field?.text!=='string'||field.text.length>300||typeof field.evidence!=='string'||!field.evidence.trim()||field.evidence.length>320)return [];
+   const parts=key==='timing'?managementTimingParts(field.text):null;
+   const text=key==='timing'?(parts?.slot?.value??parts?.plain??'').trim():field.text.trim();
+   return text?[[key,{text,evidence:field.evidence.trim()}]]:[];
   }))
  }));
 }
@@ -1590,15 +1637,21 @@ function mount(root,a){
   }
   if(!draft)return;
   const box=document.createElement('div');
-  const rows=Object.entries(draft.fields).map(([key,field])=>({key,field,current:String(x[key]||'').trim()}));
+  const comparedValue=key=>key==='timing'?String(x[key]||''):String(x[key]||'').trim();
+  const rows=Object.entries(draft.fields).map(([key,field])=>{
+   const original=comparedValue(key);
+   const {current,next}=key==='timing'?managementTimingComparison(original,field.text):{current:original,next:field.text};
+   return {key,field,original,current,next,selectable:next!==null&&next!==original};
+  });
   if(!rows.length&&!stale)return;
   card.querySelector('[data-management-comparison]').after(box);
   if(stale){box.innerHTML='<p>검사 또는 연결된 관리 내용이 변경됐습니다. AI 초안을 다시 작성해주세요.</p>';return;}
-  const differences=rows.filter(row=>row.current!==row.field.text);
+  const differences=rows.filter(row=>row.selectable);
   box.innerHTML='<details><summary>AI 관리 항목 초안·근거'+(differences.length?' · '+differences.length+'개 비교':'')+'</summary>'+
-   rows.map(({key,field,current})=>'<div class="hc-ai-item"><strong>'+esc(managementDraftFields[key])+'</strong>'+
-    (current!==field.text?'<label class="hc-check"><input type=checkbox data-management-ai-pick="'+key+'">이 칸 반영</label>'+
-    '<div class="hc-ai-compare hc-ai-shared-scroll"><div><b>현재 내용</b><p>'+esc(current||'미입력')+'</p></div><div><b>AI 제안</b><p>'+esc(field.text)+'</p></div></div>':'<p>'+esc(field.text)+'</p>')+
+   rows.map(({key,field,current,next,selectable})=>'<div class="hc-ai-item"><strong>'+esc(key==='timing'?'권고 시점':managementDraftFields[key])+'</strong>'+
+    (selectable?'<label class="hc-check"><input type=checkbox data-management-ai-pick="'+key+'">'+(key==='timing'?'권고 시점만 반영':'이 칸 반영')+'</label>'+
+    '<div class="hc-ai-compare hc-ai-shared-scroll"><div><b>현재 내용</b><p>'+esc(current||'미입력')+'</p></div><div><b>AI 제안</b><p>'+esc(field.text)+'</p></div></div>':
+     '<p>'+esc(key==='timing'?(next===null?'권고 시점만 반영할 수 없어 선택에서 제외했습니다.':'기존과 같음 · '+field.text):field.text)+'</p>')+
     '<small>기록 근거 · '+esc(field.evidence)+'</small></div>').join('')+
    (differences.length?'<button type=button data-management-ai-apply>선택한 칸 반영</button><p role=status data-management-ai-feedback></p>':'')+'</details>';
   const apply=box.querySelector('[data-management-ai-apply]');if(!apply)return;
@@ -1608,9 +1661,9 @@ function mount(root,a){
    if(managementAI.basis!==managementDraftBasis(d)){feedback.textContent='기록이 변경됐습니다. AI 초안을 다시 작성해주세요.';return;}
    const keys=[...box.querySelectorAll('[data-management-ai-pick]:checked')].map(e=>e.dataset.managementAiPick);
    if(!keys.length){feedback.textContent='반영할 칸을 선택해주세요.';return;}
-   const chosen=differences.filter(row=>keys.includes(row.key)&&row.current===String(x[row.key]||'').trim());
+   const chosen=differences.filter(row=>keys.includes(row.key)&&row.original===comparedValue(row.key));
    if(!chosen.length){paint();status('현재 내용이 변경됐습니다. 비교창을 다시 확인해주세요.');return;}
-   for(const row of chosen)x[row.key]=row.field.text;
+   for(const row of chosen)x[row.key]=row.next;
    x.confirmed=false;x.basis='';changed(false);paint();
    status(chosen.length+'개 칸을 반영했습니다.'+(chosen.length<keys.length?' 도중에 직접 수정한 칸은 유지했습니다.':''));
   };

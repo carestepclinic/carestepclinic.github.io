@@ -96,6 +96,55 @@ test('a marker-only AI response is saved without invalidating an existing review
  assert.doesNotMatch(H.reportHTML(saved,{name:'가상 환자',species:'dog'},[]),/수의사 확인 필요/);
 });
 
+for(const width of [320,1440])test('management AI compares only the recommended timing '+width,async t=>{
+ const {p,errors}=await setup(width);t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});
+ const unchanged='목적: 가상 추적 관찰\n권고 시점: 추후 결정\n조기 상담 기준: 기존 가상 안내';
+ const existing='목적: 기존 추적 관찰\n권고 시점： 4주 후\n조기 상담 기준: 기존 가상 조건\n기존 추가 안내';
+ const ambiguous='목적: 기존 목적\n권고 시점: 2주 후\n권고 시점: 4주 후\n조기 상담 기준: 기존 가상 조건';
+ await start(p);
+ await p.evaluate(async ({unchanged,existing,ambiguous})=>{
+  const d=stored.body.healthcheckChart;
+  d.veterinarian='가상 수의사';d.exams.physical='가상 기록';d.reviewed=true;d.clinicalStatus='complete';
+  d.managementIssues=[unchanged,unchanged,existing,ambiguous].map((timing,index)=>({
+   id:'timing-'+index,title:'가상 관리 '+index,status:'followup',timing,finding:'가상 기록',
+   links:['exam:physical'],confirmed:true,basis:HealthcheckRecord.managementBasis(d)
+  }));
+  window.aiFixture={overview:d.overview,summary:d.summary,management:d.management,followup:d.followup,questions:d.questions,
+   review:{status:'completed',notes:[],references:[]},source:'d'.repeat(64),managementDrafts:d.managementIssues.map((issue,index)=>({
+    id:issue.id,title:issue.title,links:issue.links,fields:{timing:{
+     text:index<2?'추후 결정':'목적: AI 목적\n권고 시점: 2주 후\n조기 상담 기준: AI 조건',evidence:'가상 기록'
+    }}
+   }))};
+  await view.openRecord('record-1');
+ },{unchanged,existing,ambiguous});
+ await go(p);
+ const tool=p.locator('.hc-ai-tools');if(await tool.getAttribute('open')===null)await tool.locator(':scope>summary').click();
+ await p.locator('[data-action=ai]').click();
+ await p.getByText('AI 초안 작성 완료 · 관리 항목 0개 빈칸 반영',{exact:false}).waitFor();
+ assert.equal(await p.locator('[data-review]').isChecked(),true);
+ const cards=p.locator('[data-management-card]');
+ for(const index of [0,1,2,3]){
+  const card=cards.nth(index);
+  if(await card.getAttribute('open')===null)await card.locator(':scope>summary').click();
+  await card.getByText(/AI 관리 항목 초안·근거/).click();
+ }
+ assert.equal(await p.getByText('기존과 같음 · 추후 결정',{exact:true}).count(),2);
+ assert.equal(await cards.nth(3).getByText(/선택에서 제외했습니다/).isVisible(),true);
+ assert.equal(await p.locator('[data-management-ai-pick=timing]').count(),1);
+ const changed=cards.nth(2),comparison=changed.locator('.hc-ai-compare');
+ assert.deepEqual(await comparison.locator('p').allTextContents(),['4주 후','2주 후']);
+ assert.equal(await changed.locator('[data-management-field=timing]').inputValue(),existing);
+ await changed.getByLabel('권고 시점만 반영').check();
+ await changed.locator('[data-management-ai-apply]').click();
+ const expected=[unchanged,unchanged,existing.replace('4주 후','2주 후'),ambiguous];
+ for(const [index,timing] of expected.entries())assert.equal(await cards.nth(index).locator('[data-management-field=timing]').inputValue(),timing);
+ assert.equal(await p.locator('[data-review]').isChecked(),false);
+ assert.equal(await cards.nth(0).locator('[data-management-confirm]').isChecked(),true);
+ assert.equal(await cards.nth(2).locator('[data-management-confirm]').isChecked(),false);
+ await p.locator('[data-action=save]').click();
+ await p.waitForFunction(expected=>expected.every((timing,index)=>stored.body.healthcheckChart.managementIssues[index].timing===timing),expected);
+});
+
 test('concurrent reminder updates merge without keeping a marker on a filled or removed field',()=>{
  const base={...H.blank(),managementIssues:[{id:'first',title:'가상 관리 첫째',timing:'',tests:''},{id:'second',title:'가상 관리 둘째',timing:''}],
   managementReviewFields:[{id:'first',fields:['timing']},{id:'second',fields:['timing']}]};
