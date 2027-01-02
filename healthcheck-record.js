@@ -6,6 +6,18 @@ const copy=v=>JSON.parse(JSON.stringify(v)),uid=()=>crypto.randomUUID(),today=()
 const exams={physical:'신체검사·활력징후',nutrition:'체형·근육 상태',skin:'피부',ears:'귀',eyes:'안과',oral:'구강·치과',cardiac:'심장',respiratory:'호흡기',abdomen:'복부',musculoskeletal:'근골격',neurologic:'신경',radiograph:'방사선 소견',ultrasound:'초음파 소견',other:'기타 검사'};
 const kinds={patient:'환자 사진',radiograph:'방사선',ultrasound:'초음파',eye:'안과',oral:'구강·치아',other:'기타'};
 const texts={overview:'핵심 요약',summary:'종합소견',management:'관리계획',followup:'추적관찰·재검 계획',questions:'의료진 검토사항 · 보호자 보고서에는 제외'};
+const aiReviewFailureLabels=new Map([
+ ['evidence_mismatch','AI 인용과 검사 근거 불일치'],
+ ['ai_request_failed','AI 요청 실패'],
+ ['ai_timeout','AI 응답 시간 초과'],
+ ['output_limit','AI 응답 작성 한도 초과'],
+ ['invalid_response','AI 대조 응답 검증 실패']
+]);
+function aiReviewTitle(review){
+ if(review?.status==='completed')return 'AI 근거 대조 완료';
+ const label=aiReviewFailureLabels.get(review?.failureReason);
+ return 'AI 근거 대조 미완료'+(label?' · '+label:'');
+}
 
 const PHOTO_LIMIT=60;
 const steps=[['exams','문진·신체검사'],['cbc','혈구검사'],['labs','혈청생화학검사'],['urine','요검사'],['additional','추가 검사'],['radiograph','방사선'],['ultrasound','초음파'],['eyes','안과'],['oral','구강·치아'],['summary','종합소견·관리계획']];
@@ -1027,7 +1039,7 @@ function mount(root,a){
   if(a.demo||!item?.id||!live(epoch))return null;
   try{const raw=g.sessionStorage.getItem(undoStorageKey());if(!raw)return null;if(raw.length>1000000)throw Error('invalid snapshot');const v=JSON.parse(raw),keys=Object.keys(texts);
    if(v.version!==1||v.scope!==scope||v.recordId!==item.id||v.patientId!==(item.patient_id||'')||v.species!==(item.body.species||'')||v.date!==d.date||!Number.isInteger(v.savedRevision)||v.savedRevision<1||v.savedRevision>item.revision||typeof v.basis!=='string'||typeof v.source!=='string'||typeof v.generatedSource!=='string'||!Array.isArray(v.edited)||keys.some(k=>typeof v.values?.[k]!=='string'||typeof v.after?.[k]!=='string'||v.values[k].length>proseLimit(k)||v.after[k].length>proseLimit(k)))throw Error('invalid snapshot');
-   const review=v.review&&['completed','incomplete'].includes(v.review.status)?{status:v.review.status,elapsedMs:v.review.elapsedMs,...Object.fromEntries(['notes','completedChecks','references'].map(k=>[k,Array.isArray(v.review[k])?v.review[k].filter(x=>x&&typeof x==='object'&&!Array.isArray(x)).slice(0,12):[]]))}:null;
+   const review=v.review&&['completed','incomplete'].includes(v.review.status)?{status:v.review.status,elapsedMs:v.review.elapsedMs,...(aiReviewFailureLabels.has(v.review.failureReason)?{failureReason:v.review.failureReason}:{}),...Object.fromEntries(['notes','completedChecks','references'].map(k=>[k,Array.isArray(v.review[k])?v.review[k].filter(x=>x&&typeof x==='object'&&!Array.isArray(x)).slice(0,12):[]]))}:null;
    return {automatic:true,structured:v.structured===true,persisted:true,values:v.values,after:v.after,source:v.source,review,proposal:{...v.after,source:v.generatedSource,review},basis:v.basis,edited:v.edited.filter(k=>keys.includes(k)),stale:false,selection:[],applied:[]};
   }catch{clearUndoStorage();return null;}
  }
@@ -1697,7 +1709,7 @@ function mount(root,a){
  function aiReviewPanel(r=proposal?.review,automatic=false){if(!r)return '';const complete=r.status==='completed';
   const notes=Array.isArray(r.notes)?r.notes.slice(0,12):[],completed=Array.isArray(r.completedChecks)?r.completedChecks.slice(0,12):[],refs=(Array.isArray(r.references)?r.references:[]).filter(x=>{try{const u=new URL(x.url);return u.protocol==='https:'&&['www.aaha.org','www.iris-kidney.com','eclinpath.com'].includes(u.hostname)&&!u.username&&!u.password;}catch{return false;}});
   const time=Number.isFinite(r.elapsedMs)&&r.elapsedMs>=0?' · '+Math.ceil(r.elapsedMs/1000)+'초':'';
-  return '<aside class="hc-ai-review" aria-label="AI 근거 대조"><strong>'+ (complete?'AI 근거 대조 완료':'AI 근거 대조 미완료')+time+'</strong><p>AI 대조는 수의사의 최종 검토를 대신하지 않습니다. 초안 반영으로 관리 단계가 자동 확정되지는 않습니다.</p>'+(notes.length?'<details '+(!complete?'open':'')+'><summary>미해결 확인사항 '+notes.length+'개 · 보고서 제외</summary><ul>'+notes.map(x=>'<li><b>'+esc(texts[x.field]||'검토')+'</b><p>'+esc(x.note||'')+'</p>'+(x.evidenceQuote?'<blockquote>'+esc(x.evidenceQuote)+'</blockquote>':'')+'</li>').join('')+'</ul></details>':'')+(completed.length?'<details class="hc-ai-checked"><summary>AI 대조 완료 메모 '+completed.length+'개</summary><ul>'+completed.map(x=>'<li><b>'+esc(texts[x.field]||'대조')+'</b><p>'+esc(x.note||'')+'</p>'+(x.evidenceQuote?'<blockquote>'+esc(x.evidenceQuote)+'</blockquote>':'')+'</li>').join('')+'</ul></details>':'')+(refs.length?'<details><summary>참고 지침</summary><ul>'+refs.map(x=>'<li><a href="'+esc(x.url)+'" target="_blank" rel="noopener noreferrer">'+esc(x.title)+'</a></li>').join('')+'</ul></details>':'')+(!complete&&!automatic?'<label class="hc-check"><input type=checkbox data-ai-manual-review>AI 대조가 미완료된 초안을 검사 근거와 직접 비교했습니다.</label>':'')+'</aside>';
+  return '<aside class="hc-ai-review" aria-label="AI 근거 대조"><strong>'+aiReviewTitle(r)+time+'</strong><p>AI 대조는 수의사의 최종 검토를 대신하지 않습니다. 초안 반영으로 관리 단계가 자동 확정되지는 않습니다.</p>'+(notes.length?'<details '+(!complete?'open':'')+'><summary>미해결 확인사항 '+notes.length+'개 · 보고서 제외</summary><ul>'+notes.map(x=>'<li><b>'+esc(texts[x.field]||'검토')+'</b><p>'+esc(x.note||'')+'</p>'+(x.evidenceQuote?'<blockquote>'+esc(x.evidenceQuote)+'</blockquote>':'')+'</li>').join('')+'</ul></details>':'')+(completed.length?'<details class="hc-ai-checked"><summary>AI 대조 완료 메모 '+completed.length+'개</summary><ul>'+completed.map(x=>'<li><b>'+esc(texts[x.field]||'대조')+'</b><p>'+esc(x.note||'')+'</p>'+(x.evidenceQuote?'<blockquote>'+esc(x.evidenceQuote)+'</blockquote>':'')+'</li>').join('')+'</ul></details>':'')+(refs.length?'<details><summary>참고 지침</summary><ul>'+refs.map(x=>'<li><a href="'+esc(x.url)+'" target="_blank" rel="noopener noreferrer">'+esc(x.title)+'</a></li>').join('')+'</ul></details>':'')+(!complete&&!automatic?'<label class="hc-check"><input type=checkbox data-ai-manual-review>AI 대조가 미완료된 초안을 검사 근거와 직접 비교했습니다.</label>':'')+'</aside>';
  }
  function aiHistoryNote(){const u=undoAI||{};return (a.demo?'체험 내역은 현재 화면에서만 유지됩니다.':u.storageUnavailable?'브라우저에 비교 내역을 보관하지 못했습니다. 기록 저장은 유지되며, 되돌리기는 현재 화면에서만 가능합니다.':u.persisted?'저장된 비교 내역은 같은 탭의 새로고침 후에도 유지됩니다. 탭을 닫거나 로그아웃하면 삭제됩니다.':'기록 저장이 완료되면 같은 탭의 새로고침 후에도 비교·되돌리기를 사용할 수 있습니다.');}
  function autoAppliedPanel(){if(!undoAI?.automatic)return '';const u=undoAI;return '<section class="hc-ai-applied-panel"><strong>'+(u.structured?'AI 소견·계획 빈칸 반영 · 수정 가능':'AI 초안 전체 반영 완료 · 수정 가능')+'</strong><details class="hc-ai-applied-comparison"><summary>반영 전 내용과 비교</summary><p>반영 전 원문과 생성 당시 AI 초안을 비교합니다. 이후 직접 수정한 내용은 아래 입력칸에 유지됩니다.</p>'+Object.entries(texts).map(([k,l])=>'<details class="hc-ai-item"><summary><strong>'+l+'</strong><span data-ai-edit-state="'+k+'">'+(undoFieldEdited(k)?'직접 수정됨 · 되돌려도 유지':u.values[k]===u.after[k]?'변경 없음':'반영 완료')+'</span></summary>'+aiComparisonHTML(k,u.values[k],u.after[k],true)+'</details>').join('')+'</details>'+aiReviewPanel(u.review,true)+'<small class="hc-ai-history-note" role=status>'+aiHistoryNote()+'</small></section>';}
@@ -1721,7 +1733,7 @@ function mount(root,a){
   if(filled||appliedKeys.length){changed(false);d.aiSource=r.source||'';}
   else if(reviewChanged){dirty=true;scheduleAutosave();}
   error=checked?'AI 초안 작성 완료 · 관리 항목 '+filled+'개 빈칸 반영'+(pendingKeys.length?' · 기존 내용은 비교에서 확인하세요.':'.'):
-   'AI 근거 대조 미완료 · 관리 항목은 수의사 확인이 필요합니다.';
+   aiReviewTitle(r.review)+' · 관리 항목은 수의사 확인이 필요합니다.';
  }
  function applyGenerated(r,chart){
   if(!edit()||conflict)throw Error('편집 권한 또는 기록 상태가 변경되어 자동 반영하지 않았습니다. 기존 작성 내용은 유지됩니다.');
