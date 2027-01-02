@@ -1,15 +1,16 @@
 const {test,before,after}=require('node:test'),assert=require('node:assert/strict'),path=require('node:path');
 const {chromium}=require('playwright'),H=require('../healthcheck-record.js');let browser;const {setup,start}=require('./helpers/healthcheck-ui.cjs')(()=>browser);
 before(async()=>browser=await chromium.launch({headless:true,executablePath:process.env.HQ_TEST_BROWSER}));after(()=>browser?.close());
+const originalAction='목표: 기존 목표\n실천 방법: 기존 실천 방법\n관찰 항목: 기존 관찰 기준\n조기 상담 기준: 기존 조기 상담 기준';
 for(const width of [390,1440])test('management AI fills only supported blanks, preserves written fields and applies selected changes '+width,async t=>{
  const {p,errors}=await setup(width);t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});
  await start(p);
- await p.evaluate(async()=>{
+ await p.evaluate(async originalAction=>{
   const d=stored.body.healthcheckChart;
   d.veterinarian='가상 수의사';d.summary='직접 작성한 종합소견';d.overview='직접 작성한 요약';
   d.management='직접 작성한 공통계획';d.followup='재검 날짜: 2027-01-11\n예정 검사: 기존 지정 검사';
   d.exams.physical='가상 기록에서 확인한 소견';d.reviewed=true;d.clinicalStatus='complete';
-  d.managementIssues=[{id:'management-one',title:'가상 관리',status:'care',finding:'직접 작성한 소견',action:'직접 작성한 관리',meaning:'',timing:'',tests:'',
+  d.managementIssues=[{id:'management-one',title:'가상 관리',status:'care',finding:'직접 작성한 소견',action:originalAction,meaning:'',timing:'',tests:'',
    links:['exam:physical'],confirmed:true,basis:HealthcheckRecord.managementBasis(d)}];
   window.aiFixture={overview:'AI 요약',summary:'AI 소견',management:'AI 공통계획',followup:'AI 재검',questions:'',
    review:{status:'completed',notes:[],references:[]},source:'b'.repeat(64),
@@ -19,7 +20,7 @@ for(const width of [390,1440])test('management AI fills only supported blanks, p
     action:{text:'기록에서 확인한 가상 관리',evidence:'기록에서 확인한 가상 관리'}
    }}]};
   await view.openRecord('record-1');
- });
+ },originalAction);
  await go(p);
  const tool=p.locator('.hc-ai-tools');if(await tool.getAttribute('open')===null)await tool.locator(':scope>summary').click();
  await p.locator('[data-action=ai]').click();
@@ -27,7 +28,7 @@ for(const width of [390,1440])test('management AI fills only supported blanks, p
  const card=p.locator('[data-management-card]'),field=key=>card.locator('[data-management-field="'+key+'"]');
  assert.equal(await field('meaning').inputValue(),'가상 제안 해석');
  assert.equal(await field('finding').inputValue(),'직접 작성한 소견');
- assert.equal(await field('action').inputValue(),'직접 작성한 관리');
+ assert.equal(await field('action').inputValue(),originalAction);
  assert.equal(await field('timing').inputValue(),'');
  assert.equal(await field('tests').inputValue(),'');
  assert.equal(await card.getByText('수의사 확인 필요',{exact:true}).count(),2);
@@ -42,10 +43,11 @@ for(const width of [390,1440])test('management AI fills only supported blanks, p
  assert.equal(await card.locator('[data-management-ai-pick=finding]').isChecked(),false);
  await card.locator('[data-management-ai-pick=action]').check();
  await card.locator('[data-management-ai-apply]').click();
- assert.equal(await field('action').inputValue(),'기록에서 확인한 가상 관리');
+ const updatedAction=originalAction.replace('실천 방법: 기존 실천 방법','실천 방법: 기록에서 확인한 가상 관리');
+ assert.equal(await field('action').inputValue(),updatedAction);
  assert.equal(await field('finding').inputValue(),'직접 작성한 소견');
  await p.locator('[data-action=save]').click();
- await p.waitForFunction(()=>stored.body.healthcheckChart.managementIssues[0].action==='기록에서 확인한 가상 관리');
+ await p.waitForFunction(expected=>stored.body.healthcheckChart.managementIssues[0].action===expected,updatedAction);
  const saved=await p.evaluate(()=>stored.body.healthcheckChart);
  assert.equal(saved.exams.physical,'가상 기록에서 확인한 소견');
  assert.equal(saved.managementIssues[0].status,'care');
@@ -67,6 +69,76 @@ for(const width of [390,1440])test('management AI fills only supported blanks, p
  await fresh.p.locator('[data-action=save]').click();
  await fresh.p.waitForFunction(()=>stored.body.healthcheckChart.managementReviewFields[0].fields.length===1);
  assert.deepEqual(await fresh.p.evaluate(()=>stored.body.healthcheckChart.managementReviewFields),[{id:'management-one',fields:['tests']}]);
+});
+
+for(const width of [320,1440])test('selecting AI plan paragraphs and card parts preserves original care guidance and latest schedule '+width,async t=>{
+ const {p,errors}=await setup(width);t.after(async()=>{await p.close();assert.deepEqual(errors,[]);});
+ const management='[첫째]\n목표: 원래 목표\n실천 방법: 원래 방법\n관찰 항목: 원래 관찰\n\n[둘째]\n실천 방법: 별도 방법\n\n[기존만]\n조기 상담 기준: 다른 기준';
+ const note='[첫째]\n목적: 원래 재검 목적\n권고 시점: 4주 후\n조기 상담 기준: 원래 상담 기준\n\n[둘째]\n권고 시점: 8주 후';
+ const tests='예정 검사·진료: 기존 검사\n조건부 진료 안내: 기존 진료 조건';
+ await start(p);
+ await p.evaluate(async ({management,note,tests,originalAction})=>{
+  const d=stored.body.healthcheckChart;
+  Object.assign(d,{veterinarian:'시험 수의사',summary:'기존 소견',management,followup:'재검 날짜: 2027-01-11\n예정 검사: 원래 공통 검사\n'+note,reviewed:true,clinicalStatus:'complete'});
+  d.exams.physical='가상 근거';
+  d.managementIssues=['첫째','둘째','기존만'].map((title,index)=>({id:'item-'+index,title,action:originalAction,tests,finding:'가상 소견',timing:'6주 후',status:'care',links:['exam:physical'],confirmed:true,basis:HealthcheckRecord.managementBasis(d)}));
+  window.aiFixture={overview:d.overview,summary:d.summary,management:'[첫째]\n목표: AI 목표\n실천 방법: 새 방법\n관찰 항목: AI 관찰\n\n[둘째]\n실천 방법: 다른 제안',
+   followup:'재검 날짜: 2027-02-10\n예정 검사: AI 공통 검사\n[첫째]\n목적: AI 재검 목적\n권고 시점: 2주 후\n조기 상담 기준: AI 상담 기준\n\n[둘째]\n권고 시점: 3주 후',questions:d.questions,
+   source:'c'.repeat(64),review:{status:'completed',notes:[],references:[]},managementDrafts:[{id:'item-2',title:'기존만',links:['exam:physical'],fields:{
+    action:{text:'실천 방법: 새 실천 방법\n관찰 항목: AI 관찰 기준',evidence:'가상 근거'},tests:{text:'새 검사',evidence:'가상 근거'}
+   }}]};
+  await view.openRecord('record-1');
+ },{management,note,tests,originalAction});
+ await go(p);
+ const tool=p.locator('.hc-ai-tools');if(await tool.getAttribute('open')===null)await tool.locator(':scope > summary').click();
+ await p.locator('[data-action=ai]').click();
+ await p.getByText('AI 초안 작성 완료 · 관리 항목 0개 빈칸 반영',{exact:false}).waitFor();
+ assert.equal(await p.locator('[data-review]').isChecked(),true);
+ const cards=p.locator('[data-management-card]'),card=cards.nth(2);
+ await card.locator(':scope > summary').click();
+ await card.getByText(/AI 관리 항목 초안·근거/).click();
+ assert.deepEqual(await card.locator('.hc-ai-compare p').allTextContents(),['기존 실천 방법','새 실천 방법','기존 검사','새 검사']);
+ await card.locator('[data-management-ai-pick=action]').check();
+ await card.locator('[data-management-ai-pick=tests]').check();
+ await card.locator('[data-management-ai-apply]').click();
+ const expectedAction=originalAction.replace('실천 방법: 기존 실천 방법','실천 방법: 새 실천 방법');
+ assert.equal(await card.locator('[data-management-field=action]').inputValue(),expectedAction);
+ assert.equal(await card.locator('[data-management-field=tests]').inputValue(),tests.replace('기존 검사','새 검사'));
+ assert.equal(await cards.nth(1).locator('[data-management-confirm]').isChecked(),true);
+ for(const key of ['management','followup']){
+  const field=p.locator('.hc-proposal .hc-ai-item').filter({has:p.locator('[data-ai-comparison='+key+']')});
+  await field.locator(':scope > summary').click();
+  assert.equal(await field.locator('[data-ai-pick="'+key+'"]').count(),0);
+  await field.locator('[data-ai-pick="'+key+':0"]').check();
+  assert.equal(await field.locator('[data-ai-pick="'+key+':1"]').isChecked(),false);
+ }
+ await p.locator('[data-followup-date]').fill('2027-03-25');
+ await p.locator('[data-followup-tests]').fill('최신 공통 검사');
+ assert.equal(await p.locator('[data-ai-pick="followup:0"]').isChecked(),true);
+ await p.locator('[data-action=apply-ai]').click();
+ const expectedManagement=management.replace('실천 방법: 원래 방법','실천 방법: 새 방법');
+ const expectedNote=note.replace('권고 시점: 4주 후','권고 시점: 2주 후');
+ assert.equal(await p.locator('[data-prose=management]').inputValue(),expectedManagement);
+ assert.equal(await p.locator('[data-prose=followup]').inputValue(),expectedNote);
+ assert.equal(await p.locator('[data-followup-date]').inputValue(),'2027-03-25');
+ assert.equal(await p.locator('[data-followup-tests]').inputValue(),'최신 공통 검사');
+ assert.equal(await cards.nth(0).locator('[data-management-confirm]').isChecked(),false);
+ assert.equal(await cards.nth(1).locator('[data-management-confirm]').isChecked(),true);
+ assert.equal(await p.locator('[data-review]').isChecked(),false);
+ assert.match(await p.locator('[data-completion-check]').innerText(),/최종 검토 확인/);
+ await p.locator('[data-action=save]').click();
+ await p.waitForFunction(value=>stored.body.healthcheckChart.management===value,expectedManagement);
+ const record=await p.evaluate(()=>structuredClone(stored));
+ assert.deepEqual(H.managementConfirmed(record.body.healthcheckChart).map(issue=>issue.title),['둘째']);
+ const fresh=await setup(width);t.after(async()=>{await fresh.p.close();assert.deepEqual(fresh.errors,[]);});
+ await fresh.p.evaluate(async record=>{window.stored=record;await view.openRecord('record-1');},record);
+ await go(fresh.p);
+ assert.equal(await fresh.p.locator('[data-prose=management]').inputValue(),expectedManagement);
+ assert.equal(await fresh.p.locator('[data-prose=followup]').inputValue(),expectedNote);
+ assert.equal(await fresh.p.locator('[data-followup-date]').inputValue(),'2027-03-25');
+ assert.equal(await fresh.p.locator('[data-followup-tests]').inputValue(),'최신 공통 검사');
+ assert.equal(await fresh.p.locator('[data-management-card]').nth(2).locator('[data-management-field=action]').inputValue(),expectedAction);
+ assert.equal(await fresh.p.locator('[data-review]').isChecked(),false);
 });
 
 test('a marker-only AI response is saved without invalidating an existing review',async t=>{
@@ -179,7 +251,7 @@ for(const [width,reason,label] of [
  assert.equal(await review.locator(':scope>strong').innerText(),'AI 근거 대조 미완료 · '+label+' · 124초');
  assert.equal(await p.locator('[data-prose=summary]').inputValue(),await p.evaluate(()=>original.summary));
  assert.equal(await p.locator('[data-prose=management]').inputValue(),'기존 관리');
- const manage=p.locator('[data-ai-pick=management]');
+ const manage=p.locator('[data-ai-pick="management:0"]');
  const manageComparison=p.locator('.hc-ai-item').filter({has:manage});
  await manageComparison.locator(':scope>summary').click();await manage.check();
  await p.locator('[data-action=apply-ai]').click();
@@ -187,21 +259,27 @@ for(const [width,reason,label] of [
  assert.match(await p.locator('[data-hc-status]').innerText(),/미완료/);
  await review.locator('[data-ai-manual-review]').check();
  await p.locator('[data-action=apply-ai]').click();
- assert.equal(await p.locator('[data-prose=management]').inputValue(),'새 관리');
+ assert.equal(await p.locator('[data-prose=management]').inputValue(),'기존 관리\n\n새 관리');
  assert.equal(await p.locator('[data-prose=summary]').inputValue(),await p.evaluate(()=>original.summary));
  assert.equal(await p.locator('[data-review]').isChecked(),false);
  await p.locator('[data-action=save]').click();
- await p.waitForFunction(()=>stored.body.healthcheckChart.management==='새 관리');
+ await p.waitForFunction(()=>stored.body.healthcheckChart.management==='기존 관리\n\n새 관리');
  assert.deepEqual(await p.evaluate(()=>stored.body.healthcheckChart.labs),await p.evaluate(()=>original.labs));
  assert.equal(await p.evaluate(()=>stored.body.healthcheckChart.reviewed),false);
 });
-for(const width of [390,1440])for(const status of ['completed','incomplete'])test('automatic all-field draft, non-final review, saved labs and edit-safe undo '+width+' '+status,async t=>{const p=await fixture(t,width,status);await generate(p);assert.equal(await p.locator('[data-action=apply-ai]').count(),0);assert.equal(await p.locator('[data-ai-manual-review]').count(),0);assert.equal(await p.locator('[data-prose=overview]').inputValue(),'새 요약');assert.match(await p.locator('[data-prose=summary]').inputValue(),/새 소견/);assert.equal(await p.locator('[data-prose=management]').inputValue(),'새 관리');assert.equal(await p.locator('[data-prose=questions]').inputValue(),'의료진 확인 항목');assert.equal(await p.locator('[data-followup-date]').inputValue(),'2026-12-15');assert.equal(await p.locator('[data-followup-tests]').inputValue(),'기존 지정 검사');assert.equal(await p.locator('[data-review]').isChecked(),false);if(status==='incomplete')assert.match(await p.locator('[data-hc-status]').innerText(),/미완료/);assert.equal(await p.locator('.hc-ai-applied-comparison').getAttribute('open'),null);
+for(const width of [390,1440])for(const status of ['completed','incomplete'])test('automatic findings and selected plans, non-final review, saved labs and edit-safe undo '+width+' '+status,async t=>{const p=await fixture(t,width,status);await generate(p);assert.equal(await p.locator('[data-action=apply-ai]').count(),1);assert.equal(await p.locator('[data-ai-manual-review]').count(),status==='incomplete'?1:0);assert.equal(await p.locator('[data-prose=overview]').inputValue(),'새 요약');assert.match(await p.locator('[data-prose=summary]').inputValue(),/새 소견/);assert.equal(await p.locator('[data-prose=management]').inputValue(),'기존 관리');assert.equal(await p.locator('[data-prose=questions]').inputValue(),'의료진 확인 항목');assert.equal(await p.locator('[data-followup-date]').inputValue(),'2026-12-15');assert.equal(await p.locator('[data-followup-tests]').inputValue(),'기존 지정 검사');assert.equal(await p.locator('[data-review]').isChecked(),false);if(status==='incomplete')assert.match(await p.locator('[data-hc-status]').innerText(),/미완료/);assert.equal(await p.locator('.hc-ai-applied-comparison').getAttribute('open'),null);
 await p.locator('.hc-ai-applied-comparison>summary').click();const item=p.locator('.hc-ai-applied-comparison .hc-ai-item').filter({hasText:'종합소견'});await item.locator(':scope>summary').click();assert.equal(await item.locator('input').count(),0);assert.equal(await item.getAttribute('open'),'');assert.equal(await item.locator('.hc-ai-problem').last().getAttribute('open'),null);assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await p.screenshot({path:path.resolve(__dirname,'../../hc-auto-'+status+'-'+width+'.png')});
-await p.locator('[data-action=save]').click();const chart=await p.evaluate(()=>stored.body.healthcheckChart);assert.deepEqual(chart.labs,await p.evaluate(()=>original.labs));assert.deepEqual(chart.managementIssues,await p.evaluate(()=>original.managementIssues));assert.equal(H.managementConfirmed(chart).length,0);assert.equal(chart.reviewed,false);assert.doesNotMatch(H.reportHTML(chart,{name:'가상 환자',species:'cat'},[]),/의료진 확인 항목|가상 대조 메모/);
+await p.locator('[data-action=save]').click();const chart=await p.evaluate(()=>stored.body.healthcheckChart);assert.deepEqual(chart.labs,await p.evaluate(()=>original.labs));assert.deepEqual(chart.managementIssues.map(({basis,...issue})=>issue),await p.evaluate(()=>original.managementIssues.map(({basis,...issue})=>issue)));assert.equal(H.managementConfirmed(chart).length,1);assert.equal(chart.reviewed,false);assert.doesNotMatch(H.reportHTML(chart,{name:'가상 환자',species:'cat'},[]),/의료진 확인 항목|가상 대조 메모/);
 await p.locator('[data-prose=management]').fill('반영 후 직접 고친 관리');await p.locator('[data-action=undo-ai]').click();assert.equal(await p.locator('[data-prose=management]').inputValue(),'반영 후 직접 고친 관리');assert.equal(await p.locator('[data-prose=overview]').inputValue(),'기존 요약');assert.match(await p.locator('[data-prose=summary]').inputValue(),/기존 소견/);assert.match(await p.locator('[data-hc-status]').innerText(),/직접 수정/);
 const manual=p.locator('.hc-ai-item').filter({has:p.locator('[data-ai-pick=summary]')});const checked=await p.locator('[data-ai-pick=summary]').isChecked();await manual.locator(':scope>summary strong').click();assert.equal(await manual.getAttribute('open'),'');assert.equal(await p.locator('[data-ai-pick=summary]').isChecked(),checked);await p.locator('[data-ai-pick=summary]').check();assert.equal(await manual.getAttribute('open'),'');await manual.locator(':scope>summary').click();assert.equal(await p.locator('[data-ai-pick=summary]').isChecked(),true);
 });
 test('sentence alignment leaves unchanged middle unmarked and escapes additions',()=>{const diff=H.proseDiff('첫 설명입니다.\n변경하지 않은 중간 문장입니다.\n마지막 설명입니다.','새 첫 설명입니다.\n변경하지 않은 중간 문장입니다.\n새 마지막 설명입니다.');assert.doesNotMatch(diff,/<mark>[^<]*변경하지 않은/);assert.match(diff,/변경하지 않은 중간 문장입니다/);assert.match(H.proseDiff('앞 🐈 뒤','앞 🐕 뒤'),/<mark>🐕<\/mark>/);assert.doesNotMatch(H.proseDiff('','<img onerror=x>'),/<img/);assert.match(H.proseDiff('첫째.\n삭제 문장.\n끝.','첫째.\n끝.'),/〔삭제〕/);});
-test('invalid AI response preserves whole current draft and previous undo',async t=>{const p=await fixture(t);await generate(p);await p.evaluate(()=>{delete aiFixture.summary;});await p.locator('.hc-ai-tools>summary').click();await p.locator('[data-action=ai]').click();await p.waitForFunction(()=>document.querySelector('[data-hc-status]').textContent.includes('형식'));assert.match(await p.locator('[data-prose=summary]').inputValue(),/새 소견/);await p.locator('[data-action=undo-ai]').click();assert.match(await p.locator('[data-prose=summary]').inputValue(),/기존 소견/);});
-test('automatic snapshot survives save and reopening same record in current window',async t=>{const p=await fixture(t);await generate(p);await p.locator('[data-action=save]').click();await p.evaluate(()=>view.openRecord('record-1'));await go(p);assert.equal(await p.locator('.hc-ai-applied-panel').count(),1);await p.locator('[data-action=undo-ai]').click();assert.match(await p.locator('[data-prose=summary]').inputValue(),/기존 소견/);});
+test('invalid AI response preserves whole current draft and previous undo',async t=>{const p=await fixture(t);await generate(p);await p.evaluate(()=>{delete aiFixture.summary;});p.once('dialog',dialog=>dialog.accept());await p.locator('.hc-ai-tools>summary').click();await p.locator('[data-action=ai]').click();await p.waitForFunction(()=>document.querySelector('[data-hc-status]').textContent.includes('형식'));assert.match(await p.locator('[data-prose=summary]').inputValue(),/새 소견/);await p.locator('[data-action=undo-ai]').click();assert.match(await p.locator('[data-prose=summary]').inputValue(),/기존 소견/);});
+test('automatic snapshot survives save and reopening same record in current window',async t=>{
+ const p=await fixture(t);await generate(p);await p.locator('[data-action=save]').click();
+ await p.evaluate(()=>{window.reopening=view.openRecord('record-1');});
+ await p.locator('[data-move=save]').click();await p.evaluate(()=>reopening);
+ await go(p);assert.equal(await p.locator('.hc-ai-applied-panel').count(),1);
+ await p.locator('[data-action=undo-ai]').click();assert.match(await p.locator('[data-prose=summary]').inputValue(),/기존 소견/);
+});
 for(const reason of ['permission','evidence'])test('late response cannot overwrite when '+reason+' changes',async t=>{const p=await fixture(t);await p.evaluate(()=>aiHold=true);await p.locator('.hc-ai-tools>summary').click();await p.locator('[data-action=ai]').click();await p.waitForFunction(()=>typeof releaseAI==='function');await p.evaluate(reason=>{if(reason==='permission')editable=false;else{document.querySelector('[data-step=exams]').click();const weight=document.querySelector('[data-field=weight]');weight.value='7';weight.dispatchEvent(new Event('input',{bubbles:true}));}releaseAI();},reason);await p.waitForFunction(()=>!document.querySelector('.hc-progress'));await go(p);assert.match(await p.locator('[data-prose=summary]').inputValue(),/기존 소견/);assert.equal(await p.locator('.hc-ai-applied-panel').count(),0);});

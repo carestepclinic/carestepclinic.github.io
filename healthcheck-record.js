@@ -255,6 +255,50 @@ function workflowState(chart,key){
 // Management categories are explicitly confirmed by a clinician, never inferred from a reference interval.
 const managementStates={priority:'우선 진료 필요',followup:'재검·추적관찰',care:'생활 관리',clear:'현재 특이 소견 없음',unperformed:'미검사',waiting:'결과 대기',deferred:'판정 보류'};
 const managementDraftFields={finding:'확인한 소견',meaning:'소견의 의미',action:'집에서 실천할 일',timing:'재검 시점·날짜',tests:'예정 검사·진료'};
+const aiPlanFields={management:['action'],followup:['timing','tests']};
+const planPartLabels={finding:'확인한 소견',meaning:'소견의 의미',action:'실천 방법',timing:'권고 시점',tests:'예정 검사·진료'};
+const planPartAliases=new Map(Object.entries(planPartLabels).map(([key,label])=>[label,key]));
+for(const [label,key] of [['예정 검사','tests'],['예정 진료','tests'],['실천할 일','action'],['재검 시점','timing'],['재검 시점·날짜','timing'],['재검 날짜','timing']])planPartAliases.set(label,key);
+const planPartHeader=/^([ \t]*([가-힣][가-힣 ·ㆍ/]{0,23})[ \t]*[:：][ \t]*)([^\r\n]*)/gm;
+const planCondition=/(?:(?:목표|목적|관찰\s*항목|조기\s*(?:상담|진료)\s*기준)\s*[:：]|조건부|경우|때는|때에|(?:있을|없을|나타날|생길)\s*때|[가-힣](?:하면|되면|으면|다면|라면|지면|오면|나면)|(?:^|\s)다만(?:\s|,)|(?:\s|^|필요|악화)시(?:\s|,|에)|[.!?。][ \t]+\S)/;
+const samePlanText=(left,right)=>left.trim().replace(/[ \t]+/g,' ')===right.trim().replace(/[ \t]+/g,' ');
+function planParts(value){
+ const headers=[...value.matchAll(planPartHeader)];
+ return headers.map((match,index)=>{
+  const start=match.index+match[1].length,end=start+match[3].trimEnd().length;
+  return {key:planPartAliases.get(match[2].trim().replace(/\s+/g,' ')),label:match[2].trim(),text:match[3].trim(),start,end,
+   continued:!!value.slice(start+match[3].length,headers[index+1]?.index??value.length).trim()};
+ });
+}
+function comparePlanParts(current,proposed,keys,plainKey){
+ const before=planParts(current),after=planParts(proposed),edits=[],additions=[];
+ for(const key of keys){
+  const matches=before.filter(part=>part.key===key),suggestions=after.filter(part=>part.key===key);
+  const plain=proposed.trim(),suggestion=suggestions[0];
+  const text=suggestion?.text??(!after.length&&plainKey===key&&!/[\r\n]/.test(plain)?plain:'');
+  if(!text||suggestions.length>1||suggestion?.continued||matches.length>1)continue;
+  const [part]=matches;
+  if(part&&!part.continued&&!planCondition.test(part.text)&&!samePlanText(part.text,text))edits.push({...part,proposed:text});
+  else if(!part&&before.length)additions.push({label:planPartLabels[key],proposed:text});
+ }
+ let next=current;
+ for(const part of edits.sort((a,b)=>b.start-a.start))next=next.slice(0,part.start)+part.proposed+next.slice(part.end);
+ if(additions.length){
+  const newline=current.includes('\r\n')?'\r\n':'\n';
+  next+=(next.endsWith('\n')?'':newline)+additions.map(part=>part.label+': '+part.proposed).join(newline);
+ }
+ return {next,parts:[...edits,...additions]};
+}
+function managementFieldComparison(key,current,proposed){
+ if(key==='timing')return {...managementTimingComparison(current,proposed),proposed,label:'권고 시점'};
+ const label=planPartLabels[key];
+ if(!current.trim()||samePlanText(current,proposed))return {current,proposed,label,next:current.trim()?current:proposed};
+ const {next,parts}=comparePlanParts(current,proposed,[key],key),[part]=parts;
+ if(part)return {current:part.text||'',proposed:part.proposed,label,next:next.length<=(key==='tests'?2000:8000)?next:null};
+ // Simple one-line findings and interpretations can be compared as a whole.
+ if(['finding','meaning'].includes(key)&&!planParts(current).length&&!/[\r\n]/.test(current.trim())&&!planCondition.test(current))return {current,proposed,label,next:proposed};
+ return {current,proposed,label,next:null};
+}
 const managementTimingLabel=/^([ \t]*(?:권고\s*시점|재검\s*시점(?:[ \t]*[·ㆍ][ \t]*날짜)?|재검\s*날짜)[ \t]*[:：][ \t]*)(.*)$/;
 const managementTimingContext=/^[ \t]*(목적|조기\s*상담\s*기준)[ \t]*[:：]/;
 const inlineManagementTimingLabel=/(?:권고\s*시점|재검\s*시점|재검\s*날짜|목적|조기\s*상담\s*기준)\s*[:：]/;
@@ -291,6 +335,7 @@ function managementTimingComparison(current,proposed){
   return {current:before,next:before?current.replace(before,()=>proposed):proposed};
  }
  const {lines,slot,insertAt}=parts;
+ if(slot&&planCondition.test(before))return {current:before,next:null};
  if(slot)lines[slot.index]=slot.prefix+proposed+(slot.value.match(/[ \t]*$/)?.[0]||'');
  else{
   const newline=lines[1]||'\n',line='권고 시점: '+proposed;
@@ -351,10 +396,13 @@ function managementBasis(d){
 function managementConfirmed(d){const basis=managementBasis(d);return (d.managementIssues||[]).filter(x=>x.confirmed&&x.basis===basis&&x.title&&managementStates[x.status]).sort((a,b)=>Object.keys(managementStates).indexOf(a.status)-Object.keys(managementStates).indexOf(b.status));}
 // Preserve only already-valid confirmations when editing report prose. Linked source
 // changes still require review; evidence edits and unconfirmed cards never gain approval.
-function editManagementProse(d,key,value){
+function editManagementProse(d,key,value,changedTopics){
  if(!['overview','summary','management','followup','questions'].includes(key))return false;
  const confirmed=managementConfirmed(d);d[key]=value;const basis=managementBasis(d);
- for(const x of confirmed)if(!managementSourceChanges(d,x).length)x.basis=basis;
+ for(const x of confirmed){
+  const topic=reportTopicKey(managementSourceTitle(x['source'+key])||x.title);
+  if(!changedTopics?.has(topic)&&!managementSourceChanges(d,x).length)x.basis=basis;
+ }
  return true;
 }
 function managementBadge(x){return '<span class="management-badge management-'+x.status+'">'+esc(managementStates[x.status])+'</span>';}
@@ -989,6 +1037,70 @@ function aiComparisonHTML(key,current,next,applied=false){
  const labels={new:'새 내용',removed:'기존에만 있음',same:'변경 없음',changed:'수정 제안'};
  return '<div class="hc-ai-problem-list">'+blocks.map(x=>'<details class="hc-ai-problem" data-ai-compare-id="'+esc(x.title)+'" '+(x.status==='same'?'':'open')+'><summary><b>'+esc(x.title)+'</b><span>'+labels[x.status]+'</span></summary><div class="hc-ai-compare hc-ai-shared-scroll"><div><b>'+(applied?'반영 전 내용':'현재 내용')+'</b><p>'+esc(x.current||'없음')+'</p></div><div><b>'+(applied?'반영된 AI 초안':'AI 제안')+'</b><p>'+ (x.status==='removed'?'<em>'+(applied?'이 문제는 AI 초안에 포함되지 않았습니다. 이전 내용은 되돌릴 수 있습니다.':'이 문제는 새 제안에 없습니다. 전체 항목 반영 시 제외됩니다.')+'</em>':proseDiff(x.current,x.next))+'</p></div></div></details>').join('')+'</div><details class="hc-ai-original" data-ai-compare-id="__full"><summary>전체 원문</summary>'+full+'</details>';
 }
+function aiPlanBody(key,value){return key==='followup'?followupBudget(value).parts.note:String(value||'');}
+function aiSuggestedPlanBody(key,value){
+ if(key!=='followup')return String(value||'');
+ let withinTopic=false;
+ return String(value||'').split(/\r?\n/).flatMap(line=>{
+  if(reportSectionTitle(line))withinTopic=true;
+  const match=line.match(/^[ \t]*(재검 날짜|예정 검사)[ \t]*[:：][ \t]*(.*)$/);
+  if(!match)return [line];
+  return withinTopic?[planPartLabels[match[1]==='재검 날짜'?'timing':'tests']+': '+match[2]]:[];
+ }).join('\n').trim();
+}
+function aiPlanParagraphs(value){
+ const headings=[...value.matchAll(/^[ \t]*\[([^\]\r\n]{1,80})\][ \t]*(?:\r?\n|$)/gm)];
+ const plain=value.slice(0,headings[0]?.index??value.length).split(/\r?\n[ \t]*\r?\n/).map(body=>body.trim()).filter(Boolean).map(body=>({title:'',body}));
+ const named=headings.map((heading,index)=>{
+  const start=heading.index+heading[0].length,end=headings[index+1]?.index??value.length,raw=value.slice(start,end);
+  return {title:reportTopicKey(heading[1]),body:raw.trim(),start,end,raw,hasNewline:heading[0].endsWith('\n')};
+ });
+ return [...plain,...named];
+}
+function aiPlanRows(key,value,proposal){
+ const current=aiPlanBody(key,value),existing=aiPlanParagraphs(current),incoming=aiPlanParagraphs(aiSuggestedPlanBody(key,proposal));
+ const rows=incoming.map((draft,index)=>{
+  const id=key+':'+index, matches=draft.title?existing.filter(row=>row.title===draft.title):existing.filter(row=>!row.title&&samePlanText(row.body,draft.body));
+  const original=matches[0];
+  if(!draft.body)return {id,draft,original,status:'same'};
+  if(draft.title&&(matches.length>1||incoming.filter(row=>row.title===draft.title).length>1))return {id,draft,original,status:'ambiguous'};
+  if(!original)return {id,draft,status:'new',next:draft.body};
+  if(samePlanText(original.body,draft.body))return {id,draft,original,status:'same'};
+  if(!original.body)return {id,draft,original,status:'changed',next:draft.body};
+  const {next}=comparePlanParts(original.body,draft.body,aiPlanFields[key]);
+  return {id,draft,original,next,status:next===original.body?'protected':'changed'};
+ });
+ for(const [index,original] of existing.entries())if(!rows.some(row=>row.original===original))rows.push({id:key+':kept:'+index,original,status:'kept'});
+ return rows;
+}
+function mergeAiPlan(key,value,rows){
+ let body=aiPlanBody(key,value);
+ const nl=body.includes('\r\n')?'\r\n':'\n';
+ for(const {original,next} of rows.filter(row=>row.original).sort((a,b)=>b.original.start-a.original.start)){
+  const {start,end,raw,hasNewline}=original,lead=raw.match(/^[ \t]*/)[0],gap=raw.slice(raw.trimEnd().length);
+  body=body.slice(0,start)+(hasNewline?'':nl)+lead+next+(gap||(end<body.length?nl:''))+body.slice(end);
+ }
+ const additions=rows.filter(row=>!row.original),plain=additions.filter(row=>!row.draft.title).map(row=>row.next);
+ if(plain.length){
+  const boundary=body.search(/^[ \t]*\[[^\]\r\n]{1,80}\][ \t]*\r?$/m),end=boundary<0?body.length:boundary;
+  body=[body.slice(0,end).trimEnd(),...plain,body.slice(end)].filter(Boolean).join(nl+nl);
+ }
+ const named=additions.filter(row=>row.draft.title).map(({draft,next})=>'['+draft.title+']'+nl+next);
+ if(named.length)body=[body.trimEnd(),...named].filter(Boolean).join(nl+nl);
+ if(key!=='followup')return body;
+ const parts=followupBudget(value).parts;
+ return joinClinicalText({'재검 날짜':parts['재검 날짜'],'예정 검사':parts['예정 검사']},body);
+}
+function aiPlanComparisonHTML(key,value,proposal,selection){
+ const labels={new:'새 문단',changed:'선택 반영 가능',same:'변경 없음',kept:'기존 문단 유지',protected:'기존 문단 유지 · 직접 비교 필요',ambiguous:'같은 제목이 여러 개 있어 직접 비교 필요'};
+ return '<div class="hc-ai-problem-list">'+aiPlanRows(key,value,proposal[key]).map(row=>{
+  const {id,draft,original,next,status}=row,consumed=proposal.appliedPlanParts?.includes(id),selectable=!consumed&&(status==='new'||status==='changed');
+  const title=draft?.title||original?.title||'제목 없는 문단';
+  return '<details class="hc-ai-problem" data-ai-compare-id="'+esc(id)+'" '+(selectable?'open':'')+'><summary><b>'+esc(title)+'</b><span>'+esc(consumed?'반영 완료':labels[status])+'</span></summary>'+
+   (selectable?'<label class="hc-check hc-ai-select"><input type="checkbox" data-ai-pick="'+esc(id)+'" '+(selection?.has(id)?'checked':'')+'>이 문단 반영</label>':'')+
+   '<div class="hc-ai-compare hc-ai-shared-scroll"><div><b>현재 내용</b><p>'+esc(original?.body||'미입력')+'</p></div><div><b>'+(selectable?'반영할 내용':draft?'AI 제안':'반영 후 내용')+'</b><p>'+(selectable?proseDiff(original?.body||'',next):esc(draft?.body||original?.body||''))+'</p></div></div></details>';
+ }).join('')+'</div>';
+}
 // Three-way merge: unrelated edits are retained; competing edits require an explicit choice.
 function mergeHealthcheck(base,local,remote,choices={}){
  const conflicts=[],clone=v=>v===undefined?undefined:copy(v),same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -1133,7 +1245,23 @@ function mount(root,a){
   if(key==='followup'){const parts=followupBudget(d.followup).parts;editManagementProse(d,key,joinClinicalText({'재검 날짜':root.querySelector('[data-followup-date]')?.value??parts['재검 날짜'],'예정 검사':root.querySelector('[data-followup-tests]')?.value??parts['예정 검사']},value));}else editManagementProse(d,key,value);
   const review=root.querySelector('.hc-review-notes summary');if(key==='questions'&&review)review.textContent='의료진 검토사항 · '+(value?'내용 있음':'입력 없음')+' · 보고서 제외';
   const pick=root.querySelector('[data-ai-pick="'+key+'"]'),before=root.querySelector('.hc-proposal [data-ai-current="'+key+'"]');if(pick)pick.checked=false;if(before)before.textContent=d[key]||'미입력';
-  if(undoAI?.automatic&&priorValue!==d[key]&&!(undoAI.edited||[]).includes(key)){undoAI.edited=[...new Set([...(undoAI.edited||[]),key])];if(undoAI.persisted)persistUndo();}if(!undoAI?.automatic)undoAI=null;changed(false);updateAutoComparison();fitProse(current);const comparison=root.querySelector('[data-ai-comparison="'+key+'"]');if(comparison&&proposal){const opened=new Map([...comparison.querySelectorAll('[data-ai-compare-id]')].map(e=>[e.dataset.aiCompareId,e.open]));comparison.innerHTML=aiComparisonHTML(key,d[key],proposal[key]);comparison.querySelectorAll('[data-ai-compare-id]').forEach(e=>{if(opened.has(e.dataset.aiCompareId))e.open=opened.get(e.dataset.aiCompareId);});}rememberProposal();updateAiSelection();updateProseCount(key);
+  if(undoAI?.automatic&&priorValue!==d[key]&&!(undoAI.edited||[]).includes(key)){undoAI.edited=[...new Set([...(undoAI.edited||[]),key])];if(undoAI.persisted)persistUndo();}if(!undoAI?.automatic)undoAI=null;changed(false);updateAutoComparison();fitProse(current);
+  const comparison=root.querySelector('[data-ai-comparison="'+key+'"]');
+  if(comparison&&proposal){
+   const opened=new Map([...comparison.querySelectorAll('[data-ai-compare-id]')].map(e=>[e.dataset.aiCompareId,e.open]));
+   rememberProposal();
+   if(aiPlanFields[key]){
+    const before=new Map(aiPlanRows(key,priorValue,proposal[key]).map(row=>[row.id,row]));
+    const bodyChanged=aiPlanBody(key,priorValue)!==aiPlanBody(key,d[key]);
+    for(const row of aiPlanRows(key,d[key],proposal[key])){
+     const previous=before.get(row.id);
+     if(previous?.original?.body!==row.original?.body||previous?.next!==row.next||bodyChanged&&!row.draft?.title&&!row.original)aiSelection?.delete(row.id);
+    }
+    comparison.innerHTML=aiPlanComparisonHTML(key,d[key],proposal,aiSelection);
+   }else comparison.innerHTML=aiComparisonHTML(key,d[key],proposal[key]);
+   comparison.querySelectorAll('[data-ai-compare-id]').forEach(e=>{if(opened.has(e.dataset.aiCompareId))e.open=opened.get(e.dataset.aiCompareId);});
+  }
+  rememberProposal();updateAiSelection();updateProseCount(key);
  }
  function syncProse(){if(!proseDialog)return;const key=proseDialog.dataset.proseKey;proseDialog.querySelector('[data-prose-target]').hidden=!saveIssue;const limit=key==='followup'?followupBudget(d.followup).maxNote:proseLimit(key);proseDialog.querySelector('textarea').maxLength=limit;proseDialog.querySelector('[data-prose-dialog-count]').textContent=proseCountText(key);const input=proseDialog.querySelector('textarea'),button=proseDialog.querySelector('[data-prose-save]');input.readOnly=busy||!edit()||!!conflict||!!pending;button.disabled=busy||aiBusy||!edit()||!!conflict||!saveNeeded();button.textContent=busy?'처리 중…':saveNeeded()?'지금 저장':'저장됨';button.classList.toggle('pt-primary',saveNeeded());proseDialog.querySelector('[data-prose-status]').textContent=busy?'처리 중…':conflict?'동시 수정 확인 필요 · 편집을 마치고 최신 기록과 비교해주세요.':error.startsWith('저장 실패')?error:saveIssue?error:dirty?'저장 전 변경 있음 · 입력 중단 15초 후 자동 저장':saveMark?'저장 완료 · '+saveMark:'저장된 기록';}
  function expandProse(key){
@@ -1637,21 +1765,21 @@ function mount(root,a){
   }
   if(!draft)return;
   const box=document.createElement('div');
-  const comparedValue=key=>key==='timing'?String(x[key]||''):String(x[key]||'').trim();
+  const comparedValue=key=>String(x[key]||'');
   const rows=Object.entries(draft.fields).map(([key,field])=>{
    const original=comparedValue(key);
-   const {current,next}=key==='timing'?managementTimingComparison(original,field.text):{current:original,next:field.text};
-   return {key,field,original,current,next,selectable:next!==null&&next!==original};
+   const comparison=managementFieldComparison(key,original,field.text);
+   return {key,field,original,...comparison,selectable:comparison.next!==null&&comparison.next!==original};
   });
   if(!rows.length&&!stale)return;
   card.querySelector('[data-management-comparison]').after(box);
   if(stale){box.innerHTML='<p>검사 또는 연결된 관리 내용이 변경됐습니다. AI 초안을 다시 작성해주세요.</p>';return;}
   const differences=rows.filter(row=>row.selectable);
   box.innerHTML='<details><summary>AI 관리 항목 초안·근거'+(differences.length?' · '+differences.length+'개 비교':'')+'</summary>'+
-   rows.map(({key,field,current,next,selectable})=>'<div class="hc-ai-item"><strong>'+esc(key==='timing'?'권고 시점':managementDraftFields[key])+'</strong>'+
-    (selectable?'<label class="hc-check"><input type=checkbox data-management-ai-pick="'+key+'">'+(key==='timing'?'권고 시점만 반영':'이 칸 반영')+'</label>'+
-    '<div class="hc-ai-compare hc-ai-shared-scroll"><div><b>현재 내용</b><p>'+esc(current||'미입력')+'</p></div><div><b>AI 제안</b><p>'+esc(field.text)+'</p></div></div>':
-     '<p>'+esc(key==='timing'?(next===null?'권고 시점만 반영할 수 없어 선택에서 제외했습니다.':'기존과 같음 · '+field.text):field.text)+'</p>')+
+   rows.map(({key,field,label,current,proposed,next,selectable})=>'<div class="hc-ai-item"><strong>'+esc(label)+'</strong>'+
+    (selectable?'<label class="hc-check"><input type=checkbox data-management-ai-pick="'+key+'">'+esc(label)+'만 반영</label>':'')+
+    (selectable||next===null?'<div class="hc-ai-compare hc-ai-shared-scroll"><div><b>현재 내용</b><p>'+esc(current||'미입력')+'</p></div><div><b>AI 제안</b><p>'+esc(proposed)+'</p></div></div>':'')+
+    (!selectable?'<p>'+esc(next===null?(key==='timing'?'권고 시점만 반영할 수 없어 선택에서 제외했습니다.':'기존 안내에서 바뀔 부분을 구분하기 어렵습니다. 입력칸에서 직접 비교해 수정해주세요.'):'기존과 같음 · '+proposed)+'</p>':'')+
     '<small>기록 근거 · '+esc(field.evidence)+'</small></div>').join('')+
    (differences.length?'<button type=button data-management-ai-apply>선택한 칸 반영</button><p role=status data-management-ai-feedback></p>':'')+'</details>';
   const apply=box.querySelector('[data-management-ai-apply]');if(!apply)return;
@@ -1765,13 +1893,14 @@ function mount(root,a){
   return '<aside class="hc-ai-review" aria-label="AI 근거 대조"><strong>'+aiReviewTitle(r)+time+'</strong><p>AI 대조는 수의사의 최종 검토를 대신하지 않습니다. 초안 반영으로 관리 단계가 자동 확정되지는 않습니다.</p>'+(notes.length?'<details '+(!complete?'open':'')+'><summary>미해결 확인사항 '+notes.length+'개 · 보고서 제외</summary><ul>'+notes.map(x=>'<li><b>'+esc(texts[x.field]||'검토')+'</b><p>'+esc(x.note||'')+'</p>'+(x.evidenceQuote?'<blockquote>'+esc(x.evidenceQuote)+'</blockquote>':'')+'</li>').join('')+'</ul></details>':'')+(completed.length?'<details class="hc-ai-checked"><summary>AI 대조 완료 메모 '+completed.length+'개</summary><ul>'+completed.map(x=>'<li><b>'+esc(texts[x.field]||'대조')+'</b><p>'+esc(x.note||'')+'</p>'+(x.evidenceQuote?'<blockquote>'+esc(x.evidenceQuote)+'</blockquote>':'')+'</li>').join('')+'</ul></details>':'')+(refs.length?'<details><summary>참고 지침</summary><ul>'+refs.map(x=>'<li><a href="'+esc(x.url)+'" target="_blank" rel="noopener noreferrer">'+esc(x.title)+'</a></li>').join('')+'</ul></details>':'')+(!complete&&!automatic?'<label class="hc-check"><input type=checkbox data-ai-manual-review>AI 대조가 미완료된 초안을 검사 근거와 직접 비교했습니다.</label>':'')+'</aside>';
  }
  function aiHistoryNote(){const u=undoAI||{};return (a.demo?'체험 내역은 현재 화면에서만 유지됩니다.':u.storageUnavailable?'브라우저에 비교 내역을 보관하지 못했습니다. 기록 저장은 유지되며, 되돌리기는 현재 화면에서만 가능합니다.':u.persisted?'저장된 비교 내역은 같은 탭의 새로고침 후에도 유지됩니다. 탭을 닫거나 로그아웃하면 삭제됩니다.':'기록 저장이 완료되면 같은 탭의 새로고침 후에도 비교·되돌리기를 사용할 수 있습니다.');}
- function autoAppliedPanel(){if(!undoAI?.automatic)return '';const u=undoAI;return '<section class="hc-ai-applied-panel"><strong>'+(u.structured?'AI 소견·계획 빈칸 반영 · 수정 가능':'AI 초안 전체 반영 완료 · 수정 가능')+'</strong><details class="hc-ai-applied-comparison"><summary>반영 전 내용과 비교</summary><p>반영 전 원문과 생성 당시 AI 초안을 비교합니다. 이후 직접 수정한 내용은 아래 입력칸에 유지됩니다.</p>'+Object.entries(texts).map(([k,l])=>'<details class="hc-ai-item"><summary><strong>'+l+'</strong><span data-ai-edit-state="'+k+'">'+(undoFieldEdited(k)?'직접 수정됨 · 되돌려도 유지':u.values[k]===u.after[k]?'변경 없음':'반영 완료')+'</span></summary>'+aiComparisonHTML(k,u.values[k],u.after[k],true)+'</details>').join('')+'</details>'+aiReviewPanel(u.review,true)+'<small class="hc-ai-history-note" role=status>'+aiHistoryNote()+'</small></section>';}
+ function autoAppliedPanel(){if(!undoAI?.automatic)return '';const u=undoAI;return '<section class="hc-ai-applied-panel"><strong>'+(u.structured?'AI 소견·계획 빈칸 반영 · 수정 가능':'AI 요약·소견 반영 완료 · 수정 가능')+'</strong><details class="hc-ai-applied-comparison"><summary>반영 전 내용과 비교</summary><p>반영 전 원문과 생성 당시 AI 초안을 비교합니다. 이후 직접 수정한 내용은 아래 입력칸에 유지됩니다.</p>'+Object.entries(texts).map(([k,l])=>'<details class="hc-ai-item"><summary><strong>'+l+'</strong><span data-ai-edit-state="'+k+'">'+(undoFieldEdited(k)?'직접 수정됨 · 되돌려도 유지':u.values[k]===u.after[k]?'변경 없음':'반영 완료')+'</span></summary>'+aiComparisonHTML(k,u.values[k],u.after[k],true)+'</details>').join('')+'</details>'+(!proposal?.review?aiReviewPanel(u.review,true):'')+'<small class="hc-ai-history-note" role=status>'+aiHistoryNote()+'</small></section>';}
  function applyStructuredHealthcheck(r,basis,before,after){
   clearProposal();
   const drafts=checkedManagementDrafts(r.managementDrafts),checked=r.review?.status==='completed';
   if(!checked)for(const draft of drafts)draft.fields={};
-  const source=d.aiSource,keys=Object.keys(texts),pendingKeys=keys.filter(key=>after[key]!==before[key]&&(!checked||!!before[key].trim()));
-  const appliedKeys=keys.filter(key=>checked&&!before[key].trim()&&!!after[key].trim());
+  const source=d.aiSource,keys=Object.keys(texts),pendingKeys=keys.filter(key=>aiPlanFields[key]?
+   aiSuggestedPlanBody(key,after[key]).trim()&&aiSuggestedPlanBody(key,after[key])!==aiPlanBody(key,before[key]):after[key]!==before[key]&&(!checked||!!before[key].trim()));
+  const appliedKeys=keys.filter(key=>!aiPlanFields[key]&&checked&&!before[key].trim()&&!!after[key].trim());
   for(const key of appliedKeys)editManagementProse(d,key,after[key]);
   const filled=fillManagementDrafts(d,drafts);
   const reviewChanged=rememberManagementReviewFields(d,drafts);
@@ -1797,14 +1926,17 @@ function mount(root,a){
    proposal=r;proposalApplied=[];proposalBasis=basis;proposalStale=true;aiSelection=new Set();error='생성 중 검사 내용이 변경되어 자동 반영하지 않았습니다. 현재 결과와 비교해주세요.';return;
   }
   const before=Object.fromEntries(keys.map(k=>[k,d[k]||''])),after=Object.fromEntries(keys.map(k=>[k,r[k]])),source=d.aiSource;
-  const originalFollow=splitClinicalText(before.followup,['재검 날짜','예정 검사']),newFollow=splitClinicalText(after.followup,['재검 날짜','예정 검사']);
-  for(const k of ['재검 날짜','예정 검사'])if(originalFollow[k])newFollow[k]=originalFollow[k];after.followup=joinClinicalText({'재검 날짜':newFollow['재검 날짜'],'예정 검사':newFollow['예정 검사']},newFollow.note);
-  if(after.followup.length>proseLimit('followup'))throw Error('재검 계획이 입력 한도를 초과했습니다. 기존 작성 내용은 유지됩니다.');
   if(structured){applyStructuredHealthcheck(r,basis,before,after);return;}
-  clearProposal();undoAI={automatic:true,edited:[],values:before,after,source,review:copy(r.review||null),proposal:copy({...r,...after}),basis,stale:false,selection:[],applied:[]};Object.assign(d,after);if(r.managementSummaries?.length)d.managementSummaries=mergeManagementSummaries(d.managementSummaries,r.managementSummaries);changed(false);d.aiSource=r.source||'';
-  error=(r.review?.status==='incomplete'?'AI 초안을 전체 반영했습니다. 근거 대조 미완료 항목을 확인해주세요.':d.labs.some(x=>waiting(x.value))?'결과 대기를 포함한 임시 AI 초안을 전체 반영했습니다.':'AI 초안을 전체 반영했습니다. 필요한 부분만 수정하세요.');
+  clearProposal();
+  const pendingPlans=Object.keys(aiPlanFields).filter(key=>aiSuggestedPlanBody(key,after[key]).trim()&&aiSuggestedPlanBody(key,after[key])!==aiPlanBody(key,before[key]));
+  if(pendingPlans.length){proposal={source:r.source,review:r.review,...Object.fromEntries(pendingPlans.map(key=>[key,after[key]]))};proposalBasis=basis;aiSelection=new Set();}
+  for(const key of keys)if(!aiPlanFields[key])editManagementProse(d,key,after[key]);
+  const applied=Object.fromEntries(keys.map(key=>[key,d[key]||'']));
+  undoAI={automatic:true,edited:[],values:before,after:applied,source,review:copy(r.review||null),proposal:copy({...r,...after}),basis,stale:false,selection:[],applied:[]};
+  changed(false);d.aiSource=r.source||'';
+  error=r.review?.status==='incomplete'?'AI 초안을 작성했습니다. 근거 대조 미완료 항목을 확인해주세요.':'AI 요약·소견을 반영했습니다. 관리·재검 계획은 비교에서 선택해주세요.';
  }
- function renderSummary(panel){panel.className='hc-summary-panel';shownProposal=proposal;const follow=splitClinicalText(d.followup,['재검 날짜','예정 검사']);panel.innerHTML=reviewChecklist() +'<details class="hc-report-intro"><summary>이전 검사 비교·작성 안내</summary><p>표지·목차 다음에 핵심 요약과 상세 소견이 이어집니다.</p><button data-summary-previous '+(!item.patient_id?'disabled':'')+'>이전 검사 연결</button><div data-prior></div></details>'+ '<button data-action="ai">'+(proposal||undoAI?.automatic?'새 AI 초안 다시 작성':'AI 소견·관리계획 작성')+'</button><p class="hc-ai-hint">전송 내용을 확인하면 초안 작성과 검사 근거 대조를 진행합니다. 근거가 있는 관리 항목 빈칸에 초안을 채웁니다. 이미 입력한 내용은 비교에서 선택해 반영할 수 있습니다.</p>'+(proposal?'<section class="hc-proposal"><div class="hc-proposal-actions"><strong>AI 제안 · 남은 항목</strong><span data-ai-selection-count></span><button data-action="apply-ai" class="pt-primary">선택한 내용 반영</button><button data-action="discard-ai">남은 제안 버리기</button></div>'+aiReviewPanel()+(proposalApplied.length?'<p class="hc-ai-applied">반영 완료: '+proposalApplied.map(k=>texts[k]).join(' · ')+'</p>':'')+'<p class="hc-ai-hint">미반영 제안은 이 창에서만 보관됩니다. 필요한 내용을 선택 반영한 후 저장해주세요.</p><div class="hc-ai-stale" data-ai-stale '+(proposalStale?'':'hidden')+'><p>검사·문진 내용이 변경되었습니다. 이 제안을 현재 내용과 다시 비교해주세요.</p><label class="hc-check"><input type=checkbox data-ai-rechecked>변경된 입력과 AI 제안을 다시 비교했습니다.</label></div><p class="hc-ai-hint">문제별로 변경된 내용을 먼저 보여드립니다. 체크한 항목은 전체 내용이 반영됩니다.</p>'+Object.entries(texts).filter(([k])=>Object.hasOwn(proposal,k)).map(([k,l])=>'<details class="hc-ai-item" '+(k==='overview'?'open':'')+'><summary><strong>'+l+'</strong><span>'+(d[k]===proposal[k]?'변경 없음':d[k]?'수정 제안':'새 내용')+'</span></summary><label class="hc-check hc-ai-select"><input type=checkbox data-ai-pick="'+k+'" '+((aiSelection?aiSelection.has(k):!d[k])?'checked':'')+'>'+l+' 전체 반영</label><div data-ai-comparison="'+k+'">'+aiComparisonHTML(k,d[k],proposal[k])+'</div></details>').join('')+'</section>':'')+autoAppliedPanel()+(undoAI?'<div class="hc-ai-undo-controls"><button data-action="undo-ai" aria-describedby="hc-ai-undo-count">'+(undoAI.structured?'방금 AI 소견·계획 반영 되돌리기':'방금 AI 반영 되돌리기')+'</button><span id="hc-ai-undo-count" data-ai-undo-count aria-live="polite"></span></div>':'')+'<nav class="hc-prose-nav" aria-label="소견 항목 이동">'+[['summary','종합소견'],['overview','핵심 요약'],['management','관리계획'],['followup','재검']].map(([k,l])=>'<button type=button data-prose-jump="'+k+'">'+l+'</button>').join('')+'</nav><div class="hc-summary-grid">'+Object.entries(texts).filter(([k])=>k!=='questions'&&k!=='followup').map(([k,l])=>'<section class="hc-prose-field"><div class="hc-prose-heading"><label for="hc-prose-'+k+'">'+l+'</label><button type=button data-expand-prose="'+k+'">확대 편집</button></div><small class="hc-field-help">'+({overview:'선택 입력 · 중요한 결과만 2~3문장으로 요약',summary:'종합소견 또는 확인한 관리 항목으로 작성하세요. 검사 결과의 의미와 추가 확인사항을 정리합니다.',management:'선택 입력 · 관리 항목에 적은 내용 외에 공통으로 안내할 내용'}[k]||'')+'</small><textarea id="hc-prose-'+k+'" data-prose="'+k+'" maxlength="'+(k==='overview'?1500:8000)+'" rows="'+(k==='overview'?3:5)+'">'+esc(d[k]||'')+'</textarea><small data-prose-count="'+k+'">'+(d[k]||'').length+' / '+(k==='overview'?1500:8000)+'자</small></section>').join('')+'<section class="hc-followup"><h3>재검 계획</h3><div class="hc-fields"><label>재검 날짜 · 선택<input type="date" id="hc-followup-date" data-followup-date value="'+esc(follow['재검 날짜']||'')+'"></label><label>예정 검사·진료<input id="hc-followup-tests" data-followup-tests value="'+esc(follow['예정 검사']||'')+'" placeholder="예: 혈액검사, 혈압 재측정"></label></div><div class="hc-prose-heading"><label for="hc-prose-followup">재검 추가 안내 · 선택</label><button type=button data-expand-prose="followup">확대 편집</button></div><textarea id="hc-prose-followup" data-prose="followup" maxlength="8000" rows="3">'+esc(follow.note)+'</textarea><small data-prose-count="followup">'+(d.followup||'').length+' / 8000자</small></section></div><details class="hc-review-notes"><summary>의료진 검토사항 · '+(d.questions?'내용 있음':'입력 없음')+' · 보고서 제외</summary><div class="hc-prose-heading"><label for="hc-prose-questions">내부 검토사항</label><button type=button data-expand-prose="questions">확대 편집</button></div><textarea id="hc-prose-questions" data-prose="questions" maxlength="8000" aria-label="의료진 검토사항" rows="4">'+esc(d.questions)+'</textarea><small data-prose-count="questions">'+(d.questions||'').length+' / 8000자</small></details>'+'<div class="hc-summary-vet">담당 수의사: '+esc(d.veterinarian||'미입력')+' <button data-vet-edit>변경</button></div><label class="hc-check"><input type="checkbox" data-review '+(d.reviewed?'checked':'')+'>검사·참고범위·종합소견·관리계획을 검토했습니다.</label><details class="hc-input-help"><summary>보고서 안내</summary><p>검사 설명·관리 안내는 보고서 미리보기에서 선택합니다. 사용자 추가 검사는 안내가 없을 수 있습니다.</p></details><div data-completion-check class="hc-completion-check"></div><div class="hc-summary-actions"><button data-action="complete" class="pt-primary">검토 완료</button><small>검토 완료 상태로 저장합니다.</small></div>';panel.querySelectorAll('[data-prose]').forEach(e=>e.oninput=()=>editProse(e.dataset.prose,e.value));panel.querySelectorAll('[data-followup-date],[data-followup-tests]').forEach(e=>e.oninput=()=>{const memo=panel.querySelector('[data-prose=followup]');memo.dispatchEvent(new Event('input'));});panel.querySelectorAll('[data-expand-prose]').forEach(b=>b.onclick=()=>expandProse(b.dataset.expandProse));panel.querySelectorAll('[data-prose]').forEach(fitProse);panel.querySelectorAll('[data-prose-count]').forEach(el=>el.dataset.nearLimit=(d[el.dataset.proseCount]||'').length>=(el.dataset.proseCount==='overview'?1350:7200));panel.querySelector('.hc-review-notes').addEventListener('toggle',()=>fitProse(panel.querySelector('[data-prose=questions]')));panel.querySelectorAll('[data-ai-pick]').forEach(e=>e.onchange=()=>{rememberProposal();updateAiSelection();});updateAiSelection();const aiControls=document.createElement('details');aiControls.className='hc-ai-tools';aiControls.innerHTML='<summary>'+ (proposal||undoAI?.automatic?'AI 초안 다시 작성':'AI 초안 만들기') +'</summary><div class="hc-ai-start"></div>';aiControls.open=aiBusy;const aiButton=panel.querySelector('[data-action=ai]'),aiHint=aiButton.nextElementSibling;aiButton.before(aiControls);aiControls.querySelector('div').append(aiButton);if(aiHint?.classList.contains('hc-ai-hint'))aiControls.querySelector('div').append(aiHint);const tools=document.createElement('div');tools.className='hc-summary-tools';panel.prepend(tools);tools.append(panel.querySelector('.hc-output-review'),panel.querySelector('.hc-report-intro'),aiControls);bindReviewChecklist(panel);panel.querySelector('[data-review]').onchange=e=>{d.reviewed=e.target.checked;refreshProgress();if(!d.reviewed&&d.clinicalStatus==='complete')d.clinicalStatus='amended';dirty=true;root.querySelector('[data-save-state]').textContent='변경 있음 · 자동 저장 대기';scheduleAutosave();updateCompletion();syncProse();syncSaveActions();};panel.querySelector('[data-summary-previous]').onclick=()=>void loadPriorList();showPrior(panel);attachFollowup(panel);Object.keys(texts).forEach(updateProseCount);panel.querySelector('[data-vet-edit]').onclick=()=>goStep('exams','[data-field=veterinarian]');renderManagement(panel);simplifySummary(panel);}
+ function renderSummary(panel){panel.className='hc-summary-panel';shownProposal=proposal;const follow=splitClinicalText(d.followup,['재검 날짜','예정 검사']);panel.innerHTML=reviewChecklist() +'<details class="hc-report-intro"><summary>이전 검사 비교·작성 안내</summary><p>표지·목차 다음에 핵심 요약과 상세 소견이 이어집니다.</p><button data-summary-previous '+(!item.patient_id?'disabled':'')+'>이전 검사 연결</button><div data-prior></div></details>'+ '<button data-action="ai">'+(proposal||undoAI?.automatic?'새 AI 초안 다시 작성':'AI 소견·관리계획 작성')+'</button><p class="hc-ai-hint">전송 내용을 확인하면 초안 작성과 검사 근거 대조를 진행합니다. 근거가 있는 관리 항목 빈칸에 초안을 채웁니다. 이미 입력한 내용은 비교에서 선택해 반영할 수 있습니다.</p>'+(proposal?'<section class="hc-proposal"><div class="hc-proposal-actions"><strong>AI 제안 · 남은 항목</strong><span data-ai-selection-count></span><button data-action="apply-ai" class="pt-primary">선택한 내용 반영</button><button data-action="discard-ai">남은 제안 버리기</button></div>'+aiReviewPanel()+(proposalApplied.length?'<p class="hc-ai-applied">반영 완료: '+proposalApplied.map(k=>texts[k]).join(' · ')+'</p>':'')+'<p class="hc-ai-hint">미반영 제안은 이 창에서만 보관됩니다. 필요한 내용을 선택 반영한 후 저장해주세요.</p><div class="hc-ai-stale" data-ai-stale '+(proposalStale?'':'hidden')+'><p>검사·문진 내용이 변경되었습니다. 이 제안을 현재 내용과 다시 비교해주세요.</p><label class="hc-check"><input type=checkbox data-ai-rechecked>변경된 입력과 AI 제안을 다시 비교했습니다.</label></div><p class="hc-ai-hint">관리·재검 계획은 선택한 문단만 반영됩니다.</p>'+Object.entries(texts).filter(([key])=>Object.hasOwn(proposal,key)).map(([key,label])=>aiProposalField(key,label)).join('')+'</section>':'')+autoAppliedPanel()+(undoAI?'<div class="hc-ai-undo-controls"><button data-action="undo-ai" aria-describedby="hc-ai-undo-count">'+(undoAI.structured?'방금 AI 소견·계획 반영 되돌리기':'방금 AI 반영 되돌리기')+'</button><span id="hc-ai-undo-count" data-ai-undo-count aria-live="polite"></span></div>':'')+'<nav class="hc-prose-nav" aria-label="소견 항목 이동">'+[['summary','종합소견'],['overview','핵심 요약'],['management','관리계획'],['followup','재검']].map(([k,l])=>'<button type=button data-prose-jump="'+k+'">'+l+'</button>').join('')+'</nav><div class="hc-summary-grid">'+Object.entries(texts).filter(([k])=>k!=='questions'&&k!=='followup').map(([k,l])=>'<section class="hc-prose-field"><div class="hc-prose-heading"><label for="hc-prose-'+k+'">'+l+'</label><button type=button data-expand-prose="'+k+'">확대 편집</button></div><small class="hc-field-help">'+({overview:'선택 입력 · 중요한 결과만 2~3문장으로 요약',summary:'종합소견 또는 확인한 관리 항목으로 작성하세요. 검사 결과의 의미와 추가 확인사항을 정리합니다.',management:'선택 입력 · 관리 항목에 적은 내용 외에 공통으로 안내할 내용'}[k]||'')+'</small><textarea id="hc-prose-'+k+'" data-prose="'+k+'" maxlength="'+(k==='overview'?1500:8000)+'" rows="'+(k==='overview'?3:5)+'">'+esc(d[k]||'')+'</textarea><small data-prose-count="'+k+'">'+(d[k]||'').length+' / '+(k==='overview'?1500:8000)+'자</small></section>').join('')+'<section class="hc-followup"><h3>재검 계획</h3><div class="hc-fields"><label>재검 날짜 · 선택<input type="date" id="hc-followup-date" data-followup-date value="'+esc(follow['재검 날짜']||'')+'"></label><label>예정 검사·진료<input id="hc-followup-tests" data-followup-tests value="'+esc(follow['예정 검사']||'')+'" placeholder="예: 혈액검사, 혈압 재측정"></label></div><div class="hc-prose-heading"><label for="hc-prose-followup">재검 추가 안내 · 선택</label><button type=button data-expand-prose="followup">확대 편집</button></div><textarea id="hc-prose-followup" data-prose="followup" maxlength="8000" rows="3">'+esc(follow.note)+'</textarea><small data-prose-count="followup">'+(d.followup||'').length+' / 8000자</small></section></div><details class="hc-review-notes"><summary>의료진 검토사항 · '+(d.questions?'내용 있음':'입력 없음')+' · 보고서 제외</summary><div class="hc-prose-heading"><label for="hc-prose-questions">내부 검토사항</label><button type=button data-expand-prose="questions">확대 편집</button></div><textarea id="hc-prose-questions" data-prose="questions" maxlength="8000" aria-label="의료진 검토사항" rows="4">'+esc(d.questions)+'</textarea><small data-prose-count="questions">'+(d.questions||'').length+' / 8000자</small></details>'+'<div class="hc-summary-vet">담당 수의사: '+esc(d.veterinarian||'미입력')+' <button data-vet-edit>변경</button></div><label class="hc-check"><input type="checkbox" data-review '+(d.reviewed?'checked':'')+'>검사·참고범위·종합소견·관리계획을 검토했습니다.</label><details class="hc-input-help"><summary>보고서 안내</summary><p>검사 설명·관리 안내는 보고서 미리보기에서 선택합니다. 사용자 추가 검사는 안내가 없을 수 있습니다.</p></details><div data-completion-check class="hc-completion-check"></div><div class="hc-summary-actions"><button data-action="complete" class="pt-primary">검토 완료</button><small>검토 완료 상태로 저장합니다.</small></div>';panel.querySelectorAll('[data-prose]').forEach(e=>e.oninput=()=>editProse(e.dataset.prose,e.value));panel.querySelectorAll('[data-followup-date],[data-followup-tests]').forEach(e=>e.oninput=()=>{const memo=panel.querySelector('[data-prose=followup]');memo.dispatchEvent(new Event('input'));});panel.querySelectorAll('[data-expand-prose]').forEach(b=>b.onclick=()=>expandProse(b.dataset.expandProse));panel.querySelectorAll('[data-prose]').forEach(fitProse);panel.querySelectorAll('[data-prose-count]').forEach(el=>el.dataset.nearLimit=(d[el.dataset.proseCount]||'').length>=(el.dataset.proseCount==='overview'?1350:7200));panel.querySelector('.hc-review-notes').addEventListener('toggle',()=>fitProse(panel.querySelector('[data-prose=questions]')));panel.querySelector('.hc-proposal')?.addEventListener('change',e=>{if(e.target.matches('[data-ai-pick]')){rememberProposal();updateAiSelection();}});updateAiSelection();const aiControls=document.createElement('details');aiControls.className='hc-ai-tools';aiControls.innerHTML='<summary>'+ (proposal||undoAI?.automatic?'AI 초안 다시 작성':'AI 초안 만들기') +'</summary><div class="hc-ai-start"></div>';aiControls.open=aiBusy;const aiButton=panel.querySelector('[data-action=ai]'),aiHint=aiButton.nextElementSibling;aiButton.before(aiControls);aiControls.querySelector('div').append(aiButton);if(aiHint?.classList.contains('hc-ai-hint'))aiControls.querySelector('div').append(aiHint);const tools=document.createElement('div');tools.className='hc-summary-tools';panel.prepend(tools);tools.append(panel.querySelector('.hc-output-review'),panel.querySelector('.hc-report-intro'),aiControls);bindReviewChecklist(panel);panel.querySelector('[data-review]').onchange=e=>{d.reviewed=e.target.checked;refreshProgress();if(!d.reviewed&&d.clinicalStatus==='complete')d.clinicalStatus='amended';dirty=true;root.querySelector('[data-save-state]').textContent='변경 있음 · 자동 저장 대기';scheduleAutosave();updateCompletion();syncProse();syncSaveActions();};panel.querySelector('[data-summary-previous]').onclick=()=>void loadPriorList();showPrior(panel);attachFollowup(panel);Object.keys(texts).forEach(updateProseCount);panel.querySelector('[data-vet-edit]').onclick=()=>goStep('exams','[data-field=veterinarian]');renderManagement(panel);simplifySummary(panel);}
 
  function revealProse(el){for(let parent=el?.parentElement;parent&&parent!==root;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;if(el)fitProse(el);}
  function simplifySummary(panel){
@@ -1819,7 +1951,50 @@ function mount(root,a){
   const internal=panel.querySelector('.hc-review-notes');if(d.questions?.trim())internal.open=true;
   panel.querySelectorAll('[data-prose]').forEach(fitProse);
  }
+ function aiProposalField(key,label){
+  const plan=aiPlanFields[key];
+  const check=plan?'':'<label class="hc-check hc-ai-select"><input type=checkbox data-ai-pick="'+key+'" '+((aiSelection?aiSelection.has(key):!d[key])?'checked':'')+'>'+label+' 전체 반영</label>';
+  const comparison=plan?aiPlanComparisonHTML(key,d[key],proposal,aiSelection):aiComparisonHTML(key,d[key],proposal[key]);
+  return '<details class="hc-ai-item" '+(key==='overview'?'open':'')+'><summary><strong>'+label+'</strong><span>'+(plan?'문단별 비교':d[key]===proposal[key]?'변경 없음':d[key]?'수정 제안':'새 내용')+'</span></summary>'+check+'<div data-ai-comparison="'+key+'">'+comparison+'</div></details>';
+ }
  function updateAiSelection(){const label=root.querySelector('[data-ai-selection-count]');if(label)label.textContent=root.querySelectorAll('[data-ai-pick]:checked').length+'개 선택';}
+ function applySelectedAI(){
+  if(!proposal||!edit()||pending||conflict)return;
+  if(proposal.review?.status==='incomplete'&&!root.querySelector('[data-ai-manual-review]')?.checked){
+   status('AI 근거 대조가 미완료되었습니다. 검사 근거와 직접 비교한 후 확인에 체크해주세요.');root.querySelector('[data-ai-manual-review]')?.focus();return;
+  }
+  if(proposalStale&&!root.querySelector('[data-ai-rechecked]')?.checked){
+   status('입력이 변경된 AI 제안입니다. 현재 검사와 다시 비교한 뒤 확인에 체크해주세요.');root.querySelector('[data-ai-rechecked]')?.focus();return;
+  }
+  const selected=new Set([...root.querySelectorAll('[data-ai-pick]:checked')].map(e=>e.dataset.aiPick));
+  if(!selected.size){status('반영할 항목을 선택해주세요.');return;}
+  const updates=[],overLimit=[];
+  for(const key of Object.keys(texts).filter(key=>typeof proposal[key]==='string')){
+   if(!aiPlanFields[key]){if(selected.has(key))updates.push({key,value:proposal[key]});continue;}
+   const rows=aiPlanRows(key,d[key],proposal[key]).filter(row=>selected.has(row.id)&&['new','changed'].includes(row.status)&&!proposal.appliedPlanParts?.includes(row.id));
+   if(!rows.length)continue;
+   const value=mergeAiPlan(key,d[key],rows);
+   if(value.length>proseLimit(key)){overLimit.push(texts[key]);continue;}
+   updates.push({key,value,rows});
+  }
+  const limitMessage=overLimit.length?overLimit.join('·')+' 입력 한도를 넘는 문단은 반영하지 않았습니다.':'';
+  if(!updates.length){status(limitMessage||'현재 내용이 변경됐습니다. 비교창을 다시 확인해주세요.');return;}
+  undoAI={values:Object.fromEntries(updates.map(({key})=>[key,d[key]])),source:d.aiSource,proposal:copy(proposal),basis:proposalBasis,stale:proposalStale,selection:[...selected],applied:[...proposalApplied]};
+  for(const {key,value,rows} of updates){
+   const topics=rows?new Set(rows.map(row=>row.draft.title).filter(Boolean)):undefined;
+   editManagementProse(d,key,value,topics);
+   if(!proposalApplied.includes(key))proposalApplied.push(key);
+   if(!rows){delete proposal[key];selected.delete(key);continue;}
+   const done=proposal.appliedPlanParts??=[];
+   for(const {id} of rows){done.push(id);selected.delete(id);}
+   const remaining=aiPlanRows(key,d[key],proposal[key]);
+   if(!remaining.some(row=>!done.includes(row.id)&&['new','changed','ambiguous','protected'].includes(row.status)))delete proposal[key];
+  }
+  changed(false);d.aiSource=proposalStale?'':proposal.source;aiSelection=selected;shownProposal=null;
+  if(!Object.keys(texts).some(key=>Object.hasOwn(proposal,key)))clearProposal();
+  if(limitMessage)error=limitMessage;
+  render();
+ }
  function summaryPhaseText(){return {preparing:'전송할 검사 내용 준비 중',reviewing:'전송 내용 확인 · 확인 후 AI 작성을 시작합니다',processing:'AI 초안 작성·검사 근거 대조 중'}[aiPhase]||'전송할 검사 내용 준비 중';}
  function summaryStage(phase){aiPhase=phase;status(summaryPhaseText());const box=root.querySelector('.hc-progress');if(box)box.textContent=summaryPhaseText()+' · 다른 검사 내용을 확인할 수 있습니다.';}
  async function generate(){if(busy||!edit())return;if(proposal&&!g.confirm('아직 반영하지 않은 AI 제안이 있습니다. 새 초안을 다시 작성할까요? 새 초안이 완성되면 남은 제안이 교체되며 추가 AI 사용량이 발생할 수 있습니다. 작성 중인 소견과 검사 결과는 유지됩니다.'))return;if(d.labs.some(needsReview)){status('검사값·단위·참고범위의 확인을 먼저 완료해주세요.');return;}if(d.images.some(im=>im.dataUrl&&!im.imageRevision)){if(!await save())return;}const n=epoch;busy=true;aiBusy=true;aiPhase='preparing';render();summaryStage('preparing');try{await ensurePrior();if(!live(n))return;const chart=copy(d);chart.images=chart.images.map(({dataUrl,...im})=>im);const r=await request('/healthcheck-summary',{method:'POST',onAIStage:phase=>{if(live(n))summaryStage(phase);},body:{species:item.body.species,chart,consent:true,recordId:item.id,allowPending:true,includeManagementDrafts:true}});if(live(n))applyGenerated(r,chart);}catch(e){if(live(n))error=e.name==='AbortError'?'AI 전송을 취소했습니다. 기존 제안과 작성 내용은 유지됩니다.':e.message;}finally{busy=false;aiBusy=false;if(live(n))render();}}
@@ -1890,7 +2065,7 @@ const r=imported,emptyCount=0;const box=root.querySelector('[data-import-results
  }
 
  function back(){if(busy)return;resourceUsage?.dispose();resourceUsage=null;photoObserver?.disconnect();screen='list';renderList();void listOpen();}
- function bind(){root.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>{if(busy)return;switch(b.dataset.action){case 'resume':++epoch;screen=item.id?'record':'start';screen==='record'?render():renderStart();break;case 'new':begin();break;case 'refresh':void listOpen();break;case 'more':void listOpen(true);break;case 'back':back();break;case 'save':void save();break;case 'delete':void deleteRecord(item.id);break;case 'complete':void save(true);break;case 'addrow':if(d.labs.length<160){d.labs.push(row({name:step==='additional'?({stool:'분변검사',cytology:'세포검사'}[additionalCategory]||''):'',group:step==='urine'?'요검사':step==='cbc'?'CBC · 혈구검사':step==='labs'?'기타 혈액검사':({pressure:'혈압',cardiac:'심장표지자',endocrine:'호르몬검사',infection:'감염성 검사'}[additionalCategory]||'기타 검사')}));labFilters[step]='all';labSearch[step]='';changed();render();focusLab(d.labs.length-1);}break;case 'import':case 'resume-import':importScreen();break;case 'read-file':void readFile();break;case 'apply-import':applyImport();break;case 'cancel-import':rememberImport();importOpen=false;render();break;case 'discard-import':if(!fileQueue.length||g.confirm('아직 반영하지 않은 파일 검토 내용을 버릴까요?')){closeFile();error='';render();}break;case 'ai':void generate();break;case 'apply-ai':{if(!proposal)return;if(proposal.review?.status==='incomplete'&&!root.querySelector('[data-ai-manual-review]')?.checked){status('AI 근거 대조가 미완료되었습니다. 검사 근거와 직접 비교한 후 확인에 체크해주세요.');root.querySelector('[data-ai-manual-review]')?.focus();return;}if(proposalStale&&!root.querySelector('[data-ai-rechecked]')?.checked){status('입력이 변경된 AI 제안입니다. 현재 검사와 다시 비교한 뒤 확인에 체크해주세요.');root.querySelector('[data-ai-rechecked]')?.focus();return;}const keys=[...root.querySelectorAll('[data-ai-pick]:checked')].map(e=>e.dataset.aiPick);if(!keys.length){status('반영할 항목을 선택해주세요.');break;}if(proposal.managementSummaries?.length)d.managementSummaries=mergeManagementSummaries(d.managementSummaries,proposal.managementSummaries);undoAI={values:Object.fromEntries(keys.map(k=>[k,d[k]])),source:d.aiSource,proposal:copy(proposal),basis:proposalBasis,stale:proposalStale,selection:keys,applied:[...proposalApplied]};for(const k of keys)if(typeof proposal[k]==='string'){d[k]=proposal[k];delete proposal[k];proposalApplied.push(k);}changed(false);d.aiSource=proposalStale?'':proposal.source;aiSelection=new Set();if(!Object.keys(texts).some(k=>Object.hasOwn(proposal,k)))clearProposal();render();break;}case 'undo-ai':if(undoAI){const plan=undoPlan();if(!plan.keys.length){updateUndoControls();break;}if(undoAI.automatic){const u=undoAI,kept=plan.kept;for(const k of plan.keys)d[k]=u.values[k];d.aiSource=kept.length?'':u.source;proposal=u.proposal;proposalBasis=u.basis;proposalStale=proposalContext(d)!==u.basis;proposalApplied=[];aiSelection=null;undoAI=null;changed(false);error=kept.length?'AI 반영을 되돌렸습니다. 이후 직접 수정한 항목은 유지했습니다.':'AI 반영 전 내용으로 되돌렸습니다.';render();break;}Object.assign(d,undoAI.values);d.aiSource=undoAI.source;proposal=undoAI.proposal;proposalBasis=undoAI.basis;proposalStale=undoAI.stale;proposalApplied=undoAI.applied;aiSelection=new Set(undoAI.selection);undoAI=null;changed(false);render();}break;case 'discard-ai':clearProposal();render();break;case 'print':void print();break;}});}
+ function bind(){root.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>{if(busy)return;switch(b.dataset.action){case 'resume':++epoch;screen=item.id?'record':'start';screen==='record'?render():renderStart();break;case 'new':begin();break;case 'refresh':void listOpen();break;case 'more':void listOpen(true);break;case 'back':back();break;case 'save':void save();break;case 'delete':void deleteRecord(item.id);break;case 'complete':void save(true);break;case 'addrow':if(d.labs.length<160){d.labs.push(row({name:step==='additional'?({stool:'분변검사',cytology:'세포검사'}[additionalCategory]||''):'',group:step==='urine'?'요검사':step==='cbc'?'CBC · 혈구검사':step==='labs'?'기타 혈액검사':({pressure:'혈압',cardiac:'심장표지자',endocrine:'호르몬검사',infection:'감염성 검사'}[additionalCategory]||'기타 검사')}));labFilters[step]='all';labSearch[step]='';changed();render();focusLab(d.labs.length-1);}break;case 'import':case 'resume-import':importScreen();break;case 'read-file':void readFile();break;case 'apply-import':applyImport();break;case 'cancel-import':rememberImport();importOpen=false;render();break;case 'discard-import':if(!fileQueue.length||g.confirm('아직 반영하지 않은 파일 검토 내용을 버릴까요?')){closeFile();error='';render();}break;case 'ai':void generate();break;case 'apply-ai':applySelectedAI();break;case 'undo-ai':if(undoAI){const plan=undoPlan();if(!plan.keys.length){updateUndoControls();break;}if(undoAI.automatic){const u=undoAI,kept=plan.kept;for(const k of plan.keys)editManagementProse(d,k,u.values[k]);d.aiSource=kept.length?'':u.source;proposal=u.proposal;proposalBasis=u.basis;proposalStale=proposalContext(d)!==u.basis;proposalApplied=[];aiSelection=null;undoAI=null;changed(false);error=kept.length?'AI 반영을 되돌렸습니다. 이후 직접 수정한 항목은 유지했습니다.':'AI 반영 전 내용으로 되돌렸습니다.';render();break;}for(const [key,value] of Object.entries(undoAI.values))editManagementProse(d,key,value);d.aiSource=undoAI.source;proposal=undoAI.proposal;proposalBasis=undoAI.basis;proposalStale=undoAI.stale;proposalApplied=undoAI.applied;aiSelection=new Set(undoAI.selection);undoAI=null;changed(false);render();}break;case 'discard-ai':clearProposal();render();break;case 'print':void print();break;}});}
  function context(){return item?{...item.patient,...d?.patient,name:item.patient.name,id:item.patient_id,species:item.body.species,weight:d?.weight}:null;}
  const onScroll=()=>{if(!d||screen!=='record')return;const top=scrollHost().scrollTop;if(!compact&&top>260)compact=true;else if(compact&&top<80)compact=false;root.classList.toggle('hc-scrolled',compact);};g.addEventListener('scroll',onScroll,true);const onComposition=e=>{composing=e.type==='compositionstart';if(!composing)scheduleAutosave();};root.addEventListener('compositionstart',onComposition);root.addEventListener('compositionend',onComposition);const clearInvalid=e=>e.target.removeAttribute?.('aria-invalid');root.addEventListener('input',clearInvalid);const before=e=>{if(dirty||fileQueue.length||proposal||proposalCache.size){e.preventDefault();e.returnValue='';}};g.addEventListener('beforeunload',before);
  return {open(){if(d&&screen==='record')render();else if(screen==='start')renderStart();else void listOpen();},openRecord,fromPatient:begin,fromConnection(c){return begin({...c.patient,entryDate:c.entryDate||c.date,connectionContext:c,...g.ClinicConnections.sexParts(c.patient),species:g.ClinicConnections.species(c.patient.species),connectionNote:c.revisitPurpose||(c.kind==='intake'?g.ClinicConnections.intakeNote(c.source):'')});},fromInpatient(source,p){begin({...p,weight:source?.body?.weight??p?.weight});},context,workspaceContext(){return item?{patient:context(),recordId:item.id,date:d.date,weight:d.weight,state:conflict?'conflict':error.startsWith('저장 실패')?'error':busy?'saving':dirty||fileQueue.length?'editing':'saved',clinicalStatus:d.clinicalStatus}:null;},leave(){return !busy&&!moveDialog;},sync(){if(!a.ready()||a.identity()!==scope){reset();scope=a.identity();root.replaceChildren();}else buttons();},dispose(){proposalCache.clear();reset();g.removeEventListener('beforeunload',before);g.removeEventListener('scroll',onScroll,true);root.removeEventListener('compositionstart',onComposition);root.removeEventListener('compositionend',onComposition);root.removeEventListener('input',clearInvalid);root.replaceChildren();}};

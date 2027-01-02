@@ -27,7 +27,7 @@ async function setup(t,width){
  });return p;
 }
 async function approve(p){await p.locator('.cs-privacy input[type=checkbox]').last().check();await p.locator('.cs-privacy [data-accept]').click();}
-async function startAI(p){await p.evaluate(()=>document.querySelector('[data-action=ai]').click());}
+async function startAI(p){if(await p.locator('.hc-proposal').count())p.once('dialog',dialog=>dialog.accept());await p.evaluate(()=>document.querySelector('[data-action=ai]').click());}
 for(const width of [390,1440]){
  test('batch cancellation exposes completed results, preserves edits and retries only remaining file '+width,async t=>{
   const p=await setup(t,width);await p.locator('[data-step=labs]').click();await p.locator('[data-action=import]').click();
@@ -53,6 +53,6 @@ for(const width of [390,1440]){
   await startAI(p);await p.locator('.cs-privacy').waitFor();await p.keyboard.press('Escape');await p.waitForFunction(()=>!document.querySelector('.hc-progress'));assert.match(await p.locator('[data-ai-proposed=summary]').textContent(),/가상 새 제안 1/);assert.equal(await p.evaluate(()=>sent.length),1);
   await p.evaluate(()=>failAI=true);await startAI(p);await approve(p);await p.waitForFunction(()=>document.querySelector('[data-hc-status]').textContent.includes('가상 AI 처리 실패'));assert.match(await p.locator('[data-ai-proposed=summary]').textContent(),/가상 새 제안 1/);
   await p.evaluate(()=>failAI=false);await startAI(p);await approve(p);await p.waitForFunction(()=>document.querySelector('[data-ai-proposed=summary]')?.textContent.includes('가상 새 제안 3'));
-  assert.match(await p.locator('[data-prose=summary]').inputValue(),/가상 새 제안/);assert.equal(await p.locator('[data-prose=management]').inputValue(),'가상 관리계획');assert.equal(await p.locator('[data-action=save]').isDisabled(),false);assert.equal(await p.evaluate(()=>f.records['record-1'].body.healthcheckChart.labs[0].value),'1.1');
+  assert.match(await p.locator('[data-prose=summary]').inputValue(),/가상 새 제안/);assert.equal(await p.locator('[data-prose=management]').inputValue(),'기존 관리계획');assert.equal(await p.locator('[data-ai-pick="management:0"]').isChecked(),false);assert.equal(await p.locator('[data-action=save]').isDisabled(),false);assert.equal(await p.evaluate(()=>f.records['record-1'].body.healthcheckChart.labs[0].value),'1.1');
  });
 }
