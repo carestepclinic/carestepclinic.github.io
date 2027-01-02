@@ -71,6 +71,54 @@ for(const [width,reviewStatus] of [[320,'completed'],[1440,'incomplete']])test('
  }
 });
 
+
+for(const width of [320,1440])test('compare only opens original evidence rows and shows contradictions without changing the record '+width,async t=>{
+ const {p,errors}=await setup(width);t.after(async()=>{await p.close();assert.deepEqual(errors,[]);});
+ await start(p);
+ await p.evaluate(async ()=>{
+  const d=stored.body.healthcheckChart;
+  Object.assign(d,{veterinarian:'시험 수의사',summary:'기존 소견',reviewed:true,clinicalStatus:'complete',
+   followup:'재검 날짜: 2027-01-21\n예정 검사: 기존 공통 검사'});
+  d.labs=[{id:'verified-pressure',group:'혈압',name:'SBP',value:'145',unit:'mmHg',reference:'80–150',source:'가상 원본 기기',date:d.date,confirmed:true}];
+  d.managementIssues=[{id:'evidence-card',title:'가상 혈압',finding:'수치가 추가되지 않은 기존 소견',status:'care',confirmed:true,
+   basis:HealthcheckRecord.managementBasis(d),links:[]}];
+  window.aiFixture={summary:d.summary,overview:'',management:'',followup:d.followup,questions:'',source:'f'.repeat(64),
+   review:{status:'completed',notes:[],references:[]},managementDrafts:[{id:'evidence-card',title:'가상 혈압',links:[],fields:{},
+    fieldReasons:{finding:'conflicting_evidence',timing:'unchanged',tests:'insufficient_evidence'},missingLabIds:['verified-pressure','invalid-row'],
+    conflicts:[{field:'finding',quotes:['입력한 원문은 서로 다릅니다.','검사에서 별도로 확인된 내용입니다.']}]}]};
+  await view.openRecord('record-1');
+ });
+ await go(p);
+ const initial=await p.evaluate(()=>({record:structuredClone(stored),events:calls.filter(call=>call.url.endsWith('/events')).length}));
+ await p.locator('.hc-ai-tools > summary').click();
+ await p.getByRole('button',{name:'비교만 하기',exact:true}).click();
+ const card=p.locator('[data-management-card]'),result=p.locator('[data-ai-compare-only]');
+ await result.getByText('AI 초안 비교 결과',{exact:true}).waitFor();
+ await card.locator(':scope > summary').click();
+ await card.getByText(/AI 관리 항목 초안·근거/).click();
+ assert.match(await card.locator('[data-management-ai-reason=unchanged]').innerText(),/재검 시점·날짜 · 변경 없음/);
+ assert.match(await card.locator('[data-management-ai-reason=conflicting_evidence]').innerText(),/수의사 확인 필요[\s\S]*입력한 원문은 서로 다릅니다[\s\S]*검사에서 별도로 확인된 내용/);
+ const lab=card.locator('[data-management-lab-comparison]');
+ assert.match(await lab.innerText(),/카드에 기록된 소견[\s\S]*원본 검사 행[\s\S]*SBP 145 mmHg[\s\S]*80–150[\s\S]*가상 원본 기기/);
+ const bounds=await lab.boundingBox();
+ assert.ok(bounds.x>=0&&bounds.x+bounds.width<=width+1);
+ assert.equal(await card.locator('[data-management-lab-source]').count(),1);
+ await lab.getByRole('button',{name:'원본 검사 행 열기'}).click();
+ const input=p.locator('[data-row="0"] [data-lab=value]');
+ await input.waitFor();await p.waitForFunction(()=>document.activeElement?.matches('[data-row="0"] [data-lab=value]'));
+ assert.equal(await input.inputValue(),'145');
+ await go(p);
+ await result.getByText('AI 초안 비교 결과',{exact:true}).waitFor();
+ assert.equal(await card.locator('[data-management-field=finding]').inputValue(),'수치가 추가되지 않은 기존 소견');
+ assert.equal(await card.locator('[data-management-field=tests]').inputValue(),'');
+ assert.equal(await p.locator('[data-followup-tests]').inputValue(),'기존 공통 검사');
+ assert.equal(await p.locator('[data-review]').isChecked(),true);
+ assert.equal(await card.locator('[data-management-confirm]').isChecked(),true);
+ assert.equal(await p.locator('[data-action=apply-ai],[data-management-ai-apply]').count(),0);
+ assert.equal(await p.evaluate(()=>calls.find(call=>call.url.endsWith('/healthcheck-summary')).b.compareManagementEvidence),true);
+ assert.deepEqual(await p.evaluate(()=>({record:stored,events:calls.filter(call=>call.url.endsWith('/events')).length})),initial);
+});
+
 for(const width of [390,1440])test('management AI fills only supported blanks, preserves written fields and applies selected changes '+width,async t=>{
  const {p,errors}=await setup(width);t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});
  await start(p);

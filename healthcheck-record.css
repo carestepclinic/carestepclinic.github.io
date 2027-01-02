@@ -520,6 +520,15 @@
 .hc-record .hc-ai-review li p{white-space:pre-wrap;margin:3px 0}
 .hc-record .hc-ai-review blockquote{margin:4px 0;padding:6px 10px;border-left:2px solid #8aafaa;font-size:13px;white-space:pre-wrap}
 .hc-record .hc-ai-review .hc-check{margin-top:12px}
+.hc-record .hc-card-evidence{margin:8px 0;padding:10px;border:1px solid #c7dad7;border-radius:8px;overflow-wrap:anywhere}
+.hc-record .hc-card-conflict{border-color:#c9a76b;background:#fff8eb}
+.hc-record .hc-card-evidence-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:8px}
+.hc-record .hc-card-evidence-columns p{white-space:pre-wrap;margin:6px 0}
+.hc-record .hc-card-evidence ul{margin:6px 0;padding-inline-start:1.25rem}
+.hc-record .hc-card-evidence li+li{margin-top:8px}
+.hc-record .hc-card-evidence li small{display:block}
+.hc-record .hc-card-evidence li button{margin-top:4px}
+@media(max-width:650px){.hc-record .hc-card-evidence-columns{grid-template-columns:minmax(0,1fr)}}
 
 /* Keep the same problem aligned while reviewing long AI proposals. */
 .hc-record .hc-ai-shared-scroll{max-height:440px;overflow:auto;overscroll-behavior:contain;align-items:start}
