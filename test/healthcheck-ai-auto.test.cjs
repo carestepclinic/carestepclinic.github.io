@@ -2,6 +2,62 @@ const {test,before,after}=require('node:test'),assert=require('node:assert/stric
 const {chromium}=require('playwright'),H=require('../healthcheck-record.js');let browser;const {setup,start}=require('./helpers/healthcheck-ui.cjs')(()=>browser);
 before(async()=>browser=await chromium.launch({headless:true,executablePath:process.env.HQ_TEST_BROWSER}));after(()=>browser?.close());
 const originalAction='목표: 기존 목표\n실천 방법: 기존 실천 방법\n관찰 항목: 기존 관찰 기준\n조기 상담 기준: 기존 조기 상담 기준';
+for(const [width,reviewStatus] of [[320,'completed'],[1440,'incomplete']])test('compare only shows blank field and paragraph proposals without changing the reviewed record '+width,async t=>{
+ const {p,errors}=await setup(width);t.after(async()=>{await p.close();assert.deepEqual(errors,[]);});
+ await start(p);
+ await p.evaluate(async ({reviewStatus,originalAction})=>{
+  const chart=stored.body.healthcheckChart;
+  Object.assign(chart,{veterinarian:'시험 수의사',overview:'',summary:'기존 종합소견',questions:'',management:'[가상 항목]\n'+originalAction,
+   followup:'재검 날짜: 2027-01-28\n예정 검사: 기존 지정 검사\n[가상 항목]\n목적: 기존 목적\n권고 시점: 4주 후\n조기 상담 기준: 기존 기준',reviewed:true,clinicalStatus:'complete'});
+  chart.exams.physical='가상 소견';
+  chart.managementIssues=[{id:'compared',title:'가상 항목',status:'followup',finding:'가상 소견',action:originalAction,meaning:'',timing:'4주 후',tests:'',
+   links:['exam:physical'],confirmed:true,basis:HealthcheckRecord.managementBasis(chart)}];
+  chart.managementReviewFields=[{id:'compared',fields:['tests']}];
+  window.aiFixture={overview:'가상 새 요약',summary:chart.summary,management:'[가상 항목]\n실천 방법: 가상 새 방법',
+   followup:'재검 날짜: 2027-02-28\n예정 검사: 가상 AI 검사\n[가상 항목]\n권고 시점: 2주 후',questions:'가상 내부 검토',source:'f'.repeat(64),
+   review:{status:reviewStatus,notes:[],references:[]},managementDrafts:[
+    {id:'compared',title:'가상 항목',links:['exam:physical'],fields:{meaning:{text:'가상 빈칸 제안',evidence:'가상 소견'},action:{text:'가상 새 방법',evidence:'가상 소견'}}},
+    {id:'',title:'가상 추가 항목',links:[],fields:{finding:{text:'가상 추가 소견',evidence:'가상 시험 근거'}}}
+   ]};
+  await view.openRecord('record-1');
+ },{reviewStatus,originalAction});
+ await go(p);
+ const initial=await p.evaluate(()=>({record:structuredClone(stored),events:calls.filter(call=>call.url.endsWith('/events')).length}));
+ await p.locator('.hc-ai-tools > summary').click();
+ await p.getByRole('button',{name:'비교만 하기',exact:true}).click();
+ const panel=p.locator('[data-ai-compare-only]');await panel.getByText('AI 초안 비교 결과',{exact:true}).waitFor();
+ assert.equal(await panel.locator('[data-ai-proposed=overview]').textContent(),'가상 새 요약');
+ assert.equal(await panel.locator('[data-ai-pick=overview]').isChecked(),false);
+ assert.equal(await p.locator('[data-prose=overview]').inputValue(),'');
+ assert.equal(await p.locator('[data-prose=questions]').inputValue(),'');
+ assert.equal(await p.locator('[data-review]').isChecked(),true);
+ assert.equal(await p.locator('[data-action=save]').isDisabled(),true);
+ assert.equal(await p.locator('[data-action=apply-ai],[data-management-ai-apply],[data-management-ai-add],[data-action=undo-ai]').count(),0);
+ const card=p.locator('[data-management-card]');
+ await card.locator(':scope > summary').click();
+ await card.getByText(/AI 관리 항목 초안·근거/).click();
+ await card.getByText('가상 빈칸 제안',{exact:true}).waitFor();
+ assert.equal(await card.locator('[data-management-field=meaning]').inputValue(),'');
+ assert.equal(await card.locator('[data-management-field=action]').inputValue(),originalAction);
+ assert.equal(await card.locator('[data-management-confirm]').isChecked(),true);
+ assert.equal(await card.locator('[data-management-ai-missing]:visible').count(),1);
+ await card.getByLabel('소견의 의미 비교 선택').check();
+ for(const key of ['management','followup']){
+  const comparison=panel.locator('[data-ai-comparison='+key+']');
+  await comparison.locator('..').locator(':scope > summary').click();
+  await comparison.getByLabel('이 문단 비교 선택').check();
+ }
+ assert.equal(await p.locator('[data-followup-date]').inputValue(),'2027-01-28');
+ assert.equal(await p.locator('[data-followup-tests]').inputValue(),'기존 지정 검사');
+ assert.match(await p.locator('[data-prose=followup]').inputValue(),/권고 시점: 4주 후/);
+ assert.equal(await p.evaluate(()=>calls.filter(call=>call.url.endsWith('/healthcheck-summary')).length),1);
+ assert.deepEqual(await p.evaluate(()=>({record:stored,events:calls.filter(call=>call.url.endsWith('/events')).length})),initial);
+ await p.getByRole('button',{name:'비교 결과 닫기',exact:true}).click();
+ assert.equal(await p.locator('[data-ai-compare-only],[data-management-ai-pick]').count(),0);
+ assert.equal(await p.locator('[data-review]').isChecked(),true);
+ assert.equal(await p.locator('[data-action=save]').isDisabled(),true);
+});
+
 for(const width of [390,1440])test('management AI fills only supported blanks, preserves written fields and applies selected changes '+width,async t=>{
  const {p,errors}=await setup(width);t.after(async()=>{assert.deepEqual(errors,[]);await p.close();});
  await start(p);

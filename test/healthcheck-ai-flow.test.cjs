@@ -55,4 +55,24 @@ for(const width of [390,1440]){
   await p.evaluate(()=>failAI=false);await startAI(p);await approve(p);await p.waitForFunction(()=>document.querySelector('[data-ai-proposed=summary]')?.textContent.includes('가상 새 제안 3'));
   assert.match(await p.locator('[data-prose=summary]').inputValue(),/가상 새 제안/);assert.equal(await p.locator('[data-prose=management]').inputValue(),'기존 관리계획');assert.equal(await p.locator('[data-ai-pick="management:0"]').isChecked(),false);assert.equal(await p.locator('[data-action=save]').isDisabled(),false);assert.equal(await p.evaluate(()=>f.records['record-1'].body.healthcheckChart.labs[0].value),'1.1');
  });
+ test('compare only uses the same transmission preview and leaves the legacy draft unapplied '+width,async t=>{
+  const p=await setup(t,width);await p.locator('[data-step=summary]').click();
+  await p.locator('.hc-ai-tools > summary').click();
+  await p.getByRole('button',{name:'비교만 하기',exact:true}).click();
+  await p.locator('.cs-privacy').waitFor();
+  assert.equal(await p.evaluate(()=>sent.length),0);
+  assert.equal(await p.locator('.cs-privacy [data-accept]').isDisabled(),true);
+  await p.keyboard.press('Escape');await p.waitForFunction(()=>!document.querySelector('.hc-progress'));
+  assert.equal(await p.locator('[data-ai-compare-only]').count(),0);
+  await p.locator('.hc-ai-tools > summary').click();
+  await p.getByRole('button',{name:'비교만 하기',exact:true}).click();await approve(p);
+  await p.locator('[data-ai-compare-only]').waitFor();
+  assert.equal(await p.evaluate(()=>sent.length),1);
+  assert.equal(await p.evaluate(()=>sent[0].body.privacyReview.nonPersonalEvidence),true);
+  assert.match(await p.locator('[data-ai-compare-only] [data-ai-proposed=summary]').textContent(),/가상 새 제안/);
+  assert.equal(await p.locator('[data-prose=summary]').inputValue(),'기존 작성 소견');
+  assert.equal(await p.locator('[data-prose=management]').inputValue(),'기존 관리계획');
+  assert.equal(await p.locator('[data-action=apply-ai]').count(),0);
+  assert.equal(await p.locator('[data-action=save]').isDisabled(),true);
+ });
 }
